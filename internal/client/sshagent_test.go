@@ -193,7 +193,8 @@ func TestAgentLists(t *testing.T) {
 func TestAgentListFailures(t *testing.T) {
 	t.Parallel()
 	pub, _ := newSSHKey(t)
-	cert := &ssh.Certificate{Key: pub.PublicKey(), CertType: ssh.UserCert, ValidBefore: ssh.CertTimeInfinity}
+	cert := &ssh.Certificate{Key: pub.PublicKey(), CertType: ssh.UserCert,
+		ValidPrincipals: []string{"deploy"}, ValidBefore: ssh.CertTimeInfinity}
 	if err := cert.SignCert(rand.Reader, pub); err != nil {
 		t.Fatal(err)
 	}
