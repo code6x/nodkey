@@ -3131,7 +3131,10 @@ More rules:
 - Names of clients, stores, secrets, keys and known hosts are 1 to 64
   letters, digits, `.`, `_` or `-`, and start with a letter or digit.
 - Paths must be absolute. Only `${CREDENTIALS_DIRECTORY}/` and `~/` at the
-  start of a path are expanded; any other `$` is an error. A store's
+  start of a path are expanded. Any other `$` is an error. The part after
+  `${CREDENTIALS_DIRECTORY}/` must be a non-empty relative path that
+  stays inside that directory when cleaned (`filepath.IsLocal`).
+  Startup, reload and `nodkey broker check` apply the same rule. A store's
   `program`, `token_file` and `password_file` must also be clean: no `//`,
   and no `.` or `..` parts.
 - A secret's `id` is the item's UUID in the store, so `bw` never searches

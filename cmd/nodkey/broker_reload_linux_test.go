@@ -85,6 +85,20 @@ func TestBrokerReload(t *testing.T) {
 		t.Fatalf("%d keys after a refused reload, want 1", n)
 	}
 
+	// The reload command and a direct SIGHUP both reject an escaping
+	// credential path with the same reason as startup and broker check.
+	write(strings.Replace(string(orig), "${CREDENTIALS_DIRECTORY}/ssh-deploy",
+		"${CREDENTIALS_DIRECTORY}/../ssh-deploy", 1))
+	code, out, errOut = runReload(e)
+	if code != exitFailure || out != "" || !strings.Contains(errOut, escapingPathReason) {
+		t.Fatalf("reload with an escaping credential path: exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	e.signal(syscall.SIGHUP)
+	e.stderr.wait(t, escapingPathReason)
+	if n := len(listKeys(t, e, c)); n != 1 {
+		t.Fatalf("%d keys after a refused credential path reload, want 1", n)
+	}
+
 	// A config that parses, but names a key file that is not there: the
 	// broker refuses it, and the command exits 1 with the reason.
 	write(strings.Replace(string(orig), "/ssh-deploy\"", "/ssh-missing\"", 1))
