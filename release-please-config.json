@@ -20,6 +20,7 @@
     { "type": "build", "section": "Build System", "hidden": true },
     { "type": "style", "section": "Styles", "hidden": true }
   ],
+  "pull-request-footer": "<!-- release-checklist:start -->\n### Release checklist\n\nCandidate: awaiting results\n- [ ] 1. Reproducible build\n- [ ] 2. Previous releases (N-1 and N-2)\n- [ ] 3. Update path\n- [ ] 4. Config compatibility\n- [ ] 5. Audit log and state\n- [ ] 6. Mixed versions\n- [ ] 7. Stress tests\n- [ ] 8. Changelog\n\nTiming report: awaiting results\n\n- [ ] Draft verification (after merge)\n- [ ] Owner: release approved\n<!-- release-checklist:end -->",
   "packages": {
     ".": {}
   }

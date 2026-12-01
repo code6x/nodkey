@@ -420,7 +420,8 @@ jobs:
           files=(results/*.json)
           # Every check must have its result; a missing one counts as failed.
           jq -s --arg commit "$GITHUB_SHA" --arg branch "$GITHUB_REF_NAME" --arg version "$VERSION" \
-            --arg n1 "$N1" --arg n2 "$N2" --arg run "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" '
+            --arg n1 "$N1" --arg n2 "$N2" --argjson attempt "$GITHUB_RUN_ATTEMPT" \
+            --arg run "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" '
             (map(.check)) as $have
             | ([ "1 build", "2 N-1 and N-2", "3 update path", "4 configs", "5 audit log N-1 then candidate",
                  "6 candidate broker, candidate client", "6 N-1 broker, candidate client",
@@ -428,7 +429,7 @@ jobs:
                | map(select(. as $c | $have | index($c) | not))
                | map({check: ., result: "fail", evidence: "no result: the job did not run or did not finish"})) as $missing
             | (. + $missing | sort_by(.check)) as $checks
-            | {candidate: {commit: $commit, branch: $branch, version: $version}, n1: $n1, n2: $n2, run: $run,
+            | {candidate: {commit: $commit, branch: $branch, version: $version}, n1: $n1, n2: $n2, run: $run, attempt: $attempt,
                passed: ($checks | all(.result != "fail")), checks: $checks}' "${files[@]}" /dev/null >release-check.json
           {
             echo "## Release check of $VERSION"
@@ -452,5 +453,6 @@ jobs:
         if: always()
         with:
           name: release-check-result
+          overwrite: true
           path: release-check.json
           if-no-files-found: error
