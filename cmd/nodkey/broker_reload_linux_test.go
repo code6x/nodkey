@@ -159,8 +159,12 @@ func TestBrokerReloadRestoresPins(t *testing.T) {
 		t.Fatal(err)
 	}
 	re := regexp.MustCompile(`(?m)^(\[client\.laptop\]\npin = )"[^"]*"`)
+	pinned := re.ReplaceAllString(string(orig), "${1}"+fmt.Sprintf("%q", pin.String()))
+	if pinned == string(orig) || !strings.Contains(pinned, pin.String()) {
+		t.Fatal("the test did not write the new pin of [client.laptop]; fix the pattern for the test config")
+	}
 	var cfg strings.Builder
-	cfg.WriteString(re.ReplaceAllString(string(orig), "${1}"+fmt.Sprintf("%q", pin.String())))
+	cfg.WriteString(pinned)
 	// The config already gives laptop one key. Add MaxKeys distinct keys
 	// so loading their files succeeds and the service rejects the count.
 	for i := range api.MaxKeys {
