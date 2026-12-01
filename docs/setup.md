@@ -1510,7 +1510,10 @@ The broker is strict, so that a typo never turns a rule off. An unknown
 key, a key in upper case, or a key that is not below the header of its
 own section stops the start. The error names the line or the key, never
 a value. Paths are absolute. Only `${CREDENTIALS_DIRECTORY}/` and `~/` at
-the start of a path are expanded.
+the start of a path are expanded. Use `${CREDENTIALS_DIRECTORY}/NAME`
+for a credential in the unit. Startup, reload and `broker check` refuse
+an empty suffix, an absolute suffix or a suffix that leaves the
+credentials directory when cleaned.
 
 Write the file as root, and make it owned by root, so that only root can
 change it:

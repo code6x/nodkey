@@ -20,6 +20,8 @@ func runCheck(t *testing.T, args ...string) (code int, stdout, stderr string) {
 	return code, out.String(), errOut.String()
 }
 
+const escapingPathReason = `[key.deploy] file: the path leaves ${CREDENTIALS_DIRECTORY} or has no name; write it as ${CREDENTIALS_DIRECTORY}/NAME, with no .. components`
+
 // TestBrokerCheckRefusesWhatTheStartRefuses: for each config that the
 // start of nodkey broker refuses, nodkey broker check exits 1 with the
 // same reason. A good config passes both.
@@ -30,6 +32,9 @@ func TestBrokerCheckRefusesWhatTheStartRefuses(t *testing.T) {
 		change func(t *testing.T, e *brokerEnv)
 		reason string // in the log of the start and in the check's error
 	}{
+		{"a credential path outside the directory", func(t *testing.T, e *brokerEnv) {
+			replaceConfig(t, e, "${CREDENTIALS_DIRECTORY}/ssh-deploy", "${CREDENTIALS_DIRECTORY}/../ssh-deploy")
+		}, escapingPathReason},
 		{"a bad pin", func(t *testing.T, e *brokerEnv) {
 			appendConfig(t, e, "\n[client.bad]\npin = \"not-a-pin\"\n")
 		}, "[client.bad] pin"},

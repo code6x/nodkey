@@ -1537,7 +1537,9 @@ config from a pull request, such as a line break in a path, cannot add
 lines to a CI log. A config that passes the check can still fail at the reload, on
 a check that needs a credential; the reload then keeps the old config.
 The check is no part of what the broker trusts: the broker checks every
-config again when it loads it.
+config again when it loads it. All three paths (startup, reload and
+`broker check`) reject a `${CREDENTIALS_DIRECTORY}/` suffix that is
+empty, absolute or leaves the directory when cleaned.
 
 `nodkey broker config-diff` (issue #174) shows the owner what a config
 change means, before it is applied. Its risk is a change that widens
