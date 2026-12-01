@@ -68,6 +68,21 @@ class ChecklistTest(unittest.TestCase):
         self.assertIn(f"attempt {ATTEMPT + 1}", updated)
         self.assertIn("- [ ] Owner:", updated)
 
+    def test_candidate_rejects_other_pull_requests(self):
+        def pr(**change):
+            base = {"state": "open", "user": {"login": checklist.BOT},
+                    "base": {"ref": "main", "repo": {"full_name": REPO}},
+                    "head": {"ref": checklist.BRANCH, "repo": {"full_name": REPO}}}
+            base.update(change)
+            return base
+        self.assertTrue(checklist.candidate(pr(), REPO))
+        for change in ({"state": "closed"}, {"user": {"login": "someone"}},
+                       {"head": {"ref": checklist.BRANCH, "repo": {"full_name": "fork/project"}}},
+                       {"head": {"ref": "other", "repo": {"full_name": REPO}}},
+                       {"base": {"ref": "dev", "repo": {"full_name": REPO}}}):
+            with self.subTest(change=change):
+                self.assertFalse(checklist.candidate(pr(**change), REPO))
+
     def test_failed_or_missing_mix_blocks_readiness(self):
         for state in ("fail", None):
             with self.subTest(state=state):

@@ -217,6 +217,9 @@ def refresh(repo):
 if __name__ == "__main__":
     try:
         refresh(os.environ["GITHUB_REPOSITORY"])
-    except (ValueError, TypeError, KeyError, subprocess.SubprocessError):
-        sys.exit("Release checklist could not be refreshed. Check the release PR footer and "
-                 "the Release check run, then rerun the Release checklist workflow.")
+    except (ValueError, TypeError, KeyError, subprocess.SubprocessError) as exc:
+        # Only the type and our own message: no text from the API or the PR.
+        reason = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
+        sys.exit(f"Release checklist could not be refreshed: {reason}. Check the release PR "
+                 "footer and the Release check run, then rerun the Release checklist "
+                 "workflow; see docs/releasing.md, \"Read the release PR checklist\".")
