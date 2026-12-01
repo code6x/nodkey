@@ -1,14 +1,20 @@
 package broker
 
 import (
+	"crypto"
 	"crypto/ed25519"
 	"crypto/rand"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
+	"golang.org/x/crypto/ssh"
+
+	"github.com/code6x/nodkey/internal/api"
 	"github.com/code6x/nodkey/internal/audit"
 	"github.com/code6x/nodkey/internal/config"
 	"github.com/code6x/nodkey/internal/sshauth"
@@ -90,5 +96,70 @@ func TestStillAllowed(t *testing.T) {
 				t.Errorf("status %d, want 403", w.Code)
 			}
 		})
+	}
+}
+
+// countingSigner counts calls to the broker's private key, including the
+// self-check that sshauth.NewKey runs when loading it.
+type countingSigner struct {
+	crypto.Signer
+	calls atomic.Int32
+}
+
+func (s *countingSigner) Sign(r io.Reader, data []byte, opts crypto.SignerOpts) ([]byte, error) {
+	s.calls.Add(1)
+	return s.Signer.Sign(r, data, opts)
+}
+
+func TestSSHLoginHostRemovedDuringApproval(t *testing.T) {
+	e := newEnv(t, envOptions{})
+	_, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer := &countingSigner{Signer: &private}
+	oldKey := e.cfg.Keys["web"]
+	newKey := oldKey
+	newKey.Hosts = []string{"web-2"}
+
+	oldKeys := maps.Clone(e.svc.view().keys)
+	oldKeys["web"], err = sshauth.NewKey("web", signer, oldKey.Hosts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newKeys := maps.Clone(oldKeys)
+	newKeys["web"], err = sshauth.NewKey("web", signer, newKey.Hosts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.userKeys["web"], err = ssh.NewSignerFromSigner(&private)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sum := strings.Repeat("a", 64)
+	if _, err := e.svc.Reload(e.cfg, oldKeys, sum); err != nil {
+		t.Fatal(err)
+	}
+	callsBeforeRequest := signer.calls.Load()
+	p := e.start(e.httpClient("laptop"), api.PathSign, e.signRequest(t, "web", "web-1", "deploy"))
+	id := e.waitAsked(1)[0].Prompt.RequestID
+
+	next := *e.cfg
+	next.Keys = maps.Clone(next.Keys)
+	next.Keys["web"] = newKey
+	if _, err := e.svc.Reload(&next, newKeys, sum); err != nil {
+		t.Fatal(err)
+	}
+	e.tap(id, audit.AnswerApproveOnce)
+
+	res := p.wait(t)
+	if res.err != nil || res.status != http.StatusForbidden {
+		t.Fatalf("SSH login: status %d, error %v, want 403", res.status, res.err)
+	}
+	e.svc.waitIdle(t, "laptop")
+	mustEvents(t, requestEvents(e.audit.all(), id), "request decision:approve_once denied:not_allowed")
+	if calls := signer.calls.Load() - callsBeforeRequest; calls != 0 {
+		t.Errorf("the broker called the private key %d times, want 0", calls)
 	}
 }
