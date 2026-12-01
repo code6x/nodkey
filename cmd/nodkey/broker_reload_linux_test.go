@@ -2,7 +2,11 @@ package main
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/json"
+	"encoding/pem"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -10,6 +14,8 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+
+	"golang.org/x/crypto/ssh"
 
 	"github.com/code6x/nodkey/internal/api"
 	"github.com/code6x/nodkey/internal/transport"
@@ -130,6 +136,71 @@ func TestBrokerReload(t *testing.T) {
 	got := eventNames(e.auditEntries())
 	if n := countOf(got, "config_reloaded"); n != 3 {
 		t.Errorf("%d config_reloaded entries, want 3: %q", n, got)
+	}
+}
+
+// TestBrokerReloadRestoresPins tests a refusal after the server took the
+// new pins. The service refuses a client with too many SSH keys.
+func TestBrokerReloadRestoresPins(t *testing.T) {
+	t.Parallel()
+	e := startListening(t, brokerOptions{})
+	e.stderr.wait(t, lineListening)
+	orig, err := os.ReadFile(e.cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newKeyFile := filepath.Join(e.dir, "client2.key")
+	pin, err := transport.GenerateKeyFile(newKeyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newKey, err := transport.LoadKeyFile(newKeyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	re := regexp.MustCompile(`(?m)^(\[client\.laptop\]\npin = )"[^"]*"`)
+	var cfg strings.Builder
+	cfg.WriteString(re.ReplaceAllString(string(orig), "${1}"+fmt.Sprintf("%q", pin.String())))
+	// The config already gives laptop one key. Add MaxKeys distinct keys
+	// so loading their files succeeds and the service rejects the count.
+	for i := range api.MaxKeys {
+		name := fmt.Sprintf("extra-%d", i)
+		_, private, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		block, err := ssh.MarshalPrivateKey(private, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeTestFile(t, filepath.Join(e.dir, "creds", name), pem.EncodeToMemory(block), 0o600)
+		fmt.Fprintf(&cfg, "\n[key.%s]\nfile = \"${CREDENTIALS_DIRECTORY}/%s\"\nclients = [\"laptop\"]\nask = \"always\"\n", name, name)
+	}
+	writeTestFile(t, e.cfgPath, []byte(cfg.String()), 0o600)
+
+	code, out, errOut := runReload(e)
+	want := fmt.Sprintf("broker: [client.laptop] may use more than %d keys", api.MaxKeys)
+	if code != exitFailure || out != "" || !strings.Contains(errOut, want) {
+		t.Fatalf("reload: exit %d, stdout %q, stderr %q, want refusal from the service", code, out, errOut)
+	}
+
+	c, err := transport.NewClient(e.addr, newKey, e.brokerPin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(c.CloseIdleConnections)
+	if a := e.post(c, api.PathKeys, api.KeysRequest{}); a.err == nil {
+		t.Fatalf("a new connection with the refused pin got HTTP %d", a.status)
+	}
+	e.stderr.wait(t, "transport: refused a client key that no [client.*] section pins")
+	if n := len(listKeys(t, e, e.httpClient())); n != 1 {
+		t.Fatalf("the old pin returned %d keys, want 1", n)
+	}
+
+	e.signal(syscall.SIGINT)
+	e.mustExit(exitOK)
+	if n := countOf(eventNames(e.auditEntries()), "config_reloaded"); n != 0 {
+		t.Errorf("a refused reload wrote %d config_reloaded entries, want 0", n)
 	}
 }
 
