@@ -3132,8 +3132,9 @@ More rules:
   letters, digits, `.`, `_` or `-`, and start with a letter or digit.
 - Paths must be absolute. Only `${CREDENTIALS_DIRECTORY}/` and `~/` at the
   start of a path are expanded. Any other `$` is an error. The part after
-  `${CREDENTIALS_DIRECTORY}/` must be a non-empty relative path that
-  stays inside that directory when cleaned (`filepath.IsLocal`).
+  `${CREDENTIALS_DIRECTORY}/` must name a file in that directory: a
+  relative path that stays inside it when cleaned (`filepath.IsLocal`),
+  and is not the directory itself (`.`).
   Startup, reload and `nodkey broker check` apply the same rule. A store's
   `program`, `token_file` and `password_file` must also be clean: no `//`,
   and no `.` or `..` parts.
