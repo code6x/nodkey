@@ -343,7 +343,8 @@ run links to see the evidence and read the timing report.
 A new candidate commit starts with empty boxes. Run **Release check** on
 the release PR branch to get results for that commit. The
 `release-ready` status is green only when the latest run for the
-candidate succeeds and all eight checks pass. If the checklist fails to
+candidate succeeds and all eight checks pass. While a run is going, the
+boxes are empty and the status is pending. If the checklist fails to
 refresh, open the **Release checklist** workflow log and rerun that
 workflow after fixing the reported problem.
 

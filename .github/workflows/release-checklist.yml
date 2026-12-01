@@ -3,7 +3,8 @@ name: Release checklist
 on:
   workflow_run:
     workflows: [Release, Release check]
-    types: [completed]
+    # A run that starts clears the old result: the status goes to pending.
+    types: [requested, in_progress, completed]
     branches: [main, release-please--branches--main]
   pull_request_target:
     types: [opened, reopened, synchronize]

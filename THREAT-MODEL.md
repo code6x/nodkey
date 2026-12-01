@@ -657,7 +657,9 @@ before they install anything (DESIGN.md section 18). What they trust:
   reads a bounded result artifact as data from the Release check run
   for the release PR head and run attempt. It can update the checklist
   and the commit status. Owner approval, the merge, and publication
-  are separate steps.
+  are separate steps. The checklist and `release-ready` are records for
+  the owner, not access checks: anyone who can edit the PR can tick a
+  box. The merge permission and the `verify` gate protect a release.
 - The release is published only after the `verify` job has checked the
   files of the draft, with read access only: their names, `SHA256SUMS`,
   the attestation with the production identity, the version in each

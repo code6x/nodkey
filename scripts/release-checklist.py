@@ -29,7 +29,11 @@ CHECKS = (
     ("Changelog", ("8 changelog",)),
 )
 TIMING = "9 timing report"
-MAX_RESULT = 256 * 1024
+MAX_RESULT = 1024 * 1024
+
+
+class ChecklistError(ValueError):
+    """An error with a message that this script wrote, safe to print."""
 
 
 def gh_api(path, method="GET", data=None):
@@ -49,12 +53,12 @@ def api(path, method="GET", data=None):
 def read_result(archive):
     # Read a single bounded member in memory. Never unpack files to disk.
     if len(archive) > MAX_RESULT:
-        raise ValueError("archive too large")
+        raise ChecklistError("archive too large")
     with zipfile.ZipFile(io.BytesIO(archive)) as result_zip:
         entries = result_zip.infolist()
         if (len(entries) != 1 or entries[0].filename != "release-check.json"
                 or entries[0].file_size > MAX_RESULT):
-            raise ValueError("unexpected archive contents")
+            raise ChecklistError("unexpected archive contents")
         return json.loads(result_zip.read(entries[0]))
 
 
@@ -105,11 +109,11 @@ def render(head, checks, run_url, approved=False, attempt=None):
 
 def update_body(body, head, run_url, attempt, result):
     if body.count(START) != 1 or body.count(END) != 1:
-        raise ValueError("missing or duplicate checklist markers")
+        raise ChecklistError("missing or duplicate checklist markers")
     start = body.index(START)
     end = body.index(END)
     if end < start:
-        raise ValueError("checklist markers out of order")
+        raise ChecklistError("checklist markers out of order")
     previous = body[start:end].splitlines()
     # The owner's approval holds only for the same commit, run and attempt.
     approved = (candidate_line(head, run_url, attempt) in previous
@@ -162,7 +166,7 @@ def refresh(repo):
     if not pulls:
         return
     if len(pulls) != 1 or not candidate(pulls[0], repo):
-        raise ValueError("unexpected release pull request")
+        raise ChecklistError("unexpected release pull request")
     path = f"repos/{repo}/pulls/{int(pulls[0]['number'])}"
 
     # Recompute if release-please moves the branch while we read evidence.
@@ -172,7 +176,7 @@ def refresh(repo):
             return
         head = pr["head"]["sha"]
         if not re.fullmatch(r"[a-f0-9]{40}", head):
-            raise ValueError("invalid candidate SHA")
+            raise ChecklistError("invalid candidate SHA")
 
         body = pr["body"] or ""
         if START not in body and END not in body:
@@ -182,7 +186,7 @@ def refresh(repo):
         files = api(f"{path}/files?per_page=3")
         expected = {"CHANGELOG.md", ".release-please-manifest.json"}
         if not files or any(f["filename"] not in expected or f["status"] != "modified" for f in files):
-            raise ValueError("unexpected files in release pull request")
+            raise ChecklistError("unexpected files in release pull request")
         run_url, attempt, result, succeeded = evidence(repo, head)
         latest = api(path)
         if not candidate(latest, repo):
@@ -211,15 +215,15 @@ def refresh(repo):
             status["target_url"] = run_url
         api(f"repos/{repo}/statuses/{head}", "POST", status)
         return
-    raise ValueError("release pull request changed during the update")
+    raise ChecklistError("release pull request changed during the update")
 
 
 if __name__ == "__main__":
     try:
         refresh(os.environ["GITHUB_REPOSITORY"])
-    except (ValueError, TypeError, KeyError, subprocess.SubprocessError) as exc:
+    except Exception as exc:  # fail closed on any error, with one line
         # Only the type and our own message: no text from the API or the PR.
-        reason = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
+        reason = str(exc) if isinstance(exc, ChecklistError) else type(exc).__name__
         sys.exit(f"Release checklist could not be refreshed: {reason}. Check the release PR "
                  "footer and the Release check run, then rerun the Release checklist "
                  "workflow; see docs/releasing.md, \"Read the release PR checklist\".")
