@@ -1,0 +1,40 @@
+name: Release checklist
+
+on:
+  workflow_run:
+    workflows: [Release, Release check]
+    types: [completed]
+    branches: [main, release-please--branches--main]
+  pull_request_target:
+    types: [opened, reopened, synchronize]
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: release-checklist
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    if: >-
+      github.event_name == 'workflow_run' ||
+      (github.event.pull_request.head.ref == 'release-please--branches--main' &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.pull_request.user.login == 'code6x-release[bot]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+      statuses: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Both events provide a trusted base commit in github.sha.
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - run: python3 scripts/release-checklist.py
+        env:
+          GH_TOKEN: ${{ github.token }}
