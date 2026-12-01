@@ -5375,7 +5375,12 @@ the fetch happens at the pre-approval, which has no short limit:
   more pre-approval is denied (cause `limit`, 429). The request keeps a
   copy; it clears its own copy of the item it read (the password and
   the TOTP seed) before it answers, when it allows and when it denies
-  (#205).
+  (#205). Before #219, the request cleared these values when its handler
+  returned. The client could receive the reply while both values were
+  still in broker memory, which caused the timer test failure in #217.
+  The remembered copy has its own password bytes and no TOTP seed.
+  `TestLoginPreapproveClearsBeforeTheAnswer` checks the fetched bytes
+  before the grant starts and before a denial is recorded.
 - The login request that the core allows by that grant gets the login
   from memory, with **no run of `bw`**. Before the core decides, the
   broker runs every check of 21.3 on the remembered item against the
