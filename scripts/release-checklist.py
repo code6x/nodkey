@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 import zipfile
+import zlib
 from urllib.parse import urlencode
 
 BRANCH = "release-please--branches--main"
@@ -138,7 +139,8 @@ def evidence(repo, head):
     artifact_id = int(artifacts[0]["id"])
     try:
         result = read_result(gh_api(f"repos/{repo}/actions/artifacts/{artifact_id}/zip"))
-    except (ValueError, RuntimeError, zipfile.BadZipFile, NotImplementedError):
+    except (ValueError, RuntimeError, zipfile.BadZipFile, zlib.error,
+            subprocess.SubprocessError):
         return run_url, attempt, None, False
     # Failed runs can show individual passes, but cannot make release-ready green.
     return run_url, attempt, result, run["conclusion"] == "success"

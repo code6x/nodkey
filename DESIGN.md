@@ -4781,7 +4781,12 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
   CHANGELOG.md and in the release notes; a line may name advisory IDs
   (`GHSA-...`). nodkey reads this line to flag security releases
   (section 15). See docs/releasing.md.
-- release-please keeps a release pull request open. Merging it tags the
+- release-please keeps a release pull request open. Its footer shows the
+  Release check results and timing report for the current candidate
+  commit. The `release-ready` status tracks the eight automated checks.
+  The owner records approval in the checklist before merging. See
+  docs/releasing.md.
+- Merging the release pull request tags the
   version and creates the GitHub Release. A job then builds static Linux
   binaries (`CGO_ENABLED=0`, amd64 and arm64, `-trimpath`), the tarball
   of the pullgate recipe (`nodkey_<version>_pullgate.tar.gz`: the files

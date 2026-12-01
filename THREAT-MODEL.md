@@ -653,6 +653,11 @@ before they install anything (DESIGN.md section 18). What they trust:
   a file. Its update check uses a made-up bundle and a fake gh, so it
   proves nothing about the attestation; only the release workflow on
   `main` can make one.
+- The Release checklist workflow runs code from the base branch. It
+  reads a bounded result artifact as data from the Release check run
+  for the release PR head and run attempt. It can update the checklist
+  and the commit status. Owner approval, the merge, and publication
+  are separate steps.
 - The release is published only after the `verify` job has checked the
   files of the draft, with read access only: their names, `SHA256SUMS`,
   the attestation with the production identity, the version in each
