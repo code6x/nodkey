@@ -68,6 +68,16 @@ class ChecklistTest(unittest.TestCase):
         self.assertIn(f"attempt {ATTEMPT + 1}", updated)
         self.assertIn("- [ ] Owner:", updated)
 
+    def test_run_not_completed_gives_no_evidence(self):
+        for status in ("queued", "in_progress"):
+            with self.subTest(status=status):
+                run = {"id": 123, "run_attempt": ATTEMPT, "head_sha": OLD,
+                       "head_branch": checklist.BRANCH, "event": "workflow_dispatch",
+                       "head_repository": {"full_name": REPO}, "status": status,
+                       "conclusion": None}
+                with patch.object(checklist, "api", return_value={"workflow_runs": [run]}):
+                    self.assertEqual(checklist.evidence(REPO, OLD), (None, None, None, False))
+
     def test_candidate_rejects_other_pull_requests(self):
         def pr(**change):
             base = {"state": "open", "user": {"login": checklist.BOT},
