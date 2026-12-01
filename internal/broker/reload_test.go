@@ -1,20 +1,22 @@
 package broker
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/code6x/nodkey/internal/audit"
 	"github.com/code6x/nodkey/internal/config"
+	"github.com/code6x/nodkey/internal/sshauth"
 )
 
 // TestStillAllowed: before a value goes out, the request needs the pin
-// that the config of now has for its client, and its secret must be the
-// same from the config of its start and from the config that the core
-// decided with, to the config of now. Each failure is a deny with 403 and
-// an entry.
+// that the config of now has for its client. The secret or SSH key
+// must still be allowed after a reload. Each failure is a deny with 403.
 func TestStillAllowed(t *testing.T) {
 	e := newEnv(t, envOptions{})
 	cfg := e.svc.view().cfg
@@ -46,5 +48,47 @@ func TestStillAllowed(t *testing.T) {
 		if !c.want && w.Code != http.StatusForbidden {
 			t.Errorf("%s: status %d, want 403", c.name, w.Code)
 		}
+	}
+
+	// Keep the section and file name as they were. A different public
+	// key in that file and a removed host must each deny the request.
+	for _, name := range []string{"same key and host", "key file replaced", "host removed"} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, envOptions{})
+			before := e.svc.view()
+			next := *before.cfg
+			next.Keys = maps.Clone(next.Keys)
+			keys := maps.Clone(before.keys)
+			k := next.Keys["web"]
+			switch name {
+			case "key file replaced":
+				_, private, err := ed25519.GenerateKey(rand.Reader)
+				if err != nil {
+					t.Fatal(err)
+				}
+				keys["web"], err = sshauth.NewKey("web", private, k.Hosts)
+				if err != nil {
+					t.Fatal(err)
+				}
+			case "host removed":
+				k.Hosts = []string{"web-2"}
+				next.Keys["web"] = k
+			}
+			if _, err := e.svc.Reload(&next, keys, strings.Repeat("a", 64)); err != nil {
+				t.Fatal(err)
+			}
+
+			w := httptest.NewRecorder()
+			rq := &request{s: e.svc, v: before, w: w, client: "laptop", kind: audit.KindSSHLogin,
+				hasPin: true, pin: before.cfg.Clients["laptop"].Pin}
+			hostKey := e.hosts["web-1"].PublicKey().Marshal()
+			want := name == "same key and host"
+			if got := rq.stillAllowed(before.cfg, nil, "web", hostKey); got != want {
+				t.Errorf("stillAllowed = %v, want %v", got, want)
+			}
+			if !want && w.Code != http.StatusForbidden {
+				t.Errorf("status %d, want 403", w.Code)
+			}
+		})
 	}
 }
