@@ -58,6 +58,16 @@ class ChecklistTest(unittest.TestCase):
                          self.footer.replace("awaiting results", f"`{NEW}`", 1) +
                          "\r\nOther notes")
 
+    def test_new_attempt_on_same_commit_clears_owner_approval(self):
+        result = result_for(OLD)
+        old, _ = checklist.update_body(self.footer, OLD, URL, ATTEMPT, result)
+        old = old.replace("- [ ] Owner:", "- [x] Owner:")
+        rerun = dict(result, attempt=ATTEMPT + 1)
+        updated, ready = checklist.update_body(old, OLD, URL, ATTEMPT + 1, rerun)
+        self.assertTrue(ready)
+        self.assertIn(f"attempt {ATTEMPT + 1}", updated)
+        self.assertIn("- [ ] Owner:", updated)
+
     def test_failed_or_missing_mix_blocks_readiness(self):
         for state in ("fail", None):
             with self.subTest(state=state):

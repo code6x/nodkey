@@ -78,9 +78,16 @@ def check_results(head, run_url, attempt, result):
     return checks
 
 
-def render(head, checks, run_url, approved=False):
-    lines = [START, "### Release checklist", "",
-             f"Candidate: `{head}`" if head else "Candidate: awaiting results"]
+def candidate_line(head, run_url, attempt):
+    if not head:
+        return "Candidate: awaiting results"
+    if not run_url:
+        return f"Candidate: `{head}`"
+    return f"Candidate: `{head}`, [run]({run_url}) attempt {attempt}"
+
+
+def render(head, checks, run_url, approved=False, attempt=None):
+    lines = [START, "### Release checklist", "", candidate_line(head, run_url, attempt)]
     passed = []
     for number, (label, names) in enumerate(CHECKS, 1):
         passed.append(all(checks.get(name) == "pass" for name in names))
@@ -104,9 +111,11 @@ def update_body(body, head, run_url, attempt, result):
     if end < start:
         raise ValueError("checklist markers out of order")
     previous = body[start:end].splitlines()
-    approved = f"Candidate: `{head}`" in previous and f"- [x] {OWNER}" in previous
+    # The owner's approval holds only for the same commit, run and attempt.
+    approved = (candidate_line(head, run_url, attempt) in previous
+                and f"- [x] {OWNER}" in previous)
     checks = check_results(head, run_url, attempt, result)
-    block, ready = render(head, checks, run_url, approved)
+    block, ready = render(head, checks, run_url, approved, attempt)
     return body[:start] + block + body[end + len(END):], ready
 
 

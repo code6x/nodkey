@@ -348,7 +348,10 @@ refresh, open the **Release checklist** workflow log and rerun that
 workflow after fixing the reported problem.
 
 The owner checks **Owner: release approved** after reading the results.
-Check that approval again if release-please replaces the PR description.
+The approval holds only for the commit, run and attempt on the
+Candidate line: a new commit, a new run or a rerun clears it. Check that
+the box is still checked after the checklist refreshes, and again if
+release-please replaces the PR description.
 Merging the PR is a separate step. **Draft verification** runs after the
 merge. See [The verify gate](#the-verify-gate) for what it checks before
 publication.
