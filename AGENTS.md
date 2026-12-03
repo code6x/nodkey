@@ -126,7 +126,8 @@ Planned. Each v1 issue adds its part.
   behavior for callers; see `test/contract/README.md`. Only that README
   and `*_test.go` files go in this folder.
 - `.claude/agents/security-reviewer.md` - the security review every change
-  gets.
+  gets. `.agents/skills/security-reviewer/SKILL.md` is its Codex form: a
+  thin skill that only points to the agent file.
 - `CONTRIBUTING.md` - the guide for contributors. It points to this file,
   `SECURITY.md` and `docs/releasing.md`; it does not copy them.
 - `CODE_OF_CONDUCT.md` - the Contributor Covenant 2.1, with the contact
@@ -169,6 +170,10 @@ that it makes.
 - **Every change gets a security review** by the agent in
   `.claude/agents/security-reviewer.md` before it is committed. Fix what it
   finds. If you do not fix a finding, say why in the pull request.
+  Claude Code: run it as the `security-reviewer` subagent. Codex: use the
+  `security-reviewer` skill (it reads and applies the same file). The agent
+  file is the one source: when you add or rename an agent, or change its
+  `description`, change its skill in `.agents/skills/` the same way.
 - **If a change alters** what a message shows, what the broker checks, or
   where a value goes, update DESIGN.md and THREAT-MODEL.md in the same pull
   request. If it changes the config, the example unit, a command, or a
