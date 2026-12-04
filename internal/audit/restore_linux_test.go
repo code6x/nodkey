@@ -98,6 +98,17 @@ func TestReadForRestoreRefuses(t *testing.T) {
 			_ = l2.Close()
 			writeFile(t, path, old)
 		}},
+		{name: "older copy before a revoke", cause: ResetHead, edit: func(t *testing.T, path string, l *testLog) {
+			l2 := reopen(t, path, l)
+			old, _ := os.ReadFile(path) //nolint:gosec // G304: the test reads the log it made in its own temporary directory.
+			s := preapproveSubject()
+			s.GrantID = testRequestID(7)
+			if _, err := l2.Append(GrantEnded{Subject: s, Cause: EndRevoked, UsesLeft: 1}); err != nil {
+				t.Fatal(err)
+			}
+			_ = l2.Close()
+			writeFile(t, path, old)
+		}},
 		{name: "other log", cause: ResetHead, edit: func(t *testing.T, path string, _ *testLog) {
 			// A log with another line 1, and the same entries after it.
 			other := filepath.Join(t.TempDir(), "audit.jsonl")

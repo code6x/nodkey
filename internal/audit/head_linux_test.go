@@ -51,8 +51,7 @@ func TestHeadFile(t *testing.T) {
 	for _, ev := range []Event{
 		Decision{Subject: preapproveSubject(), UserID: 1, Answer: AnswerDeny},
 		Decision{Subject: secretsSubject(), UserID: 1, Answer: AnswerApproveWindow, WindowMinutes: 5},
-		GrantUsed{Subject: preapproveSubject(), Via: ViaScheduled},
-		GrantEnded{Subject: preapproveSubject(), Cause: EndRevoked},
+		GrantUsed{Subject: secretsSubject(), Via: ViaGrant},
 		SecretSent{Subject: secretsSubject()},
 	} {
 		append1(ev)
@@ -61,8 +60,11 @@ func TestHeadFile(t *testing.T) {
 		}
 	}
 
-	// A standing use and a renew are grant-making.
+	// A scheduled or standing use, the end of such a grant, and a renew
+	// move the head, so an older copy of the log does not match it.
 	for _, ev := range []Event{
+		GrantUsed{Subject: preapproveSubject(), Via: ViaScheduled},
+		GrantEnded{Subject: preapproveSubject(), Cause: EndRevoked},
 		GrantUsed{Subject: standing, Via: ViaStanding, NewTokenHash: strings.Repeat("cd", 32)},
 		Decision{Subject: standing, UserID: 1, Answer: AnswerRenew, RenewOf: testRequestID(9)},
 	} {

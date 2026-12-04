@@ -32,15 +32,20 @@ type Head struct {
 // the anchor and the log ID, as in an "audit anchor" line of the journal.
 func (h Head) String() string { return h.Anchor.String() + " " + h.LogID.String() }
 
-// makesGrant reports whether ev is a grant-making entry: an approving or
-// renewing decision of kind preapprove or standing, a use of a standing
-// grant, which makes its next token, or a grants_reset barrier.
+// makesGrant reports whether ev moves the head: an approving or renewing
+// decision of kind preapprove or standing, a use of a scheduled or
+// standing grant (a standing use makes its next token), the end of such a
+// grant, or a grants_reset barrier. A use and an end move it too, so that
+// an older copy of the log, from before a revoke or a use, no longer
+// matches the head (THREAT-MODEL.md T55).
 func makesGrant(ev Event) bool {
 	switch e := ev.(type) {
 	case Decision:
 		return e.Kind.IsPreapprove() && (e.Answer == AnswerApproveOnce || e.Answer == AnswerRenew)
 	case GrantUsed:
-		return e.Via == ViaStanding
+		return e.Via == ViaStanding || e.Via == ViaScheduled
+	case GrantEnded:
+		return e.Kind.IsPreapprove()
 	case GrantsReset:
 		return true // the head names the barrier, so the next start matches it
 	}

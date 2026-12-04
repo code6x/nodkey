@@ -2048,9 +2048,10 @@ would be open again.
 - **The whole chain must verify.** A changed line or a removed line in the
   middle breaks it.
 - **The head file** (`audit.jsonl.head`, DESIGN.md section 9) names the
-  last grant-making entry. It must be in the log with the same hash, with
-  the same log ID. A cut or an older log is shorter than the head, so
-  nothing is rebuilt. A `decision` added while the broker was stopped is
+  last grant-making entry, or the last use or end of a scheduled or
+  standing grant. It must be in the log with the same hash, with the same
+  log ID. A cut or an older log, also one from before a revoke, is
+  shorter than the head, so nothing is rebuilt. A `decision` added while the broker was stopped is
   after the head and is ignored.
 - **Barrier and alarm.** When the broker refuses to rebuild, it sends an
   alarm and writes `grants_reset`. Later starts read only after it, so the
