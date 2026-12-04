@@ -188,6 +188,10 @@ func (a *Approver) handle(ctx context.Context, u update, answer func(approval.An
 	}
 	tctx, cancel := context.WithTimeout(ctx, tapTimeout)
 	defer cancel()
+	if isRevokeAll(q.Data) {
+		a.revokeAllTap(ctx, tctx, q)
+		return
+	}
 
 	ans, cause := a.check(q)
 	if cause != "" {
@@ -264,15 +268,8 @@ func tapResult(action audit.Answer, err error) (string, audit.TapCause) {
 // message and the button data. It returns the answer for the core, or why
 // the press does not count.
 func (a *Approver) check(q *callbackQuery) (approval.Answer, audit.TapCause) {
-	switch {
-	case q.From.ID != a.userID:
-		return approval.Answer{}, audit.TapOtherUser
-	case q.InlineMessageID != "":
-		return approval.Answer{}, audit.TapInlineMessage
-	case q.Message == nil || q.Message.MessageID <= 0:
-		return approval.Answer{}, audit.TapNoMessage
-	case q.Message.Chat.Type != "private" || q.Message.Chat.ID != a.userID:
-		return approval.Answer{}, audit.TapOtherChat
+	if cause := checkFrom(a.userID, q); cause != "" {
+		return approval.Answer{}, cause
 	}
 	action, id, ok := parseData(q.Data)
 	if !ok || q.GameShortName != "" {
@@ -284,6 +281,23 @@ func (a *Approver) check(q *callbackQuery) (approval.Answer, audit.TapCause) {
 		Message:   messageID(q.Message.Chat.ID, q.Message.MessageID),
 		UserID:    q.From.ID,
 	}, ""
+}
+
+// checkFrom checks that the press q is from the approver userID, on a
+// message in the private chat with the approver. It returns why not, or
+// "".
+func checkFrom(userID int64, q *callbackQuery) audit.TapCause {
+	switch {
+	case q.From.ID != userID:
+		return audit.TapOtherUser
+	case q.InlineMessageID != "":
+		return audit.TapInlineMessage
+	case q.Message == nil || q.Message.MessageID <= 0:
+		return audit.TapNoMessage
+	case q.Message.Chat.Type != "private" || q.Message.Chat.ID != userID:
+		return audit.TapOtherChat
+	}
+	return ""
 }
 
 // changed handles a press on a message that is not as Ask sent it: it was

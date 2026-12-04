@@ -821,6 +821,16 @@ the grant. A Renew gives a right, so it passes every check of an Approve,
 also the check of a changed message. A Renew on a warning that is already
 the message of the new grant is refused as a late tap.
 
+The answer to `/grants` (section 8) has one **Revoke all** button
+(Telegram only; ntfy has no `/grants`, so there the person runs `nodkey
+revoke --all`). Its data is `a:` and a random value of 16 bytes that the
+approver keeps only for the newest answer to `/grants`. A tap counts when
+it comes from the approver's user ID, in the private chat, not on an
+inline message, on that answer, with that value, compared in constant
+time. It counts once: a second tap, or a tap on an older answer, is
+refused and reported as a late tap. Like a Revoke, it only takes rights
+away, so it skips the check of a changed message.
+
 A notice of a "never ask" use (section 12) has no buttons and no expiry.
 A notice of a use of a scheduled grant is the same, with the second line
 `allowed by a scheduled grant, without a tap`. It goes to the notice chat
@@ -2095,8 +2105,9 @@ long grants.
   the command sends nothing and says to update. The broker counts the
   ends in `revokes` and `grants_revoked`, with `revoke_error` when it
   could not end them, and the command waits for the count. It also drops
-  the logins that login pre-approvals keep, and sends one alert. The **Revoke all** button on the answer to `/grants` does
-  the same from the phone, with the checks of section 7. Both end every
+  the logins that login pre-approvals keep, and sends one alert. The
+  **Revoke all** button on the answer to `/grants` (Telegram) does the
+  same from the phone, with the checks of section 7. Both end every
   grant, of every kind, each with a `grant_ended` entry of cause
   `revoked`. See T55 in THREAT-MODEL.md.
 

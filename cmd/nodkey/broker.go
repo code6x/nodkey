@@ -412,7 +412,9 @@ func (b *brokerParts) start(ctx context.Context, path string) error {
 	b.svc = svc
 	// The approval core takes the approver, so the channel (Telegram or
 	// ntfy) comes first.
-	ch, err := newChannel(cfg, b.log, svc.ForeignTap)
+	ch, err := newChannel(cfg, b.log, svc.ForeignTap, func() (int, error) {
+		return svc.RevokeAll("the Revoke all button in Telegram")
+	})
 	if err != nil {
 		return err
 	}

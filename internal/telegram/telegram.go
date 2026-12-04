@@ -133,6 +133,11 @@ type Options struct {
 	// (DESIGN.md section 9). Run calls it from its own goroutine, so it
 	// must not block for long.
 	ForeignTap func(audit.ForeignTap)
+	// RevokeAll, if set, ends every grant and returns how many ended
+	// (broker.Service.RevokeAll). The answer to /grants then has a
+	// "Revoke all" button that calls it (DESIGN.md section 8, "Revoke
+	// all"). Run calls it from its own goroutine.
+	RevokeAll func() (int, error)
 }
 
 // Approver is the Telegram approver: an approval.Approver. Make it with
@@ -144,6 +149,7 @@ type Approver struct {
 	noticeChat int64
 	log        *slog.Logger
 	foreignTap func(audit.ForeignTap)
+	revokeAll  func() (int, error)
 	now        func() time.Time // the clock of the limits; read with mu held; tests replace it
 
 	running atomic.Bool // Run runs
@@ -165,6 +171,12 @@ type Approver struct {
 	// source lists the standing grants (SetGrantSource).
 	listed []time.Time
 	source func() []approval.GrantInfo
+	// allKey is the random value in the Revoke all button of the newest
+	// answer to /grants, and allMsg is that answer. "" when no such
+	// button counts: a new answer, or a tap that counted, ends the old
+	// one.
+	allKey string
+	allMsg approval.MessageID
 	// reports counts the reports of refused taps of other users in the
 	// current minute, and ownReports those of the approver's own taps.
 	// Each is a budget of its own, so the taps of others cannot crowd out
@@ -290,6 +302,7 @@ func newApprover(cfg config.Telegram, opts Options, read func(string) ([]byte, e
 		noticeChat: cfg.NoticeChatID,
 		log:        logger,
 		foreignTap: opts.ForeignTap,
+		revokeAll:  opts.RevokeAll,
 		now:        time.Now,
 		sent:       make(map[approval.MessageID]*sentMessage),
 	}, nil

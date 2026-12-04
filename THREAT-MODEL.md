@@ -2063,7 +2063,12 @@ would be open again.
 - **Emergency stop.** A restart no longer ends all grants. `nodkey revoke
   --all` and the **Revoke all** button end every grant, each with a
   `grant_ended` entry of cause `revoked`. The person must use it when
-  they doubt the host, because a restart does not do it any more.
+  they doubt the host, because a restart does not do it any more. The
+  button counts only from the approver, in the private chat, on the
+  newest answer to `/grants`, with the random value of that answer, and
+  only once. A forged or copied press is refused and reported. The worst
+  a stolen bot token can do with it is end every grant, which is safe:
+  each later request needs a tap again.
 Risk that remains: root or the broker user can rewrite the log and the
 head file together so that they agree, or put both back from a backup. Root
 is the root of trust (section 5). `nodkey audit verify --anchors` against

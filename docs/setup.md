@@ -1959,7 +1959,9 @@ nodkey revoke --all
 It asks the broker to end every grant (with `SIGUSR1`), and waits for
 the result. Each grant gets a `grant_ended` entry with the cause
 `revoked`, and you get one alert. After it, each request needs your tap
-again. A broker older than this command refuses: update it first
+again. With Telegram, the **Revoke all** button under the answer to
+`/grants` does the same from your phone. A broker older than this
+command refuses: update it first
 ([section 13](#a-new-version-of-nodkey)). Until then, `systemctl stop
 nodkey` ends every grant of the old broker.
 
