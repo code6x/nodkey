@@ -47,7 +47,7 @@ func TestRestoreMissedWindow(t *testing.T) {
 			t.Fatalf("Restore = %+v, %v; want the standing grant", open, err)
 		}
 		got := entries()
-		if len(got) != 1 || got[0].Cause != audit.AlarmMissedWindow || got[0].Subject.GrantID != id {
+		if len(got) != 1 || got[0].Cause != audit.AlarmMissedWindow || got[0].GrantID != id {
 			t.Fatalf("alarm entries %+v; want one missed_window of the grant", got)
 		}
 		al := e.fake.Alarms()

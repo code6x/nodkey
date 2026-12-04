@@ -82,16 +82,16 @@ func TestReadForRestoreRefuses(t *testing.T) {
 		cause ResetCause
 	}{
 		{name: "changed", cause: ResetChain, edit: func(t *testing.T, path string, _ *testLog) {
-			b, _ := os.ReadFile(path)
+			b, _ := os.ReadFile(path) //nolint:gosec // G304: the test reads the log it made in its own temporary directory.
 			writeFile(t, path, bytes.Replace(b, []byte(`"user_id":1`), []byte(`"user_id":2`), 1))
 		}},
 		{name: "cut", cause: ResetHead, edit: func(t *testing.T, path string, _ *testLog) {
-			b, _ := os.ReadFile(path)
+			b, _ := os.ReadFile(path) //nolint:gosec // G304: the test reads the log it made in its own temporary directory.
 			writeFile(t, path, b[:bytes.IndexByte(b, '\n')+1])
 		}},
 		{name: "older copy", cause: ResetHead, edit: func(t *testing.T, path string, l *testLog) {
 			l2 := reopen(t, path, l)
-			old, _ := os.ReadFile(path)
+			old, _ := os.ReadFile(path) //nolint:gosec // G304: the test reads the log it made in its own temporary directory.
 			if _, err := l2.Append(Decision{Subject: preapproveSubject(), UserID: 1, Answer: AnswerApproveOnce}); err != nil {
 				t.Fatal(err)
 			}
@@ -109,7 +109,7 @@ func TestReadForRestoreRefuses(t *testing.T) {
 				}
 			}
 			_ = l2.Close()
-			b, _ := os.ReadFile(other + HeadSuffix)
+			b, _ := os.ReadFile(other + HeadSuffix) //nolint:gosec // G304: a file in the test's own temporary directory.
 			writeFile(t, path+HeadSuffix, b)
 		}},
 		{name: "log missing", cause: ResetHead, edit: func(t *testing.T, path string, _ *testLog) {
@@ -122,7 +122,7 @@ func TestReadForRestoreRefuses(t *testing.T) {
 		}},
 		{name: "format", cause: ResetFormat, edit: func(t *testing.T, path string, l *testLog) {
 			line := appendLine(nil, l.last.Seq+1, testTime, "future_event", l.last.Hash, []byte(`{"x":1}`))
-			f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
+			f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0) //nolint:gosec // G304: a file in the test's own temporary directory.
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -153,7 +153,7 @@ func TestReadForRestoreRefuses(t *testing.T) {
 func TestReadForRestoreAddedDecision(t *testing.T) {
 	path, l, seq := restoreLog(t)
 	_ = l.Close()
-	head, _ := os.ReadFile(path + HeadSuffix)
+	head, _ := os.ReadFile(path + HeadSuffix) //nolint:gosec // G304: a file in the test's own temporary directory.
 	l2 := reopen(t, path, l)
 	a, err := l2.Append(Decision{Subject: preapproveSubject(), UserID: 1, Answer: AnswerApproveOnce})
 	if err != nil {
@@ -183,7 +183,7 @@ func TestGrantsResetMovesTheHead(t *testing.T) {
 
 func writeFile(t *testing.T, path string, b []byte) {
 	t.Helper()
-	if err := os.WriteFile(path, b, 0o600); err != nil {
+	if err := os.WriteFile(path, b, 0o600); err != nil { //nolint:gosec // G703: the path is in the test's own temporary directory.
 		t.Fatal(err)
 	}
 }

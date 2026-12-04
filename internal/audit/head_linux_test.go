@@ -122,7 +122,7 @@ func TestReadHeadRefuses(t *testing.T) {
 	if h, err := ReadHead(path); err != nil || h.String() != good {
 		t.Fatalf("ReadHead of a good file: %v, %v", h, err)
 	}
-	if err := os.Chmod(path+HeadSuffix, 0o644); err != nil {
+	if err := os.Chmod(path+HeadSuffix, 0o644); err != nil { //nolint:gosec // G302: the test checks that a file others can read is refused.
 		t.Fatal(err)
 	}
 	if _, err := ReadHead(path); err == nil {

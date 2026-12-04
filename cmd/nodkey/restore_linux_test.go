@@ -25,7 +25,7 @@ func restoreTestLog(t *testing.T) (*audit.Logger, string) {
 
 func logEvents(t *testing.T, path string) []string {
 	t.Helper()
-	f, err := os.Open(path)
+	f, err := os.Open(path) //nolint:gosec // G304: a file in the test's own temporary directory.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestRestoredWrite(t *testing.T) {
 	if got := strings.Join(logEvents(t, path), " "); got != "grants_reset grant_ended grant_ended" {
 		t.Errorf("entries %q", got)
 	}
-	b, _ := os.ReadFile(path)
+	b, _ := os.ReadFile(path) //nolint:gosec // G304: a file in the test's own temporary directory.
 	if !strings.Contains(string(b), `"cause":"ended"`) || !strings.Contains(string(b), `"cause":"config_changed"`) {
 		t.Errorf("the causes are not in the log: %s", b)
 	}
