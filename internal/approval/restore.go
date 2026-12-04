@@ -431,12 +431,14 @@ func (c *Core) checkAgain(r *Request, lg *logGrant, now moment, since time.Time)
 	g.scanned = since
 	for _, t := range lg.useTimes {
 		t = t.In(since.Location())
-		if key, left, in := windowAt(g.windows, t); in {
+		if key, _, in := windowAt(g.windows, t); in {
 			if key.after(g.winKey) {
 				g.winKey, g.winUsed = key, 0
 			}
 			g.winUsed++
-			if t.Add(left).After(since) {
+			// The end of the window on the wall clock, so that a day
+			// of a clock change does not move it by an hour.
+			if windowEnd(g.windows[key.index], t).After(since) {
 				if g.used == nil {
 					g.used = make(map[windowKey]bool)
 				}

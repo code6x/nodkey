@@ -1219,7 +1219,8 @@ rule (DESIGN.md section 12, decision 3 B) again, but smaller.
   dropped grants, so the person learns that a job will ask for a tap. These notices are the broker's own text, with names
   from the config and checked IDs; the "not used" notice also shows the
   claimed reason below the claimed line, cleaned and masked as in every
-  message. If they cannot be sent, they are
+  message; for a grant rebuilt after a restart it shows no reason (T55).
+  If they cannot be sent, they are
   logged; the audit log has every end.
 - A grant must not outlive the client that asked for it. If the client
   hangs up, or its answer cannot be written, after the grant started, the
@@ -2069,6 +2070,17 @@ would be open again.
   only once. A forged or copied press is refused and reported. The worst
   a stolen bot token can do with it is end every grant, which is safe:
   each later request needs a tap again.
+- **Gaps while stopped.** A standing grant raises the missed-window alarm
+  for a window that ended while the broker was stopped, with no use. A
+  scheduled grant whose end passed with uses left gets the "not used"
+  notice. That notice has no claimed reason, as the log keeps none for
+  it, and a rebuilt grant gets a new short code. The scan starts at the
+  last entry of the log, also an entry after the head. A forged last
+  entry can so hide a missed-window alarm, but it gives no use: a use
+  still needs the rebuilt grant and its token. A scheduled grant whose
+  end passed and whose client is gone from the config is dropped with
+  the reason "client", with no "not used" notice; the notice after start
+  lists it.
 Risk that remains: root or the broker user can rewrite the log and the
 head file together so that they agree, or put both back from a backup. Root
 is the root of trust (section 5). `nodkey audit verify --anchors` against
