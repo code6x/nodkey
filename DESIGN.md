@@ -2193,7 +2193,11 @@ end move it too, so an old copy of the log from before a revoke or a use
 does not match it. The broker writes it after the log sync: write a
 temporary file, fsync, rename, then sync the directory. At start the head
 entry must be in the log with the same hash. A log with another log ID, or
-one that is shorter than the head, rebuilds nothing. Root can rewrite both
+one that is shorter than the head, rebuilds nothing. A log with a
+grant entry but no head file (from a version before the head file, or
+with the file gone) rebuilds nothing too, and gets one `grants_reset`
+entry without an alarm, so that a later head never opens a grant from
+before it. Root can rewrite both
 files (THREAT-MODEL.md section 5); `audit verify --anchors` still finds
 that against the journal.
 

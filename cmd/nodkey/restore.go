@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 	"time"
@@ -17,6 +18,9 @@ type restored struct {
 	// says what went wrong, and how to fix it.
 	cause audit.ResetCause
 	err   error
+	// barrier: the log had a grant entry but no head file; write a grants_reset entry,
+	// without an alarm (audit.RestoreLog.NoHead).
+	barrier bool
 }
 
 // restoreGrants reads the open audit log at path, and opens the grants
@@ -26,6 +30,9 @@ func restoreGrants(core *approval.Core, path string, now time.Time) restored {
 	rl, cause, err := audit.ReadForRestore(path, now)
 	if cause != "" {
 		return restored{cause: cause, err: err}
+	}
+	if rl.NoHead {
+		return restored{barrier: true}
 	}
 	open, dropped, err := core.Restore(rl.Records, rl.Head)
 	if err != nil {
@@ -51,8 +58,8 @@ func endCauseOf(r approval.DropReason) audit.EndCause {
 // grant. An error stops the start: a grant must not stay open without its
 // entries.
 func (r restored) write(l *audit.Logger) error {
-	if r.cause != "" {
-		if _, err := l.Append(audit.GrantsReset{Cause: r.cause}); err != nil {
+	if r.cause != "" || r.barrier {
+		if _, err := l.Append(audit.GrantsReset{Cause: cmp.Or(r.cause, audit.ResetHead)}); err != nil {
 			return fmt.Errorf("cannot write the grants_reset entry: %w", err)
 		}
 		return nil

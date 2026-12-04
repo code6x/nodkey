@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/code6x/nodkey/internal/approval"
 	"github.com/code6x/nodkey/internal/audit"
@@ -85,5 +86,31 @@ func TestRestoredNotice(t *testing.T) {
 		if msg := (restored{cause: c}).notice(); !strings.Contains(msg, "did not open any grant") || !strings.Contains(msg, "nodkey audit verify") {
 			t.Errorf("cause %s: notice %q", c, msg)
 		}
+	}
+}
+
+// TestRestoreNoHead: a log with entries but no head file opens nothing,
+// writes one grants_reset barrier without an alarm, and the barrier makes
+// the head file, so a later head never opens a grant from before it.
+func TestRestoreNoHead(t *testing.T) {
+	l, path := restoreTestLog(t)
+	if _, err := l.Append(audit.Decision{Subject: droppedGrant("").Subject, UserID: 1, Answer: audit.AnswerApproveOnce}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path + audit.HeadSuffix); err != nil {
+		t.Fatal(err)
+	}
+	r := restoreGrants(nil, path, time.Now())
+	if !r.barrier || r.cause != "" || r.err != nil || r.notice() != "" {
+		t.Fatalf("restoreGrants = %+v; want a barrier, no cause and no notice", r)
+	}
+	if err := r.write(l); err != nil {
+		t.Fatal(err)
+	}
+	if ev := logEvents(t, path); ev[len(ev)-1] != "grants_reset" {
+		t.Errorf("events %v; want a grants_reset last", ev)
+	}
+	if _, err := audit.ReadHead(path); err != nil {
+		t.Errorf("no head file after the barrier: %v", err)
 	}
 }

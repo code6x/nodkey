@@ -14,6 +14,12 @@ type RestoreLog struct {
 	// Head is the seq of the entry in the head file, or 0 when there is
 	// no head file: then no entry makes a grant.
 	Head uint64
+	// NoHead is true when the log has entries but no head file: a log of
+	// a version without the head file, or one whose head file is gone.
+	// Nothing is rebuilt, and the broker writes a grants_reset barrier
+	// without an alarm, so that a later head never opens a grant from
+	// before it.
+	NoHead bool
 }
 
 // ReadForRestore reads the log at path and its head file at start, before
@@ -49,8 +55,9 @@ func readForRestore(path string, wall time.Time) (RestoreLog, ResetCause, error)
 	if errors.Is(herr, ErrNoHead) {
 		// No entry ever made a grant, or the log is from a version
 		// without the head file: nothing to rebuild, and no reason to read
-		// the log.
-		return RestoreLog{}, "", nil
+		// the log. A log with a grant entry after its last barrier gets a
+		// barrier (NoHead).
+		return RestoreLog{NoHead: grantsWithoutHead(path)}, "", nil
 	}
 	f, err := os.OpenFile(path, readFlags, 0) //nolint:gosec // G304: the path of the audit log, from the broker config.
 	if errors.Is(err, os.ErrNotExist) {
@@ -88,4 +95,29 @@ func readForRestore(path string, wall time.Time) (RestoreLog, ResetCause, error)
 		return RestoreLog{}, ResetHead, fmt.Errorf("audit log: entry %d is not the entry that the head file names", head.Anchor.Seq)
 	}
 	return RestoreLog{Records: recs, Head: head.Anchor.Seq}, "", nil
+}
+
+// grantsWithoutHead reports whether the log at path, which has no head
+// file, has an entry that moves the head after its last grants_reset:
+// then a barrier is due. A log that is missing or does not verify needs
+// none: a later start reads the whole chain again, and refuses it then.
+func grantsWithoutHead(path string) bool {
+	f, err := os.OpenFile(path, readFlags, 0) //nolint:gosec // G304: the path of the audit log, from the broker config.
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }() // read only; a close error changes nothing
+	recs, _, err := ReadRecords(f)
+	if err != nil {
+		return false
+	}
+	found := false
+	for _, r := range recs {
+		if _, ok := r.Event.(GrantsReset); ok {
+			found = false
+		} else if makesGrant(r.Event) {
+			found = true
+		}
+	}
+	return found
 }
