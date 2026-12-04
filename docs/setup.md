@@ -868,6 +868,26 @@ One fetch can cost more than one request. To see how many, run
 `op service-account ratelimit` before and after a fetch
 ([docs/manual-telegram-test.md](manual-telegram-test.md), check 16).
 
+**Not tested with a real account.** The tests of the `1password` store use
+a fake 1Password; nobody has run it against a real account yet (decided
+2026-11-28, issue #126). So these points are not proven:
+
+- the number of requests for one fetch, and so how many fetches a day your
+  plan allows;
+- which plans let you make a service account: the rate-limit page lists
+  Individual and Families, but no 1Password page says plainly that these
+  plans have service accounts;
+- the exact answers of the real service for a wrong or expired token, a
+  rate limit or a missing item: the broker maps each of them to a denial
+  with a fixed text, but only the fake checks that. If the real service
+  gives a rate limit in another form, the request is still denied, but
+  the log shows a general failure or a time-out, and no alert comes to
+  your phone.
+
+Before you rely on it, run check 16 of
+[docs/manual-telegram-test.md](manual-telegram-test.md) with a throwaway
+vault, and write the results in a new issue.
+
 ### infisical: a project only for nodkey
 
 The `infisical` store uses the official Infisical SDK inside the broker.
@@ -943,6 +963,26 @@ store in each hour.
 
 Without trusted IPs, the client secret gets an access token from
 anywhere. So keep it on the broker host only.
+
+**Not tested with a real account.** The tests of the `infisical` store use
+a fake Infisical server; nobody has run it against a real machine identity
+yet (decided 2026-11-28, issue #127). So these points are not proven:
+
+- that the login and the read work with the real cloud (US or EU) and with
+  a self-hosted server, and with the Viewer role;
+- that a new login works when the real access token ends;
+- the exact answers of the real server for a refused login, a secret that
+  the identity may not read, a missing secret or a rate limit: the broker
+  maps each of them to a denial with a fixed text, but only the fake checks
+  that. If the real server answers in another form, the request is still
+  denied, but the log shows another fixed text (a refused login, a
+  refused read, a missing secret, or a general failure), and no rate-limit alert comes to
+  your phone;
+- the rate limits of the free plan.
+
+Before you rely on it, run check 17 of
+[docs/manual-telegram-test.md](manual-telegram-test.md) with a throwaway
+project, and write the results in a new issue.
 
 ### bw: a separate Bitwarden account
 
@@ -1470,7 +1510,10 @@ The broker is strict, so that a typo never turns a rule off. An unknown
 key, a key in upper case, or a key that is not below the header of its
 own section stops the start. The error names the line or the key, never
 a value. Paths are absolute. Only `${CREDENTIALS_DIRECTORY}/` and `~/` at
-the start of a path are expanded.
+the start of a path are expanded. Use `${CREDENTIALS_DIRECTORY}/NAME`
+for a credential in the unit. Startup, reload and `broker check` refuse
+an empty suffix, an absolute suffix or a suffix that leaves the
+credentials directory when cleaned.
 
 Write the file as root, and make it owned by root, so that only root can
 change it:
@@ -2631,8 +2674,8 @@ New in 0.3.0: nodkey 0.2.0 does not have it.
 A scheduled grant covers one time span. A job that runs every night for
 weeks would need a new grant, and a tap, each day. A standing grant lets
 you approve it once: this client may use these secrets in these daily or
-weekly windows, N times in each window, until a date. It is for secrets
-only, not for SSH keys.
+weekly windows, N times in each window, until a date. It works for an
+SSH key too: see "An SSH key in a nightly job" below.
 
 Turn it on for the secret, in `broker.toml`. It is off by default, and
 it is a separate flag from `preapprove`. The rule must have `ask =
@@ -2736,6 +2779,73 @@ later, outside the window, and that gives an alarm. Each use needs no
 tap and sends a silent notice. `nodkey run` writes a new token to the
 file before it runs the command. If it cannot save the file, the command
 does not run (exit 77).
+
+**An SSH key in a nightly job.** A standing grant can also cover one SSH
+key, for one remote user and the hosts you list. Each SSH login is one
+use, so `--uses` is the number of SSH connections in one window. A job
+that runs `git fetch` and then `git push` needs `--uses 2`. Turn it on
+for the key, in `broker.toml`:
+
+```toml
+[key.deploy]
+# ...
+clients = ["backup"]
+ask = "always"
+hosts = ["web-1"]
+standing = true
+```
+
+Ask for the grant as the job user, with `--key`, `--user` and `--host`:
+
+```sh
+sudo -H -u nightly-backup nodkey preapprove --key deploy --user deploy --host web-1 \
+  --daily 03:00-05:00 --uses 2 --until 2026-12-31T00:00 \
+  --grant-token /var/lib/nightly-backup/ssh-token --reason "job nightly-deploy"
+```
+
+The job starts `nodkey ssh-agent --grant-token FILE` and points ssh to
+its socket. The agent sends the token with each signature, and saves the
+new token before ssh gets the signature. It never asks for a tap: a
+login that the grant does not cover is denied. Use one token file for
+one grant, and one agent for one token file.
+
+```ini
+# /etc/systemd/system/nightly-deploy.service
+[Unit]
+Description=Nightly deploy
+
+[Service]
+Type=oneshot
+User=nightly-backup
+Group=nightly-backup
+StateDirectory=nightly-backup
+StateDirectoryMode=0700
+RuntimeDirectory=nightly-deploy
+RuntimeDirectoryMode=0700
+Environment=HOME=/var/lib/nightly-backup
+Environment=SSH_AUTH_SOCK=/run/nightly-deploy/agent.sock
+ExecStart=/usr/local/bin/nightly-deploy
+```
+
+```sh
+#!/bin/sh
+# /usr/local/bin/nightly-deploy
+set -eu
+nodkey ssh-agent --socket "$SSH_AUTH_SOCK" \
+  --grant-token /var/lib/nightly-backup/ssh-token &
+agent=$!
+trap 'kill "$agent"' EXIT
+while [ ! -S "$SSH_AUTH_SOCK" ]; do sleep 0.1; done
+cd /var/lib/nightly-backup/site
+git fetch origin
+git push deploy main
+```
+
+The timer is as for the backup job above. If the job needs more SSH
+connections than `--uses`, the next login gets the alarm "more uses than
+allowed in one window", and the grant ends. To use fewer logins, let
+`ssh` share one connection, with `ControlMaster auto` and
+`ControlPersist 60` in the job user's `~/.ssh/config`.
 
 Things to know:
 

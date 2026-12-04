@@ -316,6 +316,7 @@ artifact `release-check-result` has `release-check.json`:
 
 - `candidate`: the commit, the branch and the version that were checked;
 - `n1`, `n2`: the versions of N-1 and N-2;
+- `run`, `attempt`: the workflow run link and attempt number;
 - `passed`: `true` when no check failed;
 - `checks`: each check with its `result` and its `evidence`, the end of
   the log of the check.
@@ -331,6 +332,30 @@ the person, not for agent-browser.
 When a check fails, do not merge the release pull request. Read the
 evidence, fix the problem in a new pull request, and run the check
 again on the updated release pull request.
+
+### Read the release PR checklist
+
+At the bottom of the release PR, **Release checklist** shows the candidate
+commit and eight checkboxes. A box is checked when its check passes for
+that commit. The mixed-versions box needs all three mixes to pass. Use the
+run links to see the evidence and read the timing report.
+
+A new candidate commit starts with empty boxes. Run **Release check** on
+the release PR branch to get results for that commit. The
+`release-ready` status is green only when the latest run for the
+candidate succeeds and all eight checks pass. While a run is going, the
+boxes are empty and the status is pending. If the checklist fails to
+refresh, open the **Release checklist** workflow log and rerun that
+workflow after fixing the reported problem.
+
+The owner checks **Owner: release approved** after reading the results.
+The approval holds only for the commit, run and attempt on the
+Candidate line: a new commit, a new run or a rerun clears it. Check that
+the box is still checked after the checklist refreshes, and again if
+release-please replaces the PR description.
+Merging the PR is a separate step. **Draft verification** runs after the
+merge. See [The verify gate](#the-verify-gate) for what it checks before
+publication.
 
 ## Which types make a release
 

@@ -654,6 +654,13 @@ before they install anything (DESIGN.md section 18). What they trust:
   a file. Its update check uses a made-up bundle and a fake gh, so it
   proves nothing about the attestation; only the release workflow on
   `main` can make one.
+- The Release checklist workflow runs code from the base branch. It
+  reads a bounded result artifact as data from the Release check run
+  for the release PR head and run attempt. It can update the checklist
+  and the commit status. Owner approval, the merge, and publication
+  are separate steps. The checklist and `release-ready` are records for
+  the owner, not access checks: anyone who can edit the PR can tick a
+  box. The merge permission and the `verify` gate protect a release.
 - The release is published only after the `verify` job has checked the
   files of the draft, with read access only: their names, `SHA256SUMS`,
   the attestation with the production identity, the version in each
@@ -1230,8 +1237,8 @@ agent machine (section 5, item 1). Choose short spans, few uses and
 narrow secrets, as for a "never ask" rule.
 
 **T36. A standing grant is used by something else on the same client.**
-A standing grant (DESIGN.md section 8) lets a client use named secrets in
-daily or weekly windows for weeks, without a tap. The broker knows the
+A standing grant (DESIGN.md section 8) lets a client use named secrets,
+or one SSH key, in daily or weekly windows for weeks, without a tap. The broker knows the
 client only by its TLS key, so the grant also has a token that changes at
 each use. The token is in a file on the client.
 - **The honest limit.** The token finds a theft; it does not stop it. The
@@ -1275,6 +1282,16 @@ each use. The token is in a file on the client.
   and an alarm or Revoke of the old grant also ends a renewal that waits.
 - Standing grants live in memory and are dropped at a broker stop. The
   stop notice lists them (T35).
+- **An SSH key.** A standing grant may cover one key, for one remote user
+  and listed hosts. Each signature is one use and rotates the token, so
+  each SSH login is counted and a stolen token is found as for secrets.
+  The private key never leaves the broker: a thief gets signatures for
+  the covered logins only, inside the windows, at most `uses` in each.
+  `nodkey ssh-agent --grant-token` sends one request with the token at a
+  time and saves the new token before `ssh` gets the signature, so the
+  job does not race with itself into an old-token alarm. It never asks
+  for a tap, so a login outside the grant cannot turn into a message
+  that the person approves by habit at night.
 
 Risk that remains: the same as T35, for weeks. Choose few uses, short
 windows, narrow secrets and a near end date.
@@ -1532,7 +1549,9 @@ config from a pull request, such as a line break in a path, cannot add
 lines to a CI log. A config that passes the check can still fail at the reload, on
 a check that needs a credential; the reload then keeps the old config.
 The check is no part of what the broker trusts: the broker checks every
-config again when it loads it.
+config again when it loads it. All three paths (startup, reload and
+`broker check`) reject a `${CREDENTIALS_DIRECTORY}/` suffix that is
+empty, absolute or leaves the directory when cleaned.
 
 `nodkey broker config-diff` (issue #174) shows the owner what a config
 change means, before it is applied. Its risk is a change that widens

@@ -1851,10 +1851,10 @@ the person cannot check that "job nightly-backup" exists. A tap means
 
 A scheduled grant covers one time span. A job that runs every night for
 weeks would need a tap each day. A standing grant lets the person approve
-it once: **this client may use these secrets in these daily or weekly
-windows, N times in each window, until this date.** It needs a tap, and it
-is bound to a token that changes at each use. Secrets only; SSH keys are
-planned for later.
+it once: **this client may use these secrets, or this SSH key, in these
+daily or weekly windows, N times in each window, until this date.** It
+needs a tap, and it is bound to a token that changes at each use. For a
+key, see "An SSH key" below.
 
 **The request.** The same command and the same endpoint as a scheduled
 grant, with the audit kind `standing`. `nodkey preapprove` takes one of
@@ -1939,6 +1939,36 @@ over the old file. Only then does it use the secrets. If the write
 fails, it does not run the command. It never retries a request that had a
 token by itself. For each use, the broker keeps one 32-byte hash until the
 grant ends, to know the old tokens.
+
+**An SSH key.** A standing grant may name one key, with a remote user
+and hosts, as a scheduled grant does: `nodkey preapprove --key deploy
+--user deploy --host web-1 --daily 03:00-05:00 --until 2026-12-31
+--grant-token FILE`. The checks are those of a key in a scheduled grant
+(the key, the user, the hosts in `known_hosts` and in the key's `hosts`),
+and the key's rule needs `standing = true`. The message shows the key,
+the remote user and the hosts instead of the secrets.
+
+- **The use.** `nodkey ssh-agent --grant-token FILE` sends the token with
+  each signature request. One signature is one use: it is one SSH login,
+  to a listed host (any of its host keys) as the remote user. `ssh` opens
+  one login for each connection, unless connections share one
+  (`ControlMaster`, `ControlPersist`). So `--uses` (at most `max_uses`,
+  10) is the number of SSH connections in one window: a job that runs
+  `git fetch` and `git push` needs 2, or 1 with a shared connection.
+- **The rotation.** Each signature rotates the token, as a run does. The
+  broker sends the signature and the new token in one answer. The agent
+  sends one signature request with the token at a time, and the others
+  wait. It reads the token file before each request, and writes the new
+  token to it (temp file, sync, rename) before it gives the signature to
+  `ssh`. If the write fails, `ssh` gets no signature. The agent never
+  retries a request with a token.
+- **Only the grant.** An agent with `--grant-token` never asks for a tap.
+  A login that the grant does not cover (another key, user or host) is
+  denied, without an alarm, as for a run. Use another agent, without
+  `--grant-token`, for logins with a tap.
+- **The alarms** are those of secrets: an old token, more logins in a
+  window than allowed, a token outside the windows, and a missed window.
+  The alarm names the key instead of the secrets.
 
 **Alarms.** An alarm is a Telegram message with sound, and a `grant_alarm`
 entry with a cause. It counts toward the limit of 20 notices in all. One
@@ -3130,6 +3160,7 @@ clients = ["laptop"]
 ask = "window"
 window = "15m"
 hosts = ["web-1", "web-2"]          # optional; empty means any known host
+standing = false                    # optional; as for [secret.*], for SSH logins (section 8)
 ```
 
 The broker's `known_hosts` uses the OpenSSH format with stricter rules: one
@@ -3183,7 +3214,11 @@ More rules:
 - Names of clients, stores, secrets, keys and known hosts are 1 to 64
   letters, digits, `.`, `_` or `-`, and start with a letter or digit.
 - Paths must be absolute. Only `${CREDENTIALS_DIRECTORY}/` and `~/` at the
-  start of a path are expanded; any other `$` is an error. A store's
+  start of a path are expanded. Any other `$` is an error. The part after
+  `${CREDENTIALS_DIRECTORY}/` must name a file in that directory: a
+  relative path that stays inside it when cleaned (`filepath.IsLocal`),
+  and is not the directory itself (`.`).
+  Startup, reload and `nodkey broker check` apply the same rule. A store's
   `program`, `token_file` and `password_file` must also be clean: no `//`,
   and no `.` or `..` parts.
 - A secret's `id` is the item's UUID in the store, so `bw` never searches
@@ -3543,10 +3578,10 @@ nodkey broker check [--config FILE] [--files DIR] [--credentials DIR]
 nodkey broker config-diff [--short] [--max-chars N] OLD NEW
 nodkey revoke --all [--config FILE] [--timeout DURATION]
 nodkey run [--secret VAR=NAME]... [--totp VAR=NAME] [--grant-token FILE] [--reason TEXT] [--mask | --no-mask] -- COMMAND [ARGS...]
-nodkey ssh-agent [--socket PATH]
+nodkey ssh-agent [--socket PATH] [--grant-token FILE]
 nodkey ssh-grant --key NAME --user USER --host NAME... --for DURATION [--reason TEXT]
 nodkey preapprove (--secret NAME... | --key NAME --user USER --host NAME...) --until TIME --uses N [--from TIME] [--reason TEXT]
-nodkey preapprove --secret NAME... (--daily HH:MM-HH:MM | --weekly DAYS HH:MM-HH:MM) --until TIME [--from TIME] [--uses N] --grant-token FILE [--reason TEXT]
+nodkey preapprove (--secret NAME... | --key NAME --user USER --host NAME...) (--daily HH:MM-HH:MM | --weekly DAYS HH:MM-HH:MM) --until TIME [--from TIME] [--uses N] --grant-token FILE [--reason TEXT]
 nodkey preapprove --cancel ID
 nodkey preapprove --login ITEM --url URL [--reason TEXT]
 nodkey agent-browser-plugin
@@ -3935,7 +3970,9 @@ Before it, it may print one warning about the version of the broker
 `--grant-token FILE` is a must; the client writes the token there after the
 tap (mode 0600, new file or its own file) and prints no token. `nodkey run
 --grant-token FILE` uses it and rotates it, as section 8 says; if the
-file cannot be saved, the command does not run (exit 77). After an
+file cannot be saved, the command does not run (exit 77). With `--key`,
+`--user` and `--host`, the grant is for SSH logins, and `nodkey
+ssh-agent --grant-token FILE` uses it (section 8, "An SSH key"). After an
 approval, its last line on stderr names the window, the uses in each
 window and the span: `nodkey: standing grant ID: 1 use in each window,
 daily 03:00-05:00 (broker time), from 2026-10-30T15:54:02+02:00 until
@@ -4082,6 +4119,12 @@ The lookup, of `nodkey version` and of the broker (step 10 of the start):
 
 `nodkey ssh-agent [--socket PATH]` serves the SSH agent protocol on a
 Unix socket until `SIGINT` or `SIGTERM` (section 6). It holds no SSH key.
+
+- With `--grant-token FILE`, each signature uses the standing grant of
+  that token file, and rotates it (section 8, "An SSH key"). The agent
+  checks the file at start, as `nodkey run` does (its own file, mode 0600
+  at most), and does not start if it fails (exit 64). It never asks for a
+  tap. If the new token cannot be saved, `ssh` gets `SSH_AGENT_FAILURE`.
 
 - The default socket is `$XDG_RUNTIME_DIR/nodkey/agent.sock`. Without
   `XDG_RUNTIME_DIR`, give `--socket`. The path must be absolute and
@@ -4788,11 +4831,24 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
   account and the real rate limit counter. It must write down the number
   of requests for one fetch, measured with `op service-account ratelimit`
   before and after. Without this number, a user cannot know how many
-  fetches a day the account allows.
+  fetches a day the account allows. It has not run: on 2026-11-28 the
+  owner accepted the fake tests without it (issue #126). So the requests
+  per fetch, the plans with service accounts and the real answers of
+  1Password to an error are not proven. Every error still means deny,
+  but the rate-limit text and its alert need the SDK's own rate-limit
+  error type, and only the fake shows that the SDK returns it. docs/setup.md says
+  so in
+  "1password: a vault only for nodkey".
 - **One manual test with a real Infisical machine identity** (optional),
   as check 17 in the same guide. It checks a real project, the Viewer
   role, the TTLs and the refusal of a secret that the identity may not
-  read.
+  read. It has not run: on 2026-11-28 the owner accepted the fake tests
+  without it (issue #127). So the real cloud and self-hosted servers,
+  the Viewer role, a new login after the token ends, the real answers
+  to an error and the free plan's rate limits are not proven. Every
+  error still means deny, but the rate-limit text and its alert need a
+  429 status in the SDK's API error, and only the fake shows that.
+  docs/setup.md says so in "infisical: a project only for nodkey".
 
 ## 18. Build, CI and releases
 
@@ -4818,7 +4874,12 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
   CHANGELOG.md and in the release notes; a line may name advisory IDs
   (`GHSA-...`). nodkey reads this line to flag security releases
   (section 15). See docs/releasing.md.
-- release-please keeps a release pull request open. Merging it tags the
+- release-please keeps a release pull request open. Its footer shows the
+  Release check results and timing report for the current candidate
+  commit. The `release-ready` status tracks the eight automated checks.
+  The owner records approval in the checklist before merging. See
+  docs/releasing.md.
+- Merging the release pull request tags the
   version and creates the GitHub Release. A job then builds static Linux
   binaries (`CGO_ENABLED=0`, amd64 and arm64, `-trimpath`), the tarball
   of the pullgate recipe (`nodkey_<version>_pullgate.tar.gz`: the files
@@ -5407,7 +5468,12 @@ the fetch happens at the pre-approval, which has no short limit:
   more pre-approval is denied (cause `limit`, 429). The request keeps a
   copy; it clears its own copy of the item it read (the password and
   the TOTP seed) before it answers, when it allows and when it denies
-  (#205).
+  (#205). Before #219, the request cleared these values when its handler
+  returned. The client could receive the reply while both values were
+  still in broker memory, which caused the timer test failure in #217.
+  The remembered copy has its own password bytes and no TOTP seed.
+  `TestLoginPreapproveClearsBeforeTheAnswer` checks the fetched bytes
+  before the grant starts and before a denial is recorded.
 - The login request that the core allows by that grant gets the login
   from memory, with **no run of `bw`**. Before the core decides, the
   broker runs every check of 21.3 on the remembered item against the
