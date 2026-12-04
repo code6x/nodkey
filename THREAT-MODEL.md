@@ -1877,7 +1877,7 @@ What nodkey does:
   the question); `nodkey_broker_config` must be `/etc/nodkey/broker.toml`,
   so the new nodkey checks the live config before a restart; a new
   version comes alone in its commit. The question says
-  `⚠ broker restart: all grants end` first for every change that makes
+  `⚠ broker restart: short grants end` first for every change that makes
   the role restart the broker (a new version or unit, a change of the
   SSH keys), and `⚠ new SSH keys made on the broker` for a new key. For a new version the apply
   checks the Ansible recipe (SHA-256 and attestation, with a gh pinned
@@ -1986,13 +1986,13 @@ What nodkey does not do:
   broker host, approved host data can also make new SSH keys, choose
   their `--with-key` (`host` is weaker than `host+tpm2`, setup.md
   section 3), take a key out of the drop-in, and with that restart the
-  broker, which ends all grants (`nodkey_restart: false` turns the
+  broker, which ends the short grants (`nodkey_restart: false` turns the
   restart off). A new key is no use until the owner adds `[key.NAME]`
   to the config and its public key to the target hosts; a key that
   leaves the drop-in makes the broker fail to start if the config still
   names it, which fails closed. Who
   installs a newer recipe on the host chooses the release. A restart
-  ends all grants. Nobody can choose an older release or a file that is
+  ends the short grants. Nobody can choose an older release or a file that is
   not checked through the data file.
 - A version that the role pins was checked only by its build; a bad
   release is a bad release (T20).

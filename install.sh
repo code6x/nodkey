@@ -683,7 +683,7 @@ print_restart() {
 	fi
 	say "Restart what still runs the old version; this script restarts nothing:"
 	say "  - on the broker host, the broker: systemctl restart nodkey"
-	say "    A restart ends all grants. Before it, compare the example unit of"
+	say "    A restart ends the grants of an Approve tap. Before it, compare the example unit of"
 	say "    the new version with yours (docs/setup.md section 13)."
 	say "  - on each agent machine, each nodkey ssh-agent."
 }

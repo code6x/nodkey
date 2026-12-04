@@ -4916,7 +4916,7 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
   a rollback. `summary.sh` (check user):
   `nodkey broker config-diff --short --max-chars 1200` from the applied
   commit, or from the live config on the first apply, with
-  `⚠ needs a broker restart: all grants end` first when needed, and a
+  `⚠ needs a broker restart: short grants end` first when needed, and a
   `⚠` line when the live config is not the applied commit. `apply.sh`
   (root): checks the files again with the credential names, refuses to
   run while a copy of the old files from an earlier failed restore is
@@ -5160,7 +5160,7 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
       script runs as root. A rename in one directory replaces the old
       file in one step, never half;
   11. says what to restart: the broker (`systemctl restart nodkey`, which
-      ends all grants) and each `nodkey ssh-agent`. It restarts nothing
+      ends the short grants) and each `nodkey ssh-agent`. It restarts nothing
       itself;
   12. removes the temporary directory, also after a failure or a signal.
 

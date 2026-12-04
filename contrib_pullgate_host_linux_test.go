@@ -335,18 +335,18 @@ func TestPullgateHostSummary(t *testing.T) {
 		{"a held commit", e.tree(t, hostYML(hostOld, "nodkey_restart: false\n")), old, failed,
 			[]string{"⚠ the last apply failed part way: a broker restart may be due"}, "  nodkey_restart: (not set) → false"},
 		{"a new version", e.tree(t, hostYML(hostNew)), old, "",
-			[]string{"⚠ broker restart: all grants end"}, "  nodkey_version: " + hostOld + " → " + hostNew},
+			[]string{"⚠ broker restart: short grants end"}, "  nodkey_version: " + hostOld + " → " + hostNew},
 		{"a new version while a commit is held", e.tree(t, hostYML(hostNew)), old, failed,
-			[]string{"⚠ the last apply failed part way: a broker restart may be due", "⚠ broker restart: all grants end"},
+			[]string{"⚠ the last apply failed part way: a broker restart may be due", "⚠ broker restart: short grants end"},
 			"nodkey update --version " + hostNew},
 		{"the first apply", e.tree(t, hostYML(hostOld)), "", "",
 			[]string{"First apply: the values in host.yml."}, "  nodkey_version: " + hostOld},
 		{"a new SSH key", e.tree(t, hostYML(hostOld, "nodkey_ssh_keys:\n  - name: deploy\n")), old, "",
-			[]string{"⚠ broker restart: all grants end", "⚠ new SSH keys made on the broker: deploy"}, "  nodkey_ssh_keys: (not set) → "},
+			[]string{"⚠ broker restart: short grants end", "⚠ new SSH keys made on the broker: deploy"}, "  nodkey_ssh_keys: (not set) → "},
 		{"an SSH key on the first apply", e.tree(t, hostYML(hostOld, "nodkey_ssh_keys:\n  - name: deploy\n")), "", "",
-			[]string{"⚠ broker restart: all grants end", "⚠ new SSH keys made on the broker: deploy"}, "First apply"},
+			[]string{"⚠ broker restart: short grants end", "⚠ new SSH keys made on the broker: deploy"}, "First apply"},
 		{"an SSH key change without a restart", e.tree(t, hostYML(hostOld, "nodkey_restart: false\nnodkey_ssh_keys:\n  - name: deploy\n")), e.tree(t, hostYML(hostOld, "nodkey_restart: false\n")), "",
-			[]string{"⚠ a broker restart is due, but nodkey_restart is false: the broker runs as before until you restart it by hand (all grants end then)"}, "deploy"},
+			[]string{"⚠ a broker restart is due, but nodkey_restart is false: the broker runs as before until you restart it by hand (short grants end then)"}, "deploy"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			code, out := e.run(t, "host-summary.sh", hostRun{tree: c.tree, old: c.old, failed: c.failed})

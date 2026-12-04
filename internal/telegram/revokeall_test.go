@@ -43,12 +43,7 @@ func TestRevokeAllButton(t *testing.T) {
 	if data == oldData {
 		t.Fatal("two answers have the same button data")
 	}
-	key := data[2:]
-	other := []byte(key)
-	other[0] ^= 1
-	if other[0] == '-' || other[0] == '_' {
-		other[0] = 'A'
-	}
+	other := newAllKey()
 	refused := []struct {
 		spec  tapSpec
 		cause audit.TapCause
@@ -57,7 +52,7 @@ func TestRevokeAllButton(t *testing.T) {
 		{tapSpec{from: approverID, chatID: noticeChatID, chatType: "group", msgID: msg, data: data}, audit.TapOtherChat},
 		{tapSpec{from: approverID, inline: true, data: data}, audit.TapInlineMessage},
 		{goodTap(msg, dataRevokeAll+"short"), audit.TapBadData},
-		{goodTap(msg, dataRevokeAll+string(other)), audit.TapUnknownRequest},
+		{goodTap(msg, dataRevokeAll+other), audit.TapUnknownRequest},
 		{goodTap(oldMsg, oldData), audit.TapUnknownRequest},
 		{goodTap(oldMsg, data), audit.TapWrongMessage},
 	}

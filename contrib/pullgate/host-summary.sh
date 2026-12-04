@@ -75,9 +75,9 @@ if [ -n "${PULLGATE_FAILED_SHA:-}" ]; then
 fi
 if [ "$want" != "$inst" ] || [ "$prev" != "$inst" ] || [ "$unit" = new ] || [ "$keys_changed" = changed ]; then
 	if [ "$restart" = false ]; then
-		echo "⚠ a broker restart is due, but nodkey_restart is false: the broker runs as before until you restart it by hand (all grants end then)"
+		echo "⚠ a broker restart is due, but nodkey_restart is false: the broker runs as before until you restart it by hand (short grants end then)"
 	else
-		echo "⚠ broker restart: all grants end"
+		echo "⚠ broker restart: short grants end"
 	fi
 fi
 if [ -n "$keys_new" ]; then
