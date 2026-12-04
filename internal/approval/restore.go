@@ -129,21 +129,28 @@ func (c *Core) Restore(recs []audit.Record, head uint64) (open, dropped []Restor
 		switch e := r.Event.(type) {
 		case audit.Decision:
 			s := e.Subject
-			if r.Seq > head || s.GrantID == "" || s.NotAfter == "" || s.Logins != "" || grants[s.GrantID] != nil {
+			if s.GrantID == "" || s.NotAfter == "" || s.Logins != "" || grants[s.GrantID] != nil {
 				continue
+			}
+			// A decision after the head never opens a grant. It is
+			// dropped, so that its grant_ended entry ends it for good:
+			// a later head that passes it must not open it either.
+			var reason DropReason
+			if r.Seq > head {
+				reason = DropHead
 			}
 			switch {
 			case e.Answer == audit.AnswerApproveOnce && s.Kind == audit.KindPreapprove:
-				add(r, &logGrant{subject: s, uses: s.Uses})
+				add(r, &logGrant{subject: s, uses: s.Uses, reason: reason})
 			case e.Answer == audit.AnswerApproveOnce && s.Kind == audit.KindStanding:
-				g := &logGrant{subject: s, standing: true}
+				g := &logGrant{subject: s, standing: true, reason: reason}
 				if !decodeHash(&g.token, e.TokenHash) {
 					continue
 				}
 				add(r, g)
 			case e.Answer == audit.AnswerRenew && s.Kind == audit.KindStanding:
 				if o := grants[e.RenewOf]; o != nil && o.standing && !o.ended {
-					add(r, &logGrant{subject: s, standing: true, renewOf: e.RenewOf})
+					add(r, &logGrant{subject: s, standing: true, renewOf: e.RenewOf, reason: reason})
 				}
 			}
 		case audit.Denied:
@@ -153,6 +160,12 @@ func (c *Core) Restore(recs []audit.Record, head uint64) (open, dropped []Restor
 		case audit.GrantEnded:
 			if g := grants[e.GrantID]; g != nil {
 				g.ended = true
+				if e.Cause == audit.EndRenewed {
+					// The grant handed its token to its renewal.
+					if n := waitingRenewal(grants, e.GrantID); n != nil {
+						handOverLog(g, n)
+					}
+				}
 			}
 		case audit.GrantUsed:
 			g := grants[e.GrantID]
@@ -188,6 +201,13 @@ func (c *Core) Restore(recs []audit.Record, head uint64) (open, dropped []Restor
 	}
 	for _, id := range order {
 		lg := grants[id]
+		if lg.renewOf != "" && !lg.handed && !lg.ended && lg.reason != "" {
+			// A waiting renewal that cannot open, such as one whose
+			// decision is after the head.
+			lg.ended = true
+			dropped = append(dropped, RestoredGrant{Subject: lg.subject, UsesLeft: noLimit, Reason: lg.reason})
+			continue
+		}
 		if o := grants[lg.renewOf]; o != nil && !lg.handed && !lg.ended {
 			// A renewal that waits: it takes the token at the end of the
 			// grant it renews, or when that grant ended as renewed.
@@ -270,6 +290,17 @@ func (c *Core) queueNotUsed(lg *logGrant, reason DropReason) {
 
 // handOverLog gives the renewal n the token, the old tokens and the uses
 // of o, and ends o, as handOver does.
+// waitingRenewal returns the renewal of the grant id that has not taken
+// its token yet, or nil.
+func waitingRenewal(grants map[string]*logGrant, id string) *logGrant {
+	for _, n := range grants {
+		if n.renewOf == id && !n.handed && !n.ended && n.reason == "" {
+			return n
+		}
+	}
+	return nil
+}
+
 func handOverLog(o, n *logGrant) {
 	n.token, n.old, n.useTimes = o.token, o.old, o.useTimes
 	n.handed, o.ended = true, true

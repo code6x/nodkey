@@ -131,7 +131,7 @@ func TestRestoreScheduledDrops(t *testing.T) {
 			}
 			return 0
 		}},
-		{name: "after the head", change: func(*recordLog, string) uint64 { return 1 }},
+		{name: "after the head", reason: approval.DropHead, change: func(*recordLog, string) uint64 { return 1 }},
 		{name: "before a grants_reset", change: func(l *recordLog, _ string) uint64 {
 			l.add(audit.GrantsReset{Cause: audit.ResetChain})
 			return 0
@@ -323,4 +323,46 @@ func TestRestoreInLocalZone(t *testing.T) {
 	noon = time.Date(2026, 10, 14, 12, 0, 0, 0, time.FixedZone("UTC+3", 3*60*60))
 	t.Cleanup(func() { noon = old })
 	t.Run("standing", TestRestoreStanding)
+}
+
+// TestRestoreRenewalHandedOver: a renewal that took the token at the end
+// of the grant it renews (grant_ended cause renewed) is open again after a
+// restart, with the same token.
+func TestRestoreRenewalHandedOver(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e, tok, old, rec, endRec := renewEnv(t)
+		log := &recordLog{clock: e.clock}
+		log.add(old.Events()...)
+		e.pass(23*day + time.Minute)
+		if err := e.renewTap(e.warning()); err != nil {
+			t.Fatalf("Renew: %v", err)
+		}
+		synctest.Wait()
+		renew := rec.all()[0]
+		head := log.add(renew)
+		e.pass(8 * day) // past the end of the old grant
+		synctest.Wait()
+		ended := false
+		for _, ev := range endRec.all() {
+			if ev.Cause == audit.EndRenewed {
+				ended = true
+			}
+			log.add(ev)
+		}
+		if !ended {
+			t.Fatal("no grant_ended entry with cause renewed")
+		}
+		e.stop()
+
+		e2 := standEnv(t)
+		defer e2.stop()
+		e2.pass(31*day + time.Hour)
+		open, dropped, err := e2.core.Restore(log.recs, head)
+		if err != nil || len(open) != 1 || len(dropped) != 0 || open[0].Subject.GrantID != renew.GrantID {
+			t.Fatalf("Restore = %+v, %+v, %v; want the renewal", open, dropped, err)
+		}
+		e2.pass(15 * time.Hour)
+		res := e2.use(tok)
+		checkAllowed(t, res)
+	})
 }
