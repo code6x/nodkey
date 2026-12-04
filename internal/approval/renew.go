@@ -209,7 +209,8 @@ func (c *Core) renew(a Answer) error {
 		Secrets: slices.Clone(n.origin.Secrets), Key: n.origin.Key, Hosts: slices.Clone(n.origin.Hosts),
 		RemoteUser: n.origin.RemoteUser, Uses: g.perWindow, From: now.wall.In(loc), Until: end.In(loc),
 		Windows: slices.Clone(g.origin.Windows)}
-	ev := audit.Decision{Subject: n.origin, UserID: a.UserID, Channel: c.channel(), Answer: audit.AnswerRenew, RenewOf: g.id}
+	ev := audit.Decision{Subject: n.origin, UserID: a.UserID, Channel: c.channel(), Answer: audit.AnswerRenew, RenewOf: g.id,
+		MessageID: string(g.warnMsg)}
 	ev.Secrets = slices.Clone(n.origin.Secrets)
 	ev.Hosts = slices.Clone(n.origin.Hosts)
 	ev.Windows = slices.Clone(n.origin.Windows)

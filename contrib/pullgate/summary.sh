@@ -15,7 +15,7 @@ if [ -z "$old" ]; then
 fi
 
 if [ "$(nkp_action "$old" "$new")" = restart ]; then
-	echo "⚠ needs a broker restart: all grants end"
+	echo "⚠ needs a broker restart: short grants end"
 fi
 if [ -n "$first" ]; then
 	echo "First apply: the changes from the live config in $NKP_ETC."

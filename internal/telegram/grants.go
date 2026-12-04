@@ -52,16 +52,30 @@ func (a *Approver) command(ctx context.Context, m *message) {
 		a.log.LogAttrs(ctx, slog.LevelWarn, "telegram: cannot show the standing grants", slog.Any("error", err))
 		return
 	}
-	tctx, cancel := context.WithTimeout(ctx, tapTimeout)
-	defer cancel()
-	err = a.api.call(tctx, "sendMessage", sendMessageParams{
+	params := sendMessageParams{
 		ChatID:             a.userID,
 		Text:               t.html.String(),
 		ParseMode:          "HTML",
 		LinkPreviewOptions: noPreview,
-	}, nil)
-	if err != nil {
+	}
+	key := ""
+	if a.revokeAll != nil {
+		key = newAllKey()
+		params.ReplyMarkup = &inlineKeyboard{InlineKeyboard: [][]inlineButton{{
+			{Text: revokeAllButton, CallbackData: dataRevokeAll + key},
+		}}}
+	}
+	tctx, cancel := context.WithTimeout(ctx, tapTimeout)
+	defer cancel()
+	var sent message
+	if err = a.api.call(tctx, "sendMessage", params, &sent); err != nil {
 		a.log.LogAttrs(ctx, slog.LevelWarn, "telegram: cannot send the standing grants", slog.Any("error", err))
+		return
+	}
+	if key != "" && sent.MessageID > 0 && sent.Chat.ID == a.userID {
+		a.mu.Lock()
+		a.allKey, a.allMsg = key, messageID(sent.Chat.ID, sent.MessageID)
+		a.mu.Unlock()
 	}
 }
 

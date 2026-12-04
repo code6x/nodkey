@@ -66,7 +66,7 @@ names sort before this one. `ssh-keys.conf` of the role sorts after
 start the broker: do that once by hand, after the setup of setup.md
 sections 4 to 10. After a change of the binary or the unit, it restarts
 the broker only if it runs (`systemctl try-restart`). The restart ends
-all grants; `nodkey_restart: false` turns it off.
+the grants of an "Approve N min" tap; `nodkey_restart: false` turns it off.
 
 The restart is a handler at the end of the play, so a failed task, such
 as a failed config check, restarts nothing. The role writes the mark

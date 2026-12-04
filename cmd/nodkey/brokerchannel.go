@@ -27,10 +27,13 @@ type channel struct {
 }
 
 // newChannel makes the approver of the channel that cfg has. foreignTap is
-// for Telegram only: ntfy answers carry no sender to record.
-func newChannel(cfg *config.Broker, log *slog.Logger, foreignTap func(audit.ForeignTap)) (*channel, error) {
+// for Telegram only: ntfy answers carry no sender to record. revokeAll is
+// for the Revoke all button of the answer to /grants, so Telegram only too:
+// ntfy has no /grants.
+func newChannel(cfg *config.Broker, log *slog.Logger, foreignTap func(audit.ForeignTap),
+	revokeAll func() (int, error)) (*channel, error) {
 	if cfg.Ntfy == nil {
-		tg, err := telegram.New(cfg.Telegram, telegram.Options{Logger: log, ForeignTap: foreignTap})
+		tg, err := telegram.New(cfg.Telegram, telegram.Options{Logger: log, ForeignTap: foreignTap, RevokeAll: revokeAll})
 		if err != nil {
 			return nil, err
 		}

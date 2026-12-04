@@ -173,7 +173,7 @@ func securityText(fixes []version.Release, ids []string, own version.Release) st
 	return "SECURITY UPDATE: " + SecurityFixes(fixes) + ". The broker runs nodkey " + own.String() + "." + adv +
 		" This flag comes from GitHub's answer and is not checked: read the checked notes with " +
 		"nodkey update --notes. To update the broker, run as root on the broker host: nodkey update. " +
-		"Then restart it: systemctl restart nodkey. The restart ends all grants. Update the agent machines " +
+		"Then restart it: systemctl restart nodkey. The restart ends the grants of an Approve tap; standing and scheduled grants come back. Update the agent machines " +
 		"too: run nodkey update as root. This notice comes again each day until the broker runs nodkey " +
 		newest.String() + " or newer. Release notes: " + PageURL(newest)
 }
@@ -185,7 +185,7 @@ func securityText(fixes []version.Release, ids []string, own version.Release) st
 func noticeText(newest, own version.Release) string {
 	return "A newer release is out: nodkey " + newest.String() + ". The broker runs nodkey " + own.String() +
 		". To update the broker, run as root on the broker host: nodkey update. Then restart it: " +
-		"systemctl restart nodkey. The restart ends all grants. Update the agent machines too: " +
+		"systemctl restart nodkey. The restart ends the grants of an Approve tap; standing and scheduled grants come back. Update the agent machines too: " +
 		"run nodkey update as root. What is new: nodkey update --notes. Release notes: " + PageURL(newest)
 }
 

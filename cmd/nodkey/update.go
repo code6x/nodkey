@@ -25,7 +25,7 @@ build that you installed and checked before, not fresh from the network.
 Before it replaces the file, the script checks the SHA-256 and the build
 attestation of the release, and the version of the new nodkey. It
 restarts nothing. Then restart the broker (systemctl restart nodkey,
-which ends all grants) and each nodkey ssh-agent. After an update to a
+which ends the short grants) and each nodkey ssh-agent. After an update to a
 newer version, it prints the changes since the old version.
 
 With --notes, it downloads and checks the release in the same way, but
