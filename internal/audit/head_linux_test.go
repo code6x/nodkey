@@ -53,6 +53,7 @@ func TestHeadFile(t *testing.T) {
 		Decision{Subject: secretsSubject(), UserID: 1, Answer: AnswerApproveWindow, WindowMinutes: 5},
 		GrantUsed{Subject: secretsSubject(), Via: ViaGrant},
 		SecretSent{Subject: secretsSubject()},
+		Denied{Subject: secretsSubject(), Cause: CauseExpired},
 	} {
 		append1(ev)
 		if got, err := readHead(); err != nil || got != h {
@@ -65,6 +66,7 @@ func TestHeadFile(t *testing.T) {
 	for _, ev := range []Event{
 		GrantUsed{Subject: preapproveSubject(), Via: ViaScheduled},
 		GrantEnded{Subject: preapproveSubject(), Cause: EndRevoked},
+		Denied{Subject: preapproveSubject(), Cause: CauseLimit},
 		GrantUsed{Subject: standing, Via: ViaStanding, NewTokenHash: strings.Repeat("cd", 32)},
 		Decision{Subject: standing, UserID: 1, Answer: AnswerRenew, RenewOf: testRequestID(9)},
 	} {

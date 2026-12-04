@@ -2187,7 +2187,8 @@ a bad value is an error, and that error drops every grant.
 **The head file.** `audit.jsonl.head` is next to the log, mode `0600`. It
 holds the log ID, the `seq` and the hash of the last grant-making entry:
 an approving or renewing `decision` of kind `preapprove` or `standing`,
-a scheduled or standing `grant_used`, a `grant_ended` of such a grant,
+a scheduled or standing `grant_used`, a `grant_ended` of such a grant, a
+`denied` of such a request (its grant did not start),
 or a `grants_reset` (so the next start matches the barrier). A use and an
 end move it too, so an old copy of the log from before a revoke or a use
 does not match it. The broker writes it after the log sync: write a
