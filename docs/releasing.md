@@ -30,6 +30,45 @@ For a breaking change, add `!` after the type. For example:
 The **PR title** check tests the title. If the check fails, edit the title.
 The check runs again by itself.
 
+### The PR title workflow
+
+The workflow `.github/workflows/pr-title.yml` has one job,
+**Conventional Commits title**. It is a required check of `main`. It
+checks the title with a shell step, then runs the behavior-change gate
+(see [The check](#the-check)).
+
+Since 2026-12-06 it is a plain `pull_request` workflow. Until then it
+was a `pull_request_target` workflow. From 2026-12-03 every run of it
+ended with `startup_failure`, so the required check never reported and
+no pull request could be merged (#247). The cause is not known.
+
+**Watch for this:** if a pull request waits for
+**Conventional Commits title**, and the run of **PR title** shows
+`startup_failure` or does not start, the workflow is broken, not the
+title. Fix the workflow in a pull request; do not remove the required
+check. A required check that never starts blocks every merge. A pull
+request with a merge conflict also gets no run of a `pull_request`
+workflow: resolve the conflict first.
+
+A `pull_request` workflow runs the workflow file of the pull request
+itself, as every check in `ci.yml` does. A pull request from a fork gets
+a token that can only read and no secrets. A pull request from a branch
+of this repository needs write access, which can already change
+workflows. So:
+
+- **Read a pull request that changes `pr-title.yml` carefully before you
+  trust its green check.** The check of that same pull request already
+  runs the new file, so it can change what the check does.
+- **Read a pull request that changes `tools/prgate` carefully too.** The
+  workflow runs `tools/prgate` from the base commit, so the change takes
+  effect only after it is merged, unless the pull request also changes
+  `pr-title.yml`.
+- A pull request from a new contributor may wait until an owner approves
+  its workflows. Until then the required check does not report.
+- After a fix to the workflow is merged, an open pull request needs a new
+  event (a push, an edit of the title, or close and reopen) to start the
+  check again.
+
 ## Changes in behavior for callers
 
 Before 1.0, a feature and a breaking change both make a minor release
@@ -99,13 +138,17 @@ Two kinds of pull requests need no line:
   under `test/e2e/testdata/sshd/`.
 
 The check is `tools/prgate`, with its tests in
-`tools/prgate/main_test.go`. The workflow runs it with
-`pull_request_target`, from the code on `main`, never from the pull
-request. It reads only the title, the description, the author and the
+`tools/prgate/main_test.go`. The workflow checks out the base commit of
+the pull request and runs `tools/prgate` from there, not from the pull
+request, with a token that can only read and with no cache. Only the
+`gh` call gets the token. The steps of the workflow come from the pull
+request itself (see [The PR title workflow](#the-pr-title-workflow)).
+It reads only the title, the description, the author and the
 branch name of the pull request, and the list of changed files from the
 GitHub API: their names, their status (added, changed, removed, moved),
 and the diff of `docs/updating.md` only, as text. It never prints text of the pull request to the log. A change to
-the check itself takes effect only after it is merged.
+`tools/prgate` alone takes effect only after it is merged; a change to
+`pr-title.yml` takes effect in its own pull request.
 
 ### "⚠ BREAKING CHANGES" in the release notes
 
@@ -340,13 +383,25 @@ commit and eight checkboxes. A box is checked when its check passes for
 that commit. The mixed-versions box needs all three mixes to pass. Use the
 run links to see the evidence and read the timing report.
 
-A new candidate commit starts with empty boxes. Run **Release check** on
+A new candidate commit from release-please starts with empty boxes.
+Run **Release check** on
 the release PR branch to get results for that commit. The
 `release-ready` status is green only when the latest run for the
 candidate succeeds and all eight checks pass. While a run is going, the
 boxes are empty and the status is pending. If the checklist fails to
 refresh, open the **Release checklist** workflow log and rerun that
 workflow after fixing the reported problem.
+
+The **Release checklist** workflow starts only from `workflow_run`: when
+a run of **Release** (on `main`) or **Release check** starts or ends.
+release-please changes the release PR in a run of **Release**, so the
+checklist refreshes when that run ends. It has no `pull_request_target`
+trigger since 2026-12-06 (#247). If someone else pushes to the release
+PR branch, nothing refreshes the checklist. The new commit has no
+`release-ready` status, but the description still shows the old
+Candidate line and the old boxes, the owner approval included. Compare
+the Candidate commit with the head of the PR, and run **Release check**
+on the new commit to refresh the checklist.
 
 The owner checks **Owner: release approved** after reading the results.
 The approval holds only for the commit, run and attempt on the

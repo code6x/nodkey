@@ -119,8 +119,8 @@ Planned. Each v1 issue adds its part.
   (`ok-*`) or refuses (`bad-*`). The Release check loads them with the
   candidate (docs/releasing.md).
 - `tools/prgate/` - the behavior-change gate that the PR title workflow
-  runs from `main` (docs/releasing.md, "Changes in behavior for
-  callers"). `.github/pull_request_template.md` has its line.
+  runs from the base commit of the pull request (docs/releasing.md,
+  "Changes in behavior for callers"). `.github/pull_request_template.md` has its line.
 - `test/contract/` - the contract tests (DESIGN.md section 17): what a
   caller of `nodkey run` sees. A change to one of them is a change in
   behavior for callers; see `test/contract/README.md`. Only that README
