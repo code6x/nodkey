@@ -4772,10 +4772,13 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
   request adds a section to `docs/updating.md`. A change to an existing
   file under `test/contract/` (not a new test, not its README) is
   always `yes`. `tools/prgate` checks this in the PR
-  title workflow, run from `main` with `pull_request_target`; it reads
-  only the title, the description, the author, the branch name and the
-  changed files (names, status, and the added lines of `docs/updating.md`), and
-  never runs code of the pull request. See docs/releasing.md.
+  title workflow, a `pull_request` workflow (a pull request from a fork
+  gets a token that can only read; see THREAT-MODEL.md). It runs `tools/prgate` from the base commit of the pull request;
+  the steps of the workflow come from the pull request, so a change to
+  `pr-title.yml` needs a careful read. It reads only the title, the
+  description, the author, the branch name and the changed files
+  (names, status, and the added lines of `docs/updating.md`). See
+  docs/releasing.md.
 - Pull request titles may use the type `security` (also `security(deps)`)
   for a real security fix. It puts a `### Security` section first in
   CHANGELOG.md and in the release notes; a line may name advisory IDs

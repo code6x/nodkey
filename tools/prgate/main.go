@@ -148,10 +148,10 @@ func readEvent(path string) (pullRequest, error) {
 		PullRequest *pullRequest `json:"pull_request"`
 	}
 	if err := json.Unmarshal(data, &event); err != nil {
-		return pullRequest{}, fmt.Errorf("the event file is not valid JSON: %w; run the check only on pull_request_target events", err)
+		return pullRequest{}, fmt.Errorf("the event file is not valid JSON: %w; run the check only on pull_request events", err)
 	}
 	if event.PullRequest == nil {
-		return pullRequest{}, errors.New("the event file has no pull_request; run the check only on pull_request_target events")
+		return pullRequest{}, errors.New("the event file has no pull_request; run the check only on pull_request events")
 	}
 	return *event.PullRequest, nil
 }
