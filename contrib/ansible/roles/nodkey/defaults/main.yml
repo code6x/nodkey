@@ -12,7 +12,7 @@ nodkey_side: agent
 nodkey_version: "{{ nodkey_role_version | default('') }}"
 
 # A changed binary or unit restarts the broker (only if it runs), and the
-# nodkey ssh-agent user unit. A restart of the broker ends all grants:
+# nodkey ssh-agent user unit. A restart of the broker ends the grants of an Approve tap:
 # set false to restart it yourself.
 nodkey_restart: true
 

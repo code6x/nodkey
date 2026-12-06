@@ -4,7 +4,7 @@
 # /var/lib/nodkey-ansible/restart-due stays then, so the next run that
 # passes does the restart.
 
-# try-restart: only a broker that runs. A restart ends all grants. The
+# try-restart: only a broker that runs. A restart ends the grants of an Approve tap. The
 # systemd_service module has no try-restart.
 - name: Restart the broker
   ansible.builtin.shell: |
@@ -30,7 +30,7 @@
     msg: >-
       nodkey: the binary, the unit or its SSH keys changed, and
       nodkey_restart is false. If the broker runs, restart it as root when it suits you:
-      systemctl restart nodkey. The restart ends all grants.
+      systemctl restart nodkey. The restart ends the grants of an Approve tap; standing and scheduled grants come back.
   when:
     - nodkey_side == 'broker'
     - not (nodkey_restart | bool)

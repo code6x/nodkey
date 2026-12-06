@@ -487,7 +487,8 @@ it, so an entry added, removed or changed while the broker was stopped is
 found. `audit verify` checks every open line and reports each one that
 fails. An anchor line from an earlier version has no log ID; it takes the
 log ID of the first open line with a non-zero log ID after it, so old
-anchors of earlier logs do not fail the check of a newer log. A torn line from a power cut is not part of the chain, but
+anchors of earlier logs do not fail the check of a newer log. Since issue 111 the log is also an input: the broker reads it at start to
+rebuild standing and scheduled grants (T55). A torn line from a power cut is not part of the chain, but
 its `log_recovered` entry holds the torn line's length and hash, so a
 change to it or its removal is found too. The broker locks the log, so a
 second broker cannot write to it. `nodkey audit verify` never prints the
@@ -1223,13 +1224,15 @@ rule (DESIGN.md section 12, decision 3 B) again, but smaller.
   clock reaches it. A wall clock that someone sets forward on the broker
   host can start a grant early (T16 covers that host). One that is set
   back cannot make a grant last longer, and cannot give more uses.
-- Grants live in memory. A broker restart drops them. A grant that ends
-  with uses left sends a silent "not used" notice, and a stop sends one
-  notice that lists the dropped grants, so the person learns that a job
-  will ask for a tap. These notices are the broker's own text, with names
+- Grants live in memory. A broker restart drops the grants of an "Approve
+  N min" tap and the login pre-approvals; scheduled grants are rebuilt
+  from the audit log (T55). A grant that ends with uses left sends a
+  silent "not used" notice, and a stop sends one notice that lists the
+  dropped grants, so the person learns that a job will ask for a tap. These notices are the broker's own text, with names
   from the config and checked IDs; the "not used" notice also shows the
   claimed reason below the claimed line, cleaned and masked as in every
-  message. If they cannot be sent, they are
+  message; for a grant rebuilt after a restart it shows no reason (T55).
+  If they cannot be sent, they are
   logged; the audit log has every end.
 - A grant must not outlive the client that asked for it. If the client
   hangs up, or its answer cannot be written, after the grant started, the
@@ -1535,6 +1538,9 @@ What nodkey does:
   the file (never root) and has the start time in the file. It does not
   follow a symbolic link to the file. So a stale file, or one that the
   broker's user wrote, cannot make root signal another user's process.
+  `nodkey revoke --all` sends SIGUSR1 with the same checks, and only when
+  the file says the broker takes it (`revoke_all`): SIGUSR1 would stop an
+  older broker.
 
 Risk that remains: low. An answer that passed the last check just before
 the reload ends can still go out. Whoever can
@@ -1884,7 +1890,7 @@ What nodkey does:
   the question); `nodkey_broker_config` must be `/etc/nodkey/broker.toml`,
   so the new nodkey checks the live config before a restart; a new
   version comes alone in its commit. The question says
-  `⚠ broker restart: all grants end` first for every change that makes
+  `⚠ broker restart: short grants end` first for every change that makes
   the role restart the broker (a new version or unit, a change of the
   SSH keys), and `⚠ new SSH keys made on the broker` for a new key. For a new version the apply
   checks the Ansible recipe (SHA-256 and attestation, with a gh pinned
@@ -1993,13 +1999,13 @@ What nodkey does not do:
   broker host, approved host data can also make new SSH keys, choose
   their `--with-key` (`host` is weaker than `host+tpm2`, setup.md
   section 3), take a key out of the drop-in, and with that restart the
-  broker, which ends all grants (`nodkey_restart: false` turns the
+  broker, which ends the short grants (`nodkey_restart: false` turns the
   restart off). A new key is no use until the owner adds `[key.NAME]`
   to the config and its public key to the target hosts; a key that
   leaves the drop-in makes the broker fail to start if the config still
   names it, which fails closed. Who
   installs a newer recipe on the host chooses the release. A restart
-  ends all grants. Nobody can choose an older release or a file that is
+  ends the short grants. Nobody can choose an older release or a file that is
   not checked through the data file.
 - A version that the role pins was checked only by its build; a bad
   release is a bad release (T20).
@@ -2042,6 +2048,57 @@ What nodkey does not do:
   `[secret.*]`, with its own rule.
 Risk that remains: medium for one approved code (any write of that
 account for about 30 s), and the number of uses for a scheduled grant.
+
+**T55. A changed, cut or old log brings a grant back. A restart no longer
+ends all grants.**
+The broker rebuilds standing and scheduled grants from the audit log at
+start (DESIGN.md section 8, "Grants after a restart"). So the log makes
+grants, not only records them. Someone who can write to it while the broker
+is stopped could add a `decision`, cut the log back to before a Revoke, or
+put an old copy back (a backup restore), and a revoked or unapproved grant
+would be open again.
+- **The whole chain must verify.** A changed line or a removed line in the
+  middle breaks it.
+- **The head file** (`audit.jsonl.head`, DESIGN.md section 9) names the
+  last grant-making entry, or the last use or end of a scheduled or
+  standing grant. It must be in the log with the same hash, with the same
+  log ID. A cut or an older log, also one from before a revoke, is
+  shorter than the head, so nothing is rebuilt. A `decision` added while the broker was stopped is
+  after the head and is ignored.
+- **Barrier and alarm.** When the broker refuses to rebuild, it sends an
+  alarm and writes `grants_reset`. Later starts read only after it, so the
+  bad log is not trusted at the next start.
+- **Clock.** A wall clock earlier than the last entry rebuilds nothing, so
+  a clock set back does not make a grant last longer.
+- **A use needs its proof.** A use counts only with a `secret_sent` or
+  `signed` entry after it, so a crash gives no extra use.
+- **Strict decoder.** An entry that does not decode drops every grant.
+  Claimed text never changes what is rebuilt.
+- **Emergency stop.** A restart no longer ends all grants. `nodkey revoke
+  --all` and the **Revoke all** button end every grant, each with a
+  `grant_ended` entry of cause `revoked`. The person must use it when
+  they doubt the host, because a restart does not do it any more. The
+  button counts only from the approver, in the private chat, on the
+  newest answer to `/grants`, with the random value of that answer, and
+  only once. A forged or copied press is refused and reported. The worst
+  a stolen bot token can do with it is end every grant, which is safe:
+  each later request needs a tap again.
+- **Gaps while stopped.** A standing grant raises the missed-window alarm
+  for a window that ended while the broker was stopped, with no use. A
+  scheduled grant whose end passed with uses left gets the "not used"
+  notice. That notice has no claimed reason, as the log keeps none for
+  it, and a rebuilt grant gets a new short code. The scan starts at the
+  last entry of the log, also an entry after the head. A forged last
+  entry can so hide a missed-window alarm, but it gives no use: a use
+  still needs the rebuilt grant and its token. A scheduled grant whose
+  end passed and whose client is gone from the config is dropped with
+  the reason "client", with no "not used" notice; the notice after start
+  lists it.
+Risk that remains: root or the broker user can rewrite the log and the
+head file together so that they agree, or put both back from a backup. Root
+is the root of trust (section 5). `nodkey audit verify --anchors` against
+the journal still shows such a change. Low, with a copy of the journal on
+another machine.
 
 ## 7. Assumptions
 

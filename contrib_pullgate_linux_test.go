@@ -384,7 +384,7 @@ func TestPullgateCheck(t *testing.T) {
 func TestPullgateSummary(t *testing.T) {
 	e := newPGEnv(t)
 	old := e.pgTree(t, "old", e.pgConfig(t))
-	const restart = "⚠ needs a broker restart: all grants end"
+	const restart = "⚠ needs a broker restart: short grants end"
 
 	code, out := e.run(t, "summary.sh", e.pgTree(t, "safe", e.pgConfig(t, pgReloadSafe)), old)
 	if code != 0 || strings.Contains(out, restart) ||

@@ -1938,12 +1938,32 @@ log, the open line has a zero head and a zero LOGID, and comes before the
 first anchor. When something is wrong, the
 broker logs why ([section 14](#14-when-something-does-not-work)).
 
-A restart of the broker ends all grants, and denies the requests that
-wait for a tap:
+A restart of the broker denies the requests that wait for a tap. It
+ends the grants of "Approve N min", of `nodkey ssh-grant` and the login
+pre-approvals. Scheduled and standing grants stay: the next start opens
+them again from the audit log.
 
 ```sh
 systemctl restart nodkey
 ```
+
+### End every grant at once
+
+When you doubt an agent machine or the broker host, end every grant of
+every client at once. Run this as root on the broker host:
+
+```sh
+nodkey revoke --all
+```
+
+It asks the broker to end every grant (with `SIGUSR1`), and waits for
+the result. Each grant gets a `grant_ended` entry with the cause
+`revoked`, and you get one alert. After it, each request needs your tap
+again. With Telegram, the **Revoke all** button under the answer to
+`/grants` does the same from your phone. A broker older than this
+command refuses: update it first
+([section 13](#a-new-version-of-nodkey)). Until then, `systemctl stop
+nodkey` ends every grant of the old broker.
 
 ### Change the config without a restart
 
@@ -2014,7 +2034,7 @@ One `pullgate bootstrap --recipe` command sets up one or both
   the question: `nodkey broker config-diff --short --max-chars 1200` from
   the applied commit (on the first apply, from the live config in
   `/etc/nodkey`). When a reload cannot take the change, its first line
-  is `⚠ needs a broker restart: all grants end`.
+  is `⚠ needs a broker restart: short grants end`.
 - `apply.sh` runs as root after your tap. It checks the new files again,
   with the names of the credentials, and the parts of the gate again, and
   installs both in `/etc/nodkey`.
@@ -2159,7 +2179,7 @@ The question shows the commit, and then the change list of
 `summary.sh`. The lines with `⚠` come first. Read each one before you
 tap **Apply**:
 
-- `⚠ needs a broker restart: all grants end`: the change needs a
+- `⚠ needs a broker restart: short grants end`: the change needs a
   restart, so every open grant ends, and requests that wait for a tap
   are denied.
 - A line about a secret names its item by the last 8 characters of its
@@ -2233,7 +2253,7 @@ on `host.yml`. It is only a help: the gate is your tap.
   first:
   - `⚠ the last apply failed part way: a broker restart may be due`: a
     commit failed, and is held. The next apply finishes the work.
-  - `⚠ broker restart: all grants end`: a new version, a new unit, or a
+  - `⚠ broker restart: short grants end`: a new version, a new unit, or a
     change of `nodkey_ssh_keys` or `nodkey_ssh_key_with_key`. Every open
     grant ends, and requests that wait for a tap are denied. With
     `nodkey_restart: false` the line says that the restart is due, and
@@ -2643,9 +2663,11 @@ Things to know:
   `[preapprove]`: how far ahead it may start (`max_ahead`, 7 days), how
   long it is open (`max_open`, 8 hours), how many uses (`max_uses`, 10)
   and how many grants a machine holds (`max_grants`, 5).
-- A broker restart drops all grants. The job then asks as usual. When
-  the broker stops, one notice lists the grants that it dropped: the ID,
-  the machine, the secret or key, and the uses left. A **Deny** for the
+- A scheduled grant survives a broker restart: the broker opens it again
+  from the audit log, with the same uses left and the same end. After the
+  start, one notice lists the grants that are open again and those that
+  were dropped, with the reason. To end every grant at once, use
+  `nodkey revoke --all` (see "End every grant at once"). A **Deny** for the
   same secret or key ends the grant, also before its start; the message
   of the grant says so.
 
@@ -2955,7 +2977,7 @@ writes a line in its journal, and sends you one silent notice in each
 start:
 
 ```text
-ℹ️ nodkey: A newer release is out: nodkey 0.3.0. The broker runs nodkey 0.2.0. To update the broker, run as root on the broker host: nodkey update. Then restart it: systemctl restart nodkey. The restart ends all grants. Update the agent machines too: run nodkey update as root. What is new: nodkey update --notes. Release notes: https://github.com/code6x/nodkey/releases/tag/v0.3.0
+ℹ️ nodkey: A newer release is out: nodkey 0.3.0. The broker runs nodkey 0.2.0. To update the broker, run as root on the broker host: nodkey update. Then restart it: systemctl restart nodkey. The restart ends the grants of an Approve tap; standing and scheduled grants come back. Update the agent machines too: run nodkey update as root. What is new: nodkey update --notes. Release notes: https://github.com/code6x/nodkey/releases/tag/v0.3.0
 ```
 
 If the check or the notice fails, the journal says why, and the broker
@@ -3026,7 +3048,9 @@ the new release, and run it instead of steps 2 to 5. It runs
 broker and `nodkey ssh-agent`, unless you set `nodkey_restart: false`. Keep your changes to the unit in a
 drop-in, as its README says.
 
-A restart ends all grants. Rarely, right after a restart, Telegram
+A restart ends the grants of an "Approve N min" tap and the login
+pre-approvals; standing and scheduled grants come back
+([section 8 of DESIGN.md](../DESIGN.md)). Rarely, right after a restart, Telegram
 reports a polling conflict, and the broker stops with exit code 76: a
 poll of the old broker was still on its way
 ([DESIGN.md section 7](../DESIGN.md#telegram-details)). If no other
