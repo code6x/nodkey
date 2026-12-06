@@ -660,6 +660,18 @@ before they install anything (DESIGN.md section 18). What they trust:
   are separate steps. The checklist and `release-ready` are records for
   the owner, not access checks: anyone who can edit the PR can tick a
   box. The merge permission and the `verify` gate protect a release.
+  The Release checklist workflow starts only from `workflow_run`, never
+  from an event of a pull request.
+- The PR title workflow (the title check and the behavior-change gate,
+  a required check of `main`) is a `pull_request` workflow: its steps
+  come from the pull request. A pull request from a fork gets a token
+  that can only read and no secrets; a pull request from a branch here
+  needs write access, which can already change workflows. It runs
+  `tools/prgate` from the base commit. A pull request
+  that changes `pr-title.yml` can change its own check, so the owner
+  reads such a change before trusting its check (docs/releasing.md).
+  The gate is a record for the reader of the release notes, not an
+  access check.
 - The release is published only after the `verify` job has checked the
   files of the draft, with read access only: their names, `SHA256SUMS`,
   the attestation with the production identity, the version in each
