@@ -2941,7 +2941,7 @@ The broker commands (`nodkey broker`, `broker check`, `broker reload`,
 The agent can choose either broker for each command. It gains nothing
 by it: it could already do this with another `HOME`, and each broker
 trusts only the pins in its own config, and asks you for each request
-as before (THREAT-MODEL.md T11).
+as before (THREAT-MODEL.md T55).
 
 ## 12. Check the audit log
 

@@ -15,19 +15,7 @@ From 2026-11-17 on, the release notes list such a change under
 ([docs/releasing.md](releasing.md#changes-in-behavior-for-callers)).
 Older releases listed it as a normal feature.
 
-## Updating from 0.10.0 or older
-
-**Who is affected.** Broker configs with a `${CREDENTIALS_DIRECTORY}/`
-path whose suffix is empty, absolute or leaves the directory when
-cleaned. Startup and reload now refuse these paths.
-
-**What to do.** Give the credential its own name in the systemd unit
-and use `${CREDENTIALS_DIRECTORY}/NAME` in the config. Check the corrected
-config before applying it:
-
-```sh
-nodkey broker check --config ./broker.toml
-```
+## Updating from 0.10.0
 
 **What changed (#250).** The client and the broker refuse a variable
 name that starts with `NODKEY_` in `--secret VAR=NAME` and
@@ -48,6 +36,20 @@ change: without `--config` and `NODKEY_CONFIG`, the config is
 
 ```sh
 nodkey run --secret APP_TOKEN=github-token -- my-tool
+```
+
+## Updating from 0.10.0 or older
+
+**Who is affected.** Broker configs with a `${CREDENTIALS_DIRECTORY}/`
+path whose suffix is empty, absolute or leaves the directory when
+cleaned. Startup and reload now refuse these paths.
+
+**What to do.** Give the credential its own name in the systemd unit
+and use `${CREDENTIALS_DIRECTORY}/NAME` in the config. Check the corrected
+config before applying it:
+
+```sh
+nodkey broker check --config ./broker.toml
 ```
 
 ## Updating from 0.8.0 or older

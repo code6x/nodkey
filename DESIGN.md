@@ -3109,8 +3109,11 @@ would depend on the working directory, which the agent chooses. An error
 says the reason first and names the path, for example `the client config
 must be an absolute path, not "team.toml" (from NODKEY_CONFIG); ...`. The
 file gets the same checks as the default file (owner and modes, strict
-keys); an error of a file from the flag or the variable ends with
-`(the client config comes from --config)` or `(... NODKEY_CONFIG)`.
+keys). An error of a file from the flag or the variable says the reason
+first, and names the path and what chose it, for example `the client
+config does not exist: "/home/agent/team.toml" (from --config); ...` or
+`the client config "/home/agent/team.toml" (from NODKEY_CONFIG) cannot
+be used: ...`.
 
 - `nodkey agent-browser-plugin` takes `--config FILE` in the `args` of
   its plugin entry, and never reads `NODKEY_CONFIG`: agent-browser may run
@@ -4140,7 +4143,7 @@ Unix socket until `SIGINT` or `SIGTERM` (section 6). It holds no SSH key.
   TLS key cannot be read (as `nodkey run`), and with 1 when it cannot make
   its socket.
 
-`nodkey doctor [--offline] [--json]` checks the setup of a client, as the
+`nodkey doctor [--config FILE] [--offline] [--json]` checks the setup of a client, as the
 user of the agent. It is read only: it changes nothing, and it reads no
 secret value. It runs these checks, in this order:
 
