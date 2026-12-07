@@ -476,8 +476,10 @@ is. List only people who must approve, and check each account as in
    notice_chat_id = -1001234567890
    ```
 
-   `names` is optional: one name for each user ID, in the same order,
-   each 1 to 16 letters, digits or spaces.
+   `names` is optional: one name for each user ID, in the same order.
+   A name is 1 to 16 letters, digits, spaces, `.`, `_` or `-`, with at
+   least one letter, starts and ends with a letter or digit, and is not
+   "you".
    A message shows this name for the person who decided; without it, it
    shows the user ID. It never shows the name that the person set in
    Telegram, because each person chooses that name. Never set both

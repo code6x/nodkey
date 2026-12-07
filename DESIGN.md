@@ -1154,6 +1154,9 @@ Not masked, for example:
   - the action is allowed for that request.
 - The first valid answer wins. Taking a request out of the waiting list and
   deciding it is one step under one lock, so two taps cannot both count.
+- With more than one approver, the Telegram code also names the message
+  that was tapped, and the core checks that it is the message that went
+  to the user who tapped, for a request, a Renew and a Revoke.
 - The Telegram code checks the user, the chat, and that the message is
   as the broker sent it. For a Deny on a changed message, it checks that
   the broker sent this Deny button on that message. Then the approval

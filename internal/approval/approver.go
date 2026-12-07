@@ -84,6 +84,11 @@ type Shown struct {
 	// other. The core writes an error entry for each. It is nil with one
 	// approver: then a failed message is an error of Ask.
 	Failed []int64
+	// Each is the message that went to each approver of [telegram]
+	// user_ids, by user ID, when there is more than one. An answer then
+	// counts only on the message of the user who tapped (Answer.Own). It
+	// is nil with one approver.
+	Each map[int64]MessageID
 }
 
 // Claim is what the client says about a request. The agent can write
@@ -241,6 +246,11 @@ type Answer struct {
 	Message MessageID
 	// UserID is the Telegram user ID of the person who pressed it.
 	UserID int64
+	// Own is the message that was tapped, when it is not Message: with
+	// more than one approver, Message is the message that the core knows
+	// for the request, and Own the message of the approver who tapped.
+	// The core checks it against Shown.Each.
+	Own MessageID
 }
 
 // Why an answer did not count. An answer that did not count changes

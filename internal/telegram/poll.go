@@ -238,6 +238,14 @@ func (a *Approver) handle(ctx context.Context, u update, answer func(approval.An
 	if errors.Is(err, approval.ErrUnknownRequest) {
 		a.ended(tctx, q.Message)
 	}
+	if _, known := a.lookup(messageID(q.Message.Chat.ID, q.Message.MessageID)); errors.Is(err, approval.ErrWrongMessage) &&
+		len(a.approvers) > 1 && !known && ans.Action != audit.AnswerRevoke && ans.Action != audit.AnswerRenew {
+		// A message in the approver's own chat that the broker does not
+		// know, such as one whose send ran out of time but went out: it
+		// can never count, so its buttons go. Not for a Revoke or a
+		// Renew: a forgotten message of a live grant keeps its button.
+		a.ended(tctx, q.Message)
+	}
 	if changedDeny {
 		// After the core, so that a slow alert cannot delay the Deny.
 		a.alertChanged(ctx, q)
@@ -304,6 +312,7 @@ func (a *Approver) check(q *callbackQuery) (ans approval.Answer, cause audit.Tap
 		Action:    action,
 		Message:   core,
 		UserID:    q.From.ID,
+		Own:       ownOf(m, core),
 	}, "", sending
 }
 
@@ -553,4 +562,14 @@ func (a *Approver) ended(ctx context.Context, m *message) {
 	if err != nil && !errors.Is(err, errNotModified) {
 		a.log.LogAttrs(ctx, slog.LevelWarn, "telegram: cannot remove the buttons of a message", slog.String("error", err.Error()))
 	}
+}
+
+// ownOf returns the Own of an answer on the message m, whose message in
+// the core is core: m, when they differ; else "" (one approver, or the
+// first message of the request).
+func ownOf(m, core approval.MessageID) approval.MessageID {
+	if m == core {
+		return ""
+	}
+	return m
 }

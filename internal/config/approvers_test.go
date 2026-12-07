@@ -121,8 +121,12 @@ func TestDiffApprovers(t *testing.T) {
 		{diffCase{name: "named", old: []edit{two},
 			new:  []edit{{"notice_chat_id", "names = [\"Ana\", \"Bea\"]\nnotice_chat_id"}},
 			want: `[telegram] names: approver 223456789 is shown as "Bea", not "223456789"`}, false},
+		{diffCase{name: "new order", old: []edit{two},
+			new: []edit{{"[123456789, 223456789]", "[223456789, 123456789]"}}, want: "[telegram] user_ids: the same approvers in a new order"}, false},
+		{diffCase{name: "same one, other key", new: []edit{{oneApprover, "user_ids = [123456789]"}},
+			want: "[telegram] user_ids: the same approver, written as user_id or user_ids"}, false},
 		{diffCase{name: "one changed", new: []edit{{oneApprover, "user_ids = [223456789]"}},
-			want: "[telegram] user_id: the approver changed from 123456789 to 223456789"}, true},
+			want: "[telegram] user_ids: the approver changed from 123456789 to 223456789"}, true},
 	} {
 		t.Run(tc.c.name, func(t *testing.T) {
 			changes := tc.c.run(t)

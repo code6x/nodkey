@@ -160,7 +160,8 @@ func (d *differ) channel(old, next *Broker) {
 		d.add("broker", "", true, "the approval channel: changed from [telegram] to [ntfy] (server %s)", q(next.Ntfy.Server))
 		return
 	case old.Ntfy != nil && next.Ntfy == nil:
-		d.add("broker", "", true, "the approval channel: changed from [ntfy] to [telegram] (user_id %d)", next.Telegram.UserID)
+		d.add("broker", "", true, "the approval channel: changed from [ntfy] to [telegram] (approvers %s)",
+			strings.Trim(fmt.Sprint(next.Telegram.Approvers()), "[]"))
 		return
 	}
 	timeouts := func(sec string, ot, os, nt, ns time.Duration) {
@@ -204,8 +205,15 @@ func (d *differ) channel(old, next *Broker) {
 func (d *differ) approvers(o, n Telegram) {
 	oa, na := o.Approvers(), n.Approvers()
 	if len(oa) == 1 && len(na) == 1 {
-		if oa[0] != na[0] {
-			d.add("broker", "", true, "[telegram] user_id: the approver changed from %d to %d", oa[0], na[0])
+		key := "user_id"
+		if o.List != nil || n.List != nil {
+			key = "user_ids"
+		}
+		switch {
+		case oa[0] != na[0]:
+			d.add("broker", "", true, "[telegram] %s: the approver changed from %d to %d", key, oa[0], na[0])
+		case (o.List == nil) != (n.List == nil):
+			d.add("broker", "", false, "[telegram] user_ids: the same approver, written as user_id or user_ids")
 		}
 	} else {
 		for _, id := range na {
@@ -217,6 +225,11 @@ func (d *differ) approvers(o, n Telegram) {
 			if !slices.Contains(na, id) {
 				d.add("broker", "", false, "[telegram] user_ids: approver %d removed", id)
 			}
+		}
+		if len(oa) == len(na) && !slices.Equal(oa, na) && !slices.ContainsFunc(na, func(id int64) bool {
+			return !slices.Contains(oa, id)
+		}) {
+			d.add("broker", "", false, "[telegram] user_ids: the same approvers in a new order")
 		}
 	}
 	for _, id := range na {

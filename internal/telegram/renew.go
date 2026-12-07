@@ -80,3 +80,12 @@ func (a *Approver) Warn(ctx context.Context, w approval.Warning) (approval.Messa
 	}
 	return m, nil
 }
+
+// WarnedEach returns the message of the warning m to each approver, by
+// user ID, with more than one approver; else nil (approval.EachWarner).
+func (a *Approver) WarnedEach(m approval.MessageID) map[int64]approval.MessageID {
+	if len(a.approvers) < 2 {
+		return nil
+	}
+	return a.eachOf(a.membersOf(m))
+}

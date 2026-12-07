@@ -244,3 +244,72 @@ func TestTeamRenewByAnyApprover(t *testing.T) {
 		}
 	})
 }
+
+// TestTeamCoreChecksOwnMessage: with Shown.Each, the core takes an answer
+// only on the message of the user who tapped: an answer that names the
+// message of another approver, or none of the request, does not count.
+func TestTeamCoreChecksOwnMessage(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t, team)
+		defer e.stop()
+		e.fake.SetEach(map[int64]approval.MessageID{approverID: "", secondID: "own-2", thirdID: "own-3"})
+		ch := e.decide(secretsReq("laptop", "db-password"))
+		e.asked(1)
+		for name, change := range map[string]func(*approval.Answer){
+			"another approver's message": func(a *approval.Answer) { a.UserID, a.Own = secondID, "own-3" },
+			"the core's message":         func(a *approval.Answer) { a.UserID = secondID },
+			"no message of the request":  func(a *approval.Answer) { a.UserID, a.Own = thirdID, "own-9" },
+		} {
+			if err := e.answer(1, change); !errors.Is(err, approval.ErrWrongMessage) {
+				t.Errorf("%s: %v, want ErrWrongMessage", name, err)
+			}
+		}
+		if err := e.answer(1, func(a *approval.Answer) { a.UserID, a.Own = thirdID, "own-3" }); err != nil {
+			t.Fatalf("the third approver on its own message: %v", err)
+		}
+		if r := mustResult(t, ch); r.UserID != thirdID {
+			t.Errorf("decision by %d, want %d", r.UserID, thirdID)
+		}
+	})
+}
+
+// TestTeamRevokeRenewedGrantOnOwnMessage: after a Renew, the second
+// approver can revoke the new grant on its own copy of the warning; a
+// Renew or Revoke on another approver's copy does not count.
+func TestTeamRevokeRenewedGrantOnOwnMessage(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e, _, _, rec, ended := renewEnv(t, team)
+		defer e.stop()
+		e.fake.SetEach(map[int64]approval.MessageID{approverID: "", secondID: "copy-2", thirdID: "copy-3"})
+		e.pass(23*day + time.Minute)
+		w := e.warning()
+		ans := approval.Answer{RequestID: w.Warning.RequestID, Action: audit.AnswerRenew, Message: w.Message,
+			UserID: secondID, Own: "copy-3"}
+		if err := e.fake.Answer(ans); !errors.Is(err, approval.ErrWrongMessage) {
+			t.Fatalf("a Renew on another approver's copy: %v, want ErrWrongMessage", err)
+		}
+		ans.Own = "copy-2"
+		if err := e.fake.Answer(ans); err != nil {
+			t.Fatalf("the second approver's Renew on its copy: %v", err)
+		}
+		synctest.Wait()
+		evs := rec.all()
+		if len(evs) != 1 {
+			t.Fatalf("%d renew entries", len(evs))
+		}
+		rev := approval.Answer{RequestID: evs[0].RequestID, Action: audit.AnswerRevoke, Message: w.Message,
+			UserID: thirdID, Own: "copy-2"}
+		if err := e.fake.Answer(rev); !errors.Is(err, approval.ErrWrongMessage) {
+			t.Fatalf("a Revoke on another approver's copy: %v, want ErrWrongMessage", err)
+		}
+		rev.UserID = secondID
+		if err := e.fake.Answer(rev); err != nil {
+			t.Fatalf("the second approver's Revoke on its copy: %v", err)
+		}
+		synctest.Wait()
+		got := ended.all()
+		if len(got) == 0 || got[len(got)-1].Cause != audit.EndRevoked || got[len(got)-1].UserID != secondID {
+			t.Errorf("ended entries %+v, want the revoke by the second approver", got)
+		}
+	})
+}

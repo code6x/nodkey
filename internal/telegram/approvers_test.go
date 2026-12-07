@@ -629,3 +629,28 @@ func TestResultLineFitsWithLongestName(t *testing.T) {
 		}
 	}
 }
+
+// TestTeamUnknownMessageLosesButtons: a tap on a message in an approver's
+// own chat that the broker does not know (a send that ran out of time but
+// went out) does not count, and the message loses its buttons.
+func TestTeamUnknownMessageLosesButtons(t *testing.T) {
+	f := newFake(t)
+	ce := newTeamCoreEnv(t, f)
+	ch := ce.decide(secretsRequest("db-password"))
+	id, _ := ce.teamAsked(t, 1)
+	cb := f.tap(tapAs(secondID, 9999, dataOnce+id))
+	f.waitAnswer(cb)
+	f.waitHandled(cb)
+	marks := f.callsOf("editMessageReplyMarkup")
+	if len(marks) != 1 || marks[0].num("message_id") != 9999 || marks[0].num("chat_id") != secondID {
+		t.Errorf("button removals %+v, want one of the unknown message", marks)
+	}
+	if taps := ce.taps.all(); len(taps) != 1 || taps[0].Cause != audit.TapWrongMessage {
+		t.Errorf("reports %+v, want one wrong_message", taps)
+	}
+	select {
+	case r := <-ch:
+		t.Fatalf("the tap decided: %+v", r)
+	default:
+	}
+}

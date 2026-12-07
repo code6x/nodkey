@@ -60,6 +60,7 @@ type Approver struct {
 	endErr    error
 	auto      audit.Answer
 	failed    []int64
+	each      map[int64]approval.MessageID
 	stop      chan error
 	changed   chan struct{} // closed and made new on each change
 	next      int
@@ -96,6 +97,16 @@ func (a *Approver) Ask(ctx context.Context, p approval.Prompt) (approval.Shown, 
 	a.next++
 	shown := approval.Shown{ID: approval.MessageID("message-" + strconv.Itoa(a.next)), Text: Text(p),
 		Failed: slices.Clone(a.failed)}
+	if a.each != nil {
+		// The message of each approver; "" stands for the message itself.
+		shown.Each = make(map[int64]approval.MessageID)
+		for id, m := range a.each {
+			if m == "" {
+				m = shown.ID
+			}
+			shown.Each[id] = m
+		}
+	}
 	a.asked = append(a.asked, Asked{Prompt: p, Message: shown.ID, Text: shown.Text})
 	a.changedLocked()
 	if a.auto != "" {
@@ -178,6 +189,15 @@ func (a *Approver) FailSendTo(ids []int64) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.failed = slices.Clone(ids)
+}
+
+// SetEach makes Ask return Shown.Each with these messages, as Telegram's
+// approver does with more than one approver. A message "" stands for the
+// message of the request. nil makes it return none.
+func (a *Approver) SetEach(each map[int64]approval.MessageID) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.each = each
 }
 
 // FailAsk makes Ask fail with err, as when Telegram cannot be reached. nil
@@ -446,4 +466,23 @@ func (a *Approver) Warnings() []Warned {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return append([]Warned(nil), a.warnings...)
+}
+
+// WarnedEach returns the messages that SetEach set, for the warning m, as
+// Telegram's approver does with more than one approver
+// (approval.EachWarner). "" stands for m.
+func (a *Approver) WarnedEach(m approval.MessageID) map[int64]approval.MessageID {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.each == nil {
+		return nil
+	}
+	each := make(map[int64]approval.MessageID)
+	for id, x := range a.each {
+		if x == "" {
+			x = m
+		}
+		each[id] = x
+	}
+	return each
 }

@@ -154,12 +154,13 @@ type Result struct {
 	notSentTo []int64
 
 	core     *Core
-	cfg      *config.Broker // the config that the checks used
-	reloaded bool           // StartGrants started nothing: a reload came after the checks
-	at       time.Time      // when the request was decided, on the wall clock
-	tap      moment         // when the request was decided, on both clocks
-	plan     *grant         // the scheduled grant of an approved KindPreapprove request
-	msg      MessageID      // with plan: the message of the request, and its prompt
+	cfg      *config.Broker      // the config that the checks used
+	reloaded bool                // StartGrants started nothing: a reload came after the checks
+	at       time.Time           // when the request was decided, on the wall clock
+	tap      moment              // when the request was decided, on both clocks
+	plan     *grant              // the scheduled grant of an approved KindPreapprove request
+	msg      MessageID           // with plan: the message of the request, and its prompt
+	each     map[int64]MessageID // with plan: the message of each approver (Shown.Each)
 	prompt   Prompt
 	su       *standingUse       // the use path of a standing grant
 	usedID   string             // the scheduled grant that allowed the request

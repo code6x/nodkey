@@ -255,7 +255,10 @@ func (w *reportWindow) end(now time.Time) int {
 // its CA certificates from other places than the system's.
 var caVariables = []string{"SSL_CERT_FILE", "SSL_CERT_DIR"}
 
-var _ approval.Approver = (*Approver)(nil)
+var (
+	_ approval.Approver   = (*Approver)(nil)
+	_ approval.EachWarner = (*Approver)(nil)
+)
 
 // New returns the Telegram approver for the [telegram] section cfg. It
 // reads the bot token from cfg.TokenFile with config.ReadPrivateFile. Only
@@ -363,7 +366,11 @@ func (a *Approver) Ask(ctx context.Context, p approval.Prompt) (approval.Shown, 
 	if err != nil {
 		return approval.Shown{}, err
 	}
-	return approval.Shown{ID: m, Text: t.plain.String() + "\n" + buttonsLine(kb), Failed: failed}, nil
+	shown := approval.Shown{ID: m, Text: t.plain.String() + "\n" + buttonsLine(kb), Failed: failed}
+	if len(a.approvers) > 1 {
+		shown.Each = a.eachOf(a.membersOf(m))
+	}
+	return shown, nil
 }
 
 // sendToAll sends html with the buttons kb to the private chat of every
@@ -483,6 +490,18 @@ func (a *Approver) End(ctx context.Context, m approval.MessageID, p approval.Pro
 		a.setFinal(x, texts[i])
 	}
 	return a.editAll(ctx, members, texts, emptyKeyboard())
+}
+
+// eachOf returns the messages of members by the approver they went to:
+// the chat of a private chat is the user.
+func (a *Approver) eachOf(members []approval.MessageID) map[int64]approval.MessageID {
+	each := make(map[int64]approval.MessageID, len(members))
+	for _, x := range members {
+		if user, _, ok := parseMessageID(x); ok {
+			each[user] = x
+		}
+	}
+	return each
 }
 
 // editAll gives each message of members its text of texts, and the

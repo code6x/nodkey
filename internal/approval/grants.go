@@ -65,6 +65,9 @@ type grant struct {
 	approved   time.Time
 	approvedBy int64
 	revokedBy  int64
+	// each is the message of each approver, with more than one
+	// (Shown.Each): a Revoke counts only on the tapper's own.
+	each map[int64]MessageID
 
 	// windows are the daily or weekly windows of a standing grant. A grant
 	// without windows is live all the time before its end.
@@ -105,6 +108,9 @@ type grant struct {
 	warnAt  time.Time
 	warned  bool
 	warnMsg MessageID
+	// warnEach is the message of the warning to each approver, with more
+	// than one (EachWarner).
+	warnEach map[int64]MessageID
 	// next is the renewal of a standing grant, which waits for the next
 	// use of this grant's token, and renewOf is the grant that a waiting
 	// renewal renews. renewing is true while the entry of a Renew is
@@ -594,7 +600,7 @@ func (c *Core) revoke(a Answer) error {
 		return ErrUnknownRequest
 	}
 	g := c.grants[i]
-	if g.msg == "" || a.Message != g.msg {
+	if g.msg == "" || a.Message != g.msg || !ownMessage(g.each, a) {
 		return ErrWrongMessage
 	}
 	g.revokedBy = a.UserID
@@ -788,7 +794,7 @@ func (c *Core) startScheduled(r *Result, now moment) {
 	c.grants = append(c.grants, g)
 	r.live = true
 	if r.msg != "" {
-		g.msg, g.prompt, g.approved, g.approvedBy = r.msg, r.prompt, r.at, r.UserID
+		g.msg, g.prompt, g.approved, g.approvedBy, g.each = r.msg, r.prompt, r.at, r.UserID, r.each
 		c.msgQueue = append(c.msgQueue, msgUpdate{msg: g.msg, prompt: g.prompt,
 			ending: Ending{Answer: audit.AnswerApproveOnce, At: r.at, Revoke: true, By: c.shownBy(g.approvedBy)}})
 	}
