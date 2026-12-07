@@ -17,9 +17,15 @@
 // may still wait: there it is refused as a changed message, with the
 // alert. The other checks stay.
 //
+// With more than one approver ([telegram] user_ids), each request goes to
+// the private chat of each approver: one message each. The core knows one
+// message per request, the first that went out, and this package maps the
+// message of each approver to it. The first valid tap decides; End then
+// updates every message, and the others say who decided.
+//
 // A button press counts only if all of these are true (DESIGN.md section
-// 7): it is from the configured user ID, in the private chat with that
-// user, on the message of its request, for a request that waits, before
+// 7): it is from a configured user ID, in the private chat with that
+// user, on the message that went to that user, on the message of its request, for a request that waits, before
 // it expires, with a button that the request offers. An Approve counts
 // only on a message that nobody else changed. A Deny is safe whatever the
 // message shows, so it counts on a changed message too. This package
@@ -61,14 +67,18 @@ const NoticesPerMinute = 20
 // allows in the notice chat.
 const InformsPerMinute = 3
 
+// sendEachTimeout bounds the send of a message to each approver, when
+// there is more than one (sendToAll).
+const sendEachTimeout = 20 * time.Second
+
 // maxRemembered is the most messages whose state the approver keeps, for
 // taps that come after their request ended.
 const maxRemembered = 1024
 
 // refusedTapsPerMinute is the most button presses that did not count that
 // the approver logs and reports for the audit log in one minute, for each
-// of two budgets: the presses of other users, and the approver's own
-// presses. Every press on a message that someone else changed is the
+// budget: the presses of other users, and the own presses of each
+// approver. Every press on a message that someone else changed is the
 // approver's. So forged buttons cannot crowd out the reports of the
 // approver's taps, and neither budget can fill the journal or the disk.
 // One person taps only a few times a minute, so 20 is enough for the
@@ -139,8 +149,12 @@ type Options struct {
 // New. Ask, End, Notify, Alert and Inform are safe for use by many
 // goroutines. Run runs once at a time.
 type Approver struct {
-	api        *client
-	userID     int64 // the approver; the private chat with the approver has the same ID
+	api    *client
+	userID int64 // the first approver; the private chat with an approver has the same ID as the approver
+	// approvers are all approvers, userID first. names gives the name
+	// that a message shows for another approver.
+	approvers  []int64
+	names      config.Telegram
 	noticeChat int64
 	log        *slog.Logger
 	foreignTap func(audit.ForeignTap)
@@ -161,15 +175,18 @@ type Approver struct {
 	// notices holds when the newest notices of Notify were sent, and
 	// informs those of Inform.
 	notices, informs []time.Time
-	// listed holds when the newest answers to /grants were sent, and
-	// source lists the standing grants (SetGrantSource).
-	listed []time.Time
+	// listed holds when the newest answers to /grants were sent, for
+	// each approver, and source lists the standing grants
+	// (SetGrantSource).
+	listed map[int64][]time.Time
 	source func() []approval.GrantInfo
 	// reports counts the reports of refused taps of other users in the
-	// current minute, and ownReports those of the approver's own taps.
-	// Each is a budget of its own, so the taps of others cannot crowd out
-	// the reports of the approver's taps.
+	// current minute, ownReports those of the first approver's own taps,
+	// and moreReports those of each other approver of user_ids. Each is a
+	// budget of its own, so the taps of others, or of another approver,
+	// cannot crowd out the reports of an approver's taps.
 	reports, ownReports reportWindow
+	moreReports         map[int64]*reportWindow
 	// changedAlertAt is when the last alert about a changed message went
 	// out.
 	changedAlertAt time.Time
@@ -188,6 +205,15 @@ type sentMessage struct {
 	// it. heldID is the request ID in that button.
 	held   bool
 	heldID string
+	// user is the approver that the message went to: its private chat.
+	user int64
+	// group is the message that the core knows for the request of this
+	// message: the message itself with one approver; with more, the first
+	// message of the request. It is "" while Ask still sends the
+	// messages of the request. members are all the messages of the
+	// request, on the message that is the group only.
+	group   approval.MessageID
+	members []approval.MessageID
 }
 
 // reportWindow counts the reports of refused taps of one budget in one
@@ -229,11 +255,14 @@ func (w *reportWindow) end(now time.Time) int {
 // its CA certificates from other places than the system's.
 var caVariables = []string{"SSL_CERT_FILE", "SSL_CERT_DIR"}
 
-var _ approval.Approver = (*Approver)(nil)
+var (
+	_ approval.Approver   = (*Approver)(nil)
+	_ approval.EachWarner = (*Approver)(nil)
+)
 
 // New returns the Telegram approver for the [telegram] section cfg. It
 // reads the bot token from cfg.TokenFile with config.ReadPrivateFile. Only
-// button presses of cfg.UserID count; notices go to cfg.NoticeChatID.
+// button presses of the approvers of cfg (cfg.Approvers) count; notices go to cfg.NoticeChatID.
 // Errors never show the token.
 func New(cfg config.Telegram, opts Options) (*Approver, error) {
 	return newApprover(cfg, opts, config.ReadPrivateFile, defaultBaseURL)
@@ -244,6 +273,15 @@ func New(cfg config.Telegram, opts Options) (*Approver, error) {
 func newApprover(cfg config.Telegram, opts Options, read func(string) ([]byte, error), base string) (*Approver, error) {
 	if cfg.UserID <= 0 {
 		return nil, errors.New("telegram: the approver's user ID must be more than 0")
+	}
+	approvers := slices.Clone(cfg.Approvers())
+	if len(approvers) == 0 || len(approvers) > config.MaxApprovers || approvers[0] != cfg.UserID {
+		return nil, errors.New("telegram: the list of approvers is not valid; check the config with nodkey broker check")
+	}
+	for i, id := range approvers {
+		if id <= 0 || slices.Index(approvers, id) != i {
+			return nil, errors.New("telegram: the list of approvers is not valid; check the config with nodkey broker check")
+		}
 	}
 	if cfg.NoticeChatID == 0 {
 		return nil, errors.New("telegram: the notice chat ID must not be 0")
@@ -285,13 +323,17 @@ func newApprover(cfg config.Telegram, opts Options, read func(string) ([]byte, e
 		}
 	}
 	return &Approver{
-		api:        newClient(token, base),
-		userID:     cfg.UserID,
-		noticeChat: cfg.NoticeChatID,
-		log:        logger,
-		foreignTap: opts.ForeignTap,
-		now:        time.Now,
-		sent:       make(map[approval.MessageID]*sentMessage),
+		api:         newClient(token, base),
+		userID:      cfg.UserID,
+		approvers:   approvers,
+		names:       cfg,
+		noticeChat:  cfg.NoticeChatID,
+		log:         logger,
+		foreignTap:  opts.ForeignTap,
+		now:         time.Now,
+		sent:        make(map[approval.MessageID]*sentMessage),
+		listed:      make(map[int64][]time.Time),
+		moreReports: make(map[int64]*reportWindow),
 	}, nil
 }
 
@@ -320,35 +362,110 @@ func (a *Approver) Ask(ctx context.Context, p approval.Prompt) (approval.Shown, 
 	if err != nil {
 		return approval.Shown{}, err
 	}
+	m, failed, err := a.sendToAll(ctx, t.html.String(), kb)
+	if err != nil {
+		return approval.Shown{}, err
+	}
+	shown := approval.Shown{ID: m, Text: t.plain.String() + "\n" + buttonsLine(kb), Failed: failed}
+	if len(a.approvers) > 1 {
+		shown.Each = a.eachOf(a.membersOf(m))
+	}
+	return shown, nil
+}
+
+// sendToAll sends html with the buttons kb to the private chat of every
+// approver, all at the same time, and remembers each message. It returns
+// the message that the core knows: with one approver its message; with
+// more, the first in the order of the config that went out. failed are
+// the approvers whose message did not go out; each is logged. It fails
+// only when no message went out.
+func (a *Approver) sendToAll(ctx context.Context, html string, kb inlineKeyboard) (approval.MessageID, []int64, error) {
+	if len(a.approvers) == 1 {
+		m, err := a.sendTo(ctx, a.userID, html, kb)
+		if err != nil {
+			return "", nil, err
+		}
+		a.join([]approval.MessageID{m})
+		return m, nil, nil
+	}
+	ids := make([]approval.MessageID, len(a.approvers))
+	errs := make([]error, len(a.approvers))
+	// Each send has its own, short deadline, so one approver whose chat
+	// is slow does not hold up the others: until all sends end, a tap is
+	// too early. A send that ends so may still have gone out; a tap on
+	// that message does not count, because the approver does not know it.
+	sctx, cancel := context.WithTimeout(ctx, sendEachTimeout)
+	defer cancel()
+	var wg sync.WaitGroup
+	for i, user := range a.approvers {
+		wg.Go(func() { ids[i], errs[i] = a.sendTo(sctx, user, html, kb) })
+	}
+	wg.Wait()
+	var members []approval.MessageID
+	var failed []int64
+	var first error
+	for i, user := range a.approvers {
+		if errs[i] != nil {
+			failed = append(failed, user)
+			if first == nil {
+				first = errs[i]
+			}
+			// The error names the method and a fixed reason, never the URL.
+			a.log.LogAttrs(ctx, slog.LevelWarn, "telegram: cannot send the message to one approver; the approver "+
+				"may not have sent /start to the bot, or blocked it", slog.Int64("user_id", user), slog.String("error", errs[i].Error()))
+			continue
+		}
+		members = append(members, ids[i])
+	}
+	if len(members) == 0 {
+		return "", nil, fmt.Errorf("telegram: the message went out to no approver: %w", first)
+	}
+	a.join(members)
+	return members[0], failed, nil
+}
+
+// sendTo sends html with the buttons kb to the private chat of the
+// approver user, and remembers the message.
+func (a *Approver) sendTo(ctx context.Context, user int64, html string, kb inlineKeyboard) (approval.MessageID, error) {
 	var sent message
-	err = a.api.call(ctx, "sendMessage", sendMessageParams{
-		ChatID:             a.userID,
-		Text:               t.html.String(),
+	err := a.api.call(ctx, "sendMessage", sendMessageParams{
+		ChatID:             user,
+		Text:               html,
 		ParseMode:          "HTML",
 		LinkPreviewOptions: noPreview,
 		ReplyMarkup:        &kb,
 	}, &sent)
 	if err != nil {
-		return approval.Shown{}, err
+		return "", err
 	}
-	if sent.MessageID <= 0 || sent.Chat.ID != a.userID {
-		return approval.Shown{}, errors.New("telegram: sendMessage: the answer names another chat, or no message")
+	if sent.MessageID <= 0 || sent.Chat.ID != user {
+		return "", errors.New("telegram: sendMessage: the answer names another chat, or no message")
 	}
 	m := messageID(sent.Chat.ID, sent.MessageID)
 	a.remember(m, kb.InlineKeyboard)
-	return approval.Shown{ID: m, Text: t.plain.String() + "\n" + buttonsLine(kb)}, nil
+	return m, nil
 }
 
 // End updates the message m after its request ended: the same lines, with
 // the result instead of the expiry, and no buttons. It always sends an
 // empty keyboard. An edit without a keyboard removes the buttons too (the
 // manual test of issue #17, 2026-10-15), but End does not depend on that.
+//
+// With more than one approver, End updates every message of the request.
+// It sets the final text of every message before it edits any, so that a
+// late tap on another approver's message is a normal late tap. The
+// message of the approver who answered says "by you", the others say who.
 func (a *Approver) End(ctx context.Context, m approval.MessageID, p approval.Prompt, e approval.Ending) error {
-	chatID, msgID, ok := parseMessageID(m)
-	if !ok || chatID != a.userID {
+	chatID, _, ok := parseMessageID(m)
+	if !ok || !a.isApprover(chatID) {
 		return errors.New("telegram: End: the message ID is not one that Ask returned")
 	}
-	html := endingText(p, e).html.String()
+	members := a.membersOf(m)
+	texts := make([]string, len(members))
+	for i, x := range members {
+		user, _, _ := parseMessageID(x)
+		texts[i] = endingTextBy(p, e, a.byName(e.By, user), a.byName(e.EndedBy, user)).html.String()
+	}
 	if e.Revoke {
 		// The message of a scheduled grant that started: it keeps the
 		// Revoke button. A Revoke needs no check of the message (see
@@ -356,8 +473,10 @@ func (a *Approver) End(ctx context.Context, m approval.MessageID, p approval.Pro
 		kb := revokeKeyboard(p)
 		a.editMu.Lock()
 		defer a.editMu.Unlock()
-		a.hold(m, p.RequestID)
-		return a.editWith(ctx, chatID, msgID, html, kb)
+		for _, x := range members {
+			a.hold(x, p.RequestID)
+		}
+		return a.editAll(ctx, members, texts, kb)
 	}
 	if e.GrantEnd != "" {
 		// The end of a grant: a late tap must not write the approval text
@@ -367,9 +486,57 @@ func (a *Approver) End(ctx context.Context, m approval.MessageID, p approval.Pro
 	}
 	// First, so that a tap that comes now sees that the broker itself
 	// changes this message, and leaves the result as it is.
-	a.setFinal(m, html)
-	return a.edit(ctx, chatID, msgID, html)
+	for i, x := range members {
+		a.setFinal(x, texts[i])
+	}
+	return a.editAll(ctx, members, texts, emptyKeyboard())
 }
+
+// eachOf returns the messages of members by the approver they went to:
+// the chat of a private chat is the user.
+func (a *Approver) eachOf(members []approval.MessageID) map[int64]approval.MessageID {
+	each := make(map[int64]approval.MessageID, len(members))
+	for _, x := range members {
+		if user, _, ok := parseMessageID(x); ok {
+			each[user] = x
+		}
+	}
+	return each
+}
+
+// editAll gives each message of members its text of texts, and the
+// buttons kb, all at the same time.
+func (a *Approver) editAll(ctx context.Context, members []approval.MessageID, texts []string, kb inlineKeyboard) error {
+	errs := make([]error, len(members))
+	var wg sync.WaitGroup
+	for i, x := range members {
+		chatID, msgID, ok := parseMessageID(x)
+		if !ok {
+			errs[i] = errors.New("telegram: End: a message ID of the request is not valid")
+			continue
+		}
+		if len(members) == 1 {
+			return a.editWith(ctx, chatID, msgID, texts[i], kb)
+		}
+		wg.Go(func() { errs[i] = a.editWith(ctx, chatID, msgID, texts[i], kb) })
+	}
+	wg.Wait()
+	return errors.Join(errs...)
+}
+
+// byName returns how the message of the approver viewer names the
+// approver id who answered: "you" when it is the viewer, or when id is 0
+// (one approver, or not known); else the name from the config, or the
+// user ID. Never Telegram's own display name: the user chooses it.
+func (a *Approver) byName(id, viewer int64) string {
+	if id == 0 || id == viewer {
+		return "you"
+	}
+	return a.names.ApproverName(id)
+}
+
+// isApprover reports whether id is the user ID of an approver.
+func (a *Approver) isApprover(id int64) bool { return id > 0 && slices.Contains(a.approvers, id) }
 
 // Notify sends a silent notice of the "never ask" use p to the notice
 // chat. It sends nothing when ctx has ended, and nothing when it sent
@@ -436,12 +603,32 @@ func (a *Approver) Alert(ctx context.Context, msg string) error {
 	defer cancel()
 	var t text
 	t.write("⚠️ nodkey: " + cutUnits(strings.ToValidUTF8(msg, "�"), maxAlertUnits))
-	return a.api.call(ctx, "sendMessage", sendMessageParams{
-		ChatID:             a.userID,
-		Text:               t.html.String(),
-		ParseMode:          "HTML",
-		LinkPreviewOptions: noPreview,
-	}, nil)
+	params := func(user int64) sendMessageParams {
+		return sendMessageParams{ChatID: user, Text: t.html.String(), ParseMode: "HTML", LinkPreviewOptions: noPreview}
+	}
+	if len(a.approvers) == 1 {
+		return a.api.call(ctx, "sendMessage", params(a.userID), nil)
+	}
+	// Every approver gets the alert. It fails only when nobody got it.
+	errs := make([]error, len(a.approvers))
+	var wg sync.WaitGroup
+	for i, user := range a.approvers {
+		wg.Go(func() { errs[i] = a.api.call(ctx, "sendMessage", params(user), nil) })
+	}
+	wg.Wait()
+	sent := false
+	for i, err := range errs {
+		if err == nil {
+			sent = true
+			continue
+		}
+		a.log.LogAttrs(ctx, slog.LevelWarn, "telegram: cannot send an alert to one approver",
+			slog.Int64("user_id", a.approvers[i]), slog.String("error", err.Error()))
+	}
+	if !sent {
+		return errs[0]
+	}
+	return nil
 }
 
 // Inform sends msg to the notice chat, without a sound: a notice of the
@@ -513,11 +700,57 @@ func (a *Approver) editWith(ctx context.Context, chatID, msgID int64, html strin
 	return err
 }
 
-// remember notes the message m that Ask sent with these buttons.
+// remember notes the message m that Ask sent with these buttons. Its
+// chat is the approver that it went to.
 func (a *Approver) remember(m approval.MessageID, keyboard [][]inlineButton) {
+	user, _, _ := parseMessageID(m)
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.entryLocked(m).keyboard = keyboard
+	e := a.entryLocked(m)
+	e.keyboard, e.user = keyboard, user
+}
+
+// join notes that members, the messages that went out for one request,
+// belong together. The first is the message that the core knows.
+func (a *Approver) join(members []approval.MessageID) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, x := range members {
+		a.entryLocked(x).group = members[0]
+	}
+	if len(members) > 1 {
+		a.entryLocked(members[0]).members = slices.Clone(members)
+	}
+}
+
+// membersOf returns the messages of the request whose message the core
+// knows as m: m and the messages to the other approvers. It is only m
+// with one approver, or when the approver forgot the others.
+func (a *Approver) membersOf(m approval.MessageID) []approval.MessageID {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if e := a.sent[m]; e != nil && len(e.members) > 1 && e.group == m {
+		return slices.Clone(e.members)
+	}
+	return []approval.MessageID{m}
+}
+
+// coreMessage returns the message that the core knows for the message m
+// of an approver: its group. It is m when the approver does not know m;
+// then the core refuses the tap. sending is true, with more than one
+// approver, when Ask still sends the other messages of the request of m:
+// a tap on it is too early. Both come from one look, under one lock.
+func (a *Approver) coreMessage(m approval.MessageID) (core approval.MessageID, sending bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	e := a.sent[m]
+	switch {
+	case e == nil:
+		return m, false
+	case e.group != "":
+		return e.group, false
+	}
+	return m, len(a.approvers) > 1 && e.final == "" && !e.held
 }
 
 // hold notes that the message m has a Revoke button for the request id,
@@ -538,14 +771,14 @@ func (a *Approver) setFinal(m approval.MessageID, html string) {
 }
 
 // entryLocked returns the entry of m, and makes it if needed. When the
-// approver holds maxRemembered messages, it forgets the oldest one whose
+// approver holds maxRemembered messages for each approver, it forgets the oldest one whose
 // request ended, so a message whose request waits stays known; only if
 // none ended, it forgets the oldest. a.mu must be held.
 func (a *Approver) entryLocked(m approval.MessageID) *sentMessage {
 	if e := a.sent[m]; e != nil {
 		return e
 	}
-	if len(a.order) >= maxRemembered {
+	if len(a.order) >= maxRemembered*len(a.approvers) {
 		i := slices.IndexFunc(a.order, func(k approval.MessageID) bool { return a.sent[k].final != "" })
 		i = max(i, 0)
 		delete(a.sent, a.order[i])
@@ -569,29 +802,39 @@ func (a *Approver) lookup(m approval.MessageID) (e sentMessage, known bool) {
 }
 
 // takeReport reports whether a refused tap may be logged and reported now,
-// and counts it in its budget: the approver's own taps (own), or the taps
-// of other users. dropped is the number of reports of that budget dropped
+// and counts it in its budget: the own taps of the approver user (own),
+// or the taps of other users. dropped is the number of reports of that budget dropped
 // in the minute before, when that minute has just ended, so the caller
 // logs it.
-func (a *Approver) takeReport(own bool) (ok bool, dropped int) {
+func (a *Approver) takeReport(own bool, user int64) (ok bool, dropped int) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	w := &a.reports
-	if own {
+	switch {
+	case own && user == a.userID:
 		w = &a.ownReports
+	case own:
+		if w = a.moreReports[user]; w == nil {
+			w = &reportWindow{}
+			a.moreReports[user] = w
+		}
 	}
 	return w.take(a.now())
 }
 
 // endReports returns the number of reports dropped in the last minute of
-// each budget, of other users and of the approver, when that minute has
-// ended, and starts a new count for it. Run calls it after each
+// each budget, of other users and of the approvers (all together), when
+// that minute has ended, and starts a new count for it. Run calls it after each
 // getUpdates, so the counts are logged even when no tap comes.
 func (a *Approver) endReports() (others, own int) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := a.now()
-	return a.reports.end(now), a.ownReports.end(now)
+	own = a.ownReports.end(now)
+	for _, w := range a.moreReports {
+		own += w.end(now)
+	}
+	return a.reports.end(now), own
 }
 
 // takeChangedAlert reports whether an alert about a changed message may go

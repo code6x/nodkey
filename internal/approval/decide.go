@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
 	"slices"
 	"time"
 
@@ -72,13 +73,17 @@ type pending struct {
 	counted []countedUse
 
 	// Under Core.mu:
-	state  state
-	msg    MessageID
-	text   string
-	result *Result
-	ready  chan struct{} // closed when the request leaves the queue
-	poke   chan struct{} // wakes the request in the queue to look again
-	done   chan struct{} // closed when an answer has decided the request
+	state state
+	msg   MessageID
+	text  string
+	// sendFailed are the approvers whose message did not go out
+	// (Shown.Failed).
+	sendFailed []int64
+	each       map[int64]MessageID // Shown.Each
+	result     *Result
+	ready      chan struct{} // closed when the request leaves the queue
+	poke       chan struct{} // wakes the request in the queue to look again
+	done       chan struct{} // closed when an answer has decided the request
 }
 
 // grantKey returns the scope of a grant for the item it of p.
@@ -427,7 +432,7 @@ func (c *Core) ask(ctx context.Context, p *pending) *Result {
 		if res.plan != nil {
 			// The grant keeps the message, with a Revoke button, once it
 			// starts (startScheduled).
-			res.msg, res.prompt = p.msg, prompt
+			res.msg, res.prompt, res.each = p.msg, prompt, p.each
 		}
 	}
 	return res
@@ -463,7 +468,7 @@ func (c *Core) afterAsk(ctx context.Context, p *pending, shown Shown, err error)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err == nil {
-		p.msg, p.text = shown.ID, shown.Text
+		p.msg, p.text, p.sendFailed, p.each = shown.ID, shown.Text, slices.Clone(shown.Failed), maps.Clone(shown.Each)
 	}
 	now := c.now()
 	var res *Result
@@ -537,7 +542,7 @@ func (c *Core) waitLook(ctx context.Context, p *pending) *Result {
 // for each button press. The answer counts only if all of these are true
 // (DESIGN.md section 7):
 //
-//   - it is from the approver: a.UserID is cfg.Telegram.UserID (with [ntfy]: 0);
+//   - it is from an approver: a.UserID is in cfg.Telegram.Approvers() (with [ntfy]: 0);
 //   - the request a.RequestID waits for an answer;
 //   - it is on the request's own message;
 //   - the request has not expired, on either clock;
@@ -577,7 +582,7 @@ func (c *Core) Answer(a Answer) error {
 		}
 		return ErrUnknownRequest
 	}
-	if a.Message != p.msg {
+	if a.Message != p.msg || !ownMessage(p.each, a) {
 		return ErrWrongMessage
 	}
 	now := c.now()
@@ -632,9 +637,25 @@ func (c *Core) Answer(a Answer) error {
 	return nil
 }
 
+// ownMessage reports whether a is on the message of the user who tapped:
+// with more than one approver (each is set), the message that went to
+// a.UserID; with one, the message of the request itself (Own is empty or
+// the same).
+func ownMessage(each map[int64]MessageID, a Answer) bool {
+	if each == nil {
+		return a.Own == "" || a.Own == a.Message
+	}
+	own := a.Own
+	if own == "" {
+		own = a.Message
+	}
+	m, ok := each[a.UserID]
+	return ok && m != "" && m == own
+}
+
 // end updates the message of p after p ended.
 func (c *Core) end(ctx context.Context, p *pending, prompt Prompt, res *Result) {
-	e := Ending{Answer: res.Answer, WindowMinutes: res.WindowMinutes, Cause: res.Cause, At: res.at}
+	e := Ending{Answer: res.Answer, WindowMinutes: res.WindowMinutes, Cause: res.Cause, At: res.at, By: c.shownBy(res.UserID)}
 	// The client may have hung up, or the approver stopped polling; the
 	// message must still show how the request ended.
 	ectx, cancel := context.WithTimeout(context.WithoutCancel(ctx), endTimeout)
@@ -732,6 +753,7 @@ func (c *Core) newResult(p *pending) *Result {
 		ShortCode: p.code,
 		Message:   p.text,
 		Subject:   s,
+		notSentTo: slices.Clone(p.sendFailed),
 		core:      c,
 		cfg:       p.cfg,
 		at:        now.wall,

@@ -319,6 +319,10 @@ type GrantEnded struct {
 	Cause EndCause `json:"cause"`
 	// UsesLeft is how many uses were left.
 	UsesLeft int `json:"uses_left"`
+	// UserID is the Telegram user ID of the approver who tapped Revoke,
+	// for cause revoked on [telegram]. It is 0 for every other cause, and
+	// on ntfy, where a tap does not say who tapped.
+	UserID int64 `json:"user_id,omitempty"`
 }
 
 // SecretSent records that the broker sent the values of the secrets
@@ -368,6 +372,10 @@ type Failure struct {
 	Subject
 	// Code says what failed.
 	Code Code `json:"code"`
+	// UserID is set when the message of the request could not be sent to
+	// one approver of [telegram] user_ids (code approver_failed), while it
+	// went out to another: the Telegram user ID of that approver.
+	UserID int64 `json:"user_id,omitempty"`
 }
 
 // LoginList records a list of website logins for a page (DESIGN.md
@@ -783,6 +791,9 @@ func (e GrantEnded) validate() error {
 	if !e.Kind.IsPreapprove() || e.GrantID == "" || e.UsesLeft < 0 {
 		return errors.New("it needs a preapprove request, a grant_id and a number of uses left")
 	}
+	if e.UserID < 0 || (e.UserID != 0 && e.Cause != EndRevoked) {
+		return errors.New("only cause revoked may have a user_id, and it must be more than 0")
+	}
 	switch e.Cause {
 	case EndUsedUp, EndEnded, EndCancelled, EndDenied, EndStopped, EndRevoked, EndAlarm, EndRenewed, EndConfig:
 		return nil
@@ -816,6 +827,9 @@ func (e ForeignTap) validate() error {
 func (e Failure) validate() error {
 	if err := e.Subject.validate(false); err != nil {
 		return err
+	}
+	if e.UserID < 0 || (e.UserID != 0 && e.Code != CodeApproverFailed) {
+		return errors.New("only code approver_failed may have a user_id, and it must be more than 0")
 	}
 	switch e.Code {
 	case CodeStoreFailed, CodeSignFailed, CodeApproverFailed, CodePollConflict:

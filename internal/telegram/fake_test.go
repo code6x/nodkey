@@ -165,6 +165,9 @@ type fakeTelegram struct {
 	// pollsGone counts the getUpdates calls that ended because the client
 	// went away before the answer: it closed the connection.
 	pollsGone int
+	// chatReplies are the answers to every sendMessage to a chat, by chat
+	// ID, such as 403 for a person who did not start the bot.
+	chatReplies map[int64]fakeReply
 }
 
 // fakePress is a button press that tap queued.
@@ -230,6 +233,8 @@ func (f *fakeTelegram) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if q := f.replies[method]; len(q) > 0 {
 		reply = &q[0]
 		f.replies[method] = q[1:]
+	} else if r, ok := f.chatReplies[call.num("chat_id")]; ok && method == "sendMessage" {
+		reply = &r
 	} else {
 		// Telegram has the message, or the edit, even when its answer
 		// comes late. It is kept with the call in one step, so a test

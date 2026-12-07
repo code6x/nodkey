@@ -40,6 +40,14 @@ type Warner interface {
 	Warn(ctx context.Context, w Warning) (MessageID, error)
 }
 
+// EachWarner is a Warner that sends the warning to more than one
+// approver. WarnedEach returns the message of each approver for the
+// warning m that Warn returned, by user ID, or nil with one approver. A
+// Renew, and later a Revoke, then count only on the tapper's own message.
+type EachWarner interface {
+	WarnedEach(m MessageID) map[int64]MessageID
+}
+
 // warnItem is a queued warning and its grant.
 type warnItem struct {
 	g *grant
@@ -119,9 +127,13 @@ func (c *Core) deliverWarnings() {
 				slog.String("grant_id", it.w.GrantID), slog.Any("error", err))
 			continue
 		}
+		var each map[int64]MessageID
+		if ew, ok := c.approver.(EachWarner); ok {
+			each = ew.WarnedEach(m)
+		}
 		c.mu.Lock()
 		if slices.Contains(c.grants, it.g) {
-			it.g.warnMsg = m
+			it.g.warnMsg, it.g.warnEach = m, each
 		}
 		c.mu.Unlock()
 	}
@@ -162,7 +174,7 @@ func (c *Core) renew(a Answer) error {
 		return ErrUnknownRequest // renewed already
 	case g.warned && g.warnMsg == "":
 		return ErrTooEarly
-	case g.warnMsg == "" || a.Message != g.warnMsg:
+	case g.warnMsg == "" || a.Message != g.warnMsg || !ownMessage(g.warnEach, a):
 		return ErrWrongMessage
 	case c.onRenewed == nil:
 		return ErrNotAllowed
@@ -193,7 +205,7 @@ func (c *Core) renew(a Answer) error {
 		kind: kindStanding, id: id, client: g.client, refs: slices.Clone(g.refs),
 		hostKeys: slices.Clone(g.hostKeys), user: g.user,
 		end: moment{wall: end, mono: now.mono.Add(end.Sub(now.wall))}, uses: noLimit,
-		reqID: reqID, code: g.code, approved: now.wall,
+		reqID: reqID, code: g.code, approved: now.wall, approvedBy: a.UserID,
 		windows: slices.Clone(g.windows), perWindow: g.perWindow, scanned: now.wall,
 	}
 	n.warnAt = c.warnTime(n, now.wall)
@@ -232,10 +244,10 @@ func (c *Core) renew(a Answer) error {
 	c.grants = append(c.grants, n)
 	// The warning becomes the message of the new grant, with its Revoke
 	// button.
-	n.msg = g.warnMsg
-	g.warnMsg = ""
+	n.msg, n.each = g.warnMsg, g.warnEach
+	g.warnMsg, g.warnEach = "", nil
 	c.msgQueue = append(c.msgQueue, msgUpdate{msg: n.msg, prompt: n.prompt,
-		ending: Ending{Answer: audit.AnswerApproveOnce, At: now.wall, Revoke: true}})
+		ending: Ending{Answer: audit.AnswerApproveOnce, At: now.wall, Revoke: true, By: c.shownBy(n.approvedBy)}})
 	c.wakeGrants()
 	return nil
 }
