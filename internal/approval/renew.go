@@ -193,7 +193,7 @@ func (c *Core) renew(a Answer) error {
 		kind: kindStanding, id: id, client: g.client, refs: slices.Clone(g.refs),
 		hostKeys: slices.Clone(g.hostKeys), user: g.user,
 		end: moment{wall: end, mono: now.mono.Add(end.Sub(now.wall))}, uses: noLimit,
-		reqID: reqID, code: g.code, approved: now.wall,
+		reqID: reqID, code: g.code, approved: now.wall, approvedBy: a.UserID,
 		windows: slices.Clone(g.windows), perWindow: g.perWindow, scanned: now.wall,
 	}
 	n.warnAt = c.warnTime(n, now.wall)
@@ -235,7 +235,7 @@ func (c *Core) renew(a Answer) error {
 	n.msg = g.warnMsg
 	g.warnMsg = ""
 	c.msgQueue = append(c.msgQueue, msgUpdate{msg: n.msg, prompt: n.prompt,
-		ending: Ending{Answer: audit.AnswerApproveOnce, At: now.wall, Revoke: true}})
+		ending: Ending{Answer: audit.AnswerApproveOnce, At: now.wall, Revoke: true, By: c.shownBy(n.approvedBy)}})
 	c.wakeGrants()
 	return nil
 }

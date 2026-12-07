@@ -149,6 +149,10 @@ type Result struct {
 	GrantID               string
 	GrantFrom, GrantUntil time.Time
 
+	// notSentTo are the approvers of [telegram] user_ids whose message did
+	// not go out, while it went out to another (Shown.Failed).
+	notSentTo []int64
+
 	core     *Core
 	cfg      *config.Broker // the config that the checks used
 	reloaded bool           // StartGrants started nothing: a reload came after the checks
@@ -205,6 +209,10 @@ func (r *Result) Events() []audit.Event {
 // mainEvents returns the entries of Events but the ends of grants.
 func (r *Result) mainEvents() []audit.Event {
 	events := []audit.Event{audit.Request{Subject: r.Subject, Message: r.Message}}
+	for _, id := range r.notSentTo {
+		// The message went out to another approver: the request goes on.
+		events = append(events, audit.Failure{Subject: r.Subject, Code: audit.CodeApproverFailed, UserID: id})
+	}
 	switch {
 	case r.Answer != "":
 		events = append(events, audit.Decision{

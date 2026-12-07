@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -58,6 +59,7 @@ type Approver struct {
 	notifyErr error
 	endErr    error
 	auto      audit.Answer
+	failed    []int64
 	stop      chan error
 	changed   chan struct{} // closed and made new on each change
 	next      int
@@ -92,7 +94,8 @@ func (a *Approver) Ask(ctx context.Context, p approval.Prompt) (approval.Shown, 
 		return approval.Shown{}, a.askErr
 	}
 	a.next++
-	shown := approval.Shown{ID: approval.MessageID("message-" + strconv.Itoa(a.next)), Text: Text(p)}
+	shown := approval.Shown{ID: approval.MessageID("message-" + strconv.Itoa(a.next)), Text: Text(p),
+		Failed: slices.Clone(a.failed)}
 	a.asked = append(a.asked, Asked{Prompt: p, Message: shown.ID, Text: shown.Text})
 	a.changedLocked()
 	if a.auto != "" {
@@ -166,6 +169,15 @@ func (a *Approver) Running() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.answer != nil
+}
+
+// FailSendTo makes Ask report that its message did not go out to the
+// approvers ids, as Telegram's approver does when one of more approvers
+// did not start the bot. nil makes it work again.
+func (a *Approver) FailSendTo(ids []int64) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.failed = slices.Clone(ids)
 }
 
 // FailAsk makes Ask fail with err, as when Telegram cannot be reached. nil

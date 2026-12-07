@@ -72,13 +72,16 @@ type pending struct {
 	counted []countedUse
 
 	// Under Core.mu:
-	state  state
-	msg    MessageID
-	text   string
-	result *Result
-	ready  chan struct{} // closed when the request leaves the queue
-	poke   chan struct{} // wakes the request in the queue to look again
-	done   chan struct{} // closed when an answer has decided the request
+	state state
+	msg   MessageID
+	text  string
+	// sendFailed are the approvers whose message did not go out
+	// (Shown.Failed).
+	sendFailed []int64
+	result     *Result
+	ready      chan struct{} // closed when the request leaves the queue
+	poke       chan struct{} // wakes the request in the queue to look again
+	done       chan struct{} // closed when an answer has decided the request
 }
 
 // grantKey returns the scope of a grant for the item it of p.
@@ -463,7 +466,7 @@ func (c *Core) afterAsk(ctx context.Context, p *pending, shown Shown, err error)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err == nil {
-		p.msg, p.text = shown.ID, shown.Text
+		p.msg, p.text, p.sendFailed = shown.ID, shown.Text, slices.Clone(shown.Failed)
 	}
 	now := c.now()
 	var res *Result
@@ -537,7 +540,7 @@ func (c *Core) waitLook(ctx context.Context, p *pending) *Result {
 // for each button press. The answer counts only if all of these are true
 // (DESIGN.md section 7):
 //
-//   - it is from the approver: a.UserID is cfg.Telegram.UserID (with [ntfy]: 0);
+//   - it is from an approver: a.UserID is in cfg.Telegram.Approvers() (with [ntfy]: 0);
 //   - the request a.RequestID waits for an answer;
 //   - it is on the request's own message;
 //   - the request has not expired, on either clock;
@@ -634,7 +637,7 @@ func (c *Core) Answer(a Answer) error {
 
 // end updates the message of p after p ended.
 func (c *Core) end(ctx context.Context, p *pending, prompt Prompt, res *Result) {
-	e := Ending{Answer: res.Answer, WindowMinutes: res.WindowMinutes, Cause: res.Cause, At: res.at}
+	e := Ending{Answer: res.Answer, WindowMinutes: res.WindowMinutes, Cause: res.Cause, At: res.at, By: c.shownBy(res.UserID)}
 	// The client may have hung up, or the approver stopped polling; the
 	// message must still show how the request ended.
 	ectx, cancel := context.WithTimeout(context.WithoutCancel(ctx), endTimeout)
@@ -732,6 +735,7 @@ func (c *Core) newResult(p *pending) *Result {
 		ShortCode: p.code,
 		Message:   p.text,
 		Subject:   s,
+		notSentTo: slices.Clone(p.sendFailed),
 		core:      c,
 		cfg:       p.cfg,
 		at:        now.wall,

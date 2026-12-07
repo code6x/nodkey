@@ -79,6 +79,11 @@ type Shown struct {
 	ID MessageID
 	// Text is the exact text the person sees. It goes into the audit log.
 	Text string
+	// Failed are the user IDs of the approvers of [telegram] user_ids
+	// whose message did not go out, while it went out to at least one
+	// other. The core writes an error entry for each. It is nil with one
+	// approver: then a failed message is an error of Ask.
+	Failed []int64
 }
 
 // Claim is what the client says about a request. The agent can write
@@ -213,6 +218,15 @@ type Ending struct {
 	UsesLeft int
 	// Approved is when the person approved the grant, if GrantEnd is set.
 	Approved time.Time
+	// By is the Telegram user ID of the approver who answered: who
+	// decided the request, or, with Revoke or GrantEnd, who approved the
+	// grant. It is 0 when nobody answered, on ntfy, and when the core does
+	// not know it. With more than one approver, the message of another
+	// approver says who decided.
+	By int64
+	// EndedBy is the Telegram user ID of the approver who tapped Revoke,
+	// for GrantEnd audit.EndRevoked; else 0.
+	EndedBy int64
 }
 
 // Answer is a button press that the approver passes to the core.
@@ -241,7 +255,7 @@ var (
 	// core does not know it yet. The request still waits: the approver must
 	// not mark the message as expired, and the person may tap again.
 	ErrTooEarly = errors.New("approval: the message of this request is still being sent; tap again")
-	// ErrNotApprover: the answer is not from the configured approver.
+	// ErrNotApprover: the answer is not from a configured approver.
 	ErrNotApprover = errors.New("approval: the answer is not from the approver")
 	// ErrWrongMessage: the answer is not on the message of its request.
 	ErrWrongMessage = errors.New("approval: the answer is not on the message of its request")

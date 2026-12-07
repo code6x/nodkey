@@ -664,6 +664,12 @@ func promptMessage(p approval.Prompt) (*text, inlineKeyboard, error) {
 // endingText returns the text of the message of p after its request
 // ended: the lines of the message, with the result instead of the expiry.
 func endingText(p approval.Prompt, e approval.Ending) *text {
+	return endingTextBy(p, e, "you", "you")
+}
+
+// endingTextBy is endingText with who answered (by) and who revoked
+// (endedBy): "you", or the name of another approver.
+func endingTextBy(p approval.Prompt, e approval.Ending, by, endedBy string) *text {
 	var t *text
 	if checkPrompt(p, false) == nil {
 		t, _ = fitBody(p, false, bodyLimit(p))
@@ -673,38 +679,44 @@ func endingText(p approval.Prompt, e approval.Ending) *text {
 		t = &text{}
 		t.write("This request has ended.")
 	}
-	t.write("\n" + resultLine(p, e))
+	t.write("\n" + resultLineBy(p, e, by, endedBy))
 	return t
 }
 
 // resultLine says how the request of p ended (DESIGN.md section 7).
 func resultLine(p approval.Prompt, e approval.Ending) string {
+	return resultLineBy(p, e, "you", "you")
+}
+
+// resultLineBy is resultLine with who answered (by) and who revoked
+// (endedBy): "you", or the name of another approver.
+func resultLineBy(p approval.Prompt, e approval.Ending, by, endedBy string) string {
 	at := e.At.Format(clockFormat)
 	if e.GrantEnd != "" {
-		return grantEndLines(p, e)
+		return grantEndLines(p, e, by, endedBy)
 	}
 	switch e.Answer {
 	case audit.AnswerApproveOnce:
 		if p.Kind == audit.KindStanding {
-			return "👍 approved by you at " + at + ", for " + strconv.Itoa(p.Uses) + " use(s) in each window until " +
+			return "👍 approved by " + by + " at " + at + ", for " + strconv.Itoa(p.Uses) + " use(s) in each window until " +
 				p.Until.Format(dateTimeFormat)
 		}
 		if p.Kind == audit.KindPreapprove && p.Login != nil {
-			return "👍 approved by you at " + at + ": one login in the next " +
+			return "👍 approved by " + by + " at " + at + ": one login in the next " +
 				strconv.Itoa(int(p.Login.For/time.Second)) + " s"
 		}
 		if p.Kind == audit.KindPreapprove {
-			return "👍 approved by you at " + at + ", for " + strconv.Itoa(p.Uses) + " use(s) until " +
+			return "👍 approved by " + by + " at " + at + ", for " + strconv.Itoa(p.Uses) + " use(s) until " +
 				p.Until.Format(dateTimeFormat)
 		}
-		return "👍 approved once by you at " + at
+		return "👍 approved once by " + by + " at " + at
 	case audit.AnswerApproveWindow:
 		if p.Kind == audit.KindSSHGrant {
-			return "👍 approved by you at " + at + ", until " + p.GrantEnds.Format(clockFormat)
+			return "👍 approved by " + by + " at " + at + ", until " + p.GrantEnds.Format(clockFormat)
 		}
-		return "👍 approved for " + strconv.Itoa(e.WindowMinutes) + " min by you at " + at
+		return "👍 approved for " + strconv.Itoa(e.WindowMinutes) + " min by " + by + " at " + at
 	case audit.AnswerDeny:
-		return "⛔ denied by you at " + at
+		return "⛔ denied by " + by + " at " + at
 	}
 	switch e.Cause {
 	case audit.CauseExpired:
@@ -719,12 +731,12 @@ func resultLine(p approval.Prompt, e approval.Ending) string {
 
 // grantEndLines says how and when the scheduled grant of p ended: the
 // line of its approval, then the line of its end.
-func grantEndLines(p approval.Prompt, e approval.Ending) string {
-	approved := resultLine(p, approval.Ending{Answer: e.Answer, At: e.Approved})
+func grantEndLines(p approval.Prompt, e approval.Ending, by, endedBy string) string {
+	approved := resultLineBy(p, approval.Ending{Answer: e.Answer, At: e.Approved}, by, endedBy)
 	at := e.At.Format(dateTimeFormat)
 	var end string
 	if p.Kind == audit.KindStanding {
-		return approved + "\n" + standingEndLine(e.GrantEnd, at)
+		return approved + "\n" + standingEndLine(e.GrantEnd, at, endedBy)
 	}
 	switch e.GrantEnd {
 	case audit.EndUsedUp:
@@ -736,7 +748,7 @@ func grantEndLines(p approval.Prompt, e approval.Ending) string {
 	case audit.EndDenied:
 		end = "⛔ ended by a later Deny at " + at + ", with " + strconv.Itoa(e.UsesLeft) + " use(s) left"
 	case audit.EndRevoked:
-		end = "⛔ revoked by you at " + at + ", with " + strconv.Itoa(e.UsesLeft) + " use(s) left"
+		end = "⛔ revoked by " + endedBy + " at " + at + ", with " + strconv.Itoa(e.UsesLeft) + " use(s) left"
 	case audit.EndConfig:
 		end = "⛔ ended by a config change at " + at + ", with " + strconv.Itoa(e.UsesLeft) + " use(s) left"
 	default: // audit.EndStopped
@@ -755,12 +767,12 @@ func noticeText(p approval.Prompt) (*text, error) {
 
 // standingEndLine says how and when a standing grant ended. It has no
 // uses left to show: it counts its uses in each window.
-func standingEndLine(cause audit.EndCause, at string) string {
+func standingEndLine(cause audit.EndCause, at, endedBy string) string {
 	switch cause {
 	case audit.EndEnded:
 		return "⌛ ended at " + at
 	case audit.EndRevoked:
-		return "⛔ revoked by you at " + at
+		return "⛔ revoked by " + endedBy + " at " + at
 	case audit.EndAlarm:
 		return "🚨 ended by an alarm at " + at
 	case audit.EndRenewed:

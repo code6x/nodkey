@@ -11,7 +11,7 @@ import (
 )
 
 // GrantsPerMinute is the most answers to /grants that the approver sends
-// in one minute. More commands in that minute get no answer.
+// to one approver in one minute. More commands in that minute get no answer.
 const GrantsPerMinute = 3
 
 // dateLayout is how the list shows the end date and the last use.
@@ -32,19 +32,19 @@ func isGrantsCommand(s string) bool {
 	return s == "/grants" || strings.HasPrefix(s, "/grants@") && !strings.ContainsAny(s, " \t\n")
 }
 
-// command handles a message to the bot. Only /grants from the approver in
-// the private chat with the approver gets an answer; every other message
-// is ignored, and so is a command over the limit. Nothing is said to
-// others.
+// command handles a message to the bot. Only /grants from an approver in
+// the private chat with that approver gets an answer, in that chat; every
+// other message is ignored, and so is a command over the limit of that
+// approver. Nothing is said to others.
 func (a *Approver) command(ctx context.Context, m *message) {
-	if m.From.ID != a.userID || m.Chat.Type != "private" || m.Chat.ID != a.userID ||
+	if !a.isApprover(m.From.ID) || m.Chat.Type != "private" || m.Chat.ID != m.From.ID ||
 		!isGrantsCommand(m.Text) {
 		return
 	}
 	a.mu.Lock()
 	src := a.source
 	a.mu.Unlock()
-	if src == nil || !a.take(&a.listed, GrantsPerMinute) {
+	if src == nil || !a.takeListed(m.From.ID) {
 		return
 	}
 	t, err := grantsText(src(), false)
@@ -55,7 +55,7 @@ func (a *Approver) command(ctx context.Context, m *message) {
 	tctx, cancel := context.WithTimeout(ctx, tapTimeout)
 	defer cancel()
 	err = a.api.call(tctx, "sendMessage", sendMessageParams{
-		ChatID:             a.userID,
+		ChatID:             m.From.ID,
 		Text:               t.html.String(),
 		ParseMode:          "HTML",
 		LinkPreviewOptions: noPreview,
@@ -132,4 +132,18 @@ func grantsText(list []approval.GrantInfo, weekly bool) (*text, error) {
 		t.plain.WriteString(e.plain.String())
 	}
 	return t, nil
+}
+
+// takeListed reports whether an answer to /grants may go to the approver
+// user now, and counts it: at most GrantsPerMinute in any 60 seconds for
+// each approver.
+func (a *Approver) takeListed(user int64) bool {
+	a.mu.Lock()
+	sent := a.listed[user]
+	a.mu.Unlock()
+	ok := a.take(&sent, GrantsPerMinute)
+	a.mu.Lock()
+	a.listed[user] = sent
+	a.mu.Unlock()
+	return ok
 }

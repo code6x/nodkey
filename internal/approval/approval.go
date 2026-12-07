@@ -35,6 +35,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -137,8 +138,8 @@ type Core struct {
 
 // New returns a core that decides requests by the rules of cfg and asks
 // the person through a. cfg must come from config.LoadBroker, and nothing
-// may change it later. With [telegram], the approver's user ID,
-// cfg.Telegram.UserID, is the only one whose answers count. With [ntfy],
+// may change it later. With [telegram], the approvers' user IDs,
+// cfg.Telegram.Approvers(), are the only ones whose answers count. With [ntfy],
 // nobody's identity is known: the ntfy approver checks the random value of
 // the request, and the core takes its answers with user ID 0.
 func New(cfg *config.Broker, a Approver, opts Options) (*Core, error) {
@@ -147,7 +148,7 @@ func New(cfg *config.Broker, a Approver, opts Options) (*Core, error) {
 		return nil, errors.New("approval: the broker config is missing")
 	case a == nil:
 		return nil, errors.New("approval: the approver is missing")
-	case cfg.Ntfy == nil && cfg.Telegram.UserID <= 0:
+	case cfg.Ntfy == nil && !validApprovers(cfg.Telegram.Approvers()):
 		return nil, errors.New("approval: the broker config has no approver user ID")
 	}
 	if t, ssh := cfg.Timeouts(); t <= 0 || ssh <= 0 {
@@ -270,14 +271,39 @@ func (c *Core) timeout(k audit.Kind) time.Duration {
 	return t
 }
 
-// fromApprover reports whether a comes from the approver. With [telegram],
-// that is the configured user ID. With [ntfy], the ntfy approver has
-// checked the value of the request already, and a has no user ID.
+// fromApprover reports whether a comes from an approver. With [telegram],
+// that is one of the configured user IDs. With [ntfy], the ntfy approver
+// has checked the value of the request already, and a has no user ID.
 func (c *Core) fromApprover(a Answer) bool {
 	if c.conf().Ntfy != nil {
 		return a.UserID == 0
 	}
-	return a.UserID > 0 && a.UserID == c.conf().Telegram.UserID
+	return a.UserID > 0 && slices.Contains(c.conf().Telegram.Approvers(), a.UserID)
+}
+
+// shownBy returns the user ID that an Ending names as who answered: id
+// when [telegram] has more than one approver, so the message of another
+// approver can say who decided. With one approver, and on ntfy, it is 0:
+// the message says "by you", as before there could be more.
+func (c *Core) shownBy(id int64) int64 {
+	if c.conf().Ntfy != nil || len(c.conf().Telegram.Approvers()) < 2 {
+		return 0
+	}
+	return id
+}
+
+// validApprovers reports whether ids is a list of approvers that the core
+// can use: 1 to config.MaxApprovers user IDs, each more than 0, none twice.
+func validApprovers(ids []int64) bool {
+	if len(ids) == 0 || len(ids) > config.MaxApprovers {
+		return false
+	}
+	for i, id := range ids {
+		if id <= 0 || slices.Index(ids, id) != i {
+			return false
+		}
+	}
+	return true
 }
 
 // channel returns the entry text that says which channel an answer came

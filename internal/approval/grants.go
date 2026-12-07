@@ -59,8 +59,12 @@ type grant struct {
 	// message the core does not know.
 	msg    MessageID
 	prompt Prompt
-	// approved is when the person approved it.
-	approved time.Time
+	// approved is when the person approved it, and approvedBy the
+	// Telegram user ID of who approved it (0 on ntfy, or when the core does
+	// not know it). revokedBy is who tapped its Revoke button.
+	approved   time.Time
+	approvedBy int64
+	revokedBy  int64
 
 	// windows are the daily or weekly windows of a standing grant. A grant
 	// without windows is live all the time before its end.
@@ -268,7 +272,11 @@ func (c *Core) endWhere(cause func(*grant) audit.EndCause) []audit.GrantEnded {
 			g.renewOf.next = nil
 		}
 		if g.audited() {
-			ended = append(ended, audit.GrantEnded{Subject: g.origin, Cause: w, UsesLeft: max(g.uses, 0)})
+			ge := audit.GrantEnded{Subject: g.origin, Cause: w, UsesLeft: max(g.uses, 0)}
+			if w == audit.EndRevoked {
+				ge.UserID = g.revokedBy
+			}
+			ended = append(ended, ge)
 			c.queueMessage(g, w)
 			if g.warnMsg != "" {
 				// The warning loses its Renew button.
@@ -294,10 +302,15 @@ func (c *Core) queueMessage(g *grant, why audit.EndCause) {
 		at = g.end.wall
 	}
 	left := max(g.uses, 0)
+	var endedBy int64
+	if why == audit.EndRevoked {
+		endedBy = g.revokedBy
+	}
 	c.msgQueue = append(c.msgQueue, msgUpdate{
 		msg:    g.msg,
 		prompt: g.prompt,
-		ending: Ending{Answer: audit.AnswerApproveOnce, At: at, GrantEnd: why, UsesLeft: left, Approved: g.approved},
+		ending: Ending{Answer: audit.AnswerApproveOnce, At: at, GrantEnd: why, UsesLeft: left, Approved: g.approved,
+			By: c.shownBy(g.approvedBy), EndedBy: c.shownBy(endedBy)},
 		notice: why == audit.EndEnded && left > 0, grantID: g.id,
 	})
 	c.wakeGrants()
@@ -584,6 +597,7 @@ func (c *Core) revoke(a Answer) error {
 	if g.msg == "" || a.Message != g.msg {
 		return ErrWrongMessage
 	}
+	g.revokedBy = a.UserID
 	c.queueEnded(c.endWhere(func(x *grant) audit.EndCause {
 		if x == g {
 			return audit.EndRevoked
@@ -774,9 +788,9 @@ func (c *Core) startScheduled(r *Result, now moment) {
 	c.grants = append(c.grants, g)
 	r.live = true
 	if r.msg != "" {
-		g.msg, g.prompt, g.approved = r.msg, r.prompt, r.at
+		g.msg, g.prompt, g.approved, g.approvedBy = r.msg, r.prompt, r.at, r.UserID
 		c.msgQueue = append(c.msgQueue, msgUpdate{msg: g.msg, prompt: g.prompt,
-			ending: Ending{Answer: audit.AnswerApproveOnce, At: r.at, Revoke: true}})
+			ending: Ending{Answer: audit.AnswerApproveOnce, At: r.at, Revoke: true, By: c.shownBy(g.approvedBy)}})
 	}
 	c.wakeGrants()
 }

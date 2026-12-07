@@ -62,8 +62,9 @@ func warningText(w approval.Warning) (*text, error) {
 }
 
 // Warn sends the warning before the end of a standing grant to the
-// approver's private chat, with a sound and one Renew button, and returns
-// its message. A Renew counts only on this message, as Ask sent it.
+// private chat of each approver, with a sound and one Renew button, and returns
+// the message that the core knows (see sendToAll). A Renew counts only on
+// these messages, as Warn sent them.
 func (a *Approver) Warn(ctx context.Context, w approval.Warning) (approval.MessageID, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
@@ -73,21 +74,9 @@ func (a *Approver) Warn(ctx context.Context, w approval.Warning) (approval.Messa
 		return "", err
 	}
 	kb := renewKeyboard(w.RequestID)
-	var sent message
-	err = a.api.call(ctx, "sendMessage", sendMessageParams{
-		ChatID:             a.userID,
-		Text:               t.html.String(),
-		ParseMode:          "HTML",
-		LinkPreviewOptions: noPreview,
-		ReplyMarkup:        &kb,
-	}, &sent)
+	m, _, err := a.sendToAll(ctx, t.html.String(), kb)
 	if err != nil {
 		return "", err
 	}
-	if sent.MessageID <= 0 || sent.Chat.ID != a.userID {
-		return "", errors.New("telegram: sendMessage: the answer names another chat, or no message")
-	}
-	m := messageID(sent.Chat.ID, sent.MessageID)
-	a.remember(m, kb.InlineKeyboard)
 	return m, nil
 }

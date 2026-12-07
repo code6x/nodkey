@@ -189,14 +189,22 @@ func (a *Approver) handle(ctx context.Context, u update, answer func(approval.An
 	tctx, cancel := context.WithTimeout(ctx, tapTimeout)
 	defer cancel()
 
-	ans, cause := a.check(q)
+	ans, cause, sending := a.check(q)
 	if cause != "" {
 		text := tapRefused
-		if q.From.ID != a.userID {
+		if !a.isApprover(q.From.ID) {
 			text = "" // say nothing to other users
 		}
 		a.answerTap(tctx, q, text)
 		a.report(ctx, q, cause)
+		return
+	}
+	if sending && q.Message.EditDate == 0 {
+		// The messages to the other approvers are still being sent. The
+		// message stays as it is, so the person can tap again. A tap on
+		// a message that someone else edited goes on to changed, and its
+		// report and alert.
+		a.answerTap(tctx, q, tapTooEarly)
 		return
 	}
 	handled, changedDeny := a.changed(tctx, q, ans)
@@ -262,28 +270,41 @@ func tapResult(action audit.Answer, err error) (string, audit.TapCause) {
 
 // check makes the checks of the Telegram code: the user, the chat, the
 // message and the button data. It returns the answer for the core, or why
-// the press does not count.
-func (a *Approver) check(q *callbackQuery) (approval.Answer, audit.TapCause) {
+// the press does not count. The press must come from an approver, in the
+// private chat with that approver, on a message that went to that
+// approver. The answer names the message that the core knows for the
+// request of that message (coreMessage).
+//
+// sending is true when Ask still sends the other messages of the request
+// of the tapped message (coreMessage).
+func (a *Approver) check(q *callbackQuery) (ans approval.Answer, cause audit.TapCause, sending bool) {
 	switch {
-	case q.From.ID != a.userID:
-		return approval.Answer{}, audit.TapOtherUser
+	case !a.isApprover(q.From.ID):
+		return approval.Answer{}, audit.TapOtherUser, false
 	case q.InlineMessageID != "":
-		return approval.Answer{}, audit.TapInlineMessage
+		return approval.Answer{}, audit.TapInlineMessage, false
 	case q.Message == nil || q.Message.MessageID <= 0:
-		return approval.Answer{}, audit.TapNoMessage
-	case q.Message.Chat.Type != "private" || q.Message.Chat.ID != a.userID:
-		return approval.Answer{}, audit.TapOtherChat
+		return approval.Answer{}, audit.TapNoMessage, false
+	case q.Message.Chat.Type != "private" || q.Message.Chat.ID != q.From.ID:
+		return approval.Answer{}, audit.TapOtherChat, false
+	}
+	m := messageID(q.Message.Chat.ID, q.Message.MessageID)
+	if sent, known := a.lookup(m); known && sent.user != 0 && sent.user != q.From.ID {
+		// The message went to another approver. The message ID holds the
+		// chat, so only a bug could get here.
+		return approval.Answer{}, audit.TapOtherChat, false
 	}
 	action, id, ok := parseData(q.Data)
 	if !ok || q.GameShortName != "" {
-		return approval.Answer{}, audit.TapBadData
+		return approval.Answer{}, audit.TapBadData, false
 	}
+	core, sending := a.coreMessage(m)
 	return approval.Answer{
 		RequestID: id,
 		Action:    action,
-		Message:   messageID(q.Message.Chat.ID, q.Message.MessageID),
+		Message:   core,
 		UserID:    q.From.ID,
-	}, ""
+	}, "", sending
 }
 
 // changed handles a press on a message that is not as Ask sent it: it was
@@ -305,7 +326,8 @@ func (a *Approver) check(q *callbackQuery) (approval.Answer, audit.TapCause) {
 //     message from before a restart. No request of this approver waits on
 //     it, so this is a late press.
 func (a *Approver) changed(ctx context.Context, q *callbackQuery, ans approval.Answer) (handled, deny bool) {
-	sent, known := a.lookup(ans.Message)
+	// The message that was tapped, not the one that the core knows.
+	sent, known := a.lookup(messageID(q.Message.Chat.ID, q.Message.MessageID))
 	if ans.Action == audit.AnswerRevoke {
 		// A Revoke only takes a right away, so a changed message is no
 		// reason to refuse it on the message of a grant (held), on one that
@@ -430,8 +452,8 @@ func (a *Approver) answerTap(ctx context.Context, q *callbackQuery, text string)
 
 // report logs a button press that did not count, and passes it to
 // Options.ForeignTap, at most refusedTapsPerMinute in a minute for each
-// budget: the presses of the approver, and those of other users. So
-// forged presses cannot crowd out the reports of the approver's own. It
+// budget: the presses of each approver, and those of other users. So
+// forged presses cannot crowd out the reports of an approver's own. It
 // counts the others, and logs how many it dropped.
 func (a *Approver) report(ctx context.Context, q *callbackQuery, cause audit.TapCause) {
 	a.reportAs(ctx, q, cause, "telegram: refused a button press")
@@ -444,8 +466,8 @@ func (a *Approver) reportAs(ctx context.Context, q *callbackQuery, cause audit.T
 	// A press on a message that someone else changed is always the
 	// approver's, as check runs first. It is named here too, so that its
 	// report can never move to the budget of other users.
-	own := q.From.ID == a.userID || cause == audit.TapEditedMessage
-	ok, dropped := a.takeReport(own)
+	own := a.isApprover(q.From.ID) || cause == audit.TapEditedMessage
+	ok, dropped := a.takeReport(own, q.From.ID)
 	a.logDropped(ctx, dropped, own)
 	if !ok {
 		return

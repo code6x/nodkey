@@ -72,7 +72,10 @@ what it protects against, and what it does not.
   as it is, section 5).
 - A pseudo-terminal for a masked command. On a terminal, `nodkey run`
   does not mask by default (section 5).
-- More than one approver, and Telegram and ntfy on one broker at once.
+- Telegram and ntfy on one broker at once, and more than one approver on
+  ntfy (an ntfy tap does not say who tapped). More than one Telegram
+  approver is built (section 7, "More than one approver"); rules for each
+  approver are not: every listed approver can approve every request.
 
 Each of these can become a GitHub issue later.
 
@@ -115,7 +118,9 @@ cannot use them: no flag, config key or variable turns them on
 Inside the broker, the approver and the stores sit behind small Go
 interfaces. There are two approvers, Telegram and ntfy (section 7), and
 four stores (`bws`, `bw`, `1password`, `infisical`). A broker uses one approver: its
-config has `[telegram]` or `[ntfy]` (section 14). Others, such as `sops`,
+config has `[telegram]` or `[ntfy]` (section 14). With `[telegram]`, that
+one approver can send each request to up to 10 people (section 7, "More
+than one approver"). Others, such as `sops`,
 can be added later without changing the rest.
 
 Dependencies are kept small on purpose: the Go standard library,
@@ -1134,11 +1139,13 @@ Not masked, for example:
   (`CHAT:MESSAGE`). So the same message number in another chat is another
   message.
 - The broker accepts a button press only when **all** of these are true:
-  - it comes from the configured Telegram user ID;
+  - it comes from a configured Telegram user ID (`user_id`, or one of
+    `user_ids`);
   - it comes from the private chat with that user, on a message there
     (a button of an inline message has no chat, so it never counts);
-  - it is on the message the broker sent for that request (same message
-    ID);
+  - it is on the message the broker sent for that request to that user
+    (same chat and message ID). A tap on another approver's message
+    never counts;
   - for an Approve, that message is as the broker sent it: nobody edited
     it, and it has the same buttons. A Deny counts on a changed message
     too (see below);
@@ -1276,9 +1283,10 @@ Not masked, for example:
   were not confirmed again; their taps find no waiting request.
 - The broker asks only for `callback_query` and `message` updates. A
   `message` is read only for the command `/grants` (section 8): the text
-  `/grants`, or `/grants@` and a name, with no space inside, from the
-  approver in the private chat with the approver, at most 3 answers in
-  any 60 seconds. Every other text sent to the bot is ignored, without an
+  `/grants`, or `/grants@` and a name, with no space inside, from an
+  approver in the private chat with that approver, at most 3 answers to
+  each approver in any 60 seconds. The answer goes to the chat of the
+  person who asked. Every other text sent to the bot is ignored, without an
   answer.
 - If `getUpdates` fails with a conflict (another program polls with the same
   token, or a webhook was set), the broker logs an alert and sends a
@@ -1422,6 +1430,72 @@ Not masked, for example:
   that fails while the broker stops says that no new try comes. So each
   client gets one such notice in each start, rarely more than one, and
   at most one try a minute.
+
+### More than one approver
+
+A broker that a small team shares can have more than one approver:
+`[telegram] user_ids = [A, B]`, at most 10 (section 14). `user_id = A`
+is the short form of one approver, and one approver works as before:
+the same messages, the same checks, the same audit entries.
+
+- A request goes to the **private chat of each approver**: one message
+  each, with the same text and buttons. The messages go out at the same
+  time. The core knows one message for the request: the first one in the
+  order of `user_ids` that went out. The Telegram code maps the message
+  of each approver to it. A tap counts only from a listed user, in that
+  user's own private chat, on the message that went to that user: the
+  checks of "How an answer is bound to one request", done for each user.
+- A message that cannot be sent to one approver (for example 403: the
+  person did not send `/start` to the bot, or blocked it) does not stop
+  the request, if the message went out to at least one approver. The
+  broker logs it, and the audit log gets an `error` entry with code
+  `approver_failed` and the `user_id` of that approver (section 9). If no
+  message went out, the request is denied, as with one approver. Each
+  send has its own limit of 20 seconds, so one slow chat does not hold
+  up the others: until all sends end, a tap is too early ("Not ready
+  yet"). A send that ran out of time may still have gone out; a tap on
+  that message never counts, because the broker does not know it. The
+  warning before the end of a standing grant goes out in the same way;
+  a warning that does not reach one approver is only logged, as it asks
+  for no decision.
+- **The first valid tap decides.** The core takes the request out of the
+  waiting list under one lock, so a second tap, on any message, cannot
+  count. Before the broker edits any message, it notes the final text of
+  every message of the request. So a late tap on another approver's
+  message is a normal late tap: it does not count, it raises no alert,
+  and the message gets the result again. Then the broker edits all the
+  messages, at the same time, and removes their buttons.
+- The result line says who decided: "by you" on the message of the
+  approver who tapped, and "by NAME" on the others, such as "👍 approved
+  for 15 min by Bea at 12:00:00". NAME comes from `[telegram] names` in
+  the config, or is the user ID. It is never Telegram's own display name:
+  the user chooses that, and can make it look like anything. With one
+  approver, the line says "by you", as before.
+- A started scheduled grant shows Revoke on the message of every
+  approver, and any approver can revoke it on their own message. The
+  warning before the end of a standing grant goes to every approver, and
+  any approver can tap Renew on their own message. The end of a grant
+  shows who approved it and who revoked it.
+- Notices go to `notice_chat_id`, which is required with two or more
+  approvers (section 14), so a notice is one message that the team
+  reads. Alerts, such as a polling conflict or a changed message, go to
+  the private chat of every approver; an alert fails only when it reached
+  nobody.
+- The budget of refused taps that are reported (section 7, "Telegram
+  details") is kept for each approver, apart from the budget of other
+  users. So one approver's taps cannot crowd out the reports of
+  another's.
+- The limits of section 8 count requests, not messages: a request to
+  three approvers is one message waiting, and one new message.
+- All approvers are equal: any listed approver can approve any request
+  of the broker. So the weakest Telegram account among them decides how
+  safe the broker is (THREAT-MODEL.md, T5).
+- A change of the list needs a restart, as every `[telegram]` change
+  (section 14, "Reload"). `nodkey broker config-diff` marks an added
+  approver with ⚠, because it widens who can approve.
+- Why private chats and not a group chat: a group can get new members,
+  and every member reads every request. Each approver's chat stays
+  private, and the private-chat check stays as it is.
 
 ### ntfy details
 
@@ -1596,6 +1670,9 @@ name exactly one client. The config check refuses all of these (section
   are denied too, because their messages would come during the pause.
   Messages that are already shown stay. A request that expired starts no
   pause.
+- With more than one approver (section 7), these limits count requests,
+  not messages: one request is one message, whatever the number of
+  approvers.
 - Requests covered by a grant or a "never ask" rule do not count, and no
   limit or pause applies to them. A request that is covered only in part
   needs a message, so it counts.
@@ -2113,12 +2190,12 @@ The fields of each event, after `seq`, `time`, `event` and `prev`:
 | `request` | the request fields; `message`: the exact text the approver saw, if a message was sent |
 | `decision` | the request fields; `user_id`: the Telegram user that answered, or 0 with ntfy; `channel`: only with ntfy, `ntfy:` and the answer topic, such as `ntfy:nodkey-answers`; `answer`: `approve_once`, `approve_window`, `deny` or `renew`; `window_minutes` for `approve_window`; for `renew`, the fields of the new standing grant (a new `request_id` and `grant_id`, `not_before` the time of the tap) and `renew_of`, the ID of the grant it renews |
 | `grant_used` | the request fields; `via`: `grant`, `never_rule`, `scheduled` or `standing` (then `grant_id` is in the request fields); for `standing` also `new_token_hash` |
-| `grant_ended` | the request fields of the `preapprove` request that made the grant, with its `grant_id`; `cause`: `used_up`, `ended`, `cancelled`, `denied`, `revoked`, `stopped`, `alarm`, `renewed` or `config_changed`; `uses_left` |
+| `grant_ended` | the request fields of the `preapprove` request that made the grant, with its `grant_id`; `cause`: `used_up`, `ended`, `cancelled`, `denied`, `revoked`, `stopped`, `alarm`, `renewed` or `config_changed`; `uses_left`; for `revoked` on Telegram, `user_id`: the approver who tapped Revoke |
 | `grant_alarm` | the request fields; `grant_id` (none for an unknown token); `cause`: `old_token`, `over_uses`, `outside_window`, `unknown_token` or `missed_window` |
 | `secret_sent`, `signed` | the request fields |
 | `denied` | the request fields; `cause`: `approver`, `expired`, `cancelled`, `not_allowed`, `limit`, `error`, or `no_tap` (a website login with the no-tap header that nothing covered, section 21.10) |
 | `foreign_tap` | Telegram only. `user_id`, `chat_id`, `message_id`, `data`: the button data, at most 64 bytes, and `cause`: why it did not count (section 7). An entry with cause `edited_message` can belong to a Deny that counted: its `data` is `d:` and the request ID, and that request has a `decision` entry with `deny` |
-| `error` | the request fields, if the failure is about one request; `code`: `store_failed`, `sign_failed`, `approver_failed` or `poll_conflict` |
+| `error` | the request fields, if the failure is about one request; `code`: `store_failed`, `sign_failed`, `approver_failed` or `poll_conflict`; `user_id` with `approver_failed` when the message of the request did not reach one approver of `user_ids`, while it reached another (section 7, "More than one approver") |
 | `log_recovered` | `torn_length` and `torn_sha256`: the length and the SHA-256 of the torn line |
 
 The request fields are `request_id`, `client`, `kind` (`secrets`,
@@ -2980,7 +3057,10 @@ known_hosts = "/etc/nodkey/known_hosts"
 [telegram]
 token_file = "${CREDENTIALS_DIRECTORY}/telegram-token"
 user_id = 123456789                 # the approver
-notice_chat_id = 123456789          # optional; default: the approver's chat
+# Or more than one approver (section 7, "More than one approver"):
+# user_ids = [123456789, 223456789] # at most 10; never with user_id
+# names = ["Ana", "Bea"]            # optional; in the order of user_ids
+notice_chat_id = 123456789          # optional; default: the approver's chat; required with user_ids of two or more
 timeout = "120s"                    # secrets
 ssh_timeout = "90s"                 # SSH signatures
 
@@ -3205,6 +3285,14 @@ More rules:
   `environment`, `path` and `name` are errors in any other store.
 - The config has exactly one approval channel: `[telegram]` or `[ntfy]`.
   Both at once is an error.
+- `[telegram]` has `user_id` or `user_ids`, never both. `user_ids` has 1
+  to 10 user IDs, each more than 0, none twice. With two or more,
+  `notice_chat_id` is required. `names` is optional, only with
+  `user_ids`: one name for each user ID, in the same order; a name is 1
+  to 16 letters, digits, spaces, `.`, `_` or `-`, has at least one
+  letter, starts and ends with a letter or digit, is not "you", and no
+  two are the same (case does not count). So the result line still fits
+  the room that a message keeps for it.
 - In `[ntfy]`, `server`, `request_topic`, `answer_topic` and `token_file`
   are required. `server` starts with `https://` and has a host and an
   optional path, but no user name, query or fragment. A topic is 1 to 64
