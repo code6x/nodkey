@@ -216,14 +216,14 @@ func TestAgentRotateToken(t *testing.T) {
 // a token file that is not safe stops the agent before it serves.
 func TestAgentGrantTokenArgs(t *testing.T) {
 	t.Parallel()
-	sock, file, err := parseAgentArgs([]string{"--socket", "/run/a.sock", "--grant-token=/x/token"})
+	sock, file, _, err := parseAgentArgs([]string{"--socket", "/run/a.sock", "--grant-token=/x/token"})
 	if err != nil || sock != "/run/a.sock" || file != "/x/token" {
 		t.Errorf("got %q %q %v", sock, file, err)
 	}
 	for _, args := range [][]string{
 		{"--grant-token"}, {"--grant-token", ""}, {"--grant-token", "a", "--grant-token", "b"},
 	} {
-		if _, _, err := parseAgentArgs(args); err == nil {
+		if _, _, _, err := parseAgentArgs(args); err == nil {
 			t.Errorf("%q passed", args)
 		}
 	}

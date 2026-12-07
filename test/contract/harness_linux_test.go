@@ -376,9 +376,11 @@ func start(t *testing.T, c call) *running {
 	// with SIGKILL before it checks how nodkey run ended.
 	r.cmd = exec.CommandContext(context.Background(), setup.nodkey, args...) //nolint:gosec // G204: the nodkey binary of the test.
 	// GORACE: a helper built with -race waits a second when it exits, unless
-	// told not to.
+	// told not to. An empty NODKEY_CONFIG counts as not set, so a client
+	// config that the developer chose never takes the place of the one
+	// of the test under HOME (exec keeps the last value of a name).
 	r.cmd.Env = append(os.Environ(), "HOME="+setup.home, helperVar+"="+c.helper, reportVar+"="+r.report,
-		"GORACE=atexit_sleep_ms=0")
+		"GORACE=atexit_sleep_ms=0", "NODKEY_CONFIG=")
 	if c.stdin != nil {
 		r.cmd.Stdin = bytes.NewReader(c.stdin)
 	}

@@ -105,7 +105,7 @@ const maxProcReads = 4
 const stopWait = 5 * time.Second
 
 // agentUsage is the help of nodkey ssh-agent.
-const agentUsage = `Usage: nodkey ssh-agent [--socket PATH] [--grant-token FILE]
+const agentUsage = `Usage: nodkey ssh-agent [--socket PATH] [--grant-token FILE] [--config FILE]
 
 Serve an SSH agent on a Unix socket, for ssh, git and Ansible. The SSH keys
 stay on the broker. For each login, the agent asks the broker for a
@@ -123,13 +123,17 @@ socket:
                  ... --daily or --weekly). One login is one use; the agent
                  saves the new token before ssh gets the signature. A
                  login that the grant does not cover is denied.
+  --config FILE  the client config, an absolute path. Without it, the
+                 config is the file in the environment variable
+                 NODKEY_CONFIG, or else ~/.config/nodkey/client.toml. For
+                 a second broker, run a second agent with its own
+                 --config and --socket.
 
 The message shows NODKEY_REASON from the environment of ssh as the reason.
-The agent cannot add, remove or lock keys. The client config is
-~/.config/nodkey/client.toml. nodkey ssh-agent runs until SIGINT or
-SIGTERM, and then removes the socket. It exits with 64 (wrong usage, or a
-token file that is not safe), 69 (the client config or the TLS key cannot
-be read) or 1 (the socket cannot be made).
+The agent cannot add, remove or lock keys. nodkey ssh-agent runs until
+SIGINT or SIGTERM, and then removes the socket. It exits with 64 (wrong
+usage, or a token file that is not safe), 69 (the client config or the TLS
+key cannot be read) or 1 (the socket cannot be made).
 `
 
 // SSHAgent runs nodkey ssh-agent with args, the arguments after
@@ -160,7 +164,8 @@ type agentRunner struct {
 	load func(path string) (*Broker, error)
 	// configPath returns the path of the client config: ConfigPath.
 	configPath func() (string, error)
-	// getenv reads the agent's own environment, for XDG_RUNTIME_DIR.
+	// getenv reads the agent's own environment, for XDG_RUNTIME_DIR and
+	// NODKEY_CONFIG.
 	getenv func(string) string
 	// checkDirs checks the directories on the way to the socket:
 	// config.CheckParentDirs.
@@ -207,7 +212,7 @@ func (r agentRunner) run(ctx context.Context, args []string, w io.Writer) int {
 		_, _ = io.WriteString(log, agentUsage)
 		return exitOK
 	}
-	path, tokenFile, err := parseAgentArgs(args)
+	path, tokenFile, configFlag, err := parseAgentArgs(args)
 	if err == nil && path == "" {
 		path, err = defaultSocket(r.getenv)
 	}
@@ -223,11 +228,11 @@ func (r agentRunner) run(ctx context.Context, args []string, w io.Writer) int {
 			return fail(log, exitUsage, err.Error())
 		}
 	}
-	configPath, err := r.configPath()
+	choice, err := ChooseConfig(configFlag, r.getenv, r.configPath)
 	if err != nil {
 		return fail(log, exitUnavailable, err.Error())
 	}
-	b, err := r.load(configPath)
+	b, err := loadChosen(r.load, choice)
 	if err != nil {
 		return fail(log, exitUnavailable, err.Error())
 	}
@@ -276,43 +281,46 @@ func stoppedBySignal(ctx context.Context, log io.Writer) (int, bool) {
 }
 
 // parseAgentArgs reads the arguments of nodkey ssh-agent: at most one
-// --socket PATH and --grant-token FILE, also with one dash and with "="
+// --socket PATH, --grant-token FILE and --config FILE, also with one dash and with "="
 // before the value, as the flag package reads them. It returns "" for an
 // option that is not given.
-func parseAgentArgs(args []string) (socket, tokenFile string, err error) {
+func parseAgentArgs(args []string) (socket, tokenFile, configFile string, err error) {
 	values := map[string]string{}
 	for rest := args; len(rest) > 0; {
 		arg := rest[0]
 		rest = rest[1:]
 		name, value, hasValue := splitOption(arg)
 		switch name {
-		case "socket", "grant-token":
+		case "socket", "grant-token", "config":
 		case "h", "help":
-			return "", "", errors.New("--help must be the only argument")
+			return "", "", "", errors.New("--help must be the only argument")
 		default:
 			if !strings.HasPrefix(arg, "-") {
-				return "", "", fmt.Errorf("unexpected argument %.64q", arg)
+				return "", "", "", fmt.Errorf("unexpected argument %.64q", arg)
 			}
-			return "", "", fmt.Errorf("unknown option %.64q", arg)
+			return "", "", "", fmt.Errorf("unknown option %.64q", arg)
 		}
 		if !hasValue {
 			if len(rest) == 0 {
-				return "", "", fmt.Errorf("--%s needs a value", name)
+				return "", "", "", fmt.Errorf("--%s needs a value", name)
 			}
 			value, rest = rest[0], rest[1:]
 		}
 		if _, set := values[name]; set {
-			return "", "", fmt.Errorf("--%s is given twice", name)
+			return "", "", "", fmt.Errorf("--%s is given twice", name)
 		}
 		if value == "" {
-			if name == "socket" {
-				return "", "", errors.New("--socket needs a path")
+			switch name {
+			case "socket":
+				return "", "", "", errors.New("--socket needs a path")
+			case "config":
+				return "", "", "", configValue(value, false)
 			}
-			return "", "", errors.New("--grant-token: give the path of a file")
+			return "", "", "", errors.New("--grant-token: give the path of a file")
 		}
 		values[name] = value
 	}
-	return values["socket"], values["grant-token"], nil
+	return values["socket"], values["grant-token"], values["config"], nil
 }
 
 // currentUID returns the user ID that runs nodkey.

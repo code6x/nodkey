@@ -192,8 +192,8 @@ nodkey run --secret GH_TOKEN=github-token \
    link, its directory or the file already controls that program (for
    `/usr/bin`, only root). If the command is not there, or cannot be
    run, the client exits at once (127 or 126, section 15), and nobody is
-   asked. Then it reads its config (`~/.config/nodkey/client.toml`,
-   section 14) and its TLS key, and connects to the broker over mutual
+   asked. Then it reads its config (`~/.config/nodkey/client.toml`, or
+   the file of `--config` or `NODKEY_CONFIG`, section 14) and its TLS key, and connects to the broker over mutual
    TLS (see [section 10](#10-decision-1-how-client-and-broker-connect)).
 2. The client sends `POST /v1/secrets` (section 10): for each variable, its
    name and the name of the secret, and the command line, the working
@@ -442,6 +442,7 @@ list in the code (`api.DeniedVar`) are the same.
 | `TF_WORKSPACE` | `terraform init` and `terraform plan` make a directory `terraform.tfstate.d/<value>`. |
 | `TF_LOG`, `TF_LOG_CORE` | terraform prints a log level that it does not know, in upper case: `Invalid log level: "<VALUE>"`. Checked with terraform 1.9.8 on 2026-11-03. |
 | `TF_LOG_PATH` | terraform writes its log to a file named after the value. |
+| `NODKEY_*` | nodkey itself. A `nodkey` call inside the command reads `NODKEY_CONFIG` as the path of its client config and `NODKEY_REASON` as its reason. It prints the path in an error, and the reason goes into the approval message. |
 | `NPM_CONFIG_*` | npm reads its settings from them, also in upper case. `npm run` runs `NPM_CONFIG_SCRIPT_SHELL`. `NPM_CONFIG_CACHE` and `NPM_CONFIG_LOGS_DIR` make a directory named after the value. npm prints others, such as `NPM_CONFIG_PROXY`: `npm warn invalid config proxy="<value>"`. |
 | `GOMEMLIMIT` | Every Go program, such as gh or docker, prints a value that is not valid, and stops. |
 | `GOFLAGS`, `GOTOOLCHAIN`, `GOPATH`, `GOROOT`, `GOEXPERIMENT`, `GO111MODULE`, `GOOS`, `GOARCH`, `GOTMPDIR` | The go command prints a value that it cannot use, and stops. |
@@ -3097,6 +3098,45 @@ broker_pin = "sha256:Q2b9...base64..."
 tls_key = "~/.config/nodkey/client.key"
 ```
 
+**The choice of the client config.** One machine can be a client of two
+brokers, each with its own client config and its own `tls_key`. The
+client commands `run`, `ssh-grant`, `ssh-agent`, `preapprove` and
+`doctor` take `--config FILE`; without it, they read the file in the
+environment variable `NODKEY_CONFIG`; without it (or when it is empty),
+`~/.config/nodkey/client.toml`. The flag wins over the variable. A file
+from the flag or the variable must be an absolute path: a relative path
+would depend on the working directory, which the agent chooses. An error
+says the reason first and names the path, for example `the client config
+must be an absolute path, not "team.toml" (from NODKEY_CONFIG); ...`. The
+file gets the same checks as the default file (owner and modes, strict
+keys). An error of a file from the flag or the variable says the reason
+first, and names the path and what chose it, for example `the client
+config does not exist: "/home/agent/team.toml" (from --config); ...` or
+`the client config "/home/agent/team.toml" (from NODKEY_CONFIG) cannot
+be used: ...`.
+
+- `nodkey agent-browser-plugin` takes `--config FILE` in the `args` of
+  its plugin entry, and never reads `NODKEY_CONFIG`: agent-browser may run
+  it with the environment of its daemon, not of the agent's shell.
+  `nodkey preapprove --login` must use the same config, because a tap on
+  one broker allows nothing on the other.
+- The broker commands never read `NODKEY_CONFIG`: `nodkey broker`,
+  `broker check`, `broker reload`, `doctor broker` (its `--config` is the
+  broker config) and `nodkey try` and `nodkey try run` (they use the
+  config of the trial, and `nodkey try run` refuses `--config`).
+- When `--config` or `NODKEY_CONFIG` chose the config, `nodkey run` sets
+  `NODKEY_CONFIG` to its path in the environment of the command, so a
+  `nodkey` call inside the command asks the same broker. With the default
+  file, the environment of the command does not change.
+- `NODKEY_*` is a refused `--secret` and `--totp` VAR (section 5), so a
+  secret value never goes into `NODKEY_CONFIG` or `NODKEY_REASON`.
+- `nodkey doctor` says what chose the config, in the detail of its
+  `config` check: `(chosen by --config)` or `(chosen by NODKEY_CONFIG)`.
+  For the default file, the detail is only the path, as before.
+- The agent can choose either broker for each command. It gains nothing:
+  it could already choose with another `HOME`, and each broker trusts
+  only the pins of its own config (THREAT-MODEL.md T55).
+
 Config files are strict: an unknown key is an error, so a typo cannot turn
 a rule off. Keys must be written exactly as above, in lower case: `ASK`
 is an unknown key. The error ends with `; this is nodkey VERSION, the key
@@ -3493,25 +3533,29 @@ nodkey broker [--config FILE]
 nodkey broker reload [--config FILE] [--timeout DURATION]
 nodkey broker check [--config FILE] [--files DIR] [--credentials DIR]
 nodkey broker config-diff [--short] [--max-chars N] OLD NEW
-nodkey run [--secret VAR=NAME]... [--totp VAR=NAME] [--grant-token FILE] [--reason TEXT] [--mask | --no-mask] -- COMMAND [ARGS...]
-nodkey ssh-agent [--socket PATH] [--grant-token FILE]
-nodkey ssh-grant --key NAME --user USER --host NAME... --for DURATION [--reason TEXT]
+nodkey run [--secret VAR=NAME]... [--totp VAR=NAME] [--grant-token FILE] [--reason TEXT] [--mask | --no-mask] [--config FILE] -- COMMAND [ARGS...]
+nodkey ssh-agent [--socket PATH] [--grant-token FILE] [--config FILE]
+nodkey ssh-grant --key NAME --user USER --host NAME... --for DURATION [--reason TEXT] [--config FILE]
 nodkey preapprove (--secret NAME... | --key NAME --user USER --host NAME...) --until TIME --uses N [--from TIME] [--reason TEXT]
 nodkey preapprove (--secret NAME... | --key NAME --user USER --host NAME...) (--daily HH:MM-HH:MM | --weekly DAYS HH:MM-HH:MM) --until TIME [--from TIME] [--uses N] --grant-token FILE [--reason TEXT]
 nodkey preapprove --cancel ID
 nodkey preapprove --login ITEM --url URL [--reason TEXT]
-nodkey agent-browser-plugin
+nodkey agent-browser-plugin [--config FILE]
 nodkey try
 nodkey try run [--secret VAR=NAME]... [--reason TEXT] -- COMMAND [ARGS...]
 nodkey keygen --out FILE
 nodkey audit verify FILE [--anchor SEQ:HASH]... [--anchors FILE|-]
 nodkey update [--version X.Y.Z] [--gh PATH] [--reinstall]
-nodkey doctor [--offline] [--json]
+nodkey doctor [--config FILE] [--offline] [--json]
 nodkey doctor broker [--config FILE] [--json]
 nodkey version [--offline]
 nodkey --version [--offline]
 nodkey help [COMMAND]
 ```
+
+Each form of `nodkey preapprove` also takes `--config FILE`. On the
+client commands, `--config FILE` and `NODKEY_CONFIG` choose the client
+config (section 14, "The choice of the client config").
 
 `nodkey --version` and `nodkey -version` do the same as `nodkey version`.
 `nodkey help` prints the list of commands on stdout. `nodkey help
@@ -4099,13 +4143,15 @@ Unix socket until `SIGINT` or `SIGTERM` (section 6). It holds no SSH key.
   TLS key cannot be read (as `nodkey run`), and with 1 when it cannot make
   its socket.
 
-`nodkey doctor [--offline] [--json]` checks the setup of a client, as the
+`nodkey doctor [--config FILE] [--offline] [--json]` checks the setup of a client, as the
 user of the agent. It is read only: it changes nothing, and it reads no
 secret value. It runs these checks, in this order:
 
 1. `version`: the version of this nodkey, and a newer release. With
    `--offline` it does not ask GitHub.
-2. `config`: the client config and the TLS key load.
+2. `config`: the client config and the TLS key load. The detail is the
+   path, and what chose it: `(chosen by --config)` or `(chosen by
+   NODKEY_CONFIG)`. For the default file, it is only the path, as before.
 3. `broker`: the call to the broker, which is the key list of `nodkey
    ssh-agent`. It needs no tap on the phone.
 4. `broker version`: the version of the broker, from that call.

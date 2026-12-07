@@ -55,7 +55,7 @@ Commands:
             only print its changes; run it as root
   changes --since X.Y.Z
             print the changes after X.Y.Z from the built-in changelog
-  doctor [--offline] [--json]
+  doctor [--config FILE] [--offline] [--json]
             check the setup of this client, read only, and say how to
             fix each problem
   doctor broker [--config FILE] [--json]

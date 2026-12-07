@@ -236,6 +236,7 @@ var (
 		"LC_",          // bash and perl print a locale that is not valid; ssh sends LC_ names to the server
 		"LD_",          // the dynamic loader prints LD_PRELOAD, LD_AUDIT and LD_DEBUG, and loads code
 		"NPM_CONFIG_",  // npm runs NPM_CONFIG_SCRIPT_SHELL, and makes or prints its other settings
+		"NODKEY_",      // nodkey itself: a nested call reads NODKEY_CONFIG and NODKEY_REASON, and prints them in errors
 		"RESOLV_",      // the glibc resolver prints a RESOLV_MULTI or RESOLV_REORDER that is not valid
 		"TF_CLI_ARGS_", // terraform adds TF_CLI_ARGS_plan and the like to the options of one command
 	}
