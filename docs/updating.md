@@ -29,6 +29,27 @@ config before applying it:
 nodkey broker check --config ./broker.toml
 ```
 
+**What changed (#250).** The client and the broker refuse a variable
+name that starts with `NODKEY_` in `--secret VAR=NAME` and
+`--totp VAR=NAME`. A `nodkey` call inside the command reads
+`NODKEY_CONFIG` and `NODKEY_REASON`, so a secret value there could be
+printed or shown in a message. The client commands now also read
+`NODKEY_CONFIG` as the path of the client config.
+
+**Who is affected.** A caller that puts a secret into a `NODKEY_`
+variable, and a caller that already has a variable `NODKEY_CONFIG` in
+its environment for some other use. Callers that use neither see no
+change: without `--config` and `NODKEY_CONFIG`, the config is
+`~/.config/nodkey/client.toml`, as before, and the command gets no
+`NODKEY_CONFIG`.
+
+**What to do.** Use another name for the variable, and unset a
+`NODKEY_CONFIG` that is not the absolute path of a client config:
+
+```sh
+nodkey run --secret APP_TOKEN=github-token -- my-tool
+```
+
 ## Updating from 0.8.0 or older
 
 **What changed (#225).** A client may ask for a secret of a

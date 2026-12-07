@@ -2043,6 +2043,34 @@ What nodkey does not do:
 Risk that remains: medium for one approved code (any write of that
 account for about 30 s), and the number of uses for a scheduled grant.
 
+**T55. The agent chooses another broker, or a secret goes into
+`NODKEY_CONFIG`.**
+A client machine can be a client of two brokers: `--config FILE` or
+`NODKEY_CONFIG` chooses the client config (DESIGN.md section 14). The
+agent can choose either broker for each command.
+What nodkey does:
+- **No gain from the choice.** The agent could already choose with
+  another `HOME`. Each broker trusts only the pins in its own config,
+  checks each request as before, and asks its own approver. The message
+  shows which client asks, so a request to the wrong broker is a request
+  that its approver denies.
+- **An absolute path only.** A relative path from the flag or the
+  variable is an error, so the working directory cannot change the
+  config. The file gets the checks of the default file: owner and modes,
+  and strict keys.
+- **The plugin does not read the variable.** agent-browser may start
+  `nodkey agent-browser-plugin` with the environment of its daemon; only
+  `--config` in its plugin entry chooses its config.
+- **The broker commands never read it.** `nodkey broker`, `broker check`,
+  `broker reload`, `doctor broker` and `nodkey try` use only their own
+  config, so a variable in root's shell cannot change them.
+- **No secret in a `NODKEY_` variable.** `NODKEY_*` is a refused VAR, on
+  the client and in `api.DeniedVar`. Else `--secret NODKEY_CONFIG=NAME`
+  would put a value where a nested `nodkey` call prints it in an error,
+  and `NODKEY_REASON` would put it into the approval message.
+Risk that remains: none beyond T11. A person who taps for the wrong
+broker still reads the client and the command in the message.
+
 ## 7. Assumptions
 
 - The broker host is patched, has no agent on it, and only the owner has

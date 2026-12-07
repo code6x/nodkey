@@ -39,7 +39,7 @@ const (
 )
 
 // runUsage is the help of nodkey run.
-const runUsage = `Usage: nodkey run [--secret VAR=NAME]... [--totp VAR=NAME] [--grant-token FILE] [--reason TEXT] [--mask | --no-mask] -- COMMAND [ARGS...]
+const runUsage = `Usage: nodkey run [--secret VAR=NAME]... [--totp VAR=NAME] [--grant-token FILE] [--reason TEXT] [--mask | --no-mask] [--config FILE] -- COMMAND [ARGS...]
 
 Ask the broker for secrets, and wait until a person approves the request
 on the phone. Then run COMMAND, with the value of the secret NAME in the
@@ -69,6 +69,12 @@ environment variable VAR. nodkey never prints a value.
                      a terminal (see below).
   --no-mask          do not mask: COMMAND replaces nodkey, and its output
                      is not checked.
+  --config FILE      the client config, an absolute path. Without it, the
+                     config is the file in the environment variable
+                     NODKEY_CONFIG, or else ~/.config/nodkey/client.toml.
+                     When --config or NODKEY_CONFIG chose the config,
+                     COMMAND gets NODKEY_CONFIG with its path, so a nodkey
+                     call in COMMAND uses the same broker.
 
 By default, nodkey replaces each value in the stdout and stderr of COMMAND
 with ***. COMMAND then runs as a child of nodkey, and its stdout and stderr
@@ -77,8 +83,7 @@ another form. When stdout and stderr of nodkey are both a terminal,
 COMMAND replaces nodkey and owns the terminal, and its output is not
 masked: a person reads it there, not an agent.
 
-The client config is ~/.config/nodkey/client.toml. nodkey run exits with
-the exit code of COMMAND, or with 64 (wrong usage), 69 (the broker cannot
+nodkey run exits with the exit code of COMMAND, or with 64 (wrong usage), 69 (the broker cannot
 be reached), 77 (denied), 126 (COMMAND cannot be run) or 127 (COMMAND was
 not found). SIGINT or SIGTERM while it waits cancel the request.
 `
@@ -117,11 +122,12 @@ func Run(args []string, stderr io.Writer, version string) int {
 
 // RunWithConfig is Run with the client config at path, in place of
 // ConfigPath. nodkey try run uses it with the config of the trial, so it
-// never reads ~/.config/nodkey/client.toml.
+// never reads ~/.config/nodkey/client.toml. It refuses --config and does
+// not read NODKEY_CONFIG.
 func RunWithConfig(args []string, stderr io.Writer, version, path string) int {
 	r := runner{load: Load, configPath: func() (string, error) { return path, nil }, environ: os.Environ,
 		exec: syscall.Exec, notDumpable: notDumpable, masked: runMasked, terminal: onTerminal,
-		version: version}
+		version: version, fixedConfig: true}
 	return r.main(args, stderr)
 }
 
@@ -149,6 +155,9 @@ type runner struct {
 	terminal func() bool
 	// version is the version of nodkey (warnVersions); "" sends none.
 	version string
+	// fixedConfig is set for nodkey try run: configPath is the only
+	// config, so --config is refused and NODKEY_CONFIG is not read.
+	fixedConfig bool
 }
 
 // main is Run with the parts of r.
@@ -180,6 +189,9 @@ func (r runner) run(ctx context.Context, args []string, w io.Writer, beforeExec 
 		return exitOK
 	}
 	o, err := parseArgs(args)
+	if err == nil && r.fixedConfig && o.config != "" {
+		err = errors.New("--config cannot be used here: nodkey try run uses the client config of the trial")
+	}
 	if err != nil {
 		return UsageError(stderr, "run", err.Error())
 	}
@@ -214,11 +226,15 @@ func (r runner) run(ctx context.Context, args []string, w io.Writer, beforeExec 
 		}
 		hdr = http.Header{api.GrantTokenHeader: {tok.Reveal()}}
 	}
-	configPath, err := r.configPath()
+	getenv := func(name string) string { return lookupEnv(env, name) }
+	if r.fixedConfig {
+		getenv = func(string) string { return "" }
+	}
+	choice, err := ChooseConfig(o.config, getenv, r.configPath)
 	if err != nil {
 		return fail(stderr, exitUnavailable, err.Error())
 	}
-	b, err := r.load(configPath)
+	b, err := loadChosen(r.load, choice)
 	if err != nil {
 		return fail(stderr, exitUnavailable, err.Error())
 	}
@@ -249,6 +265,16 @@ func (r runner) run(ctx context.Context, args []string, w io.Writer, beforeExec 
 		return fail(stderr, exitUnavailable, err.Error())
 	}
 	envv, err := commandEnv(env, o.secrets, ans)
+	switch {
+	case err != nil:
+	case r.fixedConfig:
+		// nodkey try run: nothing chose a config, so the command gets
+		// no NODKEY_CONFIG from the environment either.
+		envv = dropEnv(envv, ConfigVar)
+	case choice.Source != FromDefault:
+		// A nodkey call inside the command talks to the same broker.
+		envv = setEnv(envv, ConfigVar, choice.Path)
+	}
 	// The output is masked by default; on a terminal, the command owns it.
 	mask := o.mask || (!o.noMask && !r.terminal())
 	var values [][]byte
@@ -395,8 +421,11 @@ type runOptions struct {
 	// mask is --mask: the command's output is masked, also on a terminal.
 	mask bool
 	// noMask is --no-mask: the command replaces nodkey (execve).
-	noMask  bool
-	command []string
+	noMask bool
+	// config is the file of --config ("" when it is not given).
+	config    string
+	configSet bool
+	command   []string
 }
 
 // parseArgs reads the arguments of nodkey run: the options, "--", and the
@@ -428,7 +457,7 @@ func parseArgs(args []string) (*runOptions, error) {
 		}
 		name, value, hasValue := splitOption(arg)
 		switch name {
-		case "secret", "totp", "reason", "grant-token":
+		case "secret", "totp", "reason", "grant-token", "config":
 		case "mask":
 			switch {
 			case hasValue:
@@ -467,6 +496,13 @@ func parseArgs(args []string) (*runOptions, error) {
 				return nil, fmt.Errorf("--%s needs a value", name)
 			}
 			value, rest = rest[0], rest[1:]
+		}
+		if name == "config" {
+			if err := configValue(value, o.configSet); err != nil {
+				return nil, err
+			}
+			o.config, o.configSet = value, true
+			continue
 		}
 		if name == "grant-token" {
 			if o.grantToken != "" {
@@ -613,6 +649,23 @@ func absolute(path string) (string, error) {
 		wd += "/"
 	}
 	return wd + path, nil
+}
+
+// setEnv returns env with name set to value: every entry of name is
+// dropped, and one is added at the end.
+func setEnv(env []string, name, value string) []string {
+	return append(dropEnv(env, name), name+"="+value)
+}
+
+// dropEnv returns env without any entry of name.
+func dropEnv(env []string, name string) []string {
+	out := make([]string, 0, len(env)+1)
+	for _, kv := range env {
+		if k, _, _ := strings.Cut(kv, "="); k != name {
+			out = append(out, kv)
+		}
+	}
+	return out
 }
 
 // lookupEnv returns the value of the variable name in env, or "". As in
