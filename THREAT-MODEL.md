@@ -29,8 +29,8 @@ access to another machine and asks a person before each use.
 
 | actor | trust |
 |---|---|
-| the approver (the person) | Trusted. Their judgment is the security check. |
-| the approver's phone and Telegram account | Trusted. Anyone who can use this account can approve. So the account must not be logged in on any agent machine (see T7). |
+| the approver (the person) | Trusted. Their judgment is the security check. With `[telegram] user_ids`, each listed person is an approver, and each is trusted alike: any of them can approve any request of the broker. |
+| the approver's phone and Telegram account | Trusted. Anyone who can use this account can approve. So the account must not be logged in on any agent machine (see T7). With more than one approver, this holds for each account, and the weakest of them decides how safe the broker is (see T5). |
 | Telegram's servers | Trusted to deliver messages and to say truthfully who pressed a button. They see the message text, never a secret value that nodkey fetched. |
 | the ntfy server and its operator (only with `[ntfy]`) | Trusted to deliver messages and answers, and not to change them. Whoever runs the server can forge an answer, as Telegram could, and sees the message text, never a secret value that nodkey fetched. Use a server that you run yourself (see T40). |
 | everyone who can read the ntfy request topic (only with `[ntfy]`) | Trusted as the approver. ntfy does not say who pressed a button, so anyone who can read the request topic can approve. So it must be read only on the approver's phone, never on an agent machine (see T40). |
@@ -49,7 +49,9 @@ access to another machine and asks a person before each use.
 
 1. **No use without a yes.** The agent cannot get a secret or an SSH
    signature unless the approver tapped Approve for that request, or a grant
-   or a "never ask" rule allows it.
+   or a "never ask" rule allows it. With more than one approver
+   (`[telegram] user_ids`), one Approve of any listed approver is enough:
+   the first valid tap decides.
 2. **The SSH key stays on the broker.** The agent gets signatures, never the
    key.
 3. **A signature works for one session only.** It is bound to one SSH
@@ -207,19 +209,35 @@ its text.
 Risk that remains: none known.
 
 **T5. Someone else presses the button.**
-The broker accepts only the configured Telegram user ID, in the private
-chat with that user.
+The broker accepts only the configured Telegram user IDs (`user_id`, or
+the list `user_ids`), each in the private chat with that user, on the
+message that the broker sent to that user. A tap on the message of
+another approver, or in another chat, does not count. With more than one
+approver, each request goes to each approver's private chat, never to a
+group: a group can get new members, and every member reads every
+request.
 The bot also reads text messages, for the command `/grants` only
 (DESIGN.md section 8). It answers only the text `/grants` (or `/grants@`
-and a name) from the approver, in the private chat with the
-approver, at most 3 times in any 60 seconds, and only in that chat. The
+and a name) from an approver, in the private chat with that
+approver, at most 3 times in any 60 seconds for each approver, and only
+in that chat. The
 answer lists the standing grants: the machine, the secrets, the windows,
 the last use and the end. It never has a token or a hash. Any other text,
 and any text from another user or chat, is ignored without an answer, so
 nobody else learns of the grants, and nobody can make the bot send many
 messages. A command can approve, renew or end nothing.
 Risk that remains: see T7. Someone who can use the approver's account
-can read the list.
+can read the list. With more than one approver, **any listed approver can
+approve any request** of the broker, so the weakest Telegram account
+among them decides: one account that is taken over, or logged in on an
+agent machine, can approve everything. Rules for each approver are not
+built (DESIGN.md section 3). List only people who need to approve, check
+each account as in T7, and read `nodkey broker config-diff`: it marks an
+added approver with ⚠. The audit log names who tapped (`user_id` in
+`decision`, `foreign_tap`, and `grant_ended` with cause `revoked`), so a
+tap of the wrong person can be found later. The message shows the name
+of who decided from the config, never Telegram's display name, which the
+user chooses.
 
 **T6. The bot token is stolen.**
 With the token, an attacker can read updates before the broker does, send
@@ -286,8 +304,11 @@ What to do:
   need.
 - Better: use a Telegram account that is logged in only on the phone.
 - Turn on Telegram's two-step verification and a passcode on the app.
+- With more than one approver (`user_ids`), all of this holds for every
+  listed account: each one can approve every request alone.
 
 Risk that remains: real. nodkey cannot see which device pressed a button.
+Each added approver is one more account that can be taken over.
 A passkey page is a possible later step.
 
 **T8. Approval fatigue.** The person taps Approve without reading.
@@ -310,7 +331,9 @@ Risk that remains: the person may still tap without reading.
 
 **T9. The agent floods the phone.**
 Per client: at most 5 waiting messages and 6 new messages in any 60
-seconds; a queue of at most 10; after a Deny, requests for the same secret
+seconds (with more than one approver, these count requests: a request
+to three approvers counts once, and each approver gets at most as many
+messages as one approver would); a queue of at most 10; after a Deny, requests for the same secret
 or key are denied without a message for 60 seconds, also those that
 already wait in the queue. A request leaves the queue only with at least
 30 seconds left, so no message comes that cannot be answered in time. A
@@ -330,6 +353,10 @@ one try an hour after a failure. So do the notices about a security
 release (T34): the one for the broker, which comes once a day and makes a
 sound, and the silent one for a client, which comes at most once for each
 client in each round of a daily check.
+With more than one approver, notices go to `notice_chat_id`, which is then
+required, so a notice is one message, and the notice limits stay as they
+are. The budget of refused taps that the audit log gets is kept for each
+approver, so one approver's taps cannot hide another's.
 Risk that remains: low. Telegram counts all the messages of the notice
 chat. With up to 3 notices about versions in a minute, such as right
 after a start, about 18 notices of "never ask" uses already pass the
@@ -653,6 +680,25 @@ before they install anything (DESIGN.md section 18). What they trust:
   a file. Its update check uses a made-up bundle and a fake gh, so it
   proves nothing about the attestation; only the release workflow on
   `main` can make one.
+- The Release checklist workflow runs code from the base branch. It
+  reads a bounded result artifact as data from the Release check run
+  for the release PR head and run attempt. It can update the checklist
+  and the commit status. Owner approval, the merge, and publication
+  are separate steps. The checklist and `release-ready` are records for
+  the owner, not access checks: anyone who can edit the PR can tick a
+  box. The merge permission and the `verify` gate protect a release.
+  The Release checklist workflow starts only from `workflow_run`, never
+  from an event of a pull request.
+- The PR title workflow (the title check and the behavior-change gate,
+  a required check of `main`) is a `pull_request` workflow: its steps
+  come from the pull request. A pull request from a fork gets a token
+  that can only read and no secrets; a pull request from a branch here
+  needs write access, which can already change workflows. It runs
+  `tools/prgate` from the base commit. A pull request
+  that changes `pr-title.yml` can change its own check, so the owner
+  reads such a change before trusting its check (docs/releasing.md).
+  The gate is a record for the reader of the release notes, not an
+  access check.
 - The release is published only after the `verify` job has checked the
   files of the draft, with read access only: their names, `SHA256SUMS`,
   the attestation with the production identity, the version in each
@@ -1537,7 +1583,9 @@ config from a pull request, such as a line break in a path, cannot add
 lines to a CI log. A config that passes the check can still fail at the reload, on
 a check that needs a credential; the reload then keeps the old config.
 The check is no part of what the broker trusts: the broker checks every
-config again when it loads it.
+config again when it loads it. All three paths (startup, reload and
+`broker check`) reject a `${CREDENTIALS_DIRECTORY}/` suffix that is
+empty, absolute or leaves the directory when cleaned.
 
 `nodkey broker config-diff` (issue #174) shows the owner what a config
 change means, before it is applied. Its risk is a change that widens
@@ -2021,6 +2069,34 @@ What nodkey does not do:
   `[secret.*]`, with its own rule.
 Risk that remains: medium for one approved code (any write of that
 account for about 30 s), and the number of uses for a scheduled grant.
+
+**T55. The agent chooses another broker, or a secret goes into
+`NODKEY_CONFIG`.**
+A client machine can be a client of two brokers: `--config FILE` or
+`NODKEY_CONFIG` chooses the client config (DESIGN.md section 14). The
+agent can choose either broker for each command.
+What nodkey does:
+- **No gain from the choice.** The agent could already choose with
+  another `HOME`. Each broker trusts only the pins in its own config,
+  checks each request as before, and asks its own approver. The message
+  shows which client asks, so a request to the wrong broker is a request
+  that its approver denies.
+- **An absolute path only.** A relative path from the flag or the
+  variable is an error, so the working directory cannot change the
+  config. The file gets the checks of the default file: owner and modes,
+  and strict keys.
+- **The plugin does not read the variable.** agent-browser may start
+  `nodkey agent-browser-plugin` with the environment of its daemon; only
+  `--config` in its plugin entry chooses its config.
+- **The broker commands never read it.** `nodkey broker`, `broker check`,
+  `broker reload`, `doctor broker` and `nodkey try` use only their own
+  config, so a variable in root's shell cannot change them.
+- **No secret in a `NODKEY_` variable.** `NODKEY_*` is a refused VAR, on
+  the client and in `api.DeniedVar`. Else `--secret NODKEY_CONFIG=NAME`
+  would put a value where a nested `nodkey` call prints it in an error,
+  and `NODKEY_REASON` would put it into the approval message.
+Risk that remains: none beyond T11. A person who taps for the wrong
+broker still reads the client and the command in the message.
 
 ## 7. Assumptions
 

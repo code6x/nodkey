@@ -160,7 +160,8 @@ func (d *differ) channel(old, next *Broker) {
 		d.add("broker", "", true, "the approval channel: changed from [telegram] to [ntfy] (server %s)", q(next.Ntfy.Server))
 		return
 	case old.Ntfy != nil && next.Ntfy == nil:
-		d.add("broker", "", true, "the approval channel: changed from [ntfy] to [telegram] (user_id %d)", next.Telegram.UserID)
+		d.add("broker", "", true, "the approval channel: changed from [ntfy] to [telegram] (approvers %s)",
+			strings.Trim(fmt.Sprint(next.Telegram.Approvers()), "[]"))
 		return
 	}
 	timeouts := func(sec string, ot, os, nt, ns time.Duration) {
@@ -190,13 +191,53 @@ func (d *differ) channel(old, next *Broker) {
 	if o.TokenFile != n.TokenFile {
 		d.add("broker", "", true, "[telegram] token_file: changed from %s to %s", q(o.TokenFile), q(n.TokenFile))
 	}
-	if o.UserID != n.UserID {
-		d.add("broker", "", true, "[telegram] user_id: the approver changed from %d to %d", o.UserID, n.UserID)
-	}
+	d.approvers(o, n)
 	if o.NoticeChatID != n.NoticeChatID {
 		d.add("broker", "", true, "[telegram] notice_chat_id: the notices go to %d, not %d", n.NoticeChatID, o.NoticeChatID)
 	}
 	timeouts("[telegram]", o.Timeout, o.SSHTimeout, n.Timeout, n.SSHTimeout)
+}
+
+// approvers compares the approvers of [telegram]. With one approver in
+// both configs, it is the user_id line as before. An added approver
+// widens: that person can approve every request of the broker. A removed
+// one narrows. A new name changes only what a message shows.
+func (d *differ) approvers(o, n Telegram) {
+	oa, na := o.Approvers(), n.Approvers()
+	if len(oa) == 1 && len(na) == 1 {
+		key := "user_id"
+		if o.List != nil || n.List != nil {
+			key = "user_ids"
+		}
+		switch {
+		case oa[0] != na[0]:
+			d.add("broker", "", true, "[telegram] %s: the approver changed from %d to %d", key, oa[0], na[0])
+		case (o.List == nil) != (n.List == nil):
+			d.add("broker", "", false, "[telegram] user_ids: the same approver, written as user_id or user_ids")
+		}
+	} else {
+		for _, id := range na {
+			if !slices.Contains(oa, id) {
+				d.add("broker", "", true, "[telegram] user_ids: approver %d added; this person can approve every request", id)
+			}
+		}
+		for _, id := range oa {
+			if !slices.Contains(na, id) {
+				d.add("broker", "", false, "[telegram] user_ids: approver %d removed", id)
+			}
+		}
+		if len(oa) == len(na) && !slices.Equal(oa, na) && !slices.ContainsFunc(na, func(id int64) bool {
+			return !slices.Contains(oa, id)
+		}) {
+			d.add("broker", "", false, "[telegram] user_ids: the same approvers in a new order")
+		}
+	}
+	for _, id := range na {
+		if o.ApproverName(id) != n.ApproverName(id) && slices.Contains(oa, id) {
+			d.add("broker", "", false, "[telegram] names: approver %d is shown as %s, not %s", id,
+				q(n.ApproverName(id)), q(o.ApproverName(id)))
+		}
+	}
 }
 
 func (d *differ) clients(old, next *Broker) {
@@ -707,7 +748,7 @@ func (d *differ) unknown(old, next *Broker) {
 // is not here is compared by unknown.
 var compared = map[reflect.Type][]string{
 	reflect.TypeFor[Broker]():           {"Path", "Sum", "Listen", "TLSKey", "AuditLog", "KnownHostsFile", "KnownHosts"},
-	reflect.TypeFor[Telegram]():         {"TokenFile", "UserID", "NoticeChatID", "Timeout", "SSHTimeout"},
+	reflect.TypeFor[Telegram]():         {"TokenFile", "UserID", "List", "NoticeChatID", "Timeout", "SSHTimeout"},
 	reflect.TypeFor[Ntfy]():             {"Server", "RequestTopic", "AnswerTopic", "TokenFile", "Timeout", "SSHTimeout"},
 	reflect.TypeFor[Updates]():          {"Check"},
 	reflect.TypeFor[PreapproveLimits](): {"MaxAhead", "MaxOpen", "MaxUses", "MaxGrants"},

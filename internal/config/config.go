@@ -341,6 +341,10 @@ func parsePath(section, key, p string) (string, error) {
 	if p == "" {
 		return "", fmt.Errorf("%s: is missing", place(section, key))
 	}
+	if name, ok := strings.CutPrefix(p, credentialsRef+"/"); ok && (!filepath.IsLocal(name) || filepath.Clean(name) == ".") {
+		return "", fmt.Errorf(`%s: the path leaves ${CREDENTIALS_DIRECTORY} or has no name; write it as ${CREDENTIALS_DIRECTORY}/NAME, with no .. components`,
+			place(section, key))
+	}
 	x, err := ExpandPath(p)
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", place(section, key), err)

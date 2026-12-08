@@ -1,0 +1,38 @@
+name: Release checklist
+
+# Only workflow_run starts this workflow. release-please changes the
+# release pull request from a run of Release on main, and this workflow
+# refreshes the checklist when that run ends. The pull_request_target
+# trigger was removed: since 2026-12-03 it ended with startup_failure
+# (#247).
+on:
+  workflow_run:
+    workflows: [Release, Release check]
+    # A run that starts clears the old result: the status goes to pending.
+    types: [requested, in_progress, completed]
+    branches: [main, release-please--branches--main]
+
+permissions: {}
+
+jobs:
+  refresh:
+    if: github.event_name == 'workflow_run'
+    concurrency:
+      group: release-checklist
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+      statuses: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # For workflow_run, github.sha is the newest commit of main.
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - run: python3 scripts/release-checklist.py
+        env:
+          GH_TOKEN: ${{ github.token }}

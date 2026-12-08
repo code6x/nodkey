@@ -72,7 +72,10 @@ what it protects against, and what it does not.
   as it is, section 5).
 - A pseudo-terminal for a masked command. On a terminal, `nodkey run`
   does not mask by default (section 5).
-- More than one approver, and Telegram and ntfy on one broker at once.
+- Telegram and ntfy on one broker at once, and more than one approver on
+  ntfy (an ntfy tap does not say who tapped). More than one Telegram
+  approver is built (section 7, "More than one approver"); rules for each
+  approver are not: every listed approver can approve every request.
 
 Each of these can become a GitHub issue later.
 
@@ -115,7 +118,9 @@ cannot use them: no flag, config key or variable turns them on
 Inside the broker, the approver and the stores sit behind small Go
 interfaces. There are two approvers, Telegram and ntfy (section 7), and
 four stores (`bws`, `bw`, `1password`, `infisical`). A broker uses one approver: its
-config has `[telegram]` or `[ntfy]` (section 14). Others, such as `sops`,
+config has `[telegram]` or `[ntfy]` (section 14). With `[telegram]`, that
+one approver can send each request to up to 10 people (section 7, "More
+than one approver"). Others, such as `sops`,
 can be added later without changing the rest.
 
 Dependencies are kept small on purpose: the Go standard library,
@@ -192,8 +197,8 @@ nodkey run --secret GH_TOKEN=github-token \
    link, its directory or the file already controls that program (for
    `/usr/bin`, only root). If the command is not there, or cannot be
    run, the client exits at once (127 or 126, section 15), and nobody is
-   asked. Then it reads its config (`~/.config/nodkey/client.toml`,
-   section 14) and its TLS key, and connects to the broker over mutual
+   asked. Then it reads its config (`~/.config/nodkey/client.toml`, or
+   the file of `--config` or `NODKEY_CONFIG`, section 14) and its TLS key, and connects to the broker over mutual
    TLS (see [section 10](#10-decision-1-how-client-and-broker-connect)).
 2. The client sends `POST /v1/secrets` (section 10): for each variable, its
    name and the name of the secret, and the command line, the working
@@ -442,6 +447,7 @@ list in the code (`api.DeniedVar`) are the same.
 | `TF_WORKSPACE` | `terraform init` and `terraform plan` make a directory `terraform.tfstate.d/<value>`. |
 | `TF_LOG`, `TF_LOG_CORE` | terraform prints a log level that it does not know, in upper case: `Invalid log level: "<VALUE>"`. Checked with terraform 1.9.8 on 2026-11-03. |
 | `TF_LOG_PATH` | terraform writes its log to a file named after the value. |
+| `NODKEY_*` | nodkey itself. A `nodkey` call inside the command reads `NODKEY_CONFIG` as the path of its client config and `NODKEY_REASON` as its reason. It prints the path in an error, and the reason goes into the approval message. |
 | `NPM_CONFIG_*` | npm reads its settings from them, also in upper case. `npm run` runs `NPM_CONFIG_SCRIPT_SHELL`. `NPM_CONFIG_CACHE` and `NPM_CONFIG_LOGS_DIR` make a directory named after the value. npm prints others, such as `NPM_CONFIG_PROXY`: `npm warn invalid config proxy="<value>"`. |
 | `GOMEMLIMIT` | Every Go program, such as gh or docker, prints a value that is not valid, and stops. |
 | `GOFLAGS`, `GOTOOLCHAIN`, `GOPATH`, `GOROOT`, `GOEXPERIMENT`, `GO111MODULE`, `GOOS`, `GOARCH`, `GOTMPDIR` | The go command prints a value that it cannot use, and stops. |
@@ -1133,11 +1139,13 @@ Not masked, for example:
   (`CHAT:MESSAGE`). So the same message number in another chat is another
   message.
 - The broker accepts a button press only when **all** of these are true:
-  - it comes from the configured Telegram user ID;
+  - it comes from a configured Telegram user ID (`user_id`, or one of
+    `user_ids`);
   - it comes from the private chat with that user, on a message there
     (a button of an inline message has no chat, so it never counts);
-  - it is on the message the broker sent for that request (same message
-    ID);
+  - it is on the message the broker sent for that request to that user
+    (same chat and message ID). A tap on another approver's message
+    never counts;
   - for an Approve, that message is as the broker sent it: nobody edited
     it, and it has the same buttons. A Deny counts on a changed message
     too (see below);
@@ -1146,6 +1154,9 @@ Not masked, for example:
   - the action is allowed for that request.
 - The first valid answer wins. Taking a request out of the waiting list and
   deciding it is one step under one lock, so two taps cannot both count.
+- With more than one approver, the Telegram code also names the message
+  that was tapped, and the core checks that it is the message that went
+  to the user who tapped, for a request, a Renew and a Revoke.
 - The Telegram code checks the user, the chat, and that the message is
   as the broker sent it. For a Deny on a changed message, it checks that
   the broker sent this Deny button on that message. Then the approval
@@ -1275,9 +1286,10 @@ Not masked, for example:
   were not confirmed again; their taps find no waiting request.
 - The broker asks only for `callback_query` and `message` updates. A
   `message` is read only for the command `/grants` (section 8): the text
-  `/grants`, or `/grants@` and a name, with no space inside, from the
-  approver in the private chat with the approver, at most 3 answers in
-  any 60 seconds. Every other text sent to the bot is ignored, without an
+  `/grants`, or `/grants@` and a name, with no space inside, from an
+  approver in the private chat with that approver, at most 3 answers to
+  each approver in any 60 seconds. The answer goes to the chat of the
+  person who asked. Every other text sent to the bot is ignored, without an
   answer.
 - If `getUpdates` fails with a conflict (another program polls with the same
   token, or a webhook was set), the broker logs an alert and sends a
@@ -1421,6 +1433,72 @@ Not masked, for example:
   that fails while the broker stops says that no new try comes. So each
   client gets one such notice in each start, rarely more than one, and
   at most one try a minute.
+
+### More than one approver
+
+A broker that a small team shares can have more than one approver:
+`[telegram] user_ids = [A, B]`, at most 10 (section 14). `user_id = A`
+is the short form of one approver, and one approver works as before:
+the same messages, the same checks, the same audit entries.
+
+- A request goes to the **private chat of each approver**: one message
+  each, with the same text and buttons. The messages go out at the same
+  time. The core knows one message for the request: the first one in the
+  order of `user_ids` that went out. The Telegram code maps the message
+  of each approver to it. A tap counts only from a listed user, in that
+  user's own private chat, on the message that went to that user: the
+  checks of "How an answer is bound to one request", done for each user.
+- A message that cannot be sent to one approver (for example 403: the
+  person did not send `/start` to the bot, or blocked it) does not stop
+  the request, if the message went out to at least one approver. The
+  broker logs it, and the audit log gets an `error` entry with code
+  `approver_failed` and the `user_id` of that approver (section 9). If no
+  message went out, the request is denied, as with one approver. Each
+  send has its own limit of 20 seconds, so one slow chat does not hold
+  up the others: until all sends end, a tap is too early ("Not ready
+  yet"). A send that ran out of time may still have gone out; a tap on
+  that message never counts, because the broker does not know it. The
+  warning before the end of a standing grant goes out in the same way;
+  a warning that does not reach one approver is only logged, as it asks
+  for no decision.
+- **The first valid tap decides.** The core takes the request out of the
+  waiting list under one lock, so a second tap, on any message, cannot
+  count. Before the broker edits any message, it notes the final text of
+  every message of the request. So a late tap on another approver's
+  message is a normal late tap: it does not count, it raises no alert,
+  and the message gets the result again. Then the broker edits all the
+  messages, at the same time, and removes their buttons.
+- The result line says who decided: "by you" on the message of the
+  approver who tapped, and "by NAME" on the others, such as "👍 approved
+  for 15 min by Bea at 12:00:00". NAME comes from `[telegram] names` in
+  the config, or is the user ID. It is never Telegram's own display name:
+  the user chooses that, and can make it look like anything. With one
+  approver, the line says "by you", as before.
+- A started scheduled grant shows Revoke on the message of every
+  approver, and any approver can revoke it on their own message. The
+  warning before the end of a standing grant goes to every approver, and
+  any approver can tap Renew on their own message. The end of a grant
+  shows who approved it and who revoked it.
+- Notices go to `notice_chat_id`, which is required with two or more
+  approvers (section 14), so a notice is one message that the team
+  reads. Alerts, such as a polling conflict or a changed message, go to
+  the private chat of every approver; an alert fails only when it reached
+  nobody.
+- The budget of refused taps that are reported (section 7, "Telegram
+  details") is kept for each approver, apart from the budget of other
+  users. So one approver's taps cannot crowd out the reports of
+  another's.
+- The limits of section 8 count requests, not messages: a request to
+  three approvers is one message waiting, and one new message.
+- All approvers are equal: any listed approver can approve any request
+  of the broker. So the weakest Telegram account among them decides how
+  safe the broker is (THREAT-MODEL.md, T5).
+- A change of the list needs a restart, as every `[telegram]` change
+  (section 14, "Reload"). `nodkey broker config-diff` marks an added
+  approver with ⚠, because it widens who can approve.
+- Why private chats and not a group chat: a group can get new members,
+  and every member reads every request. Each approver's chat stays
+  private, and the private-chat check stays as it is.
 
 ### ntfy details
 
@@ -1595,6 +1673,9 @@ name exactly one client. The config check refuses all of these (section
   are denied too, because their messages would come during the pause.
   Messages that are already shown stay. A request that expired starts no
   pause.
+- With more than one approver (section 7), these limits count requests,
+  not messages: one request is one message, whatever the number of
+  approvers.
 - Requests covered by a grant or a "never ask" rule do not count, and no
   limit or pause applies to them. A request that is covered only in part
   needs a message, so it counts.
@@ -2112,12 +2193,12 @@ The fields of each event, after `seq`, `time`, `event` and `prev`:
 | `request` | the request fields; `message`: the exact text the approver saw, if a message was sent |
 | `decision` | the request fields; `user_id`: the Telegram user that answered, or 0 with ntfy; `channel`: only with ntfy, `ntfy:` and the answer topic, such as `ntfy:nodkey-answers`; `answer`: `approve_once`, `approve_window`, `deny` or `renew`; `window_minutes` for `approve_window`; for `renew`, the fields of the new standing grant (a new `request_id` and `grant_id`, `not_before` the time of the tap) and `renew_of`, the ID of the grant it renews |
 | `grant_used` | the request fields; `via`: `grant`, `never_rule`, `scheduled` or `standing` (then `grant_id` is in the request fields); for `standing` also `new_token_hash` |
-| `grant_ended` | the request fields of the `preapprove` request that made the grant, with its `grant_id`; `cause`: `used_up`, `ended`, `cancelled`, `denied`, `revoked`, `stopped`, `alarm`, `renewed` or `config_changed`; `uses_left` |
+| `grant_ended` | the request fields of the `preapprove` request that made the grant, with its `grant_id`; `cause`: `used_up`, `ended`, `cancelled`, `denied`, `revoked`, `stopped`, `alarm`, `renewed` or `config_changed`; `uses_left`; for `revoked` on Telegram, `user_id`: the approver who tapped Revoke |
 | `grant_alarm` | the request fields; `grant_id` (none for an unknown token); `cause`: `old_token`, `over_uses`, `outside_window`, `unknown_token` or `missed_window` |
 | `secret_sent`, `signed` | the request fields |
 | `denied` | the request fields; `cause`: `approver`, `expired`, `cancelled`, `not_allowed`, `limit`, `error`, or `no_tap` (a website login with the no-tap header that nothing covered, section 21.10) |
 | `foreign_tap` | Telegram only. `user_id`, `chat_id`, `message_id`, `data`: the button data, at most 64 bytes, and `cause`: why it did not count (section 7). An entry with cause `edited_message` can belong to a Deny that counted: its `data` is `d:` and the request ID, and that request has a `decision` entry with `deny` |
-| `error` | the request fields, if the failure is about one request; `code`: `store_failed`, `sign_failed`, `approver_failed` or `poll_conflict` |
+| `error` | the request fields, if the failure is about one request; `code`: `store_failed`, `sign_failed`, `approver_failed` or `poll_conflict`; `user_id` with `approver_failed` when the message of the request did not reach one approver of `user_ids`, while it reached another (section 7, "More than one approver") |
 | `log_recovered` | `torn_length` and `torn_sha256`: the length and the SHA-256 of the torn line |
 
 The request fields are `request_id`, `client`, `kind` (`secrets`,
@@ -2979,7 +3060,10 @@ known_hosts = "/etc/nodkey/known_hosts"
 [telegram]
 token_file = "${CREDENTIALS_DIRECTORY}/telegram-token"
 user_id = 123456789                 # the approver
-notice_chat_id = 123456789          # optional; default: the approver's chat
+# Or more than one approver (section 7, "More than one approver"):
+# user_ids = [123456789, 223456789] # at most 10; never with user_id
+# names = ["Ana", "Bea"]            # optional; in the order of user_ids
+notice_chat_id = 123456789          # optional; default: the approver's chat; required with user_ids of two or more
 timeout = "120s"                    # secrets
 ssh_timeout = "90s"                 # SSH signatures
 
@@ -3097,6 +3181,45 @@ broker_pin = "sha256:Q2b9...base64..."
 tls_key = "~/.config/nodkey/client.key"
 ```
 
+**The choice of the client config.** One machine can be a client of two
+brokers, each with its own client config and its own `tls_key`. The
+client commands `run`, `ssh-grant`, `ssh-agent`, `preapprove` and
+`doctor` take `--config FILE`; without it, they read the file in the
+environment variable `NODKEY_CONFIG`; without it (or when it is empty),
+`~/.config/nodkey/client.toml`. The flag wins over the variable. A file
+from the flag or the variable must be an absolute path: a relative path
+would depend on the working directory, which the agent chooses. An error
+says the reason first and names the path, for example `the client config
+must be an absolute path, not "team.toml" (from NODKEY_CONFIG); ...`. The
+file gets the same checks as the default file (owner and modes, strict
+keys). An error of a file from the flag or the variable says the reason
+first, and names the path and what chose it, for example `the client
+config does not exist: "/home/agent/team.toml" (from --config); ...` or
+`the client config "/home/agent/team.toml" (from NODKEY_CONFIG) cannot
+be used: ...`.
+
+- `nodkey agent-browser-plugin` takes `--config FILE` in the `args` of
+  its plugin entry, and never reads `NODKEY_CONFIG`: agent-browser may run
+  it with the environment of its daemon, not of the agent's shell.
+  `nodkey preapprove --login` must use the same config, because a tap on
+  one broker allows nothing on the other.
+- The broker commands never read `NODKEY_CONFIG`: `nodkey broker`,
+  `broker check`, `broker reload`, `doctor broker` (its `--config` is the
+  broker config) and `nodkey try` and `nodkey try run` (they use the
+  config of the trial, and `nodkey try run` refuses `--config`).
+- When `--config` or `NODKEY_CONFIG` chose the config, `nodkey run` sets
+  `NODKEY_CONFIG` to its path in the environment of the command, so a
+  `nodkey` call inside the command asks the same broker. With the default
+  file, the environment of the command does not change.
+- `NODKEY_*` is a refused `--secret` and `--totp` VAR (section 5), so a
+  secret value never goes into `NODKEY_CONFIG` or `NODKEY_REASON`.
+- `nodkey doctor` says what chose the config, in the detail of its
+  `config` check: `(chosen by --config)` or `(chosen by NODKEY_CONFIG)`.
+  For the default file, the detail is only the path, as before.
+- The agent can choose either broker for each command. It gains nothing:
+  it could already choose with another `HOME`, and each broker trusts
+  only the pins of its own config (THREAT-MODEL.md T55).
+
 Config files are strict: an unknown key is an error, so a typo cannot turn
 a rule off. Keys must be written exactly as above, in lower case: `ASK`
 is an unknown key. The error ends with `; this is nodkey VERSION, the key
@@ -3131,7 +3254,11 @@ More rules:
 - Names of clients, stores, secrets, keys and known hosts are 1 to 64
   letters, digits, `.`, `_` or `-`, and start with a letter or digit.
 - Paths must be absolute. Only `${CREDENTIALS_DIRECTORY}/` and `~/` at the
-  start of a path are expanded; any other `$` is an error. A store's
+  start of a path are expanded. Any other `$` is an error. The part after
+  `${CREDENTIALS_DIRECTORY}/` must name a file in that directory: a
+  relative path that stays inside it when cleaned (`filepath.IsLocal`),
+  and is not the directory itself (`.`).
+  Startup, reload and `nodkey broker check` apply the same rule. A store's
   `program`, `token_file` and `password_file` must also be clean: no `//`,
   and no `.` or `..` parts.
 - A secret's `id` is the item's UUID in the store, so `bw` never searches
@@ -3161,6 +3288,14 @@ More rules:
   `environment`, `path` and `name` are errors in any other store.
 - The config has exactly one approval channel: `[telegram]` or `[ntfy]`.
   Both at once is an error.
+- `[telegram]` has `user_id` or `user_ids`, never both. `user_ids` has 1
+  to 10 user IDs, each more than 0, none twice. With two or more,
+  `notice_chat_id` is required. `names` is optional, only with
+  `user_ids`: one name for each user ID, in the same order; a name is 1
+  to 16 letters, digits, spaces, `.`, `_` or `-`, has at least one
+  letter, starts and ends with a letter or digit, is not "you", and no
+  two are the same (case does not count). So the result line still fits
+  the room that a message keeps for it.
 - In `[ntfy]`, `server`, `request_topic`, `answer_topic` and `token_file`
   are required. `server` starts with `https://` and has a host and an
   optional path, but no user name, query or fragment. A topic is 1 to 64
@@ -3489,25 +3624,29 @@ nodkey broker [--config FILE]
 nodkey broker reload [--config FILE] [--timeout DURATION]
 nodkey broker check [--config FILE] [--files DIR] [--credentials DIR]
 nodkey broker config-diff [--short] [--max-chars N] OLD NEW
-nodkey run [--secret VAR=NAME]... [--totp VAR=NAME] [--grant-token FILE] [--reason TEXT] [--mask | --no-mask] -- COMMAND [ARGS...]
-nodkey ssh-agent [--socket PATH] [--grant-token FILE]
-nodkey ssh-grant --key NAME --user USER --host NAME... --for DURATION [--reason TEXT]
+nodkey run [--secret VAR=NAME]... [--totp VAR=NAME] [--grant-token FILE] [--reason TEXT] [--mask | --no-mask] [--config FILE] -- COMMAND [ARGS...]
+nodkey ssh-agent [--socket PATH] [--grant-token FILE] [--config FILE]
+nodkey ssh-grant --key NAME --user USER --host NAME... --for DURATION [--reason TEXT] [--config FILE]
 nodkey preapprove (--secret NAME... | --key NAME --user USER --host NAME...) --until TIME --uses N [--from TIME] [--reason TEXT]
 nodkey preapprove (--secret NAME... | --key NAME --user USER --host NAME...) (--daily HH:MM-HH:MM | --weekly DAYS HH:MM-HH:MM) --until TIME [--from TIME] [--uses N] --grant-token FILE [--reason TEXT]
 nodkey preapprove --cancel ID
 nodkey preapprove --login ITEM --url URL [--reason TEXT]
-nodkey agent-browser-plugin
+nodkey agent-browser-plugin [--config FILE]
 nodkey try
 nodkey try run [--secret VAR=NAME]... [--reason TEXT] -- COMMAND [ARGS...]
 nodkey keygen --out FILE
 nodkey audit verify FILE [--anchor SEQ:HASH]... [--anchors FILE|-]
 nodkey update [--version X.Y.Z] [--gh PATH] [--reinstall]
-nodkey doctor [--offline] [--json]
+nodkey doctor [--config FILE] [--offline] [--json]
 nodkey doctor broker [--config FILE] [--json]
 nodkey version [--offline]
 nodkey --version [--offline]
 nodkey help [COMMAND]
 ```
+
+Each form of `nodkey preapprove` also takes `--config FILE`. On the
+client commands, `--config FILE` and `NODKEY_CONFIG` choose the client
+config (section 14, "The choice of the client config").
 
 `nodkey --version` and `nodkey -version` do the same as `nodkey version`.
 `nodkey help` prints the list of commands on stdout. `nodkey help
@@ -4095,13 +4234,15 @@ Unix socket until `SIGINT` or `SIGTERM` (section 6). It holds no SSH key.
   TLS key cannot be read (as `nodkey run`), and with 1 when it cannot make
   its socket.
 
-`nodkey doctor [--offline] [--json]` checks the setup of a client, as the
+`nodkey doctor [--config FILE] [--offline] [--json]` checks the setup of a client, as the
 user of the agent. It is read only: it changes nothing, and it reads no
 secret value. It runs these checks, in this order:
 
 1. `version`: the version of this nodkey, and a newer release. With
    `--offline` it does not ask GitHub.
-2. `config`: the client config and the TLS key load.
+2. `config`: the client config and the TLS key load. The detail is the
+   path, and what chose it: `(chosen by --config)` or `(chosen by
+   NODKEY_CONFIG)`. For the default file, it is only the path, as before.
 3. `broker`: the call to the broker, which is the key list of `nodkey
    ssh-agent`. It needs no tap on the phone.
 4. `broker version`: the version of the broker, from that call.
@@ -4768,16 +4909,24 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
   request adds a section to `docs/updating.md`. A change to an existing
   file under `test/contract/` (not a new test, not its README) is
   always `yes`. `tools/prgate` checks this in the PR
-  title workflow, run from `main` with `pull_request_target`; it reads
-  only the title, the description, the author, the branch name and the
-  changed files (names, status, and the added lines of `docs/updating.md`), and
-  never runs code of the pull request. See docs/releasing.md.
+  title workflow, a `pull_request` workflow (a pull request from a fork
+  gets a token that can only read; see THREAT-MODEL.md). It runs `tools/prgate` from the base commit of the pull request;
+  the steps of the workflow come from the pull request, so a change to
+  `pr-title.yml` needs a careful read. It reads only the title, the
+  description, the author, the branch name and the changed files
+  (names, status, and the added lines of `docs/updating.md`). See
+  docs/releasing.md.
 - Pull request titles may use the type `security` (also `security(deps)`)
   for a real security fix. It puts a `### Security` section first in
   CHANGELOG.md and in the release notes; a line may name advisory IDs
   (`GHSA-...`). nodkey reads this line to flag security releases
   (section 15). See docs/releasing.md.
-- release-please keeps a release pull request open. Merging it tags the
+- release-please keeps a release pull request open. Its footer shows the
+  Release check results and timing report for the current candidate
+  commit. The `release-ready` status tracks the eight automated checks.
+  The owner records approval in the checklist before merging. See
+  docs/releasing.md.
+- Merging the release pull request tags the
   version and creates the GitHub Release. A job then builds static Linux
   binaries (`CGO_ENABLED=0`, amd64 and arm64, `-trimpath`), the tarball
   of the pullgate recipe (`nodkey_<version>_pullgate.tar.gz`: the files
@@ -5366,7 +5515,12 @@ the fetch happens at the pre-approval, which has no short limit:
   more pre-approval is denied (cause `limit`, 429). The request keeps a
   copy; it clears its own copy of the item it read (the password and
   the TOTP seed) before it answers, when it allows and when it denies
-  (#205).
+  (#205). Before #219, the request cleared these values when its handler
+  returned. The client could receive the reply while both values were
+  still in broker memory, which caused the timer test failure in #217.
+  The remembered copy has its own password bytes and no TOTP seed.
+  `TestLoginPreapproveClearsBeforeTheAnswer` checks the fetched bytes
+  before the grant starts and before a denial is recorded.
 - The login request that the core allows by that grant gets the login
   from memory, with **no run of `bw`**. Before the core decides, the
   broker runs every check of 21.3 on the remembered item against the

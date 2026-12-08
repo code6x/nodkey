@@ -704,6 +704,9 @@ func (e *brokerEnv) start(seams ...string) {
 		"HTTPS_PROXY=http://" + e.proxyUser + "@" + e.tg.proxyAddr,
 		"SSL_CERT_FILE=" + caFile,
 		"SSL_CERT_DIR=" + e.tg.caDir,
+		// The broker never reads the client config variable: every
+		// broker test runs with one that no client could use.
+		"NODKEY_CONFIG=not/absolute/client.toml",
 	}
 	for _, name := range []string{"GORACE", "GOCOVERDIR", "TMPDIR"} {
 		if v, ok := os.LookupEnv(name); ok {
