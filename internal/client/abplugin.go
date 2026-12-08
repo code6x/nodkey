@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -49,7 +50,7 @@ const (
 	capCommand     = "command.run"
 )
 
-const pluginUsage = `Usage: nodkey agent-browser-plugin
+const pluginUsage = `Usage: nodkey agent-browser-plugin [--config FILE]
 
 The credential plugin of agent-browser (` + PluginVersion + `). agent-browser runs
 it: it reads one request on stdin and writes one answer on stdout. Do not
@@ -61,6 +62,12 @@ run it by hand. Set it up in ~/.agent-browser/config.json:
 
 Give the full path of nodkey. agent-browser does not split "command" at
 spaces: the subcommand goes in "args".
+
+  --config FILE  the client config, an absolute path, for a second broker:
+                 "args": ["agent-browser-plugin", "--config", "FILE"].
+                 Without it, the config is ~/.config/nodkey/client.toml.
+                 The plugin does not read NODKEY_CONFIG. Give nodkey
+                 preapprove the same config.
 
 First let the person approve the login on the phone, then log in at once:
 
@@ -87,6 +94,37 @@ type pluginRunner struct {
 	load       func(path string) (*Broker, error)
 	configPath func() (string, error)
 	version    string
+	// configFlag is the file of --config in the plugin entry's args, or
+	// "". The plugin never reads NODKEY_CONFIG: agent-browser may run it
+	// with the environment of its daemon, not of the agent's shell.
+	configFlag string
+}
+
+// parsePluginArgs reads the arguments of the plugin: none, or one
+// --config FILE (also with one dash and with "=" before the value).
+func parsePluginArgs(args []string) (string, error) {
+	const noArgs = "it takes only --config FILE: agent-browser runs it, with the request on stdin"
+	if len(args) == 0 {
+		return "", nil
+	}
+	name, value, hasValue := splitOption(args[0])
+	if name != "config" || !strings.HasPrefix(args[0], "-") {
+		return "", errors.New(noArgs)
+	}
+	rest := args[1:]
+	if !hasValue {
+		if len(rest) == 0 {
+			return "", errors.New("--config needs a value")
+		}
+		value, rest = rest[0], rest[1:]
+	}
+	if len(rest) > 0 {
+		if n, _, _ := splitOption(rest[0]); n == "config" && strings.HasPrefix(rest[0], "-") {
+			return "", configValue(value, true)
+		}
+		return "", errors.New(noArgs)
+	}
+	return value, configValue(value, false)
 }
 
 // AgentBrowserPlugin runs nodkey agent-browser-plugin, and returns the
@@ -112,9 +150,11 @@ func (r pluginRunner) run(ctx context.Context, args []string, stdin io.Reader, s
 		_, _ = io.WriteString(stderr, pluginUsage)
 		return exitOK
 	}
-	if len(args) > 0 {
-		return UsageError(stderr, "agent-browser-plugin", "it takes no arguments: agent-browser runs it, with the request on stdin")
+	configFlag, err := parsePluginArgs(args)
+	if err != nil {
+		return UsageError(stderr, "agent-browser-plugin", err.Error())
 	}
+	r.configFlag = configFlag
 	answer, perr := r.serve(ctx, stdin, stderr)
 	if perr != nil {
 		// The exit code is 0 when the answer is written: agent-browser
@@ -228,11 +268,11 @@ func checkPage(page string) (string, *pluginError) {
 
 // broker loads the client config.
 func (r pluginRunner) broker(stderr io.Writer) (*Broker, *pluginError) {
-	path, err := r.configPath()
+	choice, err := ChooseConfig(r.configFlag, func(string) string { return "" }, r.configPath)
 	if err != nil {
 		return nil, &pluginError{exitUnavailable, err.Error()}
 	}
-	b, err := r.load(path)
+	b, err := loadChosen(r.load, choice)
 	if err != nil {
 		return nil, &pluginError{exitUnavailable, err.Error()}
 	}

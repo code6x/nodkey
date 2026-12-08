@@ -447,6 +447,52 @@ of your own. Only your taps count.
    group, send `/setjoingroups` to BotFather and choose **Disable**.
    Then nobody can add the bot to a group.
 
+### More than one approver
+
+A broker that a small team shares can ask each person: list up to 10
+Telegram user IDs in `user_ids`, in place of `user_id`. Each request
+then goes to the private chat of each person, one message each. The
+first valid tap decides. The other messages then say who decided, such
+as "👍 approved for 15 min by Bea at 12:00:00", and lose their buttons.
+Your own message says "by you".
+
+**Any person in the list can approve any request of this broker.** So
+the weakest Telegram account in the list decides how safe the broker
+is. List only people who must approve, and check each account as in
+[The approver's Telegram account](#the-approvers-telegram-account).
+
+1. **Each person sends `/start` to the bot.** Each person opens the bot
+   in Telegram and taps **Start**. A bot cannot write to a person who did
+   not. Then find each user ID with the `getUpdates` command of step 4
+   above: one `"from":{"id":...` for each person.
+2. **Make a chat for notices.** With two or more people, `notice_chat_id`
+   is required, so that each notice is one message. Make a group with
+   only these people in it, add the bot, and find its ID as in step 5.
+3. **Write the list.** In `[telegram]`:
+
+   ```toml
+   user_ids = [123456789, 223456789]
+   names = ["Ana", "Bea"]
+   notice_chat_id = -1001234567890
+   ```
+
+   `names` is optional: one name for each user ID, in the same order.
+   A name is 1 to 16 letters, digits, spaces, `.`, `_` or `-`, with at
+   least one letter, starts and ends with a letter or digit, and is not
+   "you".
+   A message shows this name for the person who decided; without it, it
+   shows the user ID. It never shows the name that the person set in
+   Telegram, because each person chooses that name. Never set both
+   `user_id` and `user_ids`.
+
+A change of the list needs a restart of the broker. Before it, run
+`nodkey broker config-diff` ([section 7](#see-what-a-config-change-means)):
+it marks an added person with ⚠. Alerts, such as a stolen bot token, go
+to each person. If a message cannot reach one person (for example, that
+person did not send `/start`, or blocked the bot), the request still
+goes to the others, and the audit log gets an `error` entry with that
+user ID. If it reaches nobody, the request is denied.
+
 ### ntfy in place of the Telegram bot
 
 The broker can send its requests through an [ntfy](https://ntfy.sh)
@@ -1319,8 +1365,8 @@ known_hosts = "/etc/nodkey/known_hosts"
 
 [telegram]
 token_file = "${CREDENTIALS_DIRECTORY}/telegram-token"
-user_id = 123456789                 # the approver
-notice_chat_id = 123456789          # optional; default: the approver's chat
+user_id = 123456789                 # the approver; or user_ids = [...] (section 4, "More than one approver")
+notice_chat_id = 123456789          # optional; default: the approver's chat; required with two or more approvers
 timeout = "120s"                    # secrets
 ssh_timeout = "90s"                 # SSH signatures
 
@@ -1407,7 +1453,9 @@ from [section 3](#the-tls-key-of-the-broker). The home directories of
 the stores are in `stores`, next to `audit_log`.
 
 **`[telegram]`.** `token_file` and `user_id` come from
-[section 4](#4-the-telegram-bot). `notice_chat_id` is optional. For
+[section 4](#4-the-telegram-bot). `notice_chat_id` is optional, except
+with two or more approvers in `user_ids`
+([section 4](#more-than-one-approver)). For
 ntfy, use `[ntfy]` in its place
 ([section 4](#ntfy-in-place-of-the-telegram-bot)).
 `timeout` is how long a request for secrets waits for your tap: 15
@@ -1712,6 +1760,8 @@ Anyone who can use your Telegram account can approve
   phone.
 - Turn on two-step verification (**Settings → Privacy and Security**),
   and a passcode for the app.
+- With more than one approver (`user_ids`), each person in the list must
+  do all of this: each account can approve every request alone.
 
 ### The ntfy request topic
 
@@ -2856,6 +2906,92 @@ Things to know:
 - A broker restart drops all standing grants, as it drops scheduled
   grants. The stop notice lists them. Then make new grants. Keeping
   them over a restart is issue #111.
+
+### One machine, two brokers
+
+One machine can be a client of two brokers: for example your own
+broker, and a broker that a small team shares. Each broker has its own
+client config, and each config has its own `tls_key`. Make the second
+key and config as in
+[The key and the config of the client](#the-key-and-the-config-of-the-client),
+with other file names, and ask the owner of the second broker to add
+the pin of the new key:
+
+```sh
+nodkey keygen --out ~/.config/nodkey/team.key
+```
+
+`~/.config/nodkey/team.toml`, mode `0600`:
+
+```toml
+broker = "192.0.2.20:7743"
+broker_pin = "sha256:H7k1...base64..."
+tls_key = "~/.config/nodkey/team.key"
+```
+
+Choose the config of a command with `--config FILE` or the variable
+`NODKEY_CONFIG=FILE`. The path must be absolute. The flag wins over the
+variable, and the variable wins over `~/.config/nodkey/client.toml`. The
+client commands `run`, `ssh-grant`, `ssh-agent`, `preapprove` and
+`doctor` take both:
+
+```sh
+nodkey run --config ~/.config/nodkey/team.toml --secret GH_TOKEN=github-token -- gh repo list
+NODKEY_CONFIG=~/.config/nodkey/team.toml nodkey doctor
+```
+
+The shell expands `~` in these two forms. In a quoted path, or in a
+file such as the systemd unit, write the full path.
+
+When `--config` or `NODKEY_CONFIG` chose the config, `nodkey run` gives
+the command the variable `NODKEY_CONFIG` with the path. So a `nodkey`
+call inside the command asks the same broker. With the default file,
+the command gets no `NODKEY_CONFIG`. `nodkey doctor` says which config
+it checks and what chose it, for example
+`ok   config: /home/agent/.config/nodkey/team.toml (chosen by NODKEY_CONFIG)`.
+With the default file, it shows only the path.
+
+For SSH, run one `nodkey ssh-agent` per broker, each with its own
+socket. A second user service,
+`~/.config/systemd/user/nodkey-ssh-agent-team.service`:
+
+```ini
+[Unit]
+Description=nodkey ssh-agent for the team broker
+
+[Service]
+ExecStart=/usr/local/bin/nodkey ssh-agent --config %h/.config/nodkey/team.toml --socket %t/nodkey/team.sock
+
+[Install]
+WantedBy=default.target
+```
+
+Then run `systemctl --user enable --now nodkey-ssh-agent-team`. Its
+short codes are in `journalctl --user -u nodkey-ssh-agent-team -f`.
+`nodkey ssh-agent` also reads `NODKEY_CONFIG` from its own environment.
+So do not set `NODKEY_CONFIG` for all user services (in
+`environment.d`), and give each agent unit its own `--config` when you
+use two.
+
+Then tell ssh which agent to use for each host, with `IdentityAgent` in
+`~/.ssh/config`. A host without it uses `SSH_AUTH_SOCK`:
+
+```text
+Host db-1 db-2
+    IdentityAgent ${XDG_RUNTIME_DIR}/nodkey/team.sock
+```
+
+A grant is for the broker that approved it. Use the same config for
+`nodkey preapprove` and for the command that uses the grant; for a
+website login, see docs/agent-browser.md, "A second broker".
+
+The broker commands (`nodkey broker`, `broker check`, `broker reload`,
+`doctor broker`) and `nodkey try run` never read `NODKEY_CONFIG`.
+
+The agent can choose either broker for each command. It gains nothing
+by it: it could already do this with another `HOME`, and each broker
+trusts only the pins in its own config, and asks you for each request
+as before (THREAT-MODEL.md T55).
 
 ## 12. Check the audit log
 

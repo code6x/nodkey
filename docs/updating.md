@@ -15,11 +15,36 @@ From 2026-11-17 on, the release notes list such a change under
 ([docs/releasing.md](releasing.md#changes-in-behavior-for-callers)).
 Older releases listed it as a normal feature.
 
+## Updating from 0.10.0
+
+**What changed (#250, #251).** The client and the broker refuse a variable
+name that starts with `NODKEY_` in `--secret VAR=NAME` and
+`--totp VAR=NAME`. A `nodkey` call inside the command reads
+`NODKEY_CONFIG` and `NODKEY_REASON`, so a secret value there could be
+printed or shown in a message. The client commands now also read
+`NODKEY_CONFIG` as the path of the client config.
+
+**Who is affected.** A caller that puts a secret into a `NODKEY_`
+variable, and a caller that already has a variable `NODKEY_CONFIG` in
+its environment for some other use. Callers that use neither see no
+change: without `--config` and `NODKEY_CONFIG`, the config is
+`~/.config/nodkey/client.toml`, as before, and the command gets no
+`NODKEY_CONFIG`.
+
+**What to do.** Use another name for the variable, and unset a
+`NODKEY_CONFIG` that is not the absolute path of a client config:
+
+```sh
+nodkey run --secret APP_TOKEN=github-token -- my-tool
+```
+
 ## Updating from 0.10.0 or older
 
-**Who is affected.** Broker configs with a `${CREDENTIALS_DIRECTORY}/`
-path whose suffix is empty, absolute or leaves the directory when
-cleaned. Startup and reload now refuse these paths.
+**What changed (#242).** Broker startup, reload and `broker check`
+refuse a `${CREDENTIALS_DIRECTORY}/` path whose suffix is empty,
+absolute or leaves the directory when cleaned.
+
+**Who is affected.** Broker configs with such a path.
 
 **What to do.** Give the credential its own name in the systemd unit
 and use `${CREDENTIALS_DIRECTORY}/NAME` in the config. Check the corrected

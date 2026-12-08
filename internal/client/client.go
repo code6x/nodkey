@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/http/httptrace"
@@ -67,6 +68,96 @@ func ConfigPath() (string, error) {
 			" cannot be found")
 	}
 	return filepath.Join(home, ConfigFile), nil
+}
+
+// ConfigVar is the environment variable that chooses the client config,
+// as --config does (DESIGN.md section 14). Only the client commands read
+// it; the broker commands never do.
+const ConfigVar = "NODKEY_CONFIG"
+
+// ConfigSource says what chose the client config.
+type ConfigSource int
+
+// The sources of a client config, from the strongest: --config wins over
+// NODKEY_CONFIG, and NODKEY_CONFIG wins over the default file.
+const (
+	FromDefault ConfigSource = iota // ~/.config/nodkey/client.toml
+	FromFlag                        // --config FILE
+	FromVar                         // NODKEY_CONFIG
+)
+
+// String names the source as nodkey doctor shows it.
+func (s ConfigSource) String() string {
+	switch s {
+	case FromFlag:
+		return "--config"
+	case FromVar:
+		return ConfigVar
+	default:
+		return "the default file"
+	}
+}
+
+// ConfigChoice is the client config that a command uses, and what chose
+// it.
+type ConfigChoice struct {
+	Path   string
+	Source ConfigSource
+}
+
+// ChooseConfig returns the client config: the file of --config (flag,
+// "" when it is not given), else the file of NODKEY_CONFIG (getenv; an
+// empty value counts as not set), else defaultPath, normally ConfigPath.
+// A file from the flag or the variable must be an absolute path: a
+// relative path depends on the working directory, which the agent
+// chooses for each command. The file itself gets the checks of
+// config.LoadClient, as the default file does.
+func ChooseConfig(flag string, getenv func(string) string, defaultPath func() (string, error)) (ConfigChoice, error) {
+	c := ConfigChoice{Path: flag, Source: FromFlag}
+	if flag == "" {
+		c = ConfigChoice{Path: getenv(ConfigVar), Source: FromVar}
+	}
+	if c.Path == "" {
+		path, err := defaultPath()
+		if err != nil {
+			return ConfigChoice{}, err
+		}
+		return ConfigChoice{Path: path, Source: FromDefault}, nil
+	}
+	if !filepath.IsAbs(c.Path) {
+		return ConfigChoice{}, fmt.Errorf("the client config must be an absolute path, not %.256q (from %s); "+
+			"give the full path, such as /home/me/.config/nodkey/team.toml (docs/setup.md, \"One machine, two brokers\")",
+			c.Path, c.Source)
+	}
+	return c, nil
+}
+
+// loadChosen loads the client config of c with load. When the flag or
+// the variable chose it, the error says so: the person then knows which
+// setting to fix.
+func loadChosen(load func(string) (*Broker, error), c ConfigChoice) (*Broker, error) {
+	b, err := load(c.Path)
+	switch {
+	case err == nil || c.Source == FromDefault:
+		return b, err
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, fmt.Errorf("the client config does not exist: %.256q (from %s); check the path, or make the "+
+			"config as in docs/setup.md, section 11 \"One machine, two brokers\": %w", c.Path, c.Source, err)
+	default:
+		return nil, fmt.Errorf("the client config %.256q (from %s) cannot be used: %w", c.Path, c.Source, err)
+	}
+}
+
+// configValue checks the value of one --config option. given says
+// whether the option came before.
+func configValue(value string, given bool) error {
+	switch {
+	case given:
+		return errors.New("--config is given twice")
+	case value == "":
+		return errors.New("--config needs the path of a client config")
+	}
+	return nil
 }
 
 // Broker sends requests to the broker of a client config. Make it with

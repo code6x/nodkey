@@ -32,7 +32,13 @@ type ClientEnv struct {
 	Version string // this nodkey's version
 	// Lookup asks GitHub for the newest release. Nil means --offline.
 	Lookup     func(ctx context.Context, own version.Release) (release.Info, error)
-	ConfigPath string                            // the client config; "" when the home directory is not known
+	ConfigPath string // the client config; "" when the home directory is not known
+	// ConfigFrom says what chose ConfigPath: "--config", "NODKEY_CONFIG"
+	// or "the default file" (client.ConfigSource).
+	ConfigFrom string
+	// ConfigErr is set when --config or NODKEY_CONFIG gave a path that
+	// cannot be used, such as a relative path. ConfigPath is "" then.
+	ConfigErr  error
 	Load       func(path string) (Prober, error) // client.Load
 	SSHVersion func() (string, error)            // the output of ssh -V
 	Getenv     func(string) string
@@ -51,7 +57,7 @@ func ClientChecks(ctx context.Context, env ClientEnv) []Check {
 			if p != nil {
 				return "", p
 			}
-			return env.ConfigPath, nil
+			return env.ConfigPath + configFrom(env), nil
 		}},
 		{Name: "broker", Needs: []string{"config"}, Run: func() (string, *Problem) {
 			ctx, cancel := context.WithTimeout(ctx, probeTimeout)
@@ -124,6 +130,11 @@ func loadClient(env ClientEnv) (Prober, *Problem) {
 		Why:  "every nodkey command on this machine needs the client config and the TLS key",
 		Docs: "docs/setup.md section 11",
 	}
+	if env.ConfigErr != nil {
+		p.What = env.ConfigErr.Error()
+		p.Fix = "give the absolute path of the client config with --config FILE or " + configVar
+		return nil, p
+	}
 	if env.ConfigPath == "" {
 		p.What = "the home directory is not known, so the client config cannot be found"
 		p.Fix = "run nodkey doctor as the user of the agent, with HOME set"
@@ -132,7 +143,7 @@ func loadClient(env ClientEnv) (Prober, *Problem) {
 	b, err := env.Load(env.ConfigPath)
 	if err != nil {
 		// The errors of client.Load never hold a value from the files.
-		p.What = err.Error()
+		p.What = err.Error() + configFrom(env)
 		p.Fix = "fix the client config or the key file as the error says"
 		if errors.Is(err, fs.ErrNotExist) {
 			p.Fix = "make the client config and the key with nodkey keygen"
@@ -140,6 +151,21 @@ func loadClient(env ClientEnv) (Prober, *Problem) {
 		return nil, p
 	}
 	return b, nil
+}
+
+// configVar is client.ConfigVar; doctor does not import client.
+const configVar = "NODKEY_CONFIG"
+
+// configFrom says where the choice of the client config came from, as
+// " (chosen by --config)" or " (chosen by NODKEY_CONFIG)". For the default
+// file it is "", so the detail stays the bare path, as before.
+func configFrom(env ClientEnv) string {
+	switch env.ConfigFrom {
+	case "", "the default file":
+		return ""
+	default:
+		return " (chosen by " + env.ConfigFrom + ")"
+	}
 }
 
 // sshVersionPattern finds the version of OpenSSH in the output of ssh -V.
