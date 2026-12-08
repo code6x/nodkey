@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.11.0](https://github.com/code6x/nodkey/compare/v0.10.0...v0.11.0) (2026-12-08)
+
+
+### ⚠ BREAKING CHANGES
+
+* choose the client config with --config or NODKEY_CONFIG ([#251](https://github.com/code6x/nodkey/issues/251))
+* reject credential paths outside the credentials directory ([#242](https://github.com/code6x/nodkey/issues/242))
+
+### Features
+
+* choose the client config with --config or NODKEY_CONFIG ([#251](https://github.com/code6x/nodkey/issues/251)) ([b431066](https://github.com/code6x/nodkey/commit/b4310664c3afbaa952c9d8fe378256f2d2ef0f47)), closes [#250](https://github.com/code6x/nodkey/issues/250)
+* more than one Telegram approver on one broker ([#252](https://github.com/code6x/nodkey/issues/252)) ([e4bec79](https://github.com/code6x/nodkey/commit/e4bec79a2bc914e1c2fdfaac4931cf0fb27b615b)), closes [#249](https://github.com/code6x/nodkey/issues/249)
+* standing grants for SSH keys ([#128](https://github.com/code6x/nodkey/issues/128)) ([#236](https://github.com/code6x/nodkey/issues/236)) ([3c336b0](https://github.com/code6x/nodkey/commit/3c336b07d4663a11a91647cd7bfdb4e95ddef4e0))
+
+
+### Bug Fixes
+
+* reject credential paths outside the credentials directory ([#242](https://github.com/code6x/nodkey/issues/242)) ([a6ba976](https://github.com/code6x/nodkey/commit/a6ba976079361ac7bf8f561355ecbab9e420172a))
+
+
+### Documentation
+
+* Codex form of the security-reviewer agent as a thin skill ([#245](https://github.com/code6x/nodkey/issues/245)) ([c1cfbd5](https://github.com/code6x/nodkey/commit/c1cfbd5bfe55f1509d425b1d438e4e12bec67b7c))
+* name [#251](https://github.com/code6x/nodkey/issues/251) and [#242](https://github.com/code6x/nodkey/issues/242) in the update notes for 0.10.0 ([#253](https://github.com/code6x/nodkey/issues/253)) ([dd28014](https://github.com/code6x/nodkey/commit/dd2801461288f0ae21f205af931a15ba86c0f98c))
+* record the cause of the flaky login timer test ([#244](https://github.com/code6x/nodkey/issues/244)) ([88d1169](https://github.com/code6x/nodkey/commit/88d11693a5ec9f3f75a695d647cecb269a308154))
+* say what the fake 1Password tests do not prove ([#233](https://github.com/code6x/nodkey/issues/233)) ([998026b](https://github.com/code6x/nodkey/commit/998026b03f718943dc809a601b1b0576652989e6))
+* say what the fake Infisical tests do not prove ([#235](https://github.com/code6x/nodkey/issues/235)) ([190f57d](https://github.com/code6x/nodkey/commit/190f57d28d67e6b8b21a453944d2a9c2eeeb1aba))
+
 ## [0.10.0](https://github.com/code6x/nodkey/compare/v0.9.0...v0.10.0) (2026-11-26)
 
 
