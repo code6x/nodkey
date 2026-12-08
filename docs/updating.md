@@ -17,7 +17,7 @@ Older releases listed it as a normal feature.
 
 ## Updating from 0.10.0
 
-**What changed (#250).** The client and the broker refuse a variable
+**What changed (#250, #251).** The client and the broker refuse a variable
 name that starts with `NODKEY_` in `--secret VAR=NAME` and
 `--totp VAR=NAME`. A `nodkey` call inside the command reads
 `NODKEY_CONFIG` and `NODKEY_REASON`, so a secret value there could be
@@ -40,9 +40,11 @@ nodkey run --secret APP_TOKEN=github-token -- my-tool
 
 ## Updating from 0.10.0 or older
 
-**Who is affected.** Broker configs with a `${CREDENTIALS_DIRECTORY}/`
-path whose suffix is empty, absolute or leaves the directory when
-cleaned. Startup and reload now refuse these paths.
+**What changed (#242).** Broker startup, reload and `broker check`
+refuse a `${CREDENTIALS_DIRECTORY}/` path whose suffix is empty,
+absolute or leaves the directory when cleaned.
+
+**Who is affected.** Broker configs with such a path.
 
 **What to do.** Give the credential its own name in the systemd unit
 and use `${CREDENTIALS_DIRECTORY}/NAME` in the config. Check the corrected
