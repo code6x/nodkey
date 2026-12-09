@@ -3624,6 +3624,10 @@ nodkey broker [--config FILE]
 nodkey broker reload [--config FILE] [--timeout DURATION]
 nodkey broker check [--config FILE] [--files DIR] [--credentials DIR]
 nodkey broker config-diff [--short] [--max-chars N] OLD NEW
+nodkey broker age-keygen --with-key KEY [--identity FILE]
+nodkey broker age-recipient [--identity FILE]
+nodkey broker age-check FILE...
+nodkey broker age-to-cred --name NAME --with-key KEY [--identity FILE] FILE OUT
 nodkey run [--secret VAR=NAME]... [--totp VAR=NAME] [--grant-token FILE] [--reason TEXT] [--mask | --no-mask] [--config FILE] -- COMMAND [ARGS...]
 nodkey ssh-agent [--socket PATH] [--grant-token FILE] [--config FILE]
 nodkey ssh-grant --key NAME --user USER --host NAME... --for DURATION [--reason TEXT] [--config FILE]
@@ -4969,6 +4973,69 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
   tests (`contrib_pullgate_linux_test.go`) run the scripts with `/bin/sh`
   against a fake `systemctl` and a fake `nodkey broker reload`, with the
   real `nodkey` for the check and the diff. CI runs shellcheck on them.
+- **Credentials from the config repo** (issue #257, THREAT-MODEL.md
+  T56). The broker config instance may take broker credentials from
+  `credentials/NAME.age` next to `broker.toml`: one file per credential,
+  in age armor, encrypted to the host's age identity, at most 16 KiB.
+  `NAME` is the name of a `LoadCredentialEncrypted=NAME:` line of the
+  unit (or a drop-in) whose file is `/etc/nodkey/credentials/NAME.cred`
+  (`nkp_unit_creds` in `lib.sh`, the one place of this list), and never
+  `age-identity`. A tree with no `credentials/` folder, on a host with no
+  record, changes nothing: the scripts work as before.
+  - The identity: `setup.sh broker` runs `nodkey broker age-keygen` once.
+    It makes a post-quantum hybrid identity of age (ML-KEM-768 with
+    X25519, recipient `age1pq1...`), stores it as the systemd credential
+    `/etc/nodkey/credentials/age-identity.cred` (`--name=age-identity`,
+    with `credential_with_key`), and prints the recipient, which setup
+    also writes to `/etc/nodkey/age-recipient` (0644) for `check.sh`.
+    An identity that is there is kept. `nodkey broker age-recipient`
+    prints the recipient again. The library is `filippo.io/age` (the
+    reference implementation of age; it brings `filippo.io/hpke`).
+  - The host settings `/etc/pullgate-recipes/nodkey-broker/settings.toml`
+    (pullgate's rule: root, 0644, no secret; `setup.sh` writes the
+    defaults from `settings.default.toml`): `credential_signers`, a
+    list of public SSH keys, and `credential_with_key` (`host+tpm2`,
+    `host` or `tpm2`; setup writes `host+tpm2` when `systemd-creds
+    has-tpm2` passes). An unknown key is an error. The repo never sets
+    them.
+  - `check.sh` (check user, no key): only `NAME.age`, `NAME.age.sig`,
+    `recipient.txt` and `README.md`, as plain files; each name in the
+    unit list; `nodkey broker age-check` (armor, the header parses,
+    exactly one `mlkem768x25519` stanza; which recipient only the
+    identity can tell); `recipient.txt`, if there, is the host's
+    recipient; with `credential_signers`, `ssh-keygen -Y verify` of
+    `NAME.age.sig` with namespace `nodkey-credential:NAME` by one of the
+    keys.
+  - The record `/etc/nodkey/pullgate-credentials` (0644, no secret):
+    one line `NAME SHA256` per applied ciphertext, `NAME -` for a
+    removed one; the last line of a name is the one in use. `summary.sh`
+    compares the tree with it, by name only: `⚠ credential "NAME"
+    (ROLE): new in the repo (it replaces the value on the host, if there is
+    one)`, `changed`, `changed back to a value that was in use
+    before (...)` for a ciphertext that the record had before, and
+    `removed from the repo (the host keeps it)`. ROLE comes from the
+    live config: the approval bot, the ntfy approval channel, the TLS
+    key, the access of a store, an SSH key. A new value puts
+    `⚠ needs a broker restart` first. A failure of the list is a failed
+    summary, so no question with a gap.
+  - `apply.sh` (root) makes the checks of `check.sh` again (also in a
+    rollback), with `recipient.txt` against the identity itself. For each
+    name whose ciphertext is not the one in use, `nodkey broker
+    age-to-cred` decrypts it in memory (all of it, before any byte goes
+    on), drops one line break at the end, refuses an empty value, and
+    runs `systemd-creds encrypt --name=NAME --with-key=KEY - NEW` with the
+    value on stdin, into `credentials/pullgate-new/`. A file that the
+    host cannot decrypt stops the apply before any change. Then it keeps
+    a copy of each old `.cred` (a mark `NAME.none` for a new name) and of
+    the record in `credentials/pullgate-old/`, with a mark `pending`,
+    renames the new files into place, writes the record, syncs, and
+    restarts. A removed file changes only the record.
+  - `health.sh`: a pass removes `pullgate-old`; a failure puts back the
+    old files, removes the `.cred` of a new name, puts back the record,
+    and restarts. A failed restart in `apply.sh` does the same. A
+    restore removes `pending` first and puts the record back last, so a
+    copy that a failed restore left is never removed by a script: the
+    next apply and health stop until root looks.
 - The pullgate tarball is a **pullgate recipe** (issue #224): its
   manifest `pullgate-recipe.toml` (the build writes the version) names
   two instances with a config template each, so `pullgate bootstrap

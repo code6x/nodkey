@@ -34,7 +34,9 @@ check_timeout = "2m"
 apply_timeout = "50m"
 
 [watch]
-paths = ["broker.toml", "known_hosts"]
+# credentials/: the age-encrypted credentials (docs/setup.md,
+# "Credentials from the config repo").
+paths = ["broker.toml", "known_hosts", "credentials/**"]
 
 [limits]
 questions_per_day = 10
@@ -45,6 +47,7 @@ allow_older = false
 # refuse broker.toml or known_hosts as a symlink.
 refuse_symlinks = true
 # Few files: pullgate lists the changed files and the commits before the
-# summary, and cuts a long message from the end. Keep the repo small.
-max_files = 20
+# summary, and cuts a long message from the end. Keep the repo small:
+# the two files, a README, and two files per credential.
+max_files = 64
 max_tree_bytes = 1048576

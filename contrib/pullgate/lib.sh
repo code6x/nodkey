@@ -121,3 +121,486 @@ nkp_run() {
 	*) return 1 ;;
 	esac
 }
+
+# ---------------------------------------------------------------------
+# Credentials from the config repo (docs/setup.md, "Credentials from the
+# config repo"; DESIGN.md section 18). credentials/NAME.age is a broker
+# credential, encrypted with age to the identity of this host. Only
+# apply.sh decrypts it, with nodkey broker age-to-cred: the value goes
+# from memory to systemd-creds encrypt on a pipe, never into a file, an
+# argument, the environment or the output. A tree with no credentials/
+# folder, on a host with no record, changes nothing here.
+
+# The host's age identity, itself a systemd credential (root, 0600), and
+# its recipient (the public key, 0644, for check.sh). setup.sh makes both
+# once.
+NKP_IDENTITY=${NKP_IDENTITY:-$NKP_CREDENTIALS/age-identity.cred}
+NKP_RECIPIENT=${NKP_RECIPIENT:-$NKP_ETC/age-recipient}
+# The record of the applied files: one line "NAME SHA256" for each
+# NAME.age that apply.sh installed; the last line of a NAME is the one in
+# use, and "NAME -" means removed from the repo. It holds no secret: the
+# check user reads it.
+NKP_RECORD=${NKP_RECORD:-$NKP_ETC/pullgate-credentials}
+# The host settings of the instance (pullgate's README, "Host settings").
+# Only root may write them; the repo never can.
+NKP_SETTINGS=${NKP_SETTINGS:-/etc/pullgate-recipes/${PULLGATE_INSTANCE:-nodkey-broker}/settings.toml}
+# The unit file; its drop-ins are in $NKP_UNIT_FILE.d/*.conf.
+NKP_UNIT_FILE=${NKP_UNIT_FILE:-/etc/systemd/system/$NKP_UNIT}
+# The owner of the settings must be root. Only the tests, which do not
+# run as root, set NKP_ROOT_UID: then their own user counts as root.
+NKP_ROOT_UID=${NKP_ROOT_UID:-0}
+# apply.sh stages the new .cred files in NKP_CRED_NEW, and keeps the old
+# ones in NKP_CRED_OLD until health.sh passes, or puts them back. The file
+# "pending" in NKP_CRED_OLD says that the copy is whole; a restore removes
+# it first, so a copy that a failed restore left is never removed by a
+# script, only by root.
+NKP_CRED_NEW=$NKP_CREDENTIALS/pullgate-new
+NKP_CRED_OLD=$NKP_CREDENTIALS/pullgate-old
+# The signers' namespace: "nodkey-credential:NAME", so a signature holds
+# only for the one name.
+NKP_SIG_NS=nodkey-credential
+
+# nkp_creds_used TREE: true when credentials/ is in TREE, or the host has
+# a record (so a removed folder is still listed).
+nkp_creds_used() {
+	[ -e "$1/credentials" ] || [ -L "$1/credentials" ] || [ -e "$NKP_RECORD" ]
+}
+
+# nkp_root_file PATH: PATH is a plain file, owned by root, that no group
+# or other can write, in a folder of the same kind.
+nkp_root_file() {
+	for p in "$1" "${1%/*}"; do
+		if [ -L "$p" ]; then
+			echo "$p is a symlink"
+			return 1
+		fi
+		o=$(stat -c %u "$p") || return 1
+		[ "$o" = 0 ] || [ "$o" = "$NKP_ROOT_UID" ] || {
+			echo "$p is not owned by root"
+			return 1
+		}
+		[ $((0$(stat -c %a "$p") & 022)) -eq 0 ] || {
+			echo "$p can be written by a group or others"
+			return 1
+		}
+	done
+	[ -f "$1" ] || {
+		echo "$1 is not a plain file"
+		return 1
+	}
+}
+
+# nkp_settings_load reads the host settings into NKP_SIGNERS (one
+# "TYPE KEY" per line) and NKP_WITH_KEY. No file means the defaults: no
+# signers, and the --with-key that systemd-creds chooses.
+nkp_settings_load() {
+	NKP_SIGNERS=
+	NKP_WITH_KEY=
+	[ -e "$NKP_SETTINGS" ] || [ -L "$NKP_SETTINGS" ] || return 0
+	nkp_root_file "$NKP_SETTINGS" || return 1
+	nkp_set=$(awk '
+		function bad(why) { printf "%s line %d: %s\n", FILENAME, NR, why; err = 1 }
+		{
+			line = $0
+			sub(/^[ \t]+/, "", line)
+			sub(/[ \t]+$/, "", line)
+		}
+		line == "" || line ~ /^#/ { next }
+		{
+			if (!match(line, /^[a-z_]+[ \t]*=[ \t]*/)) { bad("not KEY = VALUE"); next }
+			key = substr(line, 1, RLENGTH)
+			sub(/[ \t]*=.*/, "", key)
+			val = substr(line, RLENGTH + 1)
+			if (seen[key]++) { bad("the key " key " is there twice"); next }
+			if (key == "credential_with_key") {
+				if (!match(val, /^"[a-z0-9+-]*"/)) { bad("credential_with_key must be a string, such as \"host+tpm2\""); next }
+				w = substr(val, 2, RLENGTH - 2)
+				if (substr(val, RLENGTH + 1) !~ /^[ \t]*(#.*)?$/) { bad("text after the value"); next }
+				if (w !~ /^(host|tpm2|host\+tpm2)$/) { bad("credential_with_key must be \"host+tpm2\", \"host\" or \"tpm2\""); next }
+				out = out "with_key " w "\n"
+			} else if (key == "credential_signers") {
+				if (substr(val, 1, 1) != "[") { bad("credential_signers must be a list on one line: [\"ssh-ed25519 AAAA...\"]"); next }
+				rest = substr(val, 2)
+				ok = 0
+				for (;;) {
+					sub(/^[ \t]+/, "", rest)
+					if (substr(rest, 1, 1) == "]") { rest = substr(rest, 2); ok = 1; break }
+					if (!match(rest, /^"[^"\\]*"/)) { bad("credential_signers: each key is a string in \"\", and the list ends with ]"); break }
+					k = substr(rest, 2, RLENGTH - 2)
+					rest = substr(rest, RLENGTH + 1)
+					if (k !~ /^(ssh-ed25519|sk-ssh-ed25519@openssh\.com|ecdsa-sha2-nistp(256|384|521)|sk-ecdsa-sha2-nistp256@openssh\.com|ssh-rsa) [A-Za-z0-9+\/]+=*( [^ ]+)*$/) {
+						bad("credential_signers: not a public SSH key, as in a .pub file"); break
+					}
+					split(k, part, " ")
+					keys = keys "signer " part[1] " " part[2] "\n"
+					sub(/^[ \t]+/, "", rest)
+					if (substr(rest, 1, 1) == ",") rest = substr(rest, 2)
+					else if (substr(rest, 1, 1) != "]") { bad("credential_signers: a \",\" or \"]\" is missing"); break }
+				}
+				if (!ok) next
+				if (rest !~ /^[ \t]*(#.*)?$/) { bad("text after the list"); next }
+				out = out keys
+			} else {
+				bad("unknown key " key "; the keys are credential_signers and credential_with_key")
+			}
+		}
+		END { if (err) exit 1; printf "%s", out }
+	' "$NKP_SETTINGS") || {
+		printf '%s\n' "$nkp_set"
+		return 1
+	}
+	NKP_SIGNERS=$(printf '%s\n' "$nkp_set" | sed -n 's/^signer //p')
+	NKP_WITH_KEY=$(printf '%s\n' "$nkp_set" | sed -n 's/^with_key //p')
+}
+
+# nkp_unit_creds prints the names of the credentials that the unit loads
+# from $NKP_CREDENTIALS/NAME.cred, one per line: the
+# LoadCredentialEncrypted=NAME:PATH lines of the unit file and its
+# drop-ins, in the order systemd reads them. An empty assignment resets
+# the list. Keep this the one place of the list (issue #255 may take it
+# from the role's data).
+nkp_unit_creds() {
+	if [ ! -f "$NKP_UNIT_FILE" ] || [ ! -r "$NKP_UNIT_FILE" ]; then
+		echo "cannot read the unit file $NKP_UNIT_FILE"
+		return 1
+	fi
+	set -- "$NKP_UNIT_FILE"
+	for f in "$NKP_UNIT_FILE.d"/*.conf; do
+		[ ! -f "$f" ] || set -- "$@" "$f"
+	done
+	awk -v dir="$NKP_CREDENTIALS" '
+		/^[ \t]*LoadCredentialEncrypted[ \t]*=/ {
+			v = $0
+			sub(/^[^=]*=[ \t]*/, "", v)
+			sub(/[ \t]+$/, "", v)
+			if (v == "") { split("", want); next }
+			i = index(v, ":")
+			if (!i) next
+			n = substr(v, 1, i - 1)
+			if (substr(v, i + 1) == dir "/" n ".cred") want[n] = 1
+			else delete want[n]
+		}
+		END { for (k in want) print k }
+	' "$@" | LC_ALL=C sort
+}
+
+# nkp_name_ok NAME: the rule of a credential name. age-identity is the
+# host's own identity: never from the repo.
+nkp_name_ok() {
+	case $1 in
+	'' | [!A-Za-z0-9]* | *[!A-Za-z0-9_-]* | age-identity) return 1 ;;
+	esac
+	[ "${#1}" -le 64 ]
+}
+
+# nkp_sha FILE prints the SHA-256 of FILE.
+nkp_sha() {
+	nkp_s=$(sha256sum <"$1") || return 1
+	echo "${nkp_s%% *}"
+}
+
+# nkp_record_cur NAME prints the SHA-256 in use for NAME, "-" when it was
+# removed from the repo, or nothing.
+nkp_record_cur() {
+	[ -f "$NKP_RECORD" ] || return 0
+	awk -v n="$1" '$1 == n { v = $2 } END { print v }' "$NKP_RECORD"
+}
+
+# nkp_record_seen NAME SHA: true when NAME had the file SHA before.
+nkp_record_seen() {
+	[ -f "$NKP_RECORD" ] && awk -v n="$1" -v s="$2" '$1 == n && $2 == s { f = 1 } END { exit !f }' "$NKP_RECORD"
+}
+
+# nkp_creds_check TREE [root]: the rules of credentials/ in TREE. It
+# prints each problem with its fix, and fails when there is one. With
+# root (apply.sh), recipient.txt is compared with the identity itself;
+# else with $NKP_RECIPIENT. It never decrypts.
+nkp_creds_check() {
+	d=$1/credentials
+	[ -e "$d" ] || [ -L "$d" ] || return 0
+	if [ -L "$d" ] || [ ! -d "$d" ]; then
+		echo "credentials/ is not a folder (a symlink is refused). Fix: make credentials/ a folder in the repo"
+		return 1
+	fi
+	nkp_settings_load || {
+		echo "Fix the host settings $NKP_SETTINGS as root (docs/setup.md, \"Credentials from the config repo\")."
+		return 1
+	}
+	if ! units=$(nkp_unit_creds); then
+		printf '%s\n' "$units"
+		echo "Fix: the unit must be readable (docs/setup.md section 8)."
+		return 1
+	fi
+	nkp_bad=0
+	nkp_allowed=
+	if [ -n "$NKP_SIGNERS" ]; then
+		if ! command -v ssh-keygen >/dev/null 2>&1; then
+			echo "credential_signers is set, but there is no ssh-keygen. Fix: install the OpenSSH client as root."
+			return 1
+		fi
+		nkp_allowed=$(mktemp) || return 1
+		printf '%s\n' "$NKP_SIGNERS" | sed "s/^/$NKP_SIG_NS namespaces=\"$NKP_SIG_NS:*\" /" >"$nkp_allowed"
+	fi
+	for p in "$d"/* "$d"/.[!.]* "$d"/..?*; do
+		[ -e "$p" ] || [ -L "$p" ] || continue
+		b=${p##*/}
+		if [ -L "$p" ] || [ ! -f "$p" ]; then
+			echo "credentials/$b: not a plain file (a symlink or a folder is refused). Fix: put each file itself into credentials/"
+			nkp_bad=1
+			continue
+		fi
+		case $b in
+		recipient.txt)
+			got=$(head -c 8192 "$p" | tr -d ' \t\r\n')
+			if [ "${2:-}" = root ]; then
+				want=$(nodkey broker age-recipient --identity "$NKP_IDENTITY" 2>&1) || {
+					printf '%s\n' "$want"
+					nkp_bad=1
+					continue
+				}
+			elif ! want=$(head -c 8192 "$NKP_RECIPIENT" 2>/dev/null | tr -d ' \t\r\n') || [ -z "$want" ]; then
+				echo "credentials/recipient.txt: this host has no $NKP_RECIPIENT to compare it with. Fix: as root, run nodkey broker age-recipient > $NKP_RECIPIENT (mode 0644)"
+				nkp_bad=1
+				continue
+			fi
+			if [ "$got" != "$want" ]; then
+				echo "credentials/recipient.txt is not the recipient of this host. A value encrypted to it could be read by someone else. Fix: put the line that nodkey broker age-recipient prints on the host into it"
+				nkp_bad=1
+			fi
+			;;
+		README.md) ;;
+		*.age.sig)
+			if [ ! -f "$d/${b%.sig}" ] || [ -L "$d/${b%.sig}" ]; then
+				echo "credentials/$b: there is no credentials/${b%.sig}. Fix: remove the signature, or add its file"
+				nkp_bad=1
+			fi
+			;;
+		*.age)
+			n=${b%.age}
+			if ! nkp_name_ok "$n"; then
+				echo "credentials/$b: a NAME has 1 to 64 letters, digits, \"-\" or \"_\", starts with a letter or digit, and is not age-identity. Fix: rename it to the name of its LoadCredentialEncrypted= line"
+				nkp_bad=1
+				continue
+			fi
+			if ! printf '%s\n' "$units" | grep -qxF -- "$n"; then
+				echo "credentials/$b: the unit loads no credential $n from $NKP_CREDENTIALS/$n.cred. Fix: use a name of a LoadCredentialEncrypted= line of $NKP_UNIT_FILE, or add the line as root first"
+				nkp_bad=1
+				continue
+			fi
+			if ! out=$(nodkey broker age-check "$p" 2>&1); then
+				printf '%s\n' "$out" | sed -n 's|^nodkey broker age-check: .*/credentials/|credentials/|p'
+				echo "Fix: encrypt the value again: age -a -R credentials/recipient.txt -o credentials/$b"
+				nkp_bad=1
+				continue
+			fi
+			if [ -n "$nkp_allowed" ]; then
+				if [ ! -f "$p.sig" ] || [ -L "$p.sig" ]; then
+					echo "credentials/$b: no signature credentials/$b.sig, and this host needs one (credential_signers). Fix: ssh-keygen -Y sign -f KEY -n $NKP_SIG_NS:$n credentials/$b"
+					nkp_bad=1
+				elif ! ssh-keygen -Y verify -f "$nkp_allowed" -I "$NKP_SIG_NS" -n "$NKP_SIG_NS:$n" -s "$p.sig" <"$p" >/dev/null 2>&1; then
+					echo "credentials/$b.sig: not a good signature of credentials/$b by a key of credential_signers, for the name $n. Fix: sign it again with ssh-keygen -Y sign -f KEY -n $NKP_SIG_NS:$n credentials/$b"
+					nkp_bad=1
+				fi
+			fi
+			;;
+		*)
+			echo "credentials/$b: only NAME.age, NAME.age.sig, recipient.txt and README.md may be in credentials/. A plain value never goes into the repo. Fix: encrypt it with age -a, and remove the plain file from the git history too"
+			nkp_bad=1
+			;;
+		esac
+	done
+	[ -z "$nkp_allowed" ] || rm -f -- "$nkp_allowed"
+	return "$nkp_bad"
+}
+
+# nkp_creds_names TREE prints the NAME of each credentials/NAME.age in
+# TREE whose name passes the rule, sorted.
+nkp_creds_names() {
+	for p in "$1/credentials"/*.age; do
+		[ -f "$p" ] || continue
+		n=${p##*/}
+		n=${n%.age}
+		! nkp_name_ok "$n" || echo "$n"
+	done | LC_ALL=C sort
+}
+
+# nkp_creds_changed TREE prints the names whose file in TREE is not the
+# one in use (the record).
+nkp_creds_changed() {
+	for n in $(nkp_creds_names "$1"); do
+		s=$(nkp_sha "$1/credentials/$n.age") || return 1
+		[ "$(nkp_record_cur "$n")" = "$s" ] || echo "$n"
+	done
+}
+
+# nkp_creds_removed TREE prints the names in use from the record that
+# have no file in TREE.
+nkp_creds_removed() {
+	[ -f "$NKP_RECORD" ] || return 0
+	# Each name passes nkp_name_ok below: no space, no line break.
+	# shellcheck disable=SC2013
+	for n in $(awk '{ v[$1] = $2 } END { for (n in v) if (v[n] != "-") print n }' "$NKP_RECORD" | LC_ALL=C sort); do
+		nkp_name_ok "$n" || continue
+		[ -f "$1/credentials/$n.age" ] || echo "$n"
+	done
+}
+
+# nkp_cred_role NAME prints what the credential NAME is to the live
+# config, such as " (the approval bot)", or nothing. It reads
+# $NKP_ETC/broker.toml, whose parts of the gate a commit cannot change.
+nkp_cred_role() {
+	r=$(awk -v p="\${CREDENTIALS_DIRECTORY}/$1" '
+		/^[ \t]*\[/ {
+			s = $0
+			sub(/^[ \t]*\[[ \t]*/, "", s)
+			sub(/[ \t]*\].*/, "", s)
+			next
+		}
+		{
+			line = $0
+			if (!match(line, /^[ \t]*[a-z_]+[ \t]*=[ \t]*"/)) next
+			k = line
+			sub(/^[ \t]+/, "", k)
+			sub(/[ \t]*=.*/, "", k)
+			v = substr(line, RLENGTH + 1)
+			sub(/".*/, "", v)
+			if (v != p) next
+			if (s == "" && k == "tls_key") { print "the TLS key of the broker: its pin changes"; exit }
+			if (s == "telegram") { print "the approval bot"; exit }
+			if (s == "ntfy") { print "the ntfy approval channel"; exit }
+			if (s ~ /^store\.[A-Za-z0-9_-]+$/) { print "the access of store \"" substr(s, 7) "\""; exit }
+			if (s ~ /^key\.[A-Za-z0-9_-]+$/) { print "SSH key \"" substr(s, 5) "\""; exit }
+		}
+	' "$NKP_ETC/broker.toml" 2>/dev/null)
+	if [ -z "$r" ]; then
+		case $1 in
+		telegram-token) r="the approval bot" ;;
+		broker-tls-key) r="the TLS key of the broker: its pin changes" ;;
+		esac
+	fi
+	[ -z "$r" ] || printf ' (%s)' "$r"
+}
+
+# nkp_creds_summary TREE prints one ⚠ line per change of a credential,
+# by name only.
+nkp_creds_summary() {
+	if [ -e "$NKP_RECORD" ] && [ ! -r "$NKP_RECORD" ]; then
+		echo "⚠ cannot read $NKP_RECORD: each credential is listed as new"
+	fi
+	for n in $(nkp_creds_names "$1"); do
+		s=$(nkp_sha "$1/credentials/$n.age") || return 1
+		cur=$(nkp_record_cur "$n" 2>/dev/null)
+		[ "$cur" != "$s" ] || continue
+		if nkp_record_seen "$n" "$s" 2>/dev/null; then
+			what="changed back to a value that was in use before (an old value from the git history?)"
+		elif [ -z "$cur" ] || [ "$cur" = - ]; then
+			what="new in the repo (it replaces the value on the host, if there is one)"
+		else
+			what="changed"
+		fi
+		echo "⚠ credential \"$n\"$(nkp_cred_role "$n"): $what"
+	done
+	for n in $(nkp_creds_removed "$1" 2>/dev/null); do
+		echo "⚠ credential \"$n\": removed from the repo (the host keeps it)"
+	done
+}
+
+# nkp_creds_stage TREE NAMES: decrypt each name into $NKP_CRED_NEW, with
+# the owner and mode of the live .cred (0600 for a new one).
+nkp_creds_stage() {
+	if [ -z "$NKP_WITH_KEY" ]; then
+		echo "there is no credential_with_key in $NKP_SETTINGS. Fix: set it as root to \"host+tpm2\" or \"host\" (docs/setup.md, \"Encrypted credentials\")"
+		return 1
+	fi
+	if ! rm -rf -- "${NKP_CRED_NEW:?}" || ! mkdir -m 0700 "$NKP_CRED_NEW"; then
+		echo "cannot make $NKP_CRED_NEW"
+		return 1
+	fi
+	for n in $2; do
+		nodkey broker age-to-cred --identity "$NKP_IDENTITY" --name "$n" --with-key "$NKP_WITH_KEY" \
+			"$1/credentials/$n.age" "$NKP_CRED_NEW/$n.cred" || return 1
+		cur=$NKP_CREDENTIALS/$n.cred
+		if [ -f "$cur" ]; then
+			chmod "$(stat -c %a "$cur")" "$NKP_CRED_NEW/$n.cred" &&
+				chown "$(stat -c %u:%g "$cur")" "$NKP_CRED_NEW/$n.cred" || return 1
+		else
+			chmod 0600 "$NKP_CRED_NEW/$n.cred" || return 1
+		fi
+	done
+}
+
+# nkp_creds_install TREE CHANGED REMOVED: keep a copy of each .cred that
+# changes (or a NAME.none mark for a new one) and of the record in
+# $NKP_CRED_OLD, then move the staged files into place and write the new
+# record. health.sh removes the copy when it passes, or puts it back.
+nkp_creds_install() {
+	mkdir -m 0700 "$NKP_CRED_OLD" || return 1
+	if [ -f "$NKP_RECORD" ]; then
+		cp -p "$NKP_RECORD" "$NKP_CRED_OLD/pullgate-credentials" || return 1
+	else
+		: >"$NKP_CRED_OLD/pullgate-credentials.missing" || return 1
+	fi
+	for n in $2; do
+		if [ -f "$NKP_CREDENTIALS/$n.cred" ]; then
+			cp -p "$NKP_CREDENTIALS/$n.cred" "$NKP_CRED_OLD/$n.cred" || return 1
+		else
+			: >"$NKP_CRED_OLD/$n.none" || return 1
+		fi
+	done
+	nkp_lines=
+	for n in $2; do
+		s=$(nkp_sha "$1/credentials/$n.age") || return 1
+		nkp_lines="$nkp_lines$n $s
+"
+	done
+	{
+		[ ! -f "$NKP_RECORD" ] || cat "$NKP_RECORD"
+		printf '%s' "$nkp_lines"
+		for n in $3; do
+			echo "$n -"
+		done
+	} >"$NKP_RECORD.new" && chmod 0644 "$NKP_RECORD.new" || return 1
+	# The copy is whole: from here on, health.sh may put it back.
+	sync -- "$NKP_CRED_OLD"/* "$NKP_CRED_OLD" && : >"$NKP_CRED_OLD/pending" || return 1
+	for n in $2; do
+		mv -f "$NKP_CRED_NEW/$n.cred" "$NKP_CREDENTIALS/$n.cred" || return 1
+	done
+	if [ -d "$NKP_CRED_NEW" ]; then
+		rmdir "$NKP_CRED_NEW" || return 1
+	fi
+	mv -f "$NKP_RECORD.new" "$NKP_RECORD" || return 1
+	# On the disk before the restart, and before health.sh removes the
+	# copy.
+	for n in $2; do
+		sync -- "$NKP_CREDENTIALS/$n.cred" || return 1
+	done
+	sync -- "$NKP_RECORD" "$NKP_CREDENTIALS" "$NKP_ETC"
+}
+
+# nkp_creds_restore puts back what $NKP_CRED_OLD holds: the old .cred
+# files, no file for a name that was new, and then the old record. It
+# fails when a step fails, and then keeps $NKP_CRED_OLD (with no
+# "pending") and the new record, so the next apply stops.
+nkp_creds_restore() {
+	[ -d "$NKP_CRED_OLD" ] || return 0
+	rm -f -- "$NKP_CRED_OLD/pending" || return 1
+	nkp_ok=0
+	for f in "$NKP_CRED_OLD"/*.cred; do
+		[ -f "$f" ] || continue
+		mv -f "$f" "$NKP_CREDENTIALS/${f##*/}" || nkp_ok=1
+	done
+	for f in "$NKP_CRED_OLD"/*.none; do
+		[ -f "$f" ] || continue
+		n=${f##*/}
+		rm -f -- "${NKP_CREDENTIALS:?}/${n%.none}.cred" && rm -f -- "$f" || nkp_ok=1
+	done
+	[ "$nkp_ok" = 0 ] || return 1
+	if [ -f "$NKP_CRED_OLD/pullgate-credentials" ]; then
+		mv -f "$NKP_CRED_OLD/pullgate-credentials" "$NKP_RECORD" || return 1
+	elif [ -f "$NKP_CRED_OLD/pullgate-credentials.missing" ]; then
+		rm -f -- "$NKP_RECORD" "$NKP_CRED_OLD/pullgate-credentials.missing" || return 1
+	fi
+	rm -f -- "$NKP_RECORD.new" "$NKP_CRED_NEW"/*.cred
+	[ ! -d "$NKP_CRED_NEW" ] || rmdir "$NKP_CRED_NEW"
+	sync -- "$NKP_CREDENTIALS" "$NKP_ETC" && rmdir "$NKP_CRED_OLD"
+}

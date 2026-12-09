@@ -11,7 +11,10 @@
 #   host    the host instance (nodkey-host); it also gets the Ansible
 #           recipe of the installed nodkey into /opt
 #
-# It changes nothing on the host, but the Ansible recipe in /opt.
+# It changes nothing on the host, but the Ansible recipe in /opt, and for
+# broker: the host settings (if there are none), the age identity of the
+# host (if there is none) and its recipient (docs/setup.md, "Credentials
+# from the config repo").
 set -u
 dir=${0%/*}
 . "$dir/lib.sh"
@@ -125,7 +128,48 @@ if [ "$role" = host ] && [ -n "$inst" ]; then
 	fi
 fi
 
-# 5. The broker runs the live config: the health check of both instances.
+# 5. The broker config instance: credentials from the config repo. The
+# host settings with the defaults, and the age identity of the host, once.
+if [ "$role" = broker ]; then
+	if [ ! -e "$NKP_SETTINGS" ] && [ ! -L "$NKP_SETTINGS" ]; then
+		# With a TPM2 chip, the credentials are bound to it too.
+		wk=host
+		! systemd-creds has-tpm2 >/dev/null 2>&1 || wk=host+tpm2
+		if (umask 022 && mkdir -p "${NKP_SETTINGS%/*}" &&
+			sed "s/^credential_with_key = \"host\"\$/credential_with_key = \"$wk\"/" "$dir/settings.default.toml" >"$NKP_SETTINGS.new" &&
+			chmod 0644 "$NKP_SETTINGS.new" && mv -f "$NKP_SETTINGS.new" "$NKP_SETTINGS"); then
+			ok "wrote the default host settings to $NKP_SETTINGS, with credential_with_key = \"$wk\""
+		else
+			bad "cannot write $NKP_SETTINGS. Fix: as root, copy $dir/settings.default.toml there (mode 0644)"
+		fi
+	fi
+	if ! [ -e "$NKP_SETTINGS" ]; then
+		:
+	elif why=$(nkp_settings_load); then
+		ok "the host settings $NKP_SETTINGS are good"
+	else
+		bad "$why. Fix: change $NKP_SETTINGS as root (docs/setup.md, \"Credentials from the config repo\")"
+	fi
+	nkp_settings_load >/dev/null 2>&1 || NKP_WITH_KEY=
+	if [ ! -d "$NKP_CREDENTIALS" ]; then
+		echo "nodkey setup ($name): note: there is no folder $NKP_CREDENTIALS, so no age identity was made. To take credentials from the config repo, make it as root (docs/setup.md, \"Encrypted credentials\"), and run the bootstrap again"
+	elif [ -z "$NKP_WITH_KEY" ]; then
+		bad "no age identity was made: $NKP_SETTINGS has no good credential_with_key. Fix: set it as root"
+	elif ! out=$(nodkey broker age-keygen --with-key "$NKP_WITH_KEY" --identity "$NKP_IDENTITY" 2>&1) ||
+		! rec=$(printf '%s\n' "$out" | grep -x 'age1pq1[a-z0-9]*'); then
+		printf '%s\n' "$out"
+		bad "nodkey broker age-keygen failed (above). Fix what it says"
+	elif ! (umask 022 && printf '%s\n' "$rec" >"$NKP_RECIPIENT.new" && chmod 0644 "$NKP_RECIPIENT.new" &&
+		mv -f "$NKP_RECIPIENT.new" "$NKP_RECIPIENT"); then
+		bad "cannot write $NKP_RECIPIENT. Fix: check $NKP_ETC as root"
+	else
+		ok "the age identity of this host is $NKP_IDENTITY. Its recipient (the public key) is:"
+		echo "    $rec"
+		echo "  Put this line into credentials/recipient.txt of the config repo; encrypt each credential to it."
+	fi
+fi
+
+# 6. The broker runs the live config: the health check of both instances.
 if [ "$failed" = 0 ]; then
 	if out=$("$dir/health.sh" 2>&1); then
 		ok "health.sh: ${out#nodkey health: }"

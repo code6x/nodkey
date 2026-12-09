@@ -2,10 +2,14 @@
 # The apply of the pullgate recipe of nodkey. pullgate runs it as root
 # after the owner tapped Apply, and again with the last good commit in a
 # rollback. It is safe to run again: it installs two files and reloads or
-# restarts the broker.
+# restarts the broker. With credentials/ in the commit, it also installs
+# each NAME.age that is not the one in use as NAME.cred, and restarts
+# (lib.sh, "Credentials from the config repo").
 #
 # On a failure it puts the old files back, reloads or restarts the broker
-# again, and exits with 1. Then pullgate rolls back, or pauses.
+# again, and exits with 1. Then pullgate rolls back, or pauses. The old
+# .cred files stay in $NKP_CRED_OLD until health.sh passes; a failed
+# health.sh puts them back.
 set -u
 umask 077
 . "${0%/*}/lib.sh"
@@ -19,7 +23,7 @@ keep=$NKP_ETC/pullgate-old
 moved=
 fail() {
 	echo "nodkey apply: $*"
-	[ -n "$moved" ] || rm -rf "$stage" "$keep"
+	[ -n "$moved" ] || rm -rf "$stage" "$keep" "$NKP_CRED_NEW"
 	exit 1
 }
 
@@ -40,6 +44,11 @@ kh=$(nkp_top_key "$NKP_ETC/broker.toml" known_hosts) ||
 [ ! -e "$keep" ] || {
 	moved=1
 	fail "$keep is left from an earlier apply; compare it with $NKP_ETC, put back what is right, remove it, then run pullgate status \$PULLGATE_INSTANCE --resume"
+}
+# The same for the old credentials: only health.sh, or root, removes them.
+[ ! -e "$NKP_CRED_OLD" ] || {
+	moved=1
+	fail "$NKP_CRED_OLD is left from an earlier apply whose health check did not end, or whose restore failed; compare it with $NKP_CREDENTIALS, put back what is right, remove it, then run pullgate status \$PULLGATE_INSTANCE --resume"
 }
 rm -rf "$stage" || fail "cannot remove $stage; remove it by hand, as root"
 mkdir -m 0700 "$stage" "$keep" || fail "cannot make $stage and $keep"
@@ -62,7 +71,29 @@ fi
 nkp_host_parts "$NKP_ETC" "$stage" ||
 	fail "refused: the commit changes a part that only root on the host may change (docs/setup.md, \"What stays a step on the host\")"
 
+# The credentials (lib.sh): the rules of check.sh again, as root, also in
+# a rollback, and credentials/recipient.txt against the identity itself.
+# Then each NAME.age that is not the one in use is decrypted, in memory,
+# into a staged NAME.cred. A file that this host cannot decrypt stops the
+# apply here, before any change.
+changed=
+removed=
+if nkp_creds_used "$new"; then
+	why=$(nkp_creds_check "$new" root) || fail "refused credentials/: $why"
+	nkp_settings_load >/dev/null || fail "cannot read the host settings $NKP_SETTINGS"
+	changed=$(nkp_creds_changed "$new") || fail "cannot read the files of credentials/"
+	removed=$(nkp_creds_removed "$new")
+	# A stage that a cut-off run left holds no plain value: remove it.
+	[ -n "$changed" ] || rm -rf "$NKP_CRED_NEW" || fail "cannot remove $NKP_CRED_NEW; remove it as root"
+	if [ -n "$changed" ]; then
+		nkp_creds_stage "$new" "$changed" ||
+			fail "cannot make the new credentials (above); nothing changed. Fix credentials/ in the repo"
+	fi
+fi
+
 action=$(nkp_action "$NKP_ETC" "$stage")
+# systemd loads a credential only at the start.
+[ -z "$changed" ] || action=restart
 # A broker that does not run cannot reload. So apply.sh also starts a
 # broker that was stopped: pause the instance first to keep it stopped.
 systemctl is-active --quiet "$NKP_UNIT" || action=restart
@@ -73,17 +104,29 @@ for f in $NKP_FILES; do
 	mv -f "$stage/$f" "$NKP_ETC/$f" || fail "cannot move $stage/$f to $NKP_ETC; the old files are in $keep"
 done
 rmdir "$stage"
+credok=1
+if [ -n "$changed$removed" ] && ! nkp_creds_install "$new" "$changed" "$removed"; then
+	credok=
+	echo "nodkey apply: cannot install the new credentials (above)"
+fi
 
-if nkp_run "$action"; then
+if [ -n "$credok" ] && nkp_run "$action"; then
 	rm -rf "$keep"
+	# The names only, never a value.
+	for n in $changed; do
+		echo "nodkey apply: credential $n: the new value is in $NKP_CREDENTIALS/$n.cred"
+	done
+	for n in $removed; do
+		echo "nodkey apply: credential $n: removed from the repo; the host keeps $NKP_CREDENTIALS/$n.cred"
+	done
 	echo "nodkey apply: done, with a $action"
 	exit 0
 fi
 
-if [ "${PULLGATE_ROLLBACK:-}" = 1 ]; then
+if [ "${PULLGATE_ROLLBACK:-}" = 1 ] && [ -n "$credok" ]; then
 	# The files that are live now are of the commit that failed: keep the
 	# last good ones in place, and try a restart.
-	rm -rf "$keep"
+	rm -rf "$keep" "$NKP_CRED_OLD"
 	if [ "$action" = reload ] && nkp_run restart; then
 		echo "nodkey apply: the rollback reload failed, the restart worked"
 		exit 0
@@ -97,6 +140,14 @@ for f in $NKP_FILES; do
 	mv -f "$keep/$f" "$NKP_ETC/$f" || fail "cannot put $keep/$f back; put it in $NKP_ETC by hand, as root"
 done
 rmdir "$keep"
+# With no "pending", the install stopped before it changed a live file:
+# the copy may be cut off (a full disk), so it is removed, never put back.
+if [ -d "$NKP_CRED_OLD" ] && [ ! -f "$NKP_CRED_OLD/pending" ]; then
+	rm -rf "$NKP_CRED_OLD" "$NKP_CRED_NEW" "$NKP_RECORD.new" ||
+		fail "cannot remove $NKP_CRED_OLD; remove it as root, the live credentials did not change"
+fi
+nkp_creds_restore ||
+	fail "cannot put the old credentials back from $NKP_CRED_OLD; put them in $NKP_CREDENTIALS by hand, as root, then run systemctl restart $NKP_UNIT"
 if nkp_run "$action"; then
 	echo "nodkey apply: the old config runs again"
 else

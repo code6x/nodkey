@@ -180,8 +180,10 @@ that it makes.
   line that `docs/setup.md` or a `docs/manual-*-test.md` guide shows,
   update these guides too.
 - **Dependencies:** the standard library, `golang.org/x/crypto`,
-  `golang.org/x/net` (only `publicsuffix`, for website logins) and
-  `github.com/BurntSushi/toml`. Anything else needs a reason in the pull
+  `golang.org/x/net` (only `publicsuffix`, for website logins),
+  `github.com/BurntSushi/toml` and `filippo.io/age` (for the
+  credentials from the config repo of the pullgate recipe, DESIGN.md
+  section 18). Anything else needs a reason in the pull
   request. The `1password` and `infisical` stores also link the official
   1Password and Infisical Go SDKs (DESIGN.md section 4).
 - **Git:** one feature branch and one pull request per issue. Pull request
