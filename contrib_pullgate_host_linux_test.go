@@ -715,6 +715,9 @@ func TestPullgateSetup(t *testing.T) {
 			"PATH=" + pg.bin + ":" + e.bin + ":/usr/local/bin:/usr/bin:/bin",
 			"PULLGATE_INSTANCE=nodkey-" + role,
 			"NKP_ETC=" + pg.etc, "NKP_UNIT=nodkey.service", "NKP_HEALTH_TIMEOUT=2",
+			// The credentials and the host settings of the broker config
+			// instance (setup.sh makes the age identity and the settings).
+			"NKP_CREDENTIALS=" + pg.creds, "NKP_SETTINGS=" + pg.settings, "NKP_ROOT_UID=" + strconv.Itoa(os.Getuid()),
 		}})
 		return code, out
 	}

@@ -14,9 +14,23 @@ if [ -z "$old" ]; then
 	first=1
 fi
 
-if [ "$(nkp_action "$old" "$new")" = restart ]; then
+# The credentials, by name only (lib.sh, nkp_creds_summary). A new
+# value needs a restart: systemd loads a credential only at the start.
+creds=
+credrestart=
+if nkp_creds_used "$new"; then
+	# A failure here could leave a change out of the question: so no
+	# question.
+	if ! creds=$(nkp_creds_summary "$new") || ! changed=$(nkp_creds_changed "$new"); then
+		echo "⚠ cannot list the changes of credentials/; the list would not be complete. Read $NKP_RECORD and credentials/ on the host"
+		exit 1
+	fi
+	[ -z "$changed" ] || credrestart=1
+fi
+if [ -n "$credrestart" ] || [ "$(nkp_action "$old" "$new")" = restart ]; then
 	echo "⚠ needs a broker restart: all grants end"
 fi
+[ -z "$creds" ] || printf '%s\n' "$creds"
 if [ -n "$first" ]; then
 	echo "First apply: the changes from the live config in $NKP_ETC."
 elif ! nodkey broker config-diff "$NKP_ETC" "$old" >/dev/null 2>&1; then

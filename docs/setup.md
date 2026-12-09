@@ -2107,9 +2107,10 @@ approve its own requests.
 - `[telegram]` and `[ntfy]`: the approver, the bot, the server, the
   topics, the token file and the timeouts;
 - a new or changed `[store.*]` (a removed store is allowed);
-- a new credential, such as a new SSH key file
+- a new credential name, such as a new SSH key file
   ([Encrypted credentials](#encrypted-credentials)), and a change of
-  the unit;
+  the unit. A new **value** for a name that the unit loads can come
+  from the repo ([Credentials from the config repo](#credentials-from-the-config-repo));
 - a new version of nodkey or of the recipe, unless the host instance
   runs ([The host instance](#the-host-instance)).
 
@@ -2227,12 +2228,156 @@ tap **Apply**:
   can add a line to a change that you expect. Each `⚠` line widens
   access, or is a change that nodkey does not know.
 
+- `⚠ credential "NAME": ...`: a value from `credentials/` of the repo
+  ([Credentials from the config repo](#credentials-from-the-config-repo)).
+  Read it as any other `⚠` line.
+
 pullgate reports each apply, rollback and failure on its bot. After a
 failed rollback, the instance is paused: the broker host needs root.
 The way back by hand: `pullgate status nodkey-broker --pause` first, so
 that pullgate does not undo the edit; then edit `/etc/nodkey` and run
 `nodkey broker reload` or `systemctl restart nodkey`; then commit the
 same files to the repo, and run `pullgate status nodkey-broker --resume`.
+
+### Credentials from the config repo
+
+The broker config instance can also install the **values** of the
+broker credentials from the config repo: the bot token, the ntfy token,
+the TLS key, the store tokens and the SSH keys. Each value is in
+`credentials/NAME.age`, next to `broker.toml`, encrypted with
+[age](https://age-encryption.org) to a key that only the broker host
+has. The ciphertext is of no use to anyone else, so git, a pull request
+and pullgate's question can carry it. You rotate a token with a commit
+and a tap, with no shell on the broker host.
+
+A repo with no `credentials/` folder works as before.
+
+**What you need:** age 1.3.0 or newer on the device where you encrypt
+(a laptop, or a phone with a shell app, such as Termux on Android). The
+host key is of age's post-quantum type (`age1pq1...`): a ciphertext stays
+in the git history for good. Older age versions do not know it.
+
+#### Set it up once
+
+1. `setup.sh` of `pullgate bootstrap --recipe` makes the age identity of
+   the host once, as the systemd credential
+   `/etc/nodkey/credentials/age-identity.cred`, and prints its
+   recipient (the public key, a long line that starts with `age1pq1`).
+   It keeps an identity that is there. On a host that has the recipe
+   already, run the same bootstrap again, or as root:
+
+   ```sh
+   nodkey broker age-keygen --with-key host+tpm2
+   ```
+
+   (`--with-key host` without a TPM2 chip.) To print the recipient
+   again, as root:
+
+   ```sh
+   nodkey broker age-recipient
+   ```
+
+2. Put the recipient into `credentials/recipient.txt` of the config
+   repo, and commit it. `check.sh` refuses a `recipient.txt` that is not
+   the recipient of the host: else a writer of the repo could swap it for
+   a key of their own, and read the next value that you encrypt.
+
+3. Check the host settings, as root:
+   `/etc/pullgate-recipes/nodkey-broker/settings.toml`. `setup.sh`
+   wrote it with the defaults. `credential_with_key` is the
+   `--with-key` of each new `.cred` (`host+tpm2` or `host`, see
+   [Encrypted credentials](#encrypted-credentials)). `credential_signers`
+   is below. The repo can never change this file.
+
+The names are the names of the `LoadCredentialEncrypted=NAME:` lines of
+the unit (or a drop-in) whose file is `/etc/nodkey/credentials/NAME.cred`,
+such as `telegram-token` or `bws-token`. A new name is still a step on
+the host: add the line to the unit first.
+
+#### Rotate a credential
+
+1. Make the new value at its service (such as `/revoke` in BotFather,
+   [A new bot token](#a-new-bot-token)).
+2. On your own device, in a clone of the config repo, encrypt it. age
+   reads the value from what you type (or paste); end with Enter and
+   Ctrl-D. The value never goes to a file, a command line or the shell
+   history:
+
+   ```sh
+   age -a -R credentials/recipient.txt -o credentials/telegram-token.age
+   ```
+
+   nodkey drops one line break at the end of the value. For a key file,
+   give the file: `age -a -R credentials/recipient.txt -o
+   credentials/ssh-deploy.age deploy.key`, then remove the plain file.
+3. Commit the file and push it (or open a pull request, and merge it).
+   Never commit the plain value: `check.sh` refuses any file in
+   `credentials/` but `NAME.age`, `NAME.age.sig`, `recipient.txt` and
+   `README.md`.
+4. pullgate asks you. The question shows one line per change, by name
+   only, and `⚠ needs a broker restart` first:
+
+   ```text
+   ⚠ needs a broker restart: all grants end
+   ⚠ credential "telegram-token" (the approval bot): changed
+   ```
+
+   Tap **Apply** only when you made this change. `apply.sh` decrypts the
+   file in memory, makes `/etc/nodkey/credentials/NAME.cred` with
+   `systemd-creds encrypt`, and restarts the broker. When the broker
+   does not start with the new value, `health.sh` puts the old `.cred`
+   files back and restarts again, and pullgate rolls back.
+5. Revoke the old value at its service.
+
+The other lines: `new` (no value from the repo before), `removed from
+the repo (the host keeps it)` (to remove the credential, remove the file
+on the host, as root), and `changed back to a value that was in use
+before`. That last one is an older ciphertext, for example from a
+revert: it holds an older value, which may be revoked, or known to
+someone who could read it then. Tap **Skip** when you did not ask for
+it.
+
+#### Who may change a credential
+
+The recipient is public: anyone who can write the repo can encrypt a
+value of their own, such as their own bot token, which would send the
+approval questions to their bot. Your tap is the guard. When other
+people or tools can write the repo, also set signers: list the public
+SSH keys that may sign, as root, in the host settings:
+
+```toml
+credential_signers = ["ssh-ed25519 AAAAC3Nza... owner-laptop"]
+```
+
+Then each `NAME.age` needs `NAME.age.sig`, signed for its name:
+
+```sh
+ssh-keygen -Y sign -f ~/.ssh/id_ed25519 -n nodkey-credential:telegram-token credentials/telegram-token.age
+```
+
+`check.sh`, and `apply.sh` again as root, refuse a file with no
+signature, with a signature by another key, or for another name. A
+signature does not stop an old ciphertext with its old signature: read
+the `changed back` line.
+
+#### Rebuild a broker host
+
+A new host has a new identity: values encrypted to the old one cannot be
+decrypted there.
+
+1. Set up the host and the recipe as above. `setup.sh` prints the new
+   recipient.
+2. Put it into `credentials/recipient.txt`, and encrypt each value
+   again to it (step 2 of "Rotate a credential"). If the old host was
+   lost or stolen, make new values first: whoever has its disk and the
+   git history may have the old ones.
+3. Commit, and tap **Apply**. Every credential is `new` on the first
+   apply.
+
+The host keeps two things for this, both without a secret: its
+recipient in `/etc/nodkey/age-recipient`, and the SHA-256 of each
+applied file in `/etc/nodkey/pullgate-credentials`. Back up neither the
+identity nor the `.cred` files with the git history in the same place.
 
 ### The host instance
 
@@ -3258,7 +3403,9 @@ Make a new token with `/revoke` in BotFather. If BotFather says the bot
 is invalid, send its user name with the `@`, for example
 `@my_nodkey_bot`, or use `/mybots`, choose the bot, then **API Token**,
 then **Revoke current token**. Then make the credential again as in
-[section 4](#4-the-telegram-bot), and restart the broker. Do this
+[section 4](#4-the-telegram-bot), and restart the broker. With the
+pullgate recipe, you can do this with a commit instead
+([Credentials from the config repo](#credentials-from-the-config-repo)). Do this
 at once when the token may have leaked. When Telegram no longer takes
 the old token, the broker stops with exit code 77, and systemd does not
 start it again until you do.

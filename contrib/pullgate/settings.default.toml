@@ -1,0 +1,18 @@
+# The host settings of the broker config instance of the pullgate recipe
+# of nodkey (docs/setup.md, "Credentials from the config repo"). setup.sh
+# wrote this file; pullgate recipe update and recipe use never change it.
+# Only root may change it, and the config repo never can. The check user
+# reads it: no secret here. An unknown key is an error.
+
+# Who may change a credential. Empty: anyone whose commit you apply.
+# With keys here, each credentials/NAME.age needs credentials/NAME.age.sig,
+# made with: ssh-keygen -Y sign -f KEY -n nodkey-credential:NAME NAME.age
+# by one of these public SSH keys (the line of its .pub file).
+credential_signers = []
+# credential_signers = ["ssh-ed25519 AAAAC3Nza... owner-laptop"]
+
+# The --with-key of systemd-creds encrypt for each new .cred and for the
+# age identity: "host+tpm2", "host" or "tpm2" (docs/setup.md, "Encrypted
+# credentials"). setup.sh wrote "host+tpm2" when systemd-creds has-tpm2
+# passed.
+credential_with_key = "host"

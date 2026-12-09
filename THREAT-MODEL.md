@@ -1871,6 +1871,11 @@ What nodkey does:
   rollback. Else a commit could point the channel at its own server, or
   a token file at another credential that the broker holds, and approve
   its own requests. These changes stay a step on the host, as root.
+  One exception, by design: a commit may bring a new **value** for a
+  credential that the unit loads, such as the bot token or the TLS key,
+  as `credentials/NAME.age` (T56). That is a `⚠` line that names the
+  role, such as `(the approval bot)`, and `credential_signers` can limit
+  it to the owner's keys.
 - **The scripts are installed on the host, never run from the repo
   tree.** They come from the release asset
   `nodkey_VERSION_pullgate.tar.gz`, which is in `SHA256SUMS` and
@@ -1892,9 +1897,11 @@ What nodkey does:
   failed reload or restart, the old files go back, and pullgate rolls
   back to the last good commit; if that fails too, it pauses and says
   so.
-- The repo holds no secret value: the config names secrets only by
-  credential paths and item IDs. A new credential is still a step on the
-  host, as root.
+- The repo holds no plain secret value: the config names secrets only by
+  credential paths and item IDs. A credential value may be in the repo
+  only encrypted to the host (`credentials/NAME.age`, T56). A new
+  credential name (a new `LoadCredentialEncrypted=` line of the unit) is
+  still a step on the host, as root.
 - **The recipe is checked like an install.** `pullgate bootstrap
   --recipe` and `pullgate recipe fetch` take it only from a GitHub
   release of `code6x/nodkey`, after the SHA-256 in `SHA256SUMS` and `gh
@@ -1927,7 +1934,7 @@ What nodkey does not do:
   cuts a long message from the end. A writer of the repo can push many
   commits with long subjects, so that the summary, with its `⚠` lines,
   is cut off. The recipe keeps the summary short (1200 characters) and
-  the repo small (`max_files = 20`), and the guide says: tap Skip when
+  the repo small (`max_files = 64`), and the guide says: tap Skip when
   the question has no complete summary, and read the full list on the
   host.
 - Who can read the repo learns the names of the clients, secrets, keys,
@@ -2098,6 +2105,79 @@ What nodkey does:
 Risk that remains: none beyond T11. A person who taps for the wrong
 broker still reads the client and the command in the message.
 
+**T56. A credential from the config repo is changed, read or replayed.**
+With the pullgate recipe, a broker credential (such as the bot token, the
+TLS key, a store token or an SSH key) may come from the config repo as
+`credentials/NAME.age`: the value encrypted with age to the identity of
+the broker host (docs/setup.md, "Credentials from the config repo").
+`apply.sh` decrypts it as root and makes `NAME.cred` with `systemd-creds`
+(DESIGN.md section 18). The new parties: everyone who can write the repo
+or get a commit applied, everyone who can read the repo or its history,
+and the age identity on the host.
+What nodkey does:
+- **The value is never plain outside memory and the `.cred` store.** It
+  is encrypted on the owner's own device. `nodkey broker age-to-cred`
+  decrypts it in memory, checks all of it (age checks each chunk and the
+  end), and gives it to `systemd-creds encrypt` on a pipe. It is never
+  in a file, an argument, the environment, a log line, the report or the
+  question; a test runs the scripts with `sh -x` and looks for a test
+  value in every output, argument, environment and file. A plain file in
+  `credentials/` is refused.
+- **Only the host can decrypt.** The identity is itself a systemd
+  credential (`age-identity.cred`, with the `--with-key` of the other
+  credentials, so bound to the TPM2 chip when there is one), and it is
+  never printed. A copy of the git history is of no use without it. It
+  is of age's post-quantum type (ML-KEM-768 with X25519), because a
+  ciphertext stays in the git history for good. `credentials/recipient.txt`
+  must be the host's recipient: else a writer could swap it for a key of
+  their own, and the next value that someone encrypts would be readable
+  by them.
+- **Who can change a credential: anyone who can get a commit applied.**
+  Encryption hides a value, but it does not say who made it: the
+  recipient is public, so every writer of the repo can encrypt a value
+  of their own, such as their own bot token. That would send the
+  approval questions to their bot. The guard is the tap: each change is
+  a `⚠` line by name, never by value (`⚠ credential "telegram-token"
+  (the approval bot): changed`), and a new value needs a restart, which
+  the question says first. The name must be one that the unit already
+  loads from `/etc/nodkey/credentials/NAME.cred`, so a commit cannot add
+  a credential, write another file, or replace the identity.
+- **The signers option.** With `credential_signers` in the host
+  settings of root (never in the repo), each `NAME.age` needs a
+  `NAME.age.sig` from `ssh-keygen -Y sign` by one of these keys, in the
+  namespace `nodkey-credential:NAME`. `check.sh`, and `apply.sh` again
+  as root (also in a rollback), refuse an unsigned file, a signature by
+  another key, of another file, or for another name. Then a writer of
+  the repo without a signing key cannot change a credential, even with
+  a tap by mistake.
+- **Replay of an old ciphertext.** A revert, or a copy from the git
+  history, brings back an older ciphertext, which decrypts to an older
+  value (likely revoked, or one that a former writer knew). A signature
+  does not stop it: the old signature is still good. What limits it:
+  the host keeps the SHA-256 of every ciphertext that it applied, and
+  the question then says `changed back to a value that was in use
+  before`, not just `changed`; the guide says to read it as any other
+  `⚠` line, and to Skip when you did not ask for it. Revoke an old token
+  at its service when you rotate it: then a replayed value does not work.
+- **A failed start goes back.** `apply.sh` keeps the old `.cred` files
+  (and marks a name that was new) until `health.sh` passes. A failed
+  restart or a failed health check puts them back, removes the `.cred`
+  of a new name, and restarts. A copy that could not be put back is
+  never removed by a script: the next apply stops until root looks.
+What nodkey does not do:
+- It cannot tell who wrote a value without the signers option, and it
+  cannot stop a replay of a value that was once good: only the tap and
+  the revoke at the service can.
+- A removed `NAME.age` does not remove the credential on the host: that
+  is a step by hand.
+- Who has the identity and the git history has every value that was
+  ever committed. Rebuilding a host makes a new identity; encrypt every
+  value again to it, and rotate the values if the old host was lost.
+Risk that remains: a careless tap on a credential line, with no
+signers, gives the writer of the repo that credential (for the bot
+token: the approval questions). Set `credential_signers` when others can
+write the repo.
+
 ## 7. Assumptions
 
 - The broker host is patched, has no agent on it, and only the owner has
@@ -2125,7 +2205,8 @@ broker still reads the client and the command in the message.
 - No Bitwarden account that can read the secrets of the stores is logged
   in on any agent machine, and no agent machine can read its master
   password.
-- The approver reads the verified lines before tapping.
+- The approver reads the verified lines before tapping, and the `⚠`
+  lines of a pullgate question before Apply.
 - The `ssh` program on the agent machine is OpenSSH 8.9 or newer, so it
   sends session-bind. It uses a key exchange with SHA-2, as it does by
   default.

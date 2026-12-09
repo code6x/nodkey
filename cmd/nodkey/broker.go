@@ -108,6 +108,7 @@ const brokerUsage = `Usage: nodkey broker [--config FILE]
        nodkey broker reload [--config FILE] [--timeout DURATION]
        nodkey broker check [--config FILE] [--files DIR] [--credentials DIR]
        nodkey broker config-diff [--short] [--max-chars N] OLD NEW
+       nodkey broker age-keygen|age-recipient|age-check|age-to-cred ...
 
 Run the broker: the daemon that holds the SSH keys and the access to the
 secret stores. It asks the approver on Telegram before it hands out a
@@ -122,7 +123,8 @@ stderr, such as after its reader is gone: it stops with exit code 1.
 SIGHUP reloads the config without a restart; see "nodkey broker reload
 --help". To check a config without a start, see "nodkey broker check
 --help". To list the changes between two configs by what they mean, see
-"nodkey broker config-diff --help".
+"nodkey broker config-diff --help". For the credentials from age files
+of a config repo, see "nodkey broker age-check --help".
 
 Exit codes: 0 stopped by SIGTERM or SIGINT, 1 any other error, 64 wrong
 usage, 76 Telegram reports a polling conflict: the bot token may be
@@ -141,6 +143,12 @@ func runBroker(args []string, stdout, stderr io.Writer) int {
 	}
 	if len(args) > 0 && args[0] == "config-diff" {
 		return runConfigDiff(args[1:], stdout, stderr)
+	}
+	if len(args) > 0 {
+		switch args[0] {
+		case "age-keygen", "age-recipient", "age-check", "age-to-cred":
+			return runBrokerAge(args[0], args[1:], stdout, stderr)
+		}
 	}
 	// A broken stderr must not end the broker with SIGPIPE in the middle
 	// of a line: the write fails instead, and the broker stops in its
