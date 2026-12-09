@@ -54,10 +54,11 @@ once() {
 	echo "the broker (process $pid) runs $NKP_ETC/broker.toml (sha256 $want)"
 }
 
-# A copy with no "pending" is left from a restore that failed: it may hold
-# the only copy of a good credential, so only root removes it.
+# A copy with no "pending" is left from a restore that failed, or from an
+# apply that was cut off: it may hold the only copy of a good credential,
+# so only root removes it.
 if [ -d "$NKP_CRED_OLD" ] && [ ! -f "$NKP_CRED_OLD/pending" ]; then
-	echo "nodkey health: $NKP_CRED_OLD is left from a restore that failed; compare it with $NKP_CREDENTIALS as root, put back what is right, remove it, then run systemctl restart $NKP_UNIT"
+	echo "nodkey health: $NKP_CRED_OLD is left from a restore that failed, or from an apply that was cut off; compare it with $NKP_CREDENTIALS as root, put back what is right, remove it, then run systemctl restart $NKP_UNIT"
 	exit 1
 fi
 
