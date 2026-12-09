@@ -5010,7 +5010,8 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
     one line `NAME SHA256` per applied ciphertext, `NAME -` for a
     removed one; the last line of a name is the one in use. `summary.sh`
     compares the tree with it, by name only: `⚠ credential "NAME"
-    (ROLE): new`, `changed`, `changed back to a value that was in use
+    (ROLE): new in the repo (it replaces the value on the host, if there is
+    one)`, `changed`, `changed back to a value that was in use
     before (...)` for a ciphertext that the record had before, and
     `removed from the repo (the host keeps it)`. ROLE comes from the
     live config: the approval bot, the ntfy approval channel, the TLS

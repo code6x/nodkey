@@ -336,9 +336,9 @@ func TestPullgateCredsSummary(t *testing.T) {
 		"bws-token.age": e.encrypt(t, pgValue)})
 	code, out := e.run(t, "summary.sh", tree, tree)
 	for _, want := range []string{
-		`⚠ credential "telegram-token" (the approval bot): new`,
-		`⚠ credential "broker-tls-key" (the TLS key of the broker: its pin changes): new`,
-		`⚠ credential "bws-token" (the access of store "main"): new`,
+		`⚠ credential "telegram-token" (the approval bot): new in the repo (it replaces the value on the host, if there is one)`,
+		`⚠ credential "broker-tls-key" (the TLS key of the broker: its pin changes): new in the repo`,
+		`⚠ credential "bws-token" (the access of store "main"): new in the repo`,
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no line %q", want)
@@ -617,6 +617,41 @@ func TestPullgateCredsRollback(t *testing.T) {
 		}
 		if _, err := os.Stat(filepath.Join(e.creds, "pullgate-old", "telegram-token.cred")); err != nil {
 			t.Errorf("the copy of the old file is gone: %v", err)
+		}
+	})
+	t.Run("a failed copy before the change", func(t *testing.T) {
+		e := newCredEnv(t)
+		before := e.cred(t, "telegram-token")
+		// cp of the old file fails, as on a full disk: the live file has
+		// not changed, and must not be replaced by a cut-off copy.
+		pgScript(t, filepath.Join(e.bin, "cp"), "case \"$*\" in *telegram-token.cred*) : > \"$3\"; echo 'cp: No space left on device' >&2; exit 1 ;; esac\nexec /bin/cp \"$@\"\n")
+		tree := e.tree(t, "new", map[string]string{"telegram-token.age": e.encrypt(t, pgValue)})
+		code, out := e.run(t, "apply.sh", tree, "")
+		if code != 1 || e.cred(t, "telegram-token") != before || !strings.Contains(out, "No space left on device") {
+			t.Errorf("exit %d, telegram-token.cred %q:\n%s", code, e.cred(t, "telegram-token"), out)
+		}
+		for _, d := range []string{"pullgate-old", "pullgate-new"} {
+			if _, err := os.Stat(filepath.Join(e.creds, d)); !os.IsNotExist(err) {
+				t.Errorf("%s is left: %v", d, err)
+			}
+		}
+		if _, err := os.Stat(filepath.Join(e.etc, "pullgate-credentials")); !os.IsNotExist(err) {
+			t.Errorf("a record was written: %v", err)
+		}
+	})
+	t.Run("only a removal, with no credential_with_key", func(t *testing.T) {
+		e := newCredEnv(t)
+		tree := e.tree(t, "new", map[string]string{"bws-token.age": e.encrypt(t, pgValue)})
+		if code, out := e.run(t, "apply.sh", tree, ""); code != 0 {
+			t.Fatalf("apply: exit %d:\n%s", code, out)
+		}
+		if code, out := e.run(t, "health.sh", e.dir, ""); code != 0 {
+			t.Fatalf("health: exit %d:\n%s", code, out)
+		}
+		pgWrite(t, e.settings, "credential_signers = []\n")
+		code, out := e.run(t, "apply.sh", e.tree(t, "none", nil), tree)
+		if code != 0 || !strings.Contains(out, "credential bws-token: removed from the repo") {
+			t.Errorf("a removal: exit %d:\n%s", code, out)
 		}
 	})
 	t.Run("a copy that is left", func(t *testing.T) {

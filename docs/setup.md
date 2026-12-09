@@ -2264,14 +2264,10 @@ in the git history for good. Older age versions do not know it.
    `/etc/nodkey/credentials/age-identity.cred`, and prints its
    recipient (the public key, a long line that starts with `age1pq1`).
    It keeps an identity that is there. On a host that has the recipe
-   already, run the same bootstrap again, or as root:
-
-   ```sh
-   nodkey broker age-keygen --with-key host+tpm2
-   ```
-
-   (`--with-key host` without a TPM2 chip.) To print the recipient
-   again, as root:
+   already, run the same `pullgate bootstrap` again
+   ([Install](#install)): `setup.sh` also writes the host settings and
+   `/etc/nodkey/age-recipient`, which `check.sh` needs. To print the
+   recipient again, as root:
 
    ```sh
    nodkey broker age-recipient
@@ -2329,7 +2325,8 @@ the host: add the line to the unit first.
    files back and restarts again, and pullgate rolls back.
 5. Revoke the old value at its service.
 
-The other lines: `new` (no value from the repo before), `removed from
+The other lines: `new in the repo` (no value from the repo before; it
+replaces a value that you placed by hand), `removed from
 the repo (the host keeps it)` (to remove the credential, remove the file
 on the host, as root), and `changed back to a value that was in use
 before`. That last one is an older ciphertext, for example from a
@@ -2365,14 +2362,17 @@ the `changed back` line.
 A new host has a new identity: values encrypted to the old one cannot be
 decrypted there.
 
-1. Set up the host and the recipe as above. `setup.sh` prints the new
-   recipient.
+1. Set up the broker host by hand first (sections 3 to 10): the broker
+   must start before the bootstrap, so place at least the credentials
+   that the live config names (the TLS key, the bot or ntfy token, the
+   store tokens) with `systemd-creds encrypt`, as root. Then set up the
+   recipe as above. `setup.sh` prints the new recipient.
 2. Put it into `credentials/recipient.txt`, and encrypt each value
    again to it (step 2 of "Rotate a credential"). If the old host was
    lost or stolen, make new values first: whoever has its disk and the
    git history may have the old ones.
-3. Commit, and tap **Apply**. Every credential is `new` on the first
-   apply.
+3. Commit, and tap **Apply**. Every credential is `new in the repo` on
+   the first apply: it replaces the value that you placed by hand.
 
 The host keeps two things for this, both without a secret: its
 recipient in `/etc/nodkey/age-recipient`, and the SHA-256 of each

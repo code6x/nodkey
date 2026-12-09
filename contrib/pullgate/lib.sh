@@ -494,7 +494,7 @@ nkp_creds_summary() {
 		if nkp_record_seen "$n" "$s" 2>/dev/null; then
 			what="changed back to a value that was in use before (an old value from the git history?)"
 		elif [ -z "$cur" ] || [ "$cur" = - ]; then
-			what="new"
+			what="new in the repo (it replaces the value on the host, if there is one)"
 		else
 			what="changed"
 		fi
@@ -547,11 +547,15 @@ nkp_creds_install() {
 			: >"$NKP_CRED_OLD/$n.none" || return 1
 		fi
 	done
+	nkp_lines=
+	for n in $2; do
+		s=$(nkp_sha "$1/credentials/$n.age") || return 1
+		nkp_lines="$nkp_lines$n $s
+"
+	done
 	{
 		[ ! -f "$NKP_RECORD" ] || cat "$NKP_RECORD"
-		for n in $2; do
-			echo "$n $(nkp_sha "$1/credentials/$n.age")"
-		done
+		printf '%s' "$nkp_lines"
 		for n in $3; do
 			echo "$n -"
 		done
@@ -561,7 +565,10 @@ nkp_creds_install() {
 	for n in $2; do
 		mv -f "$NKP_CRED_NEW/$n.cred" "$NKP_CREDENTIALS/$n.cred" || return 1
 	done
-	rmdir "$NKP_CRED_NEW" && mv -f "$NKP_RECORD.new" "$NKP_RECORD" || return 1
+	if [ -d "$NKP_CRED_NEW" ]; then
+		rmdir "$NKP_CRED_NEW" || return 1
+	fi
+	mv -f "$NKP_RECORD.new" "$NKP_RECORD" || return 1
 	# On the disk before the restart, and before health.sh removes the
 	# copy.
 	for n in $2; do

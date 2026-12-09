@@ -83,7 +83,9 @@ if nkp_creds_used "$new"; then
 	nkp_settings_load >/dev/null || fail "cannot read the host settings $NKP_SETTINGS"
 	changed=$(nkp_creds_changed "$new") || fail "cannot read the files of credentials/"
 	removed=$(nkp_creds_removed "$new")
-	if [ -n "$changed$removed" ]; then
+	# A stage that a cut-off run left holds no plain value: remove it.
+	[ -n "$changed" ] || rm -rf "$NKP_CRED_NEW" || fail "cannot remove $NKP_CRED_NEW; remove it as root"
+	if [ -n "$changed" ]; then
 		nkp_creds_stage "$new" "$changed" ||
 			fail "cannot make the new credentials (above); nothing changed. Fix credentials/ in the repo"
 	fi
@@ -138,6 +140,12 @@ for f in $NKP_FILES; do
 	mv -f "$keep/$f" "$NKP_ETC/$f" || fail "cannot put $keep/$f back; put it in $NKP_ETC by hand, as root"
 done
 rmdir "$keep"
+# With no "pending", the install stopped before it changed a live file:
+# the copy may be cut off (a full disk), so it is removed, never put back.
+if [ -d "$NKP_CRED_OLD" ] && [ ! -f "$NKP_CRED_OLD/pending" ]; then
+	rm -rf "$NKP_CRED_OLD" "$NKP_CRED_NEW" "$NKP_RECORD.new" ||
+		fail "cannot remove $NKP_CRED_OLD; remove it as root, the live credentials did not change"
+fi
 nkp_creds_restore ||
 	fail "cannot put the old credentials back from $NKP_CRED_OLD; put them in $NKP_CREDENTIALS by hand, as root, then run systemctl restart $NKP_UNIT"
 if nkp_run "$action"; then
