@@ -19,6 +19,7 @@ func TestBrokerCommandsIgnoreTheClientConfigVar(t *testing.T) { // not parallel:
 	t.Setenv(client.ConfigVar, "not/absolute/client.toml")
 	e := startListening(t, brokerOptions{})
 	e.stderr.wait(t, lineListening)
+	e.waitReloadStatus(t)
 	code, out, errOut := runCheck(t, "--config", e.cfgPath, "--credentials", filepath.Join(e.dir, "creds"))
 	if code != exitOK || errOut != "" {
 		t.Errorf("broker check: exit %d, stdout %q, stderr %q", code, out, errOut)
