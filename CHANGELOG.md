@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.0](https://github.com/code6x/nodkey/compare/v0.11.0...v0.12.0) (2026-12-10)
+
+
+### Features
+
+* pullgate recipe: broker credentials from age-encrypted files in the config repo ([#258](https://github.com/code6x/nodkey/issues/258)) ([871cac2](https://github.com/code6x/nodkey/commit/871cac2ff95314d4ac415c8b0bf5619a40f5e161))
+
 ## [0.11.0](https://github.com/code6x/nodkey/compare/v0.10.0...v0.11.0) (2026-12-08)
 
 
