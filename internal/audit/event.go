@@ -388,6 +388,15 @@ type ForeignTap struct {
 	// that someone else changed its message. It is empty only for an
 	// approver that does not say why.
 	Cause TapCause `json:"cause,omitempty"`
+	// Client, Access and Part name the request of a press that the core
+	// refused on one part of it ([access.*] approvers, issue #263): its
+	// client, the [access.*] blocks of the part joined with ",", and the
+	// part, from 1 (0 for a request in one part). They are empty for any
+	// other press. Access is one string, so that the entry stays
+	// comparable.
+	Client string `json:"client,omitempty"`
+	Access string `json:"access,omitempty"`
+	Part   int    `json:"part,omitempty"`
 }
 
 // Failure is an "error" entry: something failed. Subject is empty when the
@@ -846,6 +855,17 @@ func (e Denied) validate() error {
 func (e ForeignTap) validate() error {
 	if len(e.Data) > maxTapData {
 		return fmt.Errorf("data is longer than %d bytes", maxTapData)
+	}
+	if (e.Client != "" && !namePattern.MatchString(e.Client)) || e.Part < 0 || e.Part > 32 ||
+		(e.Client == "" && (e.Access != "" || e.Part != 0)) || len(e.Access) > 32*65 {
+		return errors.New("the client, access or part of a refused press is not valid")
+	}
+	if e.Access != "" {
+		for _, a := range strings.Split(e.Access, ",") {
+			if !namePattern.MatchString(a) {
+				return errors.New("an access block of a refused press is not valid")
+			}
+		}
 	}
 	switch e.Cause {
 	case "", TapOtherUser, TapOtherChat, TapInlineMessage, TapNoMessage, TapBadData, TapEditedMessage,

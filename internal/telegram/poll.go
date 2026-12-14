@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -230,7 +231,7 @@ func (a *Approver) handle(ctx context.Context, u update, answer func(approval.An
 	case changedDeny && err == nil:
 		a.reportAs(ctx, q, cause, "telegram: a Deny counted on a message that someone else changed")
 	case cause != "":
-		a.report(ctx, q, cause)
+		a.reportPart(ctx, q, cause, err)
 	case errors.Is(err, approval.ErrTooEarly):
 		// The message is still being sent. It stays as it is, so the
 		// person can tap again. That is no foreign tap.
@@ -478,10 +479,29 @@ func (a *Approver) report(ctx context.Context, q *callbackQuery, cause audit.Tap
 	a.reportAs(ctx, q, cause, "telegram: refused a button press")
 }
 
+// reportPart is report, with the request and the part that the core
+// named in err (approval.PartError), if it did.
+func (a *Approver) reportPart(ctx context.Context, q *callbackQuery, cause audit.TapCause, err error) {
+	var pe *approval.PartError
+	if !errors.As(err, &pe) {
+		a.report(ctx, q, cause)
+		return
+	}
+	a.reportWith(ctx, q, cause, "telegram: refused a button press", func(t *audit.ForeignTap) {
+		t.Client, t.Access, t.Part = pe.Client, strings.Join(pe.Access, ","), pe.Part
+	})
+}
+
 // reportAs is report with the log message msg. handle uses it for a Deny
 // that counted on a message that someone else changed: it is reported
 // with cause edited_message too, but it was not refused.
 func (a *Approver) reportAs(ctx context.Context, q *callbackQuery, cause audit.TapCause, msg string) {
+	a.reportWith(ctx, q, cause, msg, nil)
+}
+
+// reportWith is reportAs, and add sets more fields of the entry.
+func (a *Approver) reportWith(ctx context.Context, q *callbackQuery, cause audit.TapCause, msg string,
+	add func(*audit.ForeignTap)) {
 	// A press on a message that someone else changed is always the
 	// approver's, as check runs first. It is named here too, so that its
 	// report can never move to the budget of other users.
@@ -495,6 +515,9 @@ func (a *Approver) reportAs(ctx context.Context, q *callbackQuery, cause audit.T
 	if q.Message != nil {
 		tap.ChatID = q.Message.Chat.ID
 		tap.MessageID = q.Message.MessageID
+	}
+	if add != nil {
+		add(&tap)
 	}
 	a.log.LogAttrs(ctx, slog.LevelWarn, msg,
 		slog.String("cause", string(cause)), slog.Int64("user_id", tap.UserID), slog.Int64("chat_id", tap.ChatID),

@@ -158,6 +158,37 @@ var ErrPartApproved = errors.New("approval: the part is approved; the request wa
 // approvers). It changes nothing (foreign_tap, cause not_approver).
 var ErrNotRowApprover = errors.New("approval: the answer is not from an approver of the rows of this request")
 
+// PartError is an answer that the core refused on one part of a request:
+// ErrNotRowApprover, or a *DecidedError. It names the request's client,
+// the [access.*] blocks of the part and the part (from 1; 0 for a request
+// in one part), for the foreign_tap entry. errors.Is and errors.As see
+// Err.
+type PartError struct {
+	Err    error
+	Client string
+	Access []string
+	Part   int
+}
+
+func (e *PartError) Error() string { return e.Err.Error() }
+
+// Unwrap returns Err.
+func (e *PartError) Unwrap() error { return e.Err }
+
+// partError wraps err with the request p and its part i.
+func (p *pending) partError(i int, err error) error {
+	pe := &PartError{Err: err, Client: p.client}
+	if len(p.parts) > 1 {
+		pe.Part = i + 1
+	}
+	for _, j := range p.parts[i].items {
+		if a := p.items[j].access; a != "" && !slices.Contains(pe.Access, a) {
+			pe.Access = append(pe.Access, a)
+		}
+	}
+	return pe
+}
+
 // DecidedError says that a part of the request is approved already, so
 // an Approve on it changes nothing: a late tap for that part. By is the
 // user ID of who approved it, or 0 on ntfy. It matches ErrNotAllowed
@@ -286,4 +317,43 @@ func (c *Core) approveParts(p *pending, res *Result) {
 		}
 		res.windows = append(res.windows, w)
 	}
+}
+
+// setsOf returns the approvers of each part of p, for its grant.
+func (p *pending) setsOf() [][]int64 {
+	sets := make([][]int64, 0, len(p.parts))
+	for _, pt := range p.parts {
+		sets = append(sets, slices.Clone(pt.approvers))
+	}
+	return sets
+}
+
+// mayEnd reports whether the user id may Revoke g, or see it: an approver
+// of any of its rows.
+func (g *grant) mayEnd(id int64) bool {
+	if len(g.approverSets) == 0 {
+		return true
+	}
+	return slices.ContainsFunc(g.approverSets, func(set []int64) bool { return set == nil || slices.Contains(set, id) })
+}
+
+// mayRenew reports whether the user id may Renew g: an approver of every
+// one of its rows, as a new request for it would need.
+func (g *grant) mayRenew(id int64) bool {
+	return !slices.ContainsFunc(g.approverSets, func(set []int64) bool { return set != nil && !slices.Contains(set, id) })
+}
+
+// audience returns who may see g, in the order of all: every approver
+// (nil) when a row of g has every approver.
+func (g *grant) audience(all []int64) []int64 {
+	if len(g.approverSets) == 0 || slices.ContainsFunc(g.approverSets, func(set []int64) bool { return set == nil }) {
+		return nil
+	}
+	out := []int64{} // never nil: nil means every approver
+	for _, id := range all {
+		if g.mayEnd(id) {
+			out = append(out, id)
+		}
+	}
+	return out
 }

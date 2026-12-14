@@ -25,6 +25,10 @@ type GrantInfo struct {
 	LastUse time.Time
 	// End is the wall time at which the grant ends.
 	End time.Time
+	// Approvers are who may see the grant and act on it: the approvers of
+	// its rows, or nil for every approver. /grants and the weekly summary
+	// show each person only the grants they may act on.
+	Approvers []int64
 }
 
 // ListStanding returns the live standing grants, ordered by client and
@@ -38,7 +42,8 @@ func (c *Core) ListStanding() []GrantInfo {
 		if !g.standing() || g.pendingRenewal() || !now.before(g.end) {
 			continue
 		}
-		gi := GrantInfo{Client: g.client, LastUse: g.lastUse, End: g.end.wall}
+		gi := GrantInfo{Client: g.client, LastUse: g.lastUse, End: g.end.wall,
+			Approvers: g.audience(c.conf().Telegram.Approvers())}
 		for _, r := range g.refs {
 			if r.key {
 				gi.Key, gi.Hosts, gi.RemoteUser = r.name, slices.Clone(g.origin.Hosts), g.user

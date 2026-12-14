@@ -221,19 +221,34 @@ The bot also reads text messages, for the command `/grants` only
 and a name) from an approver, in the private chat with that
 approver, at most 3 times in any 60 seconds for each approver, and only
 in that chat. The
-answer lists the standing grants: the machine, the secrets, the windows,
+answer lists the standing grants that approver may act on: the machine, the secrets, the windows,
 the last use and the end. It never has a token or a hash. Any other text,
 and any text from another user or chat, is ignored without an answer, so
 nobody else learns of the grants, and nobody can make the bot send many
 messages. A command can approve, renew or end nothing.
 Risk that remains: see T7. Someone who can use the approver's account
-can read the list. With more than one approver, **any listed approver can
-approve any request** of the broker, so the weakest Telegram account
-among them decides: one account that is taken over, or logged in on an
-agent machine, can approve everything. Rules for each approver are not
-built (DESIGN.md section 3). List only people who need to approve, check
-each account as in T7, and read `nodkey broker config-diff`: it marks an
-added approver with ⚠. The audit log names who tapped (`user_id` in
+can read the list. With more than one approver and no `approvers` on
+the `[access.*]` blocks, **any listed approver can approve any request**
+of the broker, so the weakest Telegram account among them decides: one
+account that is taken over, or logged in on an agent machine, can
+approve everything. With `approvers` on a block (DESIGN.md section 7,
+"Approvers of a block"), **an approver's account decides only for that
+approver's rows**: the block's requests go only to its approvers, and
+the core checks the user ID of each tap against the approvers of the
+part it is on, after all the checks above. A tap by another approver of
+the broker changes nothing and is written as `foreign_tap` with cause
+`not_approver`. A request whose secrets have different approvers is
+split in parts, and needs the approval of every part, so a taken-over
+account can approve only its own part; a Deny by any approver denies all
+of it. Revoke, Renew, `/grants`, the warning of a standing grant and the
+weekly summary follow the approvers of the grant's rows; Renew needs an
+approver of every part. A reload that changes a row's approvers denies
+its waiting requests, so a person who was just removed cannot decide
+one. The list of all approvers is still the list of who may decide for
+a block without `approvers`. List only people who need to approve,
+check each account as in T7, and read `nodkey broker config-diff`: it
+marks an added approver, and every change of a row's approvers, with
+⚠. The audit log names who tapped (`user_id` in
 `decision`, `foreign_tap`, and `grant_ended` with cause `revoked`), so a
 tap of the wrong person can be found later. The message shows the name
 of who decided from the config, never Telegram's display name, which the

@@ -20,6 +20,12 @@ const noLimit = -1
 // host keys and for one remote user, from its start until its end, for a
 // number of uses.
 type grant struct {
+	// approverSets are the approvers of the rows of the grant, one set
+	// for each part of the request that made it; a nil set is every
+	// approver (issue #263). Only they may see it in /grants and the
+	// summary, and get its warning; any of them may Revoke it, and only
+	// a person in every set may Renew it.
+	approverSets [][]int64
 	// kind says what the grant is. The zero value is a window grant.
 	kind grantKind
 	// id is the ID of a scheduled or standing grant. It is "" for a window
@@ -602,6 +608,9 @@ func (c *Core) revoke(a Answer) error {
 	g := c.grants[i]
 	if g.msg == "" || a.Message != g.msg || !ownMessage(g.each, a) {
 		return ErrWrongMessage
+	}
+	if !g.mayEnd(a.UserID) {
+		return ErrNotRowApprover
 	}
 	g.revokedBy = a.UserID
 	c.queueEnded(c.endWhere(func(x *grant) audit.EndCause {

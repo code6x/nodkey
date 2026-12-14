@@ -177,6 +177,11 @@ func TestPartsTapGate(t *testing.T) {
 				}
 			}
 		}
+		var pe *approval.PartError
+		if err := on(t, e, 1, bea, audit.AnswerApproveOnce); !errors.As(err, &pe) || pe.Client != "laptop" ||
+			pe.Part != 1 || !slices.Equal(pe.Access, []string{"db-password-block"}) {
+			t.Errorf("the refusal does not name the request and its part: %v %+v", err, pe)
+		}
 		// Ana's tap with the message of part 2 named is not on her part.
 		two := partAsked(t, e, 2)
 		err := e.fake.Answer(approval.Answer{RequestID: two.Prompt.RequestID, Action: audit.AnswerApproveOnce,
@@ -705,6 +710,36 @@ func TestPartsNotice(t *testing.T) {
 		n := e.fake.Notices()
 		if len(n) != 1 || n[0].Part != 0 || n[0].Parts != nil || n[0].Approvers != nil || len(n[0].Secrets) != 2 {
 			t.Errorf("notices %+v; want one with both secrets", n)
+		}
+	})
+}
+
+// TestBlockRevokeGate: only an approver of a grant's rows may Revoke it.
+func TestBlockRevokeGate(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := preEnv(t, func(cfg *config.Broker) {
+			split(cfg)
+			s := cfg.Secrets["github-token"]
+			s.Access[0].Rule.Preapprove = true
+			cfg.Secrets["github-token"] = s
+		})
+		defer e.stop()
+		ch := e.decide(preSecrets("laptop", 2, 0, time.Hour, "github-token"))
+		e.asked(1)
+		if err := e.answer(1, func(a *approval.Answer) { a.UserID = bea }); err != nil {
+			t.Fatal(err)
+		}
+		r := mustResult(t, ch)
+		r.StartGrants()
+		synctest.Wait()
+		revoke := func(user int64) error {
+			return e.answer(1, func(a *approval.Answer) { a.UserID, a.Action = user, audit.AnswerRevoke })
+		}
+		if err := revoke(ana); !errors.Is(err, approval.ErrNotRowApprover) {
+			t.Errorf("Ana's Revoke: %v, want ErrNotRowApprover", err)
+		}
+		if err := revoke(cem); err != nil {
+			t.Errorf("Cem's Revoke: %v", err)
 		}
 	})
 }

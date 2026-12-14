@@ -210,6 +210,9 @@ func (c *Core) Decide(ctx context.Context, r *Request) *Result {
 		return c.denied(p, audit.CauseNotAllowed)
 	}
 	p.makeParts()
+	if p.plan != nil {
+		p.plan.approverSets = p.setsOf()
+	}
 	p.noTap = r.NoTap
 	if p.kind == audit.KindSSHGrant {
 		// Its grants end at a fixed time. After it, an approval would
@@ -695,7 +698,7 @@ func (c *Core) Answer(a Answer) error {
 	}
 	if !pt.allows(a.UserID) {
 		// An approver of the broker, but not of this part's rows.
-		return ErrNotRowApprover
+		return p.partError(i, ErrNotRowApprover)
 	}
 	now := c.now()
 	if !now.before(p.deadline) {
@@ -724,7 +727,7 @@ func (c *Core) Answer(a Answer) error {
 			// A late tap for this part: it changes nothing, so a later
 			// tap never makes a window that the deciding approver did
 			// not choose.
-			return &DecidedError{By: c.shownBy(pt.approvals[0].userID)}
+			return p.partError(i, &DecidedError{By: c.shownBy(pt.approvals[0].userID)})
 		}
 		c.decisions++
 		tap.seq = c.decisions
