@@ -131,7 +131,7 @@ func TestAnswerAfterTheDeadline(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := &pending{
-		id: "AAAAAAAAAAAAAAAAAAAAAA", client: "laptop", once: true, msg: "m",
+		id: "AAAAAAAAAAAAAAAAAAAAAA", client: "laptop", once: true, parts: []*part{{msg: "m", once: true, need: 1}},
 		deadline: c.now().add(time.Minute), state: stateWaiting,
 		ready: make(chan struct{}), poke: make(chan struct{}, 1), done: make(chan struct{}),
 	}

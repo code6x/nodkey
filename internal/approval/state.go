@@ -146,13 +146,20 @@ func (l rateLog) add(now time.Time, limit int) rateLog {
 	return l
 }
 
-// freeAt returns when the limit allows the next event, if it does not
-// allow one now.
-func (l rateLog) freeAt(now time.Time, limit int) (time.Time, bool) {
-	if l.recent(now) < limit {
+// freeAt returns when the limit allows n more events, if it does not
+// allow them now. n is from 1 to limit.
+func (l rateLog) freeAt(now time.Time, limit, n int) (time.Time, bool) {
+	recent := l.recent(now)
+	if recent+n <= limit {
 		return time.Time{}, false
 	}
-	return l[len(l)-limit].Add(rateWindow), true
+	// The oldest events of the last minute must end, until limit-n are
+	// left. l is oldest first, and the last recent events are in it.
+	i := len(l) - recent + (recent - (limit - n)) - 1
+	if i < 0 || i >= len(l) {
+		return time.Time{}, false
+	}
+	return l[i].Add(rateWindow), true
 }
 
 // clientState holds the limits of one client (DESIGN.md section 8). Core.mu
@@ -193,27 +200,36 @@ func (c *Core) client(name string) *clientState {
 	return cs
 }
 
-// canSend reports whether both limits allow a new message now.
-func (cs *clientState) canSend(now moment) bool {
-	return cs.open < MaxOpenMessages && cs.sent.recent(now.mono) < MaxNewMessagesPerMinute
+// canSend reports whether both limits allow n new messages now: the
+// messages of the n parts of one request, which go out together.
+func (cs *clientState) canSendN(now moment, n int) bool {
+	return cs.open+n <= MaxOpenMessages && cs.sent.recent(now.mono)+n <= MaxNewMessagesPerMinute
 }
 
-// rateFree returns when the limit per minute allows the next message, if
-// that limit stops it now.
-func (cs *clientState) rateFree(now moment) (time.Time, bool) {
-	return cs.sent.freeAt(now.mono, MaxNewMessagesPerMinute)
+// rateFree returns when the limit per minute allows n new messages, if
+// that limit stops them now.
+func (cs *clientState) rateFreeN(now moment, n int) (time.Time, bool) {
+	return cs.sent.freeAt(now.mono, MaxNewMessagesPerMinute, n)
 }
 
-// reserve takes a place for a new message, sent now.
-func (cs *clientState) reserve(now moment) {
-	cs.open++
-	cs.sent = cs.sent.add(now.mono, MaxNewMessagesPerMinute)
+// reserve takes the places of the n messages of a request, sent now.
+func (cs *clientState) reserveN(now moment, n int) {
+	for range n {
+		cs.open++
+		cs.sent = cs.sent.add(now.mono, MaxNewMessagesPerMinute)
+	}
 }
 
-// release gives back the place of a message whose request ended. The time
-// it was sent still counts for the limit per minute.
-func (cs *clientState) release() {
-	cs.open--
+// canSend, rateFree, reserve and release are the forms for one message.
+func (cs *clientState) canSend(now moment) bool               { return cs.canSendN(now, 1) }
+func (cs *clientState) rateFree(now moment) (time.Time, bool) { return cs.rateFreeN(now, 1) }
+func (cs *clientState) reserve(now moment)                    { cs.reserveN(now, 1) }
+func (cs *clientState) release()                              { cs.releaseN(1) }
+
+// releaseN gives back the places of the n messages of a request that
+// ended. The times they were sent still count for the limit per minute.
+func (cs *clientState) releaseN(n int) {
+	cs.open -= n
 }
 
 // remove takes p out of the queue.
@@ -246,13 +262,13 @@ func (cs *clientState) isPaused(items []item, now moment) bool {
 // request that a pause after a Deny covers. Core.mu must be held.
 func (c *Core) dispatch(cs *clientState, now moment) {
 	sent := false
-	for len(cs.queue) > 0 && cs.canSend(now) {
+	for len(cs.queue) > 0 && cs.canSendN(now, cs.queue[0].places()) {
 		p := cs.queue[0]
 		cs.queue = slices.Delete(cs.queue, 0, 1)
 		if now.until(p.deadline) < MinTimeLeft || cs.isPaused(p.items, now) {
 			c.finish(p, c.denied(p, audit.CauseLimit))
 		} else {
-			cs.reserve(now)
+			cs.reserveN(now, p.places())
 			p.state = stateAsking
 			sent = true
 		}

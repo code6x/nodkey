@@ -280,6 +280,9 @@ func checkPrompt(p approval.Prompt, notice bool) error {
 	if err := checkLoginPrompt(p, notice); err != nil {
 		return err
 	}
+	if err := checkParts(p, notice); err != nil {
+		return err
+	}
 	switch p.Kind {
 	case audit.KindWebLogin:
 		if len(p.Secrets) != 0 || p.Key != "" || len(p.Hosts) != 0 || p.HostKey != "" || p.RemoteUser != "" ||
@@ -501,6 +504,17 @@ func body(p approval.Prompt, notice bool, cv claimedValues, c caps) *text {
 	if p.Access != "" {
 		verified("access", p.Access)
 	}
+	if p.Part > 0 {
+		// A request in parts: this message is for one part. The other
+		// parts need their own taps, by the approvers named.
+		verified("part", strconv.Itoa(p.Part)+" of "+strconv.Itoa(len(p.Parts))+"; the request passes only "+
+			"when every part is approved")
+		for i, pi := range p.Parts {
+			if i+1 != p.Part {
+				verified("part "+strconv.Itoa(i+1), strings.Join(pi.Secrets, ", ")+": "+approversText(pi))
+			}
+		}
+	}
 	switch p.Kind {
 	case audit.KindSecrets:
 		verified("secrets", strings.Join(p.Secrets, ", "))
@@ -573,6 +587,69 @@ func body(p approval.Prompt, notice bool, cv claimedValues, c caps) *text {
 		t.code(v)
 	}
 	return t
+}
+
+// checkParts checks the parts of a prompt: none, or a part number in
+// 2 to approval.MaxParts parts of a secrets request, outside a notice,
+// each part with valid secret texts and approver names.
+func checkParts(p approval.Prompt, notice bool) error {
+	bad := errors.New("telegram: the prompt is not valid: the parts")
+	if p.Part == 0 {
+		if len(p.Parts) != 0 {
+			return bad
+		}
+		return nil
+	}
+	if notice || p.Part < 1 || p.Part > len(p.Parts) || len(p.Parts) < 2 || len(p.Parts) > approval.MaxParts ||
+		(p.Kind != audit.KindSecrets && !p.Kind.IsPreapprove()) {
+		return bad
+	}
+	for _, pi := range p.Parts {
+		if len(pi.Secrets) == 0 || !allSecrets(pi.Secrets) || len(pi.Names) != len(pi.Approvers) {
+			return bad
+		}
+		for _, n := range pi.Names {
+			if !partNamePattern.MatchString(n) {
+				return bad
+			}
+		}
+	}
+	return nil
+}
+
+// partNamePattern is the name of an approver in a part: a name of
+// [telegram] names, or a user ID.
+var partNamePattern = regexp.MustCompile(`^[\p{L}\p{N}]([\p{L}\p{N} ._-]{0,14}[\p{L}\p{N}])?$`)
+
+// approversText names the approvers of a part: "Ana or Bea", or "any
+// approver" for a part of every approver.
+func approversText(pi approval.PartInfo) string {
+	if len(pi.Names) == 0 {
+		return "any approver"
+	}
+	return strings.Join(pi.Names, " or ")
+}
+
+// partLines are the lines of the end of a request in parts: who decided
+// each part. byName names the user who approved a part, for the viewer.
+func partLines(p approval.Prompt, e approval.Ending, byName func(int64) string) string {
+	if e.Parts == nil || p.Part == 0 {
+		return ""
+	}
+	var lines []string
+	for i, pi := range *e.Parts {
+		line := "part " + strconv.Itoa(i+1) + " (" + strings.Join(pi.Secrets, ", ") + "): "
+		switch pi.Answer {
+		case audit.AnswerApproveOnce:
+			line += "approved once by " + byName(pi.By)
+		case audit.AnswerApproveWindow:
+			line += "approved for " + strconv.Itoa(pi.WindowMinutes) + " min by " + byName(pi.By)
+		default:
+			line += "not approved"
+		}
+		lines = append(lines, line)
+	}
+	return "\n" + strings.Join(lines, "\n")
 }
 
 // fitBody returns the body of p that is at most limit UTF-16 code units

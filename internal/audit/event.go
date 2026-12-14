@@ -88,6 +88,9 @@ const (
 	CauseNotAllowed Cause = "not_allowed" // a check failed: an unknown name, a name this client may not use, bad input
 	CauseLimit      Cause = "limit"       // a limit per client, the queue, the pause after a Deny, or a limit of the approver itself (DESIGN.md section 8)
 	CauseError      Cause = "error"       // a failure; an error entry says which
+	// CauseConfigChanged: a reload changed the approvers of a row of the
+	// request while it waited (DESIGN.md section 14, "Reload").
+	CauseConfigChanged Cause = "config_changed"
 	// CauseNoTap: the client asked for no tap (api.NoTapHeader), and no
 	// grant or pre-approval covered the request (DESIGN.md section 21.10).
 	CauseNoTap Cause = "no_tap"
@@ -128,6 +131,9 @@ const (
 	TapWrongMessage   TapCause = "wrong_message"   // not on the message of its request, such as a copy
 	TapNotAllowed     TapCause = "not_allowed"     // its request does not offer this button
 	TapRefused        TapCause = "refused"         // the approval core refused it for another reason
+	// TapNotApprover: from an approver of the broker, but not one of the
+	// approvers of the rows of the request ([access.*] approvers).
+	TapNotApprover TapCause = "not_approver"
 )
 
 // Code says what failed. It is a fixed code, never an error message,
@@ -287,6 +293,12 @@ type Decision struct {
 	// RenewOf is the ID of the standing grant that a renewal replaces, for
 	// AnswerRenew only.
 	RenewOf string `json:"renew_of,omitempty"`
+	// Part and Parts are set for a request in parts (DESIGN.md section 7,
+	// "Approvers of a block"): the part that the answer was on, from 1,
+	// and the number of parts. The secrets are those of the part. Both
+	// are 0 for a request in one part.
+	Part  int `json:"part,omitempty"`
+	Parts int `json:"parts,omitempty"`
 }
 
 // GrantUsed records a request that a grant or a "never ask" rule allowed
@@ -824,7 +836,8 @@ func (e Denied) validate() error {
 		return err
 	}
 	switch e.Cause {
-	case CauseApprover, CauseExpired, CauseCancelled, CauseNotAllowed, CauseLimit, CauseError, CauseNoTap:
+	case CauseApprover, CauseExpired, CauseCancelled, CauseNotAllowed, CauseLimit, CauseError, CauseNoTap,
+		CauseConfigChanged:
 		return nil
 	}
 	return errors.New("cause is not known")
@@ -836,7 +849,7 @@ func (e ForeignTap) validate() error {
 	}
 	switch e.Cause {
 	case "", TapOtherUser, TapOtherChat, TapInlineMessage, TapNoMessage, TapBadData, TapEditedMessage,
-		TapUnknownRequest, TapExpired, TapWrongMessage, TapNotAllowed, TapRefused:
+		TapUnknownRequest, TapExpired, TapWrongMessage, TapNotAllowed, TapRefused, TapNotApprover:
 		return nil
 	}
 	return errors.New("cause is not known")

@@ -45,10 +45,12 @@ const (
 	tapCountedRenew   = "Renewed."
 	tapTooEarly       = "Not ready yet. Tap again in a moment."
 	tapEnded          = "This request has ended."
-	tapExpired        = "This request has expired."
-	tapRefused        = "This button does not count."
-	tapChanged        = "Someone else changed this message. This tap does not count."
-	tapChangedDenied  = "Denied. Someone else changed this message."
+	// tapPartApproved: the tap approved one part of a request in parts.
+	tapPartApproved  = "Approved. The request waits for its other parts."
+	tapExpired       = "This request has expired."
+	tapRefused       = "This button does not count."
+	tapChanged       = "Someone else changed this message. This tap does not count."
+	tapChangedDenied = "Denied. Someone else changed this message."
 )
 
 // Run gets the button presses with long polling (getUpdates) and passes
@@ -212,7 +214,7 @@ func (a *Approver) handle(ctx context.Context, u update, answer func(approval.An
 		return
 	}
 	err := answer(ans)
-	text, cause := tapResult(ans.Action, err)
+	text, cause := tapResult(ans.Action, err, func(id int64) string { return a.byName(id, q.From.ID) })
 	if changedDeny {
 		// A Deny on a message that someone else changed (see changed).
 		// Like every tap on that message, it is reported with cause
@@ -256,7 +258,8 @@ func (a *Approver) handle(ctx context.Context, u update, answer func(approval.An
 // press of the button action, and why the press did not count: "" when it
 // counted, or when it came too early (approval.ErrTooEarly), so that it is
 // not reported.
-func tapResult(action audit.Answer, err error) (string, audit.TapCause) {
+func tapResult(action audit.Answer, err error, names func(int64) string) (string, audit.TapCause) {
+	var decided *approval.DecidedError
 	switch {
 	case err == nil && action == audit.AnswerDeny:
 		return tapCountedDeny, ""
@@ -268,6 +271,11 @@ func tapResult(action audit.Answer, err error) (string, audit.TapCause) {
 		return tapCountedApprove, ""
 	case errors.Is(err, approval.ErrTooEarly):
 		return tapTooEarly, ""
+	case errors.Is(err, approval.ErrPartApproved):
+		return tapPartApproved, "" // it counted
+	case errors.As(err, &decided):
+		// A late tap on a part that is approved: it changes nothing.
+		return "This part is approved already, by " + names(decided.By) + ".", audit.TapNotAllowed
 	case errors.Is(err, approval.ErrUnknownRequest):
 		return tapEnded, audit.TapUnknownRequest
 	case errors.Is(err, approval.ErrExpired):
@@ -442,6 +450,8 @@ func refusalCause(err error) audit.TapCause {
 		return audit.TapWrongMessage
 	case errors.Is(err, approval.ErrNotAllowed):
 		return audit.TapNotAllowed
+	case errors.Is(err, approval.ErrNotRowApprover):
+		return audit.TapNotApprover
 	}
 	return audit.TapRefused
 }

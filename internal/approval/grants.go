@@ -465,7 +465,7 @@ func (c *Core) updateMessage(ctx context.Context, u msgUpdate) bool {
 	// The grant did not run, or ran late. The approver's own limit of
 	// notices applies; the limit per client does not, because the person
 	// did not ask for this notice (DESIGN.md section 8).
-	n := u.prompt
+	n := wholePrompt(u.prompt)
 	n.Expires, n.TimeLeft, n.Once, n.WindowMinutes = time.Time{}, 0, false, 0
 	n.GrantID, n.UsesLeft = u.grantID, u.ending.UsesLeft
 	nctx, ncancel := context.WithTimeout(ctx, endTimeout)

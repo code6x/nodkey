@@ -30,6 +30,9 @@ type Warning struct {
 	GrantID string
 	// End is when the grant ends, in the broker's local time.
 	End time.Time
+	// Approvers are who gets the warning: the approvers of the rows of
+	// the grant, or nil for every approver.
+	Approvers []int64
 }
 
 // Warner is an Approver that can send the warning before the end of a

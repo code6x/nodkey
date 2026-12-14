@@ -74,7 +74,11 @@ func (a *Approver) Warn(ctx context.Context, w approval.Warning) (approval.Messa
 		return "", err
 	}
 	kb := renewKeyboard(w.RequestID)
-	m, _, err := a.sendToAll(ctx, t.html.String(), kb)
+	to, err := a.recipients(w.Approvers)
+	if err != nil {
+		return "", err
+	}
+	m, _, err := a.sendToAll(ctx, to, t.html.String(), kb)
 	if err != nil {
 		return "", err
 	}

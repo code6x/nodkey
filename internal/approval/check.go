@@ -310,7 +310,7 @@ func (c *Core) checkKey(name string, p *pending) (config.Key, config.Row, bool) 
 	if !found || !validRow(row, p.client) {
 		return config.Key{}, config.Row{}, false
 	}
-	p.items = []item{{ref: ref{key: true, name: name}, rule: row.Rule, access: row.Access}}
+	p.items = []item{{ref: ref{key: true, name: name}, rule: row.Rule, access: row.Access, approvers: row.Approvers}}
 	p.subject.Key = name
 	p.noteAccess(name, row.Access)
 	p.access = row.Access

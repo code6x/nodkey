@@ -49,7 +49,7 @@ var groups = []string{"broker", "client", "store", "secret", "logins", "project"
 // Diff returns the changes from old to next, by group and then by name,
 // in a fixed order. No change means the two configs mean the same.
 func Diff(old, next *Broker) []Change {
-	d := &differ{}
+	d := &differ{oldTG: old.Telegram, newTG: next.Telegram}
 	d.top(old, next)
 	d.clients(old, next)
 	d.stores(old, next)
@@ -75,7 +75,24 @@ func Diff(old, next *Broker) []Change {
 	return d.out
 }
 
-type differ struct{ out []Change }
+type differ struct {
+	out []Change
+	// oldTG and newTG name the approvers of a row in each config.
+	oldTG, newTG Telegram
+}
+
+// approverText is the approvers of a row, by name: "every approver"
+// for nil.
+func approverText(t Telegram, ids []int64) string {
+	if ids == nil {
+		return "every approver"
+	}
+	names := make([]string, 0, len(ids))
+	for _, id := range ids {
+		names = append(names, q(t.ApproverName(id)))
+	}
+	return strings.Join(names, ", ")
+}
 
 func (d *differ) add(group, name string, widens bool, format string, args ...any) {
 	d.out = append(d.out, Change{Group: group, Name: name, Text: fmt.Sprintf(format, args...), Widens: widens})
@@ -561,6 +578,12 @@ func (d *differ) rows(group, name, what, verb string, old, next map[string]Row) 
 		cw := what + " client " + q(c)
 		if o.Access != n.Access {
 			d.add(group, name, false, "%s: now through %s (was %s)", cw, blockText(n), blockText(o))
+		}
+		if !slices.Equal(o.Approvers, n.Approvers) {
+			// Who decides changes: the grants of the row end, and its
+			// waiting requests are denied (DESIGN.md section 7).
+			d.add(group, name, true, "%s: approvers changed from %s to %s (%s)", cw,
+				approverText(d.oldTG, o.Approvers), approverText(d.newTG, n.Approvers), blockText(n))
 		}
 		if n.Rule.Ask == AskNever && o.Rule.Ask != AskNever {
 			d.add(group, name, true, "%s: client %s gets it with NO tap (%s)", what, q(c), blockText(n))

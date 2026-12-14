@@ -60,7 +60,7 @@ func (c *Core) checkLoginScope(r *Request, p *pending) (rule config.Rule, ok boo
 		!sameLoginRule(row.Rule, l.Rule) {
 		return config.Rule{}, false
 	}
-	p.items = []item{{ref: loginRef(l.Item), rule: l.Rule, access: l.Access}}
+	p.items = []item{{ref: loginRef(l.Item), rule: l.Rule, access: l.Access, approvers: row.Approvers}}
 	p.origin = l.Origin
 	p.subject.Logins, p.subject.Item, p.subject.Origin = l.Section, l.Item, l.Origin
 	p.noteAccess(l.Section, l.Access)

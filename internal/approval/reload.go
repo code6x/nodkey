@@ -1,6 +1,7 @@
 package approval
 
 import (
+	"slices"
 	"time"
 
 	"github.com/code6x/nodkey/internal/audit"
@@ -23,7 +24,10 @@ import (
 //
 // A request that the core checked with the old config, and that waits
 // for a tap, is still decided, but its approval starts no grant. The
-// broker checks it again before it hands out a value or signs.
+// broker checks it again before it hands out a value or signs. But a
+// request for which the new config has other approvers, in the queue or
+// waiting, is denied at once (cause config_changed): a person who was
+// just removed must not decide it (issue #263).
 //
 // Reload returns how many grants ended.
 func (c *Core) Reload(next *config.Broker, sameKey func(name string) bool) int {
@@ -39,7 +43,73 @@ func (c *Core) Reload(next *config.Broker, sameKey func(name string) bool) int {
 		n++
 		return audit.EndConfig
 	}))
+	c.denyNewApprovers(next)
 	return n
+}
+
+// denyNewApprovers denies each request in a queue or waiting for a tap
+// whose approvers next changes. Core.mu must be held.
+func (c *Core) denyNewApprovers(next *config.Broker) {
+	// The queues first, so that a place that a waiting request frees
+	// never goes to a queued request that is denied here.
+	for _, cs := range c.clients {
+		cs.queue = slices.DeleteFunc(cs.queue, func(q *pending) bool {
+			if sameApprovers(next, q) {
+				return false
+			}
+			c.finish(q, c.denied(q, audit.CauseConfigChanged))
+			close(q.ready)
+			return true
+		})
+	}
+	freed := make(map[*clientState]bool)
+	for _, p := range c.waiting {
+		if sameApprovers(next, p) {
+			continue
+		}
+		delete(c.waiting, p.id)
+		cs := c.client(p.client)
+		cs.releaseN(p.places())
+		c.finish(p, c.denied(p, audit.CauseConfigChanged))
+		close(p.done)
+		freed[cs] = true
+	}
+	now := c.now()
+	for cs := range freed {
+		c.dispatch(cs, now)
+	}
+}
+
+// sameApprovers reports whether cfg gives each secret or key of p the
+// approvers that p has. A row that is gone, or a ref that it cannot
+// look up, counts as changed (fail closed). A login cannot change
+// without a restart, so it is the same.
+func sameApprovers(cfg *config.Broker, p *pending) bool {
+	for _, it := range p.items {
+		var row config.Row
+		var ok bool
+		switch {
+		case it.ref.login:
+			continue
+		case it.ref.key:
+			k, found := cfg.Keys[it.ref.name]
+			row, ok = k.Row(p.client)
+			ok = ok && found
+		case it.ref.project:
+			section, id := splitProjectRef(it.ref)
+			if pr, found := cfg.RuleFor(section, id); found {
+				row, ok = pr.Row(p.client)
+			}
+		default:
+			s, found := cfg.Secrets[it.ref.name]
+			row, ok = s.Row(p.client)
+			ok = ok && found
+		}
+		if !ok || !slices.Equal(row.Approvers, it.approvers) {
+			return false
+		}
+	}
+	return true
 }
 
 // Config returns the config that the core used to check the request of
