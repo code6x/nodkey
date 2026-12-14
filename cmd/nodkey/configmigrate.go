@@ -25,8 +25,9 @@ rule) as the old one.
 
 It changes no file: it prints the new config to stdout. The comments and
 the order of the old file are not kept. Check the result with "nodkey
-broker config-diff OLD NEW", which must list no change of access, and
-with "nodkey broker check" (docs/setup.md, "Move to access blocks").
+broker config-diff OLD NEW", which must list no line with ⚠ (each row
+only moves to a block: "now through access ..."), and with "nodkey
+broker check" (docs/setup.md, "Move to access blocks").
 It reads no credential, needs no root, and uses no network.
 
   --config FILE  the broker config (default /etc/nodkey/broker.toml)

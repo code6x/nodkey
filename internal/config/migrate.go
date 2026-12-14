@@ -15,8 +15,9 @@ import (
 
 // MigrateHeader is the first lines of the output of Migrate.
 const MigrateHeader = `# The broker config with [access.*] blocks, made by "nodkey broker config-migrate".
-# It gives the same rows (client, section, rule) as the old config; check it with
-# "nodkey broker config-diff OLD NEW", which lists no change of a row.
+# It gives the same rows (client, section, rule) as the old config. Check it with
+# "nodkey broker config-diff OLD NEW": it must list no line with a warning sign;
+# each row only moves to a block ("now through access ...").
 # The comments and the order of the old file are not kept.
 `
 
