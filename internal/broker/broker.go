@@ -408,7 +408,7 @@ func checkKeys(cfg *config.Broker, keys map[string]sshauth.Key) (map[string]api.
 	for client := range cfg.Clients {
 		ans := api.KeysAnswer{Keys: []api.Key{}}
 		for _, name := range slices.Sorted(maps.Keys(cfg.Keys)) {
-			if slices.Contains(cfg.Keys[name].Clients, client) {
+			if _, ok := cfg.Keys[name].Row(client); ok {
 				ans.Keys = append(ans.Keys, api.Key{Name: name, PublicKey: keys[name].PublicKey().Marshal()})
 			}
 		}

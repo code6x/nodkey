@@ -292,6 +292,11 @@ func (d *differ) secrets(old, next *Broker) {
 		what := "secret " + q(name)
 		switch {
 		case !inOld:
+			if len(n.Access) > 0 {
+				d.add("secret", name, true, "%s: new secret in store %s, %s", what, q(n.Store), secretRef(n))
+				d.rows("secret", name, what, "ask for it", nil, n.Rows())
+				continue
+			}
 			d.add("secret", name, true, "%s: new secret in store %s, %s, %s", what, q(n.Store), secretRef(n), ruleText(n.Rule))
 			for _, c := range n.Clients {
 				d.add("secret", name, true, "%s: client %s may now ask for it", what, q(c))
@@ -328,6 +333,10 @@ func (d *differ) secrets(old, next *Broker) {
 			d.add("secret", name, true, "%s: now another value: totp changed from %t to %t, %s", what,
 				o.TOTP, n.TOTP, secretRef(n))
 		}
+		if len(o.Access) > 0 || len(n.Access) > 0 {
+			d.rows("secret", name, what, "ask for it", o.Rows(), n.Rows())
+			continue
+		}
 		d.clientList("secret", name, what, "ask for it", o.Clients, n.Clients)
 		d.rule("secret", name, what, o.Rule, n.Rule)
 	}
@@ -343,6 +352,12 @@ func (d *differ) projects(old, next *Broker) {
 		what := "project " + q(name)
 		switch {
 		case !inOld:
+			if len(n.Access) > 0 {
+				d.add("project", name, true, "%s: new: every secret of project %s in store %s",
+					what, idText(n.Project), q(n.Store))
+				d.rows("project", name, what, "ask for its secrets", nil, n.Rows())
+				continue
+			}
 			d.add("project", name, true, "%s: new: every secret of project %s in store %s, %s",
 				what, idText(n.Project), q(n.Store), ruleText(n.Rule))
 			for _, c := range n.Clients {
@@ -361,6 +376,10 @@ func (d *differ) projects(old, next *Broker) {
 			a, b := idPair(o.Project, n.Project)
 			d.add("project", name, true, "%s: now other secrets: project changed from %s to %s", what, a, b)
 		}
+		if len(o.Access) > 0 || len(n.Access) > 0 {
+			d.rows("project", name, what, "ask for its secrets", o.Rows(), n.Rows())
+			continue
+		}
 		d.clientList("project", name, what, "ask for its secrets", o.Clients, n.Clients)
 		d.rule("project", name, what, o.Rule, n.Rule)
 	}
@@ -376,12 +395,21 @@ func (d *differ) logins(old, next *Broker) {
 		what := "logins " + q(name)
 		switch {
 		case !inOld:
+			items := slices.Sorted(maps.Keys(n.Items))
+			if len(n.Access) > 0 || n.anyItemAccess() {
+				d.add("logins", name, true, "%s: new website logins of collection %s in store %s",
+					what, idText(n.Collection), q(n.Store))
+				d.rows("logins", name, what, "ask for a login", nil, n.Rows())
+				for _, id := range items {
+					d.rows("logins", name, what+" item "+itemText(id, items), "ask for it", nil, n.Items[id].Rows())
+				}
+				continue
+			}
 			d.add("logins", name, true, "%s: new website logins of collection %s in store %s, %s",
 				what, idText(n.Collection), q(n.Store), ruleText(n.Rule))
 			for _, c := range n.Clients {
 				d.add("logins", name, true, "%s: client %s may now ask for a login", what, q(c))
 			}
-			items := slices.Sorted(maps.Keys(n.Items))
 			for _, id := range items {
 				d.add("logins", name, true, "%s: item %s has its own rule: %s", what, itemText(id, items), ruleText(n.Items[id].Rule))
 			}
@@ -398,9 +426,24 @@ func (d *differ) logins(old, next *Broker) {
 			a, b := idPair(o.Collection, n.Collection)
 			d.add("logins", name, true, "%s: now other logins: collection changed from %s to %s", what, a, b)
 		}
+		items := sortedUnion(o.Items, n.Items)
+		if len(o.Access) > 0 || len(n.Access) > 0 || o.anyItemAccess() || n.anyItemAccess() {
+			d.rows("logins", name, what, "ask for a login", o.Rows(), n.Rows())
+			for _, id := range items {
+				// An item without its own rule has the rows of the section.
+				orows, nrows := o.Rows(), n.Rows()
+				if it, ok := o.Items[id]; ok {
+					orows = it.Rows()
+				}
+				if it, ok := n.Items[id]; ok {
+					nrows = it.Rows()
+				}
+				d.rows("logins", name, what+" item "+itemText(id, items), "ask for it", orows, nrows)
+			}
+			continue
+		}
 		d.clientList("logins", name, what, "ask for a login", o.Clients, n.Clients)
 		d.rule("logins", name, what, o.Rule, n.Rule)
-		items := sortedUnion(o.Items, n.Items)
 		for _, id := range items {
 			oi, inO := o.Items[id]
 			ni, inN := n.Items[id]
@@ -429,6 +472,11 @@ func (d *differ) keys(old, next *Broker) {
 		what := "SSH key " + q(name)
 		switch {
 		case !inOld:
+			if len(n.Access) > 0 {
+				d.add("key", name, true, "%s: new key, %s", what, hostsText(n.Hosts))
+				d.rows("key", name, what, "use it", nil, n.Rows())
+				continue
+			}
 			d.add("key", name, true, "%s: new key, %s, %s", what, hostsText(n.Hosts), ruleText(n.Rule))
 			for _, c := range n.Clients {
 				d.add("key", name, true, "%s: client %s may now use it", what, q(c))
@@ -441,7 +489,10 @@ func (d *differ) keys(old, next *Broker) {
 		if o.File != n.File {
 			d.add("key", name, true, "%s: file changed from %s to %s", what, q(o.File), q(n.File))
 		}
-		d.clientList("key", name, what, "use it", o.Clients, n.Clients)
+		blocks := len(o.Access) > 0 || len(n.Access) > 0
+		if !blocks {
+			d.clientList("key", name, what, "use it", o.Clients, n.Clients)
+		}
 		switch {
 		case len(o.Hosts) > 0 && len(n.Hosts) == 0:
 			d.add("key", name, true, "%s: may now log in to every host in known_hosts", what)
@@ -459,7 +510,65 @@ func (d *differ) keys(old, next *Broker) {
 				}
 			}
 		}
+		if blocks {
+			d.rows("key", name, what, "use it", o.Rows(), n.Rows())
+			continue
+		}
 		d.rule("key", name, what, o.Rule, n.Rule)
+	}
+}
+
+// anyItemAccess reports whether an item of l has access = [...].
+func (l Logins) anyItemAccess() bool {
+	for _, it := range l.Items {
+		if len(it.Access) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// blockText names the block of a row for config-diff: access "NAME", or
+// the old form.
+func blockText(r Row) string {
+	if r.Access == "" {
+		return "the old form"
+	}
+	return "access " + q(r.Access)
+}
+
+// rows compares the rows of one section, or of one logins item, by
+// client (DESIGN.md section 15, "config-diff"). It is used when one of
+// the two sides lists [access.*] blocks: one change of a block can change
+// many rows, and each is listed. A row that goes to "never" gets its own
+// line with NO tap.
+func (d *differ) rows(group, name, what, verb string, old, next map[string]Row) {
+	for _, c := range sortedUnion(old, next) {
+		o, inOld := old[c]
+		n, inNew := next[c]
+		switch {
+		case !inOld:
+			d.add(group, name, true, "%s: client %s may now %s (%s), %s", what, q(c), verb, blockText(n), ruleText(n.Rule))
+			if n.Rule.Ask == AskNever {
+				d.add(group, name, true, "%s: client %s gets it with NO tap (%s)%s", what, q(c), blockText(n),
+					neverText(n.Rule))
+			}
+			continue
+		case !inNew:
+			d.add(group, name, false, "%s: client %s may no longer %s (was %s)", what, q(c), verb, blockText(o))
+			continue
+		}
+		cw := what + " client " + q(c)
+		if o.Access != n.Access {
+			d.add(group, name, false, "%s: now through %s (was %s)", cw, blockText(n), blockText(o))
+		}
+		if n.Rule.Ask == AskNever && o.Rule.Ask != AskNever {
+			d.add(group, name, true, "%s: client %s gets it with NO tap (%s)", what, q(c), blockText(n))
+		}
+		if o.Rule.Ask == AskNever && n.Rule.Ask != AskNever {
+			d.add(group, name, false, "%s: client %s no longer gets it without a tap (%s)", what, q(c), blockText(n))
+		}
+		d.rule(group, name, cw, o.Rule, n.Rule)
 	}
 }
 
@@ -747,7 +856,10 @@ func (d *differ) unknown(old, next *Broker) {
 // not part of the meaning (Path, Sum, Name). A field of these types that
 // is not here is compared by unknown.
 var compared = map[reflect.Type][]string{
-	reflect.TypeFor[Broker]():           {"Path", "Sum", "Listen", "TLSKey", "AuditLog", "KnownHostsFile", "KnownHosts"},
+	// Broker.Access: each section holds a copy of its blocks, compared
+	// by rows. A block that no section lists gives no access.
+	reflect.TypeFor[Broker](): {"Path", "Sum", "Listen", "TLSKey", "AuditLog", "KnownHostsFile", "KnownHosts",
+		"Access"},
 	reflect.TypeFor[Telegram]():         {"TokenFile", "UserID", "List", "NoticeChatID", "Timeout", "SSHTimeout"},
 	reflect.TypeFor[Ntfy]():             {"Server", "RequestTopic", "AnswerTopic", "TokenFile", "Timeout", "SSHTimeout"},
 	reflect.TypeFor[Updates]():          {"Check"},
@@ -758,11 +870,11 @@ var compared = map[reflect.Type][]string{
 	reflect.TypeFor[Store](): {"Name", "Type", "Program", "TokenFile", "PasswordFile", "Vault", "Server", "ClientID",
 		"ClientSecretFile"},
 	reflect.TypeFor[Secret](): {"Name", "Store", "ID", "Field", "TOTP", "Project", "Environment", "Path", "SecretName",
-		"Clients"},
-	reflect.TypeFor[Key]():           {"Name", "File", "Clients", "Hosts"},
-	reflect.TypeFor[Logins]():        {"Name", "Store", "Collection", "Clients"},
-	reflect.TypeFor[LoginItemRule](): {"ID", "Clients"},
-	reflect.TypeFor[Project]():       {"Name", "Store", "Project", "Clients"},
+		"Clients", "Access", "Rule"},
+	reflect.TypeFor[Key]():           {"Name", "File", "Clients", "Hosts", "Access", "Rule"},
+	reflect.TypeFor[Logins]():        {"Name", "Store", "Collection", "Clients", "Access", "Rule"},
+	reflect.TypeFor[LoginItemRule](): {"ID", "Clients", "Access", "Rule"},
+	reflect.TypeFor[Project]():       {"Name", "Store", "Project", "Clients", "Access", "Rule"},
 	reflect.TypeFor[Rule]():          {"Ask", "Window", "Preapprove", "Standing", "Notify", "MaxPerDay", "Hours"},
 }
 

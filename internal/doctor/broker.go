@@ -59,6 +59,11 @@ func BrokerChecks(env BrokerEnv) []Check {
 					Docs: "docs/setup.md section 7",
 				}
 			}
+			// A warning does not fail the check: the broker starts, and
+			// logs the same warnings (DESIGN.md section 8, "Access blocks").
+			if w := cfg.Warnings(); len(w) > 0 {
+				return env.ConfigPath + "; warning: " + strings.Join(w, "; warning: "), nil
+			}
 			return env.ConfigPath, nil
 		}},
 		{Name: "unit", Needs: []string{"config"}, Run: func() (string, *Problem) {

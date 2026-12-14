@@ -1,0 +1,349 @@
+package config
+
+import (
+	"fmt"
+	"maps"
+	"reflect"
+	"slices"
+	"strings"
+)
+
+// Access is an [access.NAME] section: a set of clients and one rule
+// (DESIGN.md section 8, "Access blocks"). A [secret.*], [key.*],
+// [project.*] or [logins.*] section, or a logins item, lists the blocks
+// it allows with access = [...]. Later steps add the approvers of a block
+// here; a Row carries the block, so they reach the approval core with it.
+type Access struct {
+	Name    string
+	Clients []string // the names in Broker.Clients, at least one
+	Rule    Rule
+}
+
+type accessSection struct {
+	Clients []string `toml:"clients"`
+	ruleKeys
+}
+
+// Row is one row of the access table: what one client may do with one
+// section, or with one item of a [logins.*] section. The approval core
+// decides with the row, and checks its rule again.
+type Row struct {
+	Client string
+	// Access is the name of the [access.*] block of the row, or "" for a
+	// section in the old form (clients and the rule keys on the section).
+	Access string
+	// Clients are the clients of the block, or of the section in the old
+	// form. A "never" rule must have exactly one, the row's client.
+	Clients []string
+	Rule    Rule
+}
+
+// FromBlock reports whether the row comes from an [access.*] block.
+func (r Row) FromBlock() bool { return r.Access != "" }
+
+// rowOf returns the row of client for a section with the clients and the
+// rule of the old form, or the blocks of access = [...]. A section has
+// one form only; one with both, a client in two blocks, or a block with
+// no name gives no row: LoadBroker refuses such a config, so the request
+// is denied (fail closed).
+func rowOf(clients []string, rule Rule, blocks []Access, client string) (Row, bool) {
+	if client == "" {
+		return Row{}, false
+	}
+	if len(blocks) == 0 {
+		if !slices.Contains(clients, client) {
+			return Row{}, false
+		}
+		return Row{Client: client, Clients: clients, Rule: rule}, true
+	}
+	if len(clients) > 0 {
+		return Row{}, false
+	}
+	var row Row
+	found := false
+	for _, a := range blocks {
+		if a.Name == "" {
+			return Row{}, false
+		}
+		if !slices.Contains(a.Clients, client) {
+			continue
+		}
+		if found {
+			return Row{}, false // one block per client per section
+		}
+		row, found = Row{Client: client, Access: a.Name, Clients: a.Clients, Rule: a.Rule}, true
+	}
+	return row, found
+}
+
+// rowsOf returns every row of a section, by client.
+func rowsOf(clients []string, rule Rule, blocks []Access) map[string]Row {
+	rows := make(map[string]Row)
+	all := slices.Clone(clients)
+	for _, a := range blocks {
+		all = append(all, a.Clients...)
+	}
+	for _, c := range all {
+		if r, ok := rowOf(clients, rule, blocks, c); ok {
+			rows[c] = r
+		}
+	}
+	return rows
+}
+
+// Row returns the row of client for the secret.
+func (s Secret) Row(client string) (Row, bool) { return rowOf(s.Clients, s.Rule, s.Access, client) }
+
+// Rows returns the rows of the secret, by client.
+func (s Secret) Rows() map[string]Row { return rowsOf(s.Clients, s.Rule, s.Access) }
+
+// Row returns the row of client for the SSH key.
+func (k Key) Row(client string) (Row, bool) { return rowOf(k.Clients, k.Rule, k.Access, client) }
+
+// Rows returns the rows of the key, by client.
+func (k Key) Rows() map[string]Row { return rowsOf(k.Clients, k.Rule, k.Access) }
+
+// Row returns the row of client for the project's own rule.
+func (p Project) Row(client string) (Row, bool) { return rowOf(p.Clients, p.Rule, p.Access, client) }
+
+// Rows returns the rows of the project's own rule, by client.
+func (p Project) Rows() map[string]Row { return rowsOf(p.Clients, p.Rule, p.Access) }
+
+// Row returns the row of client for one secret of a project: the row of
+// the [secret.*] entry when one wins, or else the project's.
+func (r ProjectRule) Row(client string) (Row, bool) {
+	return rowOf(r.Clients, r.Rule, r.Access, client)
+}
+
+// Row returns the row of client for the logins section's own rule.
+func (l Logins) Row(client string) (Row, bool) { return rowOf(l.Clients, l.Rule, l.Access, client) }
+
+// Rows returns the rows of the logins section's own rule, by client.
+func (l Logins) Rows() map[string]Row { return rowsOf(l.Clients, l.Rule, l.Access) }
+
+// Row returns the row of client for the logins item.
+func (it LoginItemRule) Row(client string) (Row, bool) {
+	return rowOf(it.Clients, it.Rule, it.Access, client)
+}
+
+// Rows returns the rows of the logins item, by client.
+func (it LoginItemRule) Rows() map[string]Row { return rowsOf(it.Clients, it.Rule, it.Access) }
+
+// RowFor returns the row of client for the login item id: the item's own
+// rows when it has its own rule or access, else the section's. Nothing
+// is merged (DESIGN.md section 21.2). An id that is not a UUID gives no
+// row, as in RuleFor.
+func (l Logins) RowFor(id, client string) (Row, bool) {
+	if !uuidPattern.MatchString(id) {
+		return Row{}, false
+	}
+	if it, found := l.Items[strings.ToLower(id)]; found {
+		return it.Row(client)
+	}
+	return l.Row(client)
+}
+
+// SameRow reports whether two rows allow the same: the same client, the
+// same block and the same rule. Other clients of the block do not count;
+// for "never", each row must have exactly one client, which is checked
+// where the row is used.
+func SameRow(a, b Row) bool {
+	return a.Client == b.Client && a.Access == b.Access && reflect.DeepEqual(a.Rule, b.Rule)
+}
+
+// TableRow is a Row with the section it belongs to.
+type TableRow struct {
+	// Section is the section as it is written, such as "[secret.crm-read]",
+	// or for a logins item "[logins.NAME] item ID".
+	Section string
+	Row
+}
+
+// Table returns the access table of the config: one row per (client,
+// section), and per (client, logins item) for an item with its own rule,
+// sorted by section and client. config-diff and the migrate command
+// compare it; the approval core finds each row with the Row methods.
+func (b *Broker) Table() []TableRow {
+	var t []TableRow
+	add := func(section string, rows map[string]Row) {
+		for _, c := range slices.Sorted(maps.Keys(rows)) {
+			t = append(t, TableRow{Section: section, Row: rows[c]})
+		}
+	}
+	for _, n := range slices.Sorted(maps.Keys(b.Secrets)) {
+		add(sectionName("secret", n), b.Secrets[n].Rows())
+	}
+	for _, n := range slices.Sorted(maps.Keys(b.Keys)) {
+		add(sectionName("key", n), b.Keys[n].Rows())
+	}
+	for _, n := range slices.Sorted(maps.Keys(b.Projects)) {
+		add(sectionName("project", n), b.Projects[n].Rows())
+	}
+	for _, n := range slices.Sorted(maps.Keys(b.Logins)) {
+		l := b.Logins[n]
+		add(sectionName("logins", n), l.Rows())
+		for _, id := range slices.Sorted(maps.Keys(l.Items)) {
+			add(sectionName("logins", n)+" item "+id, l.Items[id].Rows())
+		}
+	}
+	return t
+}
+
+// Warnings returns the warnings of the config, one line each: each
+// section in the old form, which is deprecated (DESIGN.md section 8,
+// "Access blocks"), and each [access.*] block that no section lists. The
+// broker logs them at start and at reload; nodkey doctor shows them.
+func (b *Broker) Warnings() []string {
+	var w []string
+	used := make(map[string]bool)
+	old := func(section string, blocks []Access) {
+		for _, a := range blocks {
+			used[a.Name] = true
+		}
+		if len(blocks) == 0 {
+			w = append(w, section+": clients and the rule keys on the section are deprecated; "+
+				`move them to an [access.*] block, and list it with access = [...]; "nodkey broker config-migrate" `+
+				`prints the config with blocks (docs/setup.md, "Move to access blocks")`)
+		}
+	}
+	for _, n := range slices.Sorted(maps.Keys(b.Secrets)) {
+		old(sectionName("secret", n), b.Secrets[n].Access)
+	}
+	for _, n := range slices.Sorted(maps.Keys(b.Keys)) {
+		old(sectionName("key", n), b.Keys[n].Access)
+	}
+	for _, n := range slices.Sorted(maps.Keys(b.Projects)) {
+		old(sectionName("project", n), b.Projects[n].Access)
+	}
+	for _, n := range slices.Sorted(maps.Keys(b.Logins)) {
+		l := b.Logins[n]
+		old(sectionName("logins", n), l.Access)
+		for _, id := range slices.Sorted(maps.Keys(l.Items)) {
+			old(sectionName("logins", n)+" item "+id, l.Items[id].Access)
+		}
+	}
+	for _, n := range slices.Sorted(maps.Keys(b.Access)) {
+		if !used[n] {
+			w = append(w, sectionName("access", n)+": no section lists this block in access = [...]; "+
+				"list it, or remove the block")
+		}
+	}
+	return w
+}
+
+// addAccess checks the [access.*] sections and adds them to b.Access.
+func (b *Broker) addAccess(m map[string]accessSection) error {
+	for _, name := range slices.Sorted(maps.Keys(m)) {
+		if err := checkName("access", name); err != nil {
+			return err
+		}
+		sec := sectionName("access", name)
+		s := m[name]
+		clients, err := b.clientList(sec, s.Clients)
+		if err != nil {
+			return err
+		}
+		rule, err := parseRule(sec, s.ruleKeys)
+		if err != nil {
+			return err
+		}
+		if rule.Ask == AskNever && len(clients) != 1 {
+			return fmt.Errorf(`%s: ask = "never" needs exactly one client (DESIGN.md section 12)`, place(sec, "clients"))
+		}
+		b.Access[name] = Access{Name: name, Clients: clients, Rule: rule}
+	}
+	return nil
+}
+
+// firstRuleKey returns the first rule key that is in the file, or "".
+func (k ruleKeys) firstRuleKey() string {
+	switch {
+	case k.Ask != "":
+		return "ask"
+	case k.Window != nil:
+		return "window"
+	case k.Preapprove != nil:
+		return "preapprove"
+	case k.Standing != nil:
+		return "standing"
+	case k.Notify != nil:
+		return "notify"
+	case k.MaxPerDay != nil:
+		return "max_per_day"
+	case k.Hours != nil:
+		return "hours"
+	}
+	return ""
+}
+
+// accessList checks the access key of a section: the section has no
+// clients and no rule keys, the list is not empty, each name is an
+// [access.*] block, none is listed twice, and no client is in two of the
+// blocks. It returns copies of the blocks, in the order of the list.
+func (b *Broker) accessList(sec string, names []string, clients []string, k ruleKeys) ([]Access, error) {
+	if clients != nil {
+		return nil, fmt.Errorf("%s: a section has either access or clients and the rule keys, never both; "+
+			"remove clients and list a block that has them", place(sec, "clients"))
+	}
+	if key := k.firstRuleKey(); key != "" {
+		return nil, fmt.Errorf("%s: a section with access takes its rule from the blocks; "+
+			"move %s to an [access.*] block", place(sec, key), key)
+	}
+	if len(names) == 0 {
+		return nil, fmt.Errorf("%s: is empty; list the [access.*] blocks that may use it", place(sec, "access"))
+	}
+	if err := checkList(sec, "access", names, "is not an [access.*] section", func(n string) bool {
+		_, ok := b.Access[n]
+		return ok
+	}); err != nil {
+		return nil, err
+	}
+	blocks := make([]Access, 0, len(names))
+	in := make(map[string]string) // client -> block
+	for i, n := range names {
+		a := b.Access[n]
+		for _, c := range a.Clients {
+			if other, ok := in[c]; ok {
+				return nil, fmt.Errorf("%s: item %d: client %s is also in %s; a client may be in one block "+
+					"of a section only: remove it from one block, or list another block", place(sec, "access"), i+1,
+					c, sectionName("access", other))
+			}
+			in[c] = n
+		}
+		blocks = append(blocks, Access{Name: a.Name, Clients: slices.Clone(a.Clients), Rule: a.Rule})
+	}
+	return blocks, nil
+}
+
+// sectionRows reads the clients and the rule of a section in either form.
+// access is nil when the file has no access key. In the old form it
+// returns the clients and the rule; with access, the blocks.
+func (b *Broker) sectionRows(sec string, clients []string, k ruleKeys, access *[]string) ([]string, Rule, []Access, error) {
+	if access != nil {
+		blocks, err := b.accessList(sec, *access, clients, k)
+		return nil, Rule{}, blocks, err
+	}
+	if clients == nil {
+		return nil, Rule{}, nil, fmt.Errorf("%s: is missing or empty; list the clients that may use it, "+
+			"or use access = [...]", place(sec, "clients"))
+	}
+	c, err := b.clientList(sec, clients)
+	if err != nil {
+		return nil, Rule{}, nil, err
+	}
+	rule, err := parseRule(sec, k)
+	if err != nil {
+		return nil, Rule{}, nil, err
+	}
+	return c, rule, nil, nil
+}
+
+// neverBlock returns the first block with ask = "never", or false.
+func neverBlock(blocks []Access) (Access, bool) {
+	for _, a := range blocks {
+		if a.Rule.Ask == AskNever {
+			return a, true
+		}
+	}
+	return Access{}, false
+}

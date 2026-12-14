@@ -140,6 +140,7 @@ func (b *brokerParts) loadNew(path string) (*config.Broker, int, error) {
 	if err := b.cfg.ReloadFixed(cfg); err != nil {
 		return nil, 0, fmt.Errorf("config %s: %w", path, err)
 	}
+	logConfigWarnings(b.log, cfg)
 	keys, err := loadSSHKeys(cfg, config.ReadPrivateFile)
 	if err != nil {
 		return nil, 0, err

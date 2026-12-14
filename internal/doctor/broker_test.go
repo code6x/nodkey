@@ -253,3 +253,31 @@ func TestBrokerFails(t *testing.T) {
 		})
 	}
 }
+
+// TestBrokerAccessWarning: nodkey doctor broker shows the deprecation
+// warning of a section in the old form, with the section's name, and the
+// check still passes (issue #264).
+func TestBrokerAccessWarning(t *testing.T) {
+	env := goodBroker()
+	read := env.ReadConfig
+	env.ReadConfig = func(p string) (*config.Broker, error) {
+		cfg, err := read(p)
+		if err == nil {
+			cfg.Secrets = map[string]config.Secret{"crm-read": {Name: "crm-read", Clients: []string{"laptop"},
+				Rule: config.Rule{Ask: config.AskAlways}}}
+		}
+		return cfg, err
+	}
+	r := Run(BrokerChecks(env))
+	if !r.OK() {
+		t.Fatalf("not OK: %+v", r.Checks)
+	}
+	c := r.Checks[0]
+	if c.Name != "config" || !strings.Contains(c.Detail, "warning: [secret.crm-read]: clients and the rule keys") {
+		t.Errorf("config check %+v; want the warning", c)
+	}
+	// Without a section in the old form, no warning.
+	if c := Run(BrokerChecks(goodBroker())).Checks[0]; strings.Contains(c.Detail, "warning") {
+		t.Errorf("config check %+v; want no warning", c)
+	}
+}

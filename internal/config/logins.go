@@ -15,6 +15,7 @@ type Logins struct {
 	Collection string   // the collection's ID, a UUID in lower case
 	Clients    []string // the names in Broker.Clients that may ask for a login
 	Rule       Rule
+	Access     []Access // the blocks of access = [...], in place of Clients and Rule; never "never"
 	// Items are the rules of single items, by item ID in lower case. The
 	// rule of an item replaces the collection's rule completely.
 	Items map[string]LoginItemRule
@@ -25,6 +26,7 @@ type LoginItemRule struct {
 	ID      string // the item's ID, a UUID in lower case
 	Clients []string
 	Rule    Rule
+	Access  []Access // the blocks of access = [...], in place of Clients and Rule
 }
 
 // RuleFor returns the clients and the rule for the item id: the item's
@@ -48,12 +50,14 @@ type (
 		Store      string             `toml:"store"`
 		Collection string             `toml:"collection"`
 		Clients    []string           `toml:"clients"`
+		Access     *[]string          `toml:"access"`
 		Items      []loginItemSection `toml:"items"`
 		ruleKeys
 	}
 	loginItemSection struct {
-		ID      string   `toml:"id"`
-		Clients []string `toml:"clients"`
+		ID      string    `toml:"id"`
+		Clients []string  `toml:"clients"`
+		Access  *[]string `toml:"access"`
 		ruleKeys
 	}
 )
@@ -89,11 +93,11 @@ func (b *Broker) addLogins(m map[string]loginsSection) error {
 				place(sec, "collection"), sectionName("logins", other))
 		}
 		collections[col] = name
-		clients, rule, err := b.loginRule(sec, s.Clients, s.ruleKeys)
+		clients, rule, blocks, err := b.loginRule(sec, s.Clients, s.ruleKeys, s.Access)
 		if err != nil {
 			return err
 		}
-		l := Logins{Name: name, Store: s.Store, Collection: col, Clients: clients, Rule: rule,
+		l := Logins{Name: name, Store: s.Store, Collection: col, Clients: clients, Rule: rule, Access: blocks,
 			Items: make(map[string]LoginItemRule)}
 		for i, it := range s.Items {
 			isec := fmt.Sprintf("[[%s.items]] number %d", strings.Trim(sec, "[]"), i+1)
@@ -107,11 +111,11 @@ func (b *Broker) addLogins(m map[string]loginsSection) error {
 					place(isec, "id"), sectionName("logins", other))
 			}
 			items[id] = name
-			c, r, err := b.loginRule(isec, it.Clients, it.ruleKeys)
+			c, r, ib, err := b.loginRule(isec, it.Clients, it.ruleKeys, it.Access)
 			if err != nil {
 				return err
 			}
-			l.Items[id] = LoginItemRule{ID: id, Clients: c, Rule: r}
+			l.Items[id] = LoginItemRule{ID: id, Clients: c, Rule: r, Access: ib}
 		}
 		b.Logins[name] = l
 	}
@@ -119,20 +123,24 @@ func (b *Broker) addLogins(m map[string]loginsSection) error {
 }
 
 // loginRule checks the clients and the rule of a [logins.*] section or of
-// one of its items. ask = "never" is refused: a website login always
-// needs a tap or a grant that came from one.
-func (b *Broker) loginRule(sec string, names []string, k ruleKeys) ([]string, Rule, error) {
-	clients, err := b.clientList(sec, names)
-	if err != nil {
-		return nil, Rule{}, err
-	}
-	if k.Ask == string(AskNever) {
-		return nil, Rule{}, fmt.Errorf(`%s: "never" is not allowed for website logins; use "always" or "window"`,
+// one of its items, or its blocks. ask = "never" is refused, also in a
+// block: a website login always needs a tap or a grant that came from
+// one.
+func (b *Broker) loginRule(sec string, names []string, k ruleKeys, access *[]string) ([]string, Rule, []Access, error) {
+	if k.Ask == string(AskNever) && access == nil {
+		if _, err := b.clientList(sec, names); err != nil {
+			return nil, Rule{}, nil, err
+		}
+		return nil, Rule{}, nil, fmt.Errorf(`%s: "never" is not allowed for website logins; use "always" or "window"`,
 			place(sec, "ask"))
 	}
-	rule, err := parseRule(sec, k)
+	clients, rule, blocks, err := b.sectionRows(sec, names, k, access)
 	if err != nil {
-		return nil, Rule{}, err
+		return nil, Rule{}, nil, err
 	}
-	return clients, rule, nil
+	if a, ok := neverBlock(blocks); ok {
+		return nil, Rule{}, nil, fmt.Errorf(`%s: %s has ask = "never", which is not allowed for website logins; `+
+			`list a block with "always" or "window"`, place(sec, "access"), sectionName("access", a.Name))
+	}
+	return clients, rule, blocks, nil
 }

@@ -72,6 +72,10 @@ type Broker struct {
 	// Projects are the [project.*] sections, by name (DESIGN.md section
 	// 14, "Projects").
 	Projects map[string]Project
+	// Access are the [access.*] blocks, by name (DESIGN.md section 8,
+	// "Access blocks"). Each section that lists a block has its own copy
+	// of it, so a section holds all of its rows.
+	Access map[string]Access
 }
 
 // Telegram is the [telegram] section.
@@ -302,12 +306,16 @@ type Secret struct {
 	// item's password (key "totp"; DESIGN.md section 5, "TOTP codes").
 	TOTP bool
 	// The secret in Infisical: infisical only. ID is empty then.
-	Project     string   // the project's ID
-	Environment string   // the environment's slug, such as "prod"
-	Path        string   // the folder, such as "/" or "/ci"
-	SecretName  string   // the secret's name (its key in Infisical), from the key "name"
-	Clients     []string // the names in Broker.Clients that may ask for it
-	Rule        Rule
+	Project     string // the project's ID
+	Environment string // the environment's slug, such as "prod"
+	Path        string // the folder, such as "/" or "/ci"
+	SecretName  string // the secret's name (its key in Infisical), from the key "name"
+	// Clients and Rule are the old form (deprecated): clients and the rule
+	// keys on the section. Access is the new form: the blocks of access =
+	// [...]. A section has one of them; use Row, never the fields alone.
+	Clients []string // the names in Broker.Clients that may ask for it
+	Rule    Rule
+	Access  []Access
 }
 
 // Key is a [key.NAME] section: an SSH key the broker signs with.
@@ -320,6 +328,9 @@ type Key struct {
 	// code that uses a "never" rule must deny when it is empty (see Rule).
 	Hosts []string
 	Rule  Rule
+	// Access are the blocks of access = [...], in place of Clients and
+	// Rule (see Secret). Use Row.
+	Access []Access
 }
 
 // The broker config as it is written. A nil pointer means the key is not
@@ -341,6 +352,7 @@ type (
 		Key        map[string]keySection     `toml:"key"`
 		Logins     map[string]loginsSection  `toml:"logins"`
 		Project    map[string]projectSection `toml:"project"`
+		Access     map[string]accessSection  `toml:"access"`
 	}
 	telegramSection struct {
 		TokenFile    string    `toml:"token_file"`
@@ -395,17 +407,19 @@ type (
 		Field *string `toml:"field"`
 		TOTP  *bool   `toml:"totp"`
 		// The keys of a secret of an infisical store.
-		Project     *string  `toml:"project"`
-		Environment *string  `toml:"environment"`
-		Path        *string  `toml:"path"`
-		SecretName  *string  `toml:"name"`
-		Clients     []string `toml:"clients"`
+		Project     *string   `toml:"project"`
+		Environment *string   `toml:"environment"`
+		Path        *string   `toml:"path"`
+		SecretName  *string   `toml:"name"`
+		Clients     []string  `toml:"clients"`
+		Access      *[]string `toml:"access"`
 		ruleKeys
 	}
 	keySection struct {
-		File    string   `toml:"file"`
-		Clients []string `toml:"clients"`
-		Hosts   []string `toml:"hosts"`
+		File    string    `toml:"file"`
+		Clients []string  `toml:"clients"`
+		Access  *[]string `toml:"access"`
+		Hosts   []string  `toml:"hosts"`
 		ruleKeys
 	}
 )
@@ -474,7 +488,7 @@ func loadBroker(path, filesDir string) (*Broker, error) {
 		return nil, fmt.Errorf("config %s: %w", path, err)
 	}
 	var f brokerFile
-	if err := decode(data, &f, "client", "store", "secret", "key", "logins", "project"); err != nil {
+	if err := decode(data, &f, "client", "store", "secret", "key", "logins", "project", "access"); err != nil {
 		return nil, fmt.Errorf("config %s: %w", path, err)
 	}
 	b, err := newBroker(&f, filesDir)
@@ -495,6 +509,7 @@ func newBroker(f *brokerFile, filesDir string) (*Broker, error) {
 		Logins:   make(map[string]Logins),
 		Projects: make(map[string]Project),
 		Keys:     make(map[string]Key),
+		Access:   make(map[string]Access),
 	}
 	var err error
 	if b.Listen, err = parseListen(f.Listen); err != nil {
@@ -541,6 +556,9 @@ func newBroker(f *brokerFile, filesDir string) (*Broker, error) {
 		return nil, errors.New("[standing] and [ntfy]: standing grants need the [telegram] channel; remove [standing]")
 	}
 	if err := b.addClients(f.Client); err != nil {
+		return nil, err
+	}
+	if err := b.addAccess(f.Access); err != nil {
 		return nil, err
 	}
 	if err := b.addStores(f.Store); err != nil {
@@ -1275,40 +1293,61 @@ func (b *Broker) addSecrets(m map[string]secretSection) error {
 // adds secret to b.Secrets with them. item names the item in the store,
 // for the check of "never" rules.
 func (b *Broker) addSecret(name, sec string, s secretSection, secret Secret, never map[string]string, item string) error {
-	clients, err := b.clientList(sec, s.Clients)
+	clients, rule, blocks, err := b.sectionRows(sec, s.Clients, s.ruleKeys, s.Access)
 	if err != nil {
 		return err
 	}
-	rule, err := parseRule(sec, s.ruleKeys)
-	if err != nil {
-		return err
-	}
-	if secret.TOTP && (rule.Ask != AskAlways || rule.Standing) {
+	if secret.TOTP {
 		// One tap per code: a code works for any write of its account
 		// (DESIGN.md section 5, "TOTP codes"). A scheduled grant is a tap
 		// with a number of uses, so preapprove = true is allowed.
-		key := "ask"
-		if rule.Standing {
-			key = "standing"
+		for _, r := range rowsOf(clients, rule, blocks) {
+			if r.Rule.Ask == AskAlways && !r.Rule.Standing {
+				continue
+			}
+			key, has := "ask", fmt.Sprintf("ask = %q", r.Rule.Ask)
+			if r.Rule.Standing {
+				key, has = "standing", "standing = true"
+			}
+			if r.FromBlock() {
+				return fmt.Errorf(`%s: %s has %s; a secret with totp = true takes only blocks with ask = "always" `+
+					`and no standing grants; use "nodkey preapprove" for a batch (DESIGN.md section 5, "TOTP codes")`,
+					place(sec, "access"), sectionName("access", r.Access), has)
+			}
+			return fmt.Errorf(`%s: a secret with totp = true needs ask = "always" and no standing grants; `+
+				`use "nodkey preapprove" for a batch (DESIGN.md section 5, "TOTP codes")`, place(sec, key))
 		}
-		return fmt.Errorf(`%s: a secret with totp = true needs ask = "always" and no standing grants; `+
-			`use "nodkey preapprove" for a batch (DESIGN.md section 5, "TOTP codes")`, place(sec, key))
 	}
-	if rule.Ask == AskNever {
-		if len(clients) != 1 {
-			return fmt.Errorf(`%s: ask = "never" needs exactly one client`, place(sec, "clients"))
+	if rule.Ask == AskNever && len(clients) != 1 {
+		return fmt.Errorf(`%s: ask = "never" needs exactly one client`, place(sec, "clients"))
+	}
+	// Decision 3 on the rows: one "never" row for one item, in all
+	// sections (DESIGN.md section 12).
+	nevers := 0
+	for _, r := range rowsOf(clients, rule, blocks) {
+		if r.Rule.Ask == AskNever {
+			nevers++
+		}
+	}
+	if nevers > 0 {
+		key, what := "id", "item ID"
+		if secret.ID == "" {
+			key, what = "name", "secret in Infisical"
 		}
 		if other, ok := never[item]; ok {
-			key, what := "id", "item ID"
-			if secret.ID == "" {
-				key, what = "name", "secret in Infisical"
+			if len(blocks) > 0 {
+				key = "access"
 			}
 			return fmt.Errorf(`%s: %s also has ask = "never" for this %s; `+
 				`one item may have one "never" rule, for one client`, place(sec, key), sectionName("secret", other), what)
 		}
+		if nevers > 1 {
+			return fmt.Errorf(`%s: two blocks with ask = "never"; one item may have one "never" rule, for one client`,
+				place(sec, "access"))
+		}
 		never[item] = name
 	}
-	secret.Name, secret.Store, secret.Clients, secret.Rule = name, s.Store, clients, rule
+	secret.Name, secret.Store, secret.Clients, secret.Rule, secret.Access = name, s.Store, clients, rule, blocks
 	b.Secrets[name] = secret
 	return nil
 }
@@ -1380,17 +1419,13 @@ func (b *Broker) addKeys(m map[string]keySection) error {
 				sectionName("key", other))
 		}
 		files[filepath.Clean(file)] = name
-		clients, err := b.clientList(sec, k.Clients)
+		clients, rule, blocks, err := b.sectionRows(sec, k.Clients, k.ruleKeys, k.Access)
 		if err != nil {
 			return err
 		}
 		if err := checkList(sec, "hosts", k.Hosts, "is not a host in known_hosts", func(h string) bool {
 			return len(b.KnownHosts.KeysFor(h)) > 0
 		}); err != nil {
-			return err
-		}
-		rule, err := parseRule(sec, k.ruleKeys)
-		if err != nil {
 			return err
 		}
 		if rule.Ask == AskNever {
@@ -1401,7 +1436,12 @@ func (b *Broker) addKeys(m map[string]keySection) error {
 				return fmt.Errorf(`%s: is missing; ask = "never" needs a list of hosts`, place(sec, "hosts"))
 			}
 		}
-		b.Keys[name] = Key{Name: name, File: file, Clients: clients, Hosts: slices.Clone(k.Hosts), Rule: rule}
+		if a, ok := neverBlock(blocks); ok && len(k.Hosts) == 0 {
+			return fmt.Errorf(`%s: is missing; %s has ask = "never", which needs a list of hosts`,
+				place(sec, "hosts"), sectionName("access", a.Name))
+		}
+		b.Keys[name] = Key{Name: name, File: file, Clients: clients, Hosts: slices.Clone(k.Hosts), Rule: rule,
+			Access: blocks}
 	}
 	return nil
 }

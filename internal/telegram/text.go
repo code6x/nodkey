@@ -73,8 +73,10 @@ var (
 	// section; or SECTION/KEY of a [project.*] section, perhaps with its
 	// rule and the end of its ID; or a project section with its rule and
 	// the end of an ID, in a list of grants (DESIGN.md section 14,
-	// "Projects").
-	secretPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}(/[A-Za-z0-9][A-Za-z0-9._-]{0,63})?( \((project rule|rule of secret [A-Za-z0-9][A-Za-z0-9._-]{0,63}), ID …[0-9a-f]{8}\))?$`)
+	// "Projects"). A row from an [access.*] block names its block:
+	// "NAME (access BLOCK)", "SECTION/KEY (project SECTION, access BLOCK,
+	// ID …)" or "(rule of secret NAME, access BLOCK, ID …)".
+	secretPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}(/[A-Za-z0-9][A-Za-z0-9._-]{0,63})?( \(access [A-Za-z0-9][A-Za-z0-9._-]{0,63}\)| \((project rule|project [A-Za-z0-9][A-Za-z0-9._-]{0,63}, access [A-Za-z0-9][A-Za-z0-9._-]{0,63}|rule of secret [A-Za-z0-9][A-Za-z0-9._-]{0,63}(, access [A-Za-z0-9][A-Za-z0-9._-]{0,63})?), ID …[0-9a-f]{8}\))?$`)
 	// windowPattern is the form of a window of a standing grant, as
 	// the core shows it: "daily 03:00-05:00" or "mon,thu 03:00-05:00".
 	windowPattern     = regexp.MustCompile(`^(daily|(mon|tue|wed|thu|fri|sat|sun)(,(mon|tue|wed|thu|fri|sat|sun)){0,6}) ([01][0-9]|2[0-3]):[0-5][0-9]-([01][0-9]|2[0-3]):[0-5][0-9]$`)
@@ -264,6 +266,9 @@ func checkPrompt(p approval.Prompt, notice bool) error {
 	}
 	if p.Kind != audit.KindStanding && len(p.Windows) != 0 {
 		return bad("windows outside a standing grant")
+	}
+	if p.Access != "" && (!namePattern.MatchString(p.Access) || (p.Key == "" && p.Login == nil)) {
+		return bad("the access block")
 	}
 	switch {
 	case notice && p.Via != "" && p.Via != audit.ViaScheduled && p.Via != audit.ViaStanding, !notice && p.Via != "":
@@ -493,6 +498,9 @@ func body(p approval.Prompt, notice bool, cv claimedValues, c caps) *text {
 		t.code(value)
 	}
 	verified("machine", p.Client)
+	if p.Access != "" {
+		verified("access", p.Access)
+	}
 	switch p.Kind {
 	case audit.KindSecrets:
 		verified("secrets", strings.Join(p.Secrets, ", "))

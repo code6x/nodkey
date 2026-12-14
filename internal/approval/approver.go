@@ -145,6 +145,10 @@ type Prompt struct {
 	HostKey string
 	// RemoteUser is the remote user name of an SSH request.
 	RemoteUser string
+	// Access is the [access.*] block of the row of the key of an SSH
+	// request, or of the login of a website login, or "" for a section in
+	// the old form. A secret names its block in Secrets.
+	Access string
 	// GrantEnds is when the grants of an SSH grant end, if the person
 	// approves it (DESIGN.md section 13).
 	GrantEnds time.Time

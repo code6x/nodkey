@@ -161,12 +161,12 @@ func (s *Service) takeTicket(t loginTicket) bool {
 func candidateSections(cfg *config.Broker, client string) []string {
 	var names []string
 	for name, l := range cfg.Logins {
-		if slices.Contains(l.Clients, client) {
+		if _, ok := l.Row(client); ok {
 			names = append(names, name)
 			continue
 		}
 		for _, it := range l.Items {
-			if slices.Contains(it.Clients, client) {
+			if _, ok := it.Row(client); ok {
 				names = append(names, name)
 				break
 			}
@@ -186,6 +186,7 @@ type loginSel struct {
 	section string
 	clients []string
 	rule    config.Rule // with ask = always for an item with a re-prompt
+	access  string      // the [access.*] block of the row, or "" for the old form
 	meta    store.LoginItem
 }
 
@@ -216,10 +217,11 @@ func checkLoginItem(cfg *config.Broker, client string, page loginmatch.Page, met
 	if l.Store != from {
 		return loginSel{}, "the item came from another store than its section's"
 	}
-	clients, rule, ok := l.RuleFor(strings.ToLower(meta.ID))
-	if !ok || !slices.Contains(clients, client) {
+	row, ok := l.RowFor(strings.ToLower(meta.ID), client)
+	if !ok || !slices.Contains(row.Clients, client) {
 		return loginSel{}, "the rule of the item does not name the client"
 	}
+	clients, rule := row.Clients, row.Rule
 	if rule.Ask != config.AskAlways && rule.Ask != config.AskWindow {
 		return loginSel{}, "the rule of the item is not always or window"
 	}
@@ -229,7 +231,7 @@ func checkLoginItem(cfg *config.Broker, client string, page loginmatch.Page, met
 	if meta.Reprompt {
 		rule.Ask = config.AskAlways
 	}
-	return loginSel{section: sections[0], clients: clients, rule: rule, meta: meta}, ""
+	return loginSel{section: sections[0], clients: clients, rule: rule, access: row.Access, meta: meta}, ""
 }
 
 // loginStores returns the names of the stores of the sections, once each,
@@ -360,7 +362,7 @@ func (rq *request) loginInput(url, item string) (loginmatch.Page, string, bool) 
 func loginScope(sel loginSel, origin string) *approval.LoginScope {
 	return &approval.LoginScope{
 		Section: sel.section, Item: strings.ToLower(sel.meta.ID), Name: sel.meta.Name, Username: sel.meta.Username,
-		Origin: origin, Clients: sel.clients, Rule: sel.rule,
+		Origin: origin, Clients: sel.clients, Rule: sel.rule, Access: sel.access,
 	}
 }
 
@@ -572,7 +574,8 @@ func (rq *request) loginRemembered(ctx context.Context, page loginmatch.Page, it
 // sameSel reports whether two checks of the same item found the same
 // section, clients and rule.
 func sameSel(a, b loginSel) bool {
-	return a.section == b.section && slices.Equal(a.clients, b.clients) && reflect.DeepEqual(a.rule, b.rule)
+	return a.section == b.section && slices.Equal(a.clients, b.clients) && reflect.DeepEqual(a.rule, b.rule) &&
+		a.access == b.access
 }
 
 // sameLogin checks the login l, which came from the store from, against
@@ -582,6 +585,7 @@ func (rq *request) sameLogin(page loginmatch.Page, item string, sel loginSel, l 
 	again, reason := checkLoginItem(rq.s.view().cfg, rq.client, page, l.LoginItem, from)
 	return reason == "" && again.section == sel.section && l.Username == sel.meta.Username &&
 		l.Name == sel.meta.Name && l.Reprompt == sel.meta.Reprompt && reflect.DeepEqual(again.rule, sel.rule) &&
+		again.access == sel.access &&
 		strings.EqualFold(l.ID, item)
 }
 
@@ -690,12 +694,13 @@ func (rq *request) stillAllowedLogin(sel loginSel, item string, beforeDeny func(
 	if !found {
 		return false, false
 	}
-	clients, rule, found := l.RuleFor(item)
+	row, found := l.RowFor(item, rq.client)
+	rule := row.Rule
 	if sel.meta.Reprompt {
 		rule.Ask = config.AskAlways // as in checkLoginItem
 	}
-	return found && slices.Equal(clients, sel.clients) && slices.Contains(clients, rq.client) &&
-		reflect.DeepEqual(rule, sel.rule), false
+	return found && slices.Equal(row.Clients, sel.clients) && slices.Contains(row.Clients, rq.client) &&
+		reflect.DeepEqual(rule, sel.rule) && row.Access == sel.access, false
 }
 
 // listLogins answers a request for the list of logins of a page. It needs

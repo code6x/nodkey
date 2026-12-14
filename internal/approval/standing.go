@@ -68,8 +68,8 @@ func (c *Core) checkStanding(r *Request, p *pending) bool {
 	lim := p.cfg.Standing
 	ok := lim.Enabled && r.HostKey == nil && r.For == 0 && r.Login == nil &&
 		p.client != "" && r.TokenHash != [32]byte{}
-	allowed := func(rule config.Rule, clients []string) bool {
-		return rule.Standing && rule.Ask != config.AskNever && validRule(rule, clients)
+	allowed := func(row config.Row) bool {
+		return row.Rule.Standing && row.Rule.Ask != config.AskNever && validRow(row, p.client)
 	}
 	var refs []ref
 	var hostKeys []string
@@ -81,8 +81,8 @@ func (c *Core) checkStanding(r *Request, p *pending) bool {
 				continue
 			}
 			seen[name] = true
-			it, clients, label, known := secretItem(p, name, r.Projects)
-			if !known || p.client == "" || !slices.Contains(clients, p.client) || !allowed(it.rule, clients) {
+			it, row, label, known := secretItem(p, name, r.Projects)
+			if !known || !allowed(row) {
 				ok = false
 				continue
 			}
@@ -98,8 +98,8 @@ func (c *Core) checkStanding(r *Request, p *pending) bool {
 	} else {
 		// One key, with a remote user and hosts, as in a scheduled grant.
 		// Each signature is one use (DESIGN.md section 8, "An SSH key").
-		k, keyOK := c.checkKey(r.Key, p)
-		if keyOK && !allowed(k.Rule, k.Clients) {
+		k, row, keyOK := c.checkKey(r.Key, p)
+		if keyOK && !allowed(row) {
 			keyOK = false
 		}
 		ok = keyOK && ok

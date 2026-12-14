@@ -91,11 +91,14 @@ type LoginScope struct {
 	Name, Username string
 	// Origin is the https origin of the page, as the client claimed it.
 	Origin string
-	// Clients and Rule are what config.Logins.RuleFor gave for the item.
-	// For an item with "master password re-prompt", the broker sets
-	// Rule.Ask to config.AskAlways.
+	// Clients, Rule and Access are the row that config.Logins.RowFor gave
+	// for the item and the client: the clients and the rule of the row,
+	// and its [access.*] block ("" for the old form). For an item with
+	// "master password re-prompt", the broker sets Rule.Ask to
+	// config.AskAlways.
 	Clients []string
 	Rule    config.Rule
+	Access  string
 }
 
 // WindowSpec is one daily or weekly window of a KindStanding request, in
@@ -246,6 +249,12 @@ func (r *Result) mainEvents() []audit.Event {
 				})
 				if len(s.ProjectSecrets) == 0 {
 					s.ProjectSecrets = nil
+				}
+				s.Access = slices.DeleteFunc(slices.Clone(s.Access), func(a audit.AccessUse) bool {
+					return !slices.Contains(secrets, a.Name)
+				})
+				if len(s.Access) == 0 {
+					s.Access = nil
 				}
 			}
 			gu := audit.GrantUsed{Subject: s, Via: via}
