@@ -11,16 +11,22 @@ import (
 // Access is an [access.NAME] section: a set of clients and one rule
 // (DESIGN.md section 8, "Access blocks"). A [secret.*], [key.*],
 // [project.*] or [logins.*] section, or a logins item, lists the blocks
-// it allows with access = [...]. Later steps add the approvers of a block
-// here; a Row carries the block, so they reach the approval core with it.
+// it allows with access = [...]. A Row carries the block, so its
+// approvers reach the approval core with it.
 type Access struct {
 	Name    string
 	Clients []string // the names in Broker.Clients, at least one
 	Rule    Rule
+	// Approvers are the user IDs of the approvers of the block, from
+	// approvers = [...], in the order of [telegram] user_ids. nil means
+	// every approver of the broker (DESIGN.md section 7, "Approvers of a
+	// block").
+	Approvers []int64
 }
 
 type accessSection struct {
-	Clients []string `toml:"clients"`
+	Clients   []string `toml:"clients"`
+	Approvers *[]any   `toml:"approvers"`
 	ruleKeys
 }
 
@@ -36,6 +42,10 @@ type Row struct {
 	// form. A "never" rule must have exactly one, the row's client.
 	Clients []string
 	Rule    Rule
+	// Approvers are the user IDs of the block's approvers, in the order
+	// of [telegram] user_ids, or nil for every approver of the broker:
+	// the old form, or a block without approvers.
+	Approvers []int64
 }
 
 // FromBlock reports whether the row comes from an [access.*] block.
@@ -71,7 +81,8 @@ func rowOf(clients []string, rule Rule, blocks []Access, client string) (Row, bo
 		if found {
 			return Row{}, false // one block per client per section
 		}
-		row, found = Row{Client: client, Access: a.Name, Clients: a.Clients, Rule: a.Rule}, true
+		row, found = Row{Client: client, Access: a.Name, Clients: a.Clients, Rule: a.Rule,
+			Approvers: a.Approvers}, true
 	}
 	return row, found
 }
@@ -144,11 +155,12 @@ func (l Logins) RowFor(id, client string) (Row, bool) {
 }
 
 // SameRow reports whether two rows allow the same: the same client, the
-// same block and the same rule. Other clients of the block do not count;
-// for "never", each row must have exactly one client, which is checked
-// where the row is used.
+// same block, the same rule and the same approvers. Other clients of the
+// block do not count; for "never", each row must have exactly one client,
+// which is checked where the row is used.
 func SameRow(a, b Row) bool {
-	return a.Client == b.Client && a.Access == b.Access && reflect.DeepEqual(a.Rule, b.Rule)
+	return a.Client == b.Client && a.Access == b.Access && reflect.DeepEqual(a.Rule, b.Rule) &&
+		slices.Equal(a.Approvers, b.Approvers)
 }
 
 // TableRow is a Row with the section it belongs to.
@@ -250,9 +262,80 @@ func (b *Broker) addAccess(m map[string]accessSection) error {
 		if rule.Ask == AskNever && len(clients) != 1 {
 			return fmt.Errorf(`%s: ask = "never" needs exactly one client (DESIGN.md section 12)`, place(sec, "clients"))
 		}
-		b.Access[name] = Access{Name: name, Clients: clients, Rule: rule}
+		approvers, err := b.blockApprovers(sec, s.Approvers)
+		if err != nil {
+			return err
+		}
+		b.Access[name] = Access{Name: name, Clients: clients, Rule: rule, Approvers: approvers}
 	}
 	return nil
+}
+
+// blockApprovers checks the approvers key of an [access.*] block: each
+// item is a name from [telegram] names or a user ID from user_ids, the
+// list is not empty, no person is listed twice, and the channel is
+// Telegram. It returns the user IDs in the order of user_ids, so two
+// lists of the same people are equal; nil when the key is not in the
+// file.
+func (b *Broker) blockApprovers(sec string, list *[]any) ([]int64, error) {
+	if list == nil {
+		return nil, nil
+	}
+	at := place(sec, "approvers")
+	if b.Ntfy != nil {
+		return nil, fmt.Errorf("%s: needs [telegram]; ntfy has one topic for every approver, so remove approvers "+
+			"(docs/setup.md, \"Approvers of a block\")", at)
+	}
+	if len(*list) == 0 {
+		return nil, fmt.Errorf("%s: is empty; list the names from [telegram] names, or the user IDs from "+
+			"[telegram] user_ids, of the people who approve this block, or remove approvers for every approver", at)
+	}
+	all := b.Telegram.Approvers()
+	chosen := make(map[int64]bool, len(*list))
+	for i, v := range *list {
+		id, ok := b.approverOf(v)
+		if !ok {
+			return nil, fmt.Errorf("%s: item %d is not a name from [telegram] names or a user ID from "+
+				"[telegram] user_ids; use one of them", at, i+1)
+		}
+		if chosen[id] {
+			return nil, fmt.Errorf("%s: item %d names approver %s again; list each person once", at, i+1,
+				b.Telegram.ApproverName(id))
+		}
+		chosen[id] = true
+	}
+	ids := make([]int64, 0, len(chosen))
+	for _, id := range all {
+		if chosen[id] {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == len(all) {
+		// Every approver of the broker: the same as no approvers key, so
+		// such a block and one without the key never split a request.
+		return nil, nil
+	}
+	return ids, nil
+}
+
+// approverOf returns the user ID of one item of approvers = [...]: a
+// name from [telegram] names, or a user ID from user_ids.
+func (b *Broker) approverOf(v any) (int64, bool) {
+	all := b.Telegram.Approvers()
+	switch x := v.(type) {
+	case int64:
+		return x, x > 0 && slices.Contains(all, x)
+	case string:
+		if b.Telegram.List == nil {
+			return 0, false
+		}
+		for _, id := range all {
+			if n, ok := b.Telegram.List.Names[id]; ok && n == x {
+				return id, true
+			}
+		}
+	}
+	return 0, false
 }
 
 // firstRuleKey returns the first rule key that is in the file, or "".
@@ -310,7 +393,8 @@ func (b *Broker) accessList(sec string, names []string, clients []string, k rule
 			}
 			in[c] = n
 		}
-		blocks = append(blocks, Access{Name: a.Name, Clients: slices.Clone(a.Clients), Rule: a.Rule})
+		blocks = append(blocks, Access{Name: a.Name, Clients: slices.Clone(a.Clients), Rule: a.Rule,
+			Approvers: slices.Clone(a.Approvers)})
 	}
 	return blocks, nil
 }

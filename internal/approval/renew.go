@@ -30,6 +30,9 @@ type Warning struct {
 	GrantID string
 	// End is when the grant ends, in the broker's local time.
 	End time.Time
+	// Approvers are who gets the warning: the approvers of the rows of
+	// the grant, or nil for every approver.
+	Approvers []int64
 }
 
 // Warner is an Approver that can send the warning before the end of a
@@ -92,7 +95,7 @@ func (c *Core) scanWarnings(now moment) {
 		g.warned = true
 		loc := c.clock.Wall().Location()
 		w := Warning{RequestID: g.reqID, ShortCode: g.code, Client: g.client, Uses: g.perWindow,
-			GrantID: g.id, End: g.end.wall.In(loc)}
+			GrantID: g.id, End: g.end.wall.In(loc), Approvers: g.audience(c.conf().Telegram.Approvers())}
 		for _, r := range g.refs {
 			if r.key {
 				w.Key, w.Hosts, w.RemoteUser = r.name, slices.Clone(g.origin.Hosts), g.user
@@ -174,6 +177,8 @@ func (c *Core) renew(a Answer) error {
 		return ErrUnknownRequest // renewed already
 	case g.warned && g.warnMsg == "":
 		return ErrTooEarly
+	case !g.mayRenew(a.UserID):
+		return ErrNotRowApprover
 	case g.warnMsg == "" || a.Message != g.warnMsg || !ownMessage(g.warnEach, a):
 		return ErrWrongMessage
 	case c.onRenewed == nil:
@@ -207,6 +212,7 @@ func (c *Core) renew(a Answer) error {
 		end: moment{wall: end, mono: now.mono.Add(end.Sub(now.wall))}, uses: noLimit,
 		reqID: reqID, code: g.code, approved: now.wall, approvedBy: a.UserID,
 		windows: slices.Clone(g.windows), perWindow: g.perWindow, scanned: now.wall,
+		approverSets: slices.Clone(g.approverSets),
 	}
 	n.warnAt = c.warnTime(n, now.wall)
 	n.origin = g.origin

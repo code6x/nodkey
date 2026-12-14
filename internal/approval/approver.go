@@ -175,6 +175,17 @@ type Prompt struct {
 	// Claim is the claimed part.
 	Claim Claim
 
+	// Approvers are the user IDs who get the message and whose taps count
+	// on it: the approvers of the rows of the request's secrets or key
+	// ([access.*] approvers). nil means every approver of the broker.
+	Approvers []int64
+	// Part and Parts are set for a request in parts: the part of this
+	// message, from 1, and every part, so the message shows the whole
+	// request and who must approve each other part. Then Secrets are the
+	// secrets of this part. Part is 0 for a request in one part.
+	Part  int
+	Parts []PartInfo
+
 	// Expires is when the request ends without an answer, and TimeLeft is
 	// how much time it had left when the message was made. They are zero
 	// in a notice.
@@ -236,6 +247,11 @@ type Ending struct {
 	// EndedBy is the Telegram user ID of the approver who tapped Revoke,
 	// for GrantEnd audit.EndRevoked; else 0.
 	EndedBy int64
+	// Parts is set for a request in parts: who approved each part (By,
+	// as above). Answer, WindowMinutes and By are then those of the
+	// message's own part when the request was approved, or of the Deny.
+	// It is a pointer, so that an Ending stays comparable.
+	Parts *[]PartInfo
 }
 
 // Answer is a button press that the approver passes to the core.

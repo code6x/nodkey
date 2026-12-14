@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -47,7 +48,7 @@ func (a *Approver) command(ctx context.Context, m *message) {
 	if src == nil || !a.takeListed(m.From.ID) {
 		return
 	}
-	t, err := grantsText(src(), false)
+	t, err := grantsText(visibleTo(src(), m.From.ID), false)
 	if err != nil {
 		a.log.LogAttrs(ctx, slog.LevelWarn, "telegram: cannot show the standing grants", slog.Any("error", err))
 		return
@@ -65,12 +66,29 @@ func (a *Approver) command(ctx context.Context, m *message) {
 	}
 }
 
+// visibleTo returns the grants of list that the approver user may act
+// on: those of every approver, and those of the user's rows.
+func visibleTo(list []approval.GrantInfo, user int64) []approval.GrantInfo {
+	var out []approval.GrantInfo
+	for _, g := range list {
+		if g.Approvers == nil || slices.Contains(g.Approvers, user) {
+			out = append(out, g)
+		}
+	}
+	return out
+}
+
 // Summary sends the weekly summary of the standing grants to the notice
 // chat. A week has one, so it does not count toward the notices per
-// minute.
+// minute. When a grant has its own approvers ([access.*] approvers), the
+// summary goes instead to the private chat of each approver, with only
+// the grants that approver may act on (issue #263).
 func (a *Approver) Summary(ctx context.Context, grants []approval.GrantInfo) error {
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if slices.ContainsFunc(grants, func(g approval.GrantInfo) bool { return g.Approvers != nil }) {
+		return a.privateSummaries(ctx, grants)
 	}
 	t, err := grantsText(grants, true)
 	if err != nil {
@@ -146,4 +164,38 @@ func (a *Approver) takeListed(user int64) bool {
 	a.listed[user] = sent
 	a.mu.Unlock()
 	return ok
+}
+
+// privateSummaries sends each approver the weekly summary of the grants
+// that approver may act on, in the private chat. An approver with none
+// gets the summary too, so a missing summary is never the sign of no
+// grants. It returns the errors of the sends that failed.
+func (a *Approver) privateSummaries(ctx context.Context, grants []approval.GrantInfo) error {
+	var errs []error
+	sent := false
+	for _, user := range a.approvers {
+		t, err := grantsText(visibleTo(grants, user), true)
+		if err != nil {
+			return err
+		}
+		err = a.api.call(ctx, "sendMessage", sendMessageParams{
+			ChatID:              user,
+			Text:                t.html.String(),
+			ParseMode:           "HTML",
+			LinkPreviewOptions:  noPreview,
+			DisableNotification: true,
+		}, nil)
+		if err != nil {
+			a.log.LogAttrs(ctx, slog.LevelWarn, "telegram: cannot send the weekly summary to one approver",
+				slog.Int64("user_id", user), slog.String("error", err.Error()))
+			errs = append(errs, err)
+			continue
+		}
+		sent = true
+	}
+	if !sent && len(errs) > 0 {
+		return errs[0]
+	}
+	// The caller logs it: a person who got no summary must be seen.
+	return errors.Join(errs...)
 }

@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -45,10 +46,12 @@ const (
 	tapCountedRenew   = "Renewed."
 	tapTooEarly       = "Not ready yet. Tap again in a moment."
 	tapEnded          = "This request has ended."
-	tapExpired        = "This request has expired."
-	tapRefused        = "This button does not count."
-	tapChanged        = "Someone else changed this message. This tap does not count."
-	tapChangedDenied  = "Denied. Someone else changed this message."
+	// tapPartApproved: the tap approved one part of a request in parts.
+	tapPartApproved  = "Approved. The request waits for its other parts."
+	tapExpired       = "This request has expired."
+	tapRefused       = "This button does not count."
+	tapChanged       = "Someone else changed this message. This tap does not count."
+	tapChangedDenied = "Denied. Someone else changed this message."
 )
 
 // Run gets the button presses with long polling (getUpdates) and passes
@@ -212,7 +215,7 @@ func (a *Approver) handle(ctx context.Context, u update, answer func(approval.An
 		return
 	}
 	err := answer(ans)
-	text, cause := tapResult(ans.Action, err)
+	text, cause := tapResult(ans.Action, err, func(id int64) string { return a.byName(id, q.From.ID) })
 	if changedDeny {
 		// A Deny on a message that someone else changed (see changed).
 		// Like every tap on that message, it is reported with cause
@@ -228,7 +231,7 @@ func (a *Approver) handle(ctx context.Context, u update, answer func(approval.An
 	case changedDeny && err == nil:
 		a.reportAs(ctx, q, cause, "telegram: a Deny counted on a message that someone else changed")
 	case cause != "":
-		a.report(ctx, q, cause)
+		a.reportPart(ctx, q, cause, err)
 	case errors.Is(err, approval.ErrTooEarly):
 		// The message is still being sent. It stays as it is, so the
 		// person can tap again. That is no foreign tap.
@@ -256,7 +259,8 @@ func (a *Approver) handle(ctx context.Context, u update, answer func(approval.An
 // press of the button action, and why the press did not count: "" when it
 // counted, or when it came too early (approval.ErrTooEarly), so that it is
 // not reported.
-func tapResult(action audit.Answer, err error) (string, audit.TapCause) {
+func tapResult(action audit.Answer, err error, names func(int64) string) (string, audit.TapCause) {
+	var decided *approval.DecidedError
 	switch {
 	case err == nil && action == audit.AnswerDeny:
 		return tapCountedDeny, ""
@@ -268,6 +272,11 @@ func tapResult(action audit.Answer, err error) (string, audit.TapCause) {
 		return tapCountedApprove, ""
 	case errors.Is(err, approval.ErrTooEarly):
 		return tapTooEarly, ""
+	case errors.Is(err, approval.ErrPartApproved):
+		return tapPartApproved, "" // it counted
+	case errors.As(err, &decided):
+		// A late tap on a part that is approved: it changes nothing.
+		return "This part is approved already, by " + names(decided.By) + ".", audit.TapNotAllowed
 	case errors.Is(err, approval.ErrUnknownRequest):
 		return tapEnded, audit.TapUnknownRequest
 	case errors.Is(err, approval.ErrExpired):
@@ -442,6 +451,8 @@ func refusalCause(err error) audit.TapCause {
 		return audit.TapWrongMessage
 	case errors.Is(err, approval.ErrNotAllowed):
 		return audit.TapNotAllowed
+	case errors.Is(err, approval.ErrNotRowApprover):
+		return audit.TapNotApprover
 	}
 	return audit.TapRefused
 }
@@ -468,10 +479,29 @@ func (a *Approver) report(ctx context.Context, q *callbackQuery, cause audit.Tap
 	a.reportAs(ctx, q, cause, "telegram: refused a button press")
 }
 
+// reportPart is report, with the request and the part that the core
+// named in err (approval.PartError), if it did.
+func (a *Approver) reportPart(ctx context.Context, q *callbackQuery, cause audit.TapCause, err error) {
+	var pe *approval.PartError
+	if !errors.As(err, &pe) {
+		a.report(ctx, q, cause)
+		return
+	}
+	a.reportWith(ctx, q, cause, "telegram: refused a button press", func(t *audit.ForeignTap) {
+		t.Client, t.Access, t.Part = pe.Client, strings.Join(pe.Access, ","), pe.Part
+	})
+}
+
 // reportAs is report with the log message msg. handle uses it for a Deny
 // that counted on a message that someone else changed: it is reported
 // with cause edited_message too, but it was not refused.
 func (a *Approver) reportAs(ctx context.Context, q *callbackQuery, cause audit.TapCause, msg string) {
+	a.reportWith(ctx, q, cause, msg, nil)
+}
+
+// reportWith is reportAs, and add sets more fields of the entry.
+func (a *Approver) reportWith(ctx context.Context, q *callbackQuery, cause audit.TapCause, msg string,
+	add func(*audit.ForeignTap)) {
 	// A press on a message that someone else changed is always the
 	// approver's, as check runs first. It is named here too, so that its
 	// report can never move to the budget of other users.
@@ -485,6 +515,9 @@ func (a *Approver) reportAs(ctx context.Context, q *callbackQuery, cause audit.T
 	if q.Message != nil {
 		tap.ChatID = q.Message.Chat.ID
 		tap.MessageID = q.Message.MessageID
+	}
+	if add != nil {
+		add(&tap)
 	}
 	a.log.LogAttrs(ctx, slog.LevelWarn, msg,
 		slog.String("cause", string(cause)), slog.Int64("user_id", tap.UserID), slog.Int64("chat_id", tap.ChatID),

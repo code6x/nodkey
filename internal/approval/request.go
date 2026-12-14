@@ -169,12 +169,18 @@ type Result struct {
 	usedID   string             // the scheduled grant that allowed the request
 	ended    []audit.GrantEnded // entries of grants that this request ended
 	vias     []audit.Via        // what allowed each secret or key without a tap
-	grants   []grantKey         // the grants of an approve_window answer
-	grantEnd moment
-	seq      uint64 // the number of the answer (see Core.decisions)
-	started  bool   // StartGrants ran; under core.mu
-	live     bool   // the scheduled grant started; under core.mu
-	stopped  bool   // the scheduled grant did not start: the core had stopped; under core.mu
+	windows  []windowGrant      // the grants of the approve_window answers, one per part
+	seq      uint64             // the number of the answer (see Core.decisions)
+	// part is the index of the part whose answer decided the request.
+	// parts and partSecrets are the parts of a request in parts (nil
+	// with one part): for the messages, and the names of the secrets of
+	// each part for its decision entry.
+	part        int
+	parts       []PartInfo
+	partSecrets [][]string
+	started     bool // StartGrants ran; under core.mu
+	live        bool // the scheduled grant started; under core.mu
+	stopped     bool // the scheduled grant did not start: the core had stopped; under core.mu
 }
 
 // Events returns the audit entries of the request, in order (DESIGN.md
@@ -217,7 +223,16 @@ func (r *Result) mainEvents() []audit.Event {
 		// The message went out to another approver: the request goes on.
 		events = append(events, audit.Failure{Subject: r.Subject, Code: audit.CodeApproverFailed, UserID: id})
 	}
+	if len(r.parts) > 1 {
+		// The approvals of parts are in the log, also when the request
+		// ended in another way, such as a part that was not answered.
+		events = append(events, r.partDecisions()...)
+	}
 	switch {
+	case r.Answer != "" && len(r.parts) > 1:
+		if !r.Allowed {
+			events = append(events, audit.Denied{Subject: r.Subject, Cause: r.Cause})
+		}
 	case r.Answer != "":
 		events = append(events, audit.Decision{
 			Subject: r.Subject, UserID: r.UserID, Channel: r.Channel, Answer: r.Answer, WindowMinutes: r.WindowMinutes,
@@ -243,19 +258,7 @@ func (r *Result) mainEvents() []audit.Event {
 			}
 			s := r.Subject
 			if s.Kind == audit.KindSecrets {
-				s.Secrets = secrets
-				s.ProjectSecrets = slices.DeleteFunc(slices.Clone(s.ProjectSecrets), func(ps audit.ProjectSecret) bool {
-					return !slices.Contains(secrets, ps.Name)
-				})
-				if len(s.ProjectSecrets) == 0 {
-					s.ProjectSecrets = nil
-				}
-				s.Access = slices.DeleteFunc(slices.Clone(s.Access), func(a audit.AccessUse) bool {
-					return !slices.Contains(secrets, a.Name)
-				})
-				if len(s.Access) == 0 {
-					s.Access = nil
-				}
+				s = onlySecrets(s, secrets)
 			}
 			gu := audit.GrantUsed{Subject: s, Via: via}
 			if via == audit.ViaScheduled || via == audit.ViaStanding {
@@ -316,7 +319,7 @@ func (r *Result) GrantStarted() bool {
 // scheduled grant also does not start when its client has too many. For
 // any other result, and on a second call, StartGrants does nothing.
 func (r *Result) StartGrants() {
-	if r == nil || r.core == nil || !r.Allowed || (len(r.grants) == 0 && r.plan == nil) {
+	if r == nil || r.core == nil || !r.Allowed || (len(r.windows) == 0 && r.plan == nil) {
 		return
 	}
 	c := r.core
@@ -337,15 +340,77 @@ func (r *Result) StartGrants() {
 		c.startScheduled(r, now)
 		return
 	}
-	if !now.before(r.grantEnd) {
-		return
-	}
 	c.sweepGrants(now)
-	for _, k := range r.grants {
-		if c.client(k.client).denied[k.ref] > r.seq {
-			continue // a Deny came after the tap
+	for _, w := range r.windows {
+		if !now.before(w.end) {
+			continue
 		}
-		// A grant of the same scope from a later tap stays as it is.
-		c.addWindowGrant(k, r.grantEnd)
+		for _, k := range w.keys {
+			if c.client(k.client).denied[k.ref] > w.seq {
+				continue // a Deny came after the tap
+			}
+			// A grant of the same scope from a later tap stays as it is.
+			c.addWindowGrant(k, w.end)
+		}
 	}
+}
+
+// windowGrant is the grants of the approve_window tap on one part: their
+// scopes, their end, and the number of the tap (see Core.decisions).
+type windowGrant struct {
+	keys []grantKey
+	end  moment
+	seq  uint64
+}
+
+// onlySecrets returns s with only the secrets in names: its secrets, its
+// project secrets and its access blocks.
+func onlySecrets(s audit.Subject, names []string) audit.Subject {
+	s.Secrets = slices.Clone(names)
+	s.ProjectSecrets = slices.DeleteFunc(slices.Clone(s.ProjectSecrets), func(ps audit.ProjectSecret) bool {
+		return !slices.Contains(names, ps.Name)
+	})
+	if len(s.ProjectSecrets) == 0 {
+		s.ProjectSecrets = nil
+	}
+	s.Access = slices.DeleteFunc(slices.Clone(s.Access), func(a audit.AccessUse) bool {
+		return !slices.Contains(names, a.Name)
+	})
+	if len(s.Access) == 0 {
+		s.Access = nil
+	}
+	return s
+}
+
+// partDecisions returns the decision entries of a request in parts: one
+// for each approval that counted on a part, in the order of the parts,
+// and the Deny that decided it, if one did. A request that ended without
+// an answer has the entries of its approved parts, then its error and
+// denied entries. Each names its part, the
+// number of parts, and the secrets of its part with their blocks.
+func (r *Result) partDecisions() []audit.Event {
+	var events []audit.Event
+	subject := func(i int) audit.Subject {
+		s := r.Subject
+		if i < len(r.partSecrets) && r.partSecrets[i] != nil {
+			s = onlySecrets(s, r.partSecrets[i])
+		}
+		return s
+	}
+	for i, pt := range r.parts {
+		if pt.By == 0 && pt.Answer == "" {
+			continue
+		}
+		events = append(events, audit.Decision{
+			Subject: subject(i), UserID: pt.By, Channel: r.Channel, Answer: pt.Answer, WindowMinutes: pt.WindowMinutes,
+			Part: i + 1, Parts: len(r.parts),
+		})
+	}
+	if r.Answer == audit.AnswerDeny {
+		events = append(events, audit.Decision{
+			Subject: subject(r.part), UserID: r.UserID, Channel: r.Channel, Answer: r.Answer,
+			Part: r.part + 1, Parts: len(r.parts),
+		})
+	}
+	return events
 }

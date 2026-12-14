@@ -456,9 +456,11 @@ first valid tap decides. The other messages then say who decided, such
 as "👍 approved for 15 min by Bea at 12:00:00", and lose their buttons.
 Your own message says "by you".
 
-**Any person in the list can approve any request of this broker.** So
-the weakest Telegram account in the list decides how safe the broker
-is. List only people who must approve, and check each account as in
+**Any person in the list can approve any request of this broker**,
+unless an `[access.*]` block names its own approvers (see
+[Approvers of a block](#approvers-of-a-block)). So the weakest Telegram
+account in the list decides how safe the broker is. List only people
+who must approve, and check each account as in
 [The approver's Telegram account](#the-approvers-telegram-account).
 
 1. **Each person sends `/start` to the bot.** Each person opens the bot
@@ -492,6 +494,75 @@ to each person. If a message cannot reach one person (for example, that
 person did not send `/start`, or blocked the bot), the request still
 goes to the others, and the audit log gets an `error` entry with that
 user ID. If it reaches nobody, the request is denied.
+
+### Approvers of a block
+
+Who should approve often depends on the machine and on the secret. A
+personal machine: only its owner. A shared machine: the team approves
+the team's secrets, but a secret of one person only that person. Put
+`approvers` on an `[access.*]` block
+([Move to access blocks](#move-to-access-blocks)). It lists names from
+`[telegram] names`, or user IDs from `user_ids`:
+
+```toml
+[telegram]
+token_file = "${CREDENTIALS_DIRECTORY}/telegram-token"
+user_ids = [111111111, 222222222]
+names = ["Ana", "Bea"]
+notice_chat_id = -1001111111111
+
+[access.ana-laptop]
+clients = ["ana-laptop"]
+approvers = ["Ana"]
+ask = "always"
+
+[access.server-team]
+clients = ["server"]
+approvers = ["Ana", "Bea"]
+ask = "window"
+window = "15m"
+
+[access.server-ana]
+clients = ["server"]
+approvers = ["Ana"]
+ask = "always"
+
+[secret.team-token]
+access = ["ana-laptop", "server-team"]
+
+[secret.ana-token]
+access = ["server-ana"]
+```
+
+(The `store` and `id` of each secret are left out here.)
+
+- The requests of a block go only to its approvers, each in a private
+  chat, and only their taps count. A tap by another person is written
+  to the audit log as `foreign_tap` with cause `not_approver`.
+- A block without `approvers` has every approver, as before.
+- When one request asks for secrets with different approvers, such as
+  `team-token` and `ana-token` from `server`, it is split in **parts**:
+  one message for each set of approvers. Ana gets two messages here, one
+  for each part, and taps each. Each message shows the whole request,
+  and who must approve the other part, such as
+  `✅ part 2: ana-token (access server-ana): Ana`. The request passes
+  only when every part is approved. Any Deny denies all of it. A tap
+  that approves a part shows "Approved. The request waits for its other
+  parts." At the end every message shows who approved each part.
+- "Approve N min" is per part: only when every secret of the part has
+  `window`. A grant ends at its own tap time plus N.
+- A request has at most 5 parts; one with more is denied at once.
+- Revoke, Renew, `/grants`, the warning before the end of a standing
+  grant and the weekly summary follow the approvers of the grant. When a
+  grant has approvers, each person gets the weekly summary in the
+  private chat, with only their grants.
+- `approvers` does not work with ntfy: ntfy has one topic for everyone.
+
+A change of `approvers` can be loaded with `nodkey broker reload`. It
+ends the grants of the rows it changes, and denies their waiting
+requests, so a person you remove cannot approve a request that already
+waits. Before it, run `nodkey broker config-diff`: it marks each row
+whose approvers change with ⚠.
 
 ### ntfy in place of the Telegram bot
 
@@ -1893,7 +1964,8 @@ Anyone who can use your Telegram account can approve
 - Turn on two-step verification (**Settings → Privacy and Security**),
   and a passcode for the app.
 - With more than one approver (`user_ids`), each person in the list must
-  do all of this: each account can approve every request alone.
+  do all of this: each account can approve every request alone, or with
+  `approvers` on the blocks, every request of that person's blocks.
 
 ### The ntfy request topic
 

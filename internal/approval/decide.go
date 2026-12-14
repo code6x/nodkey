@@ -1,11 +1,15 @@
 package approval
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
 	"slices"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/code6x/nodkey/internal/audit"
@@ -34,6 +38,9 @@ type item struct {
 	// access is the [access.*] block of the row that gave rule, or "" for
 	// a section in the old form.
 	access string
+	// approvers are the approvers of that row (config.Row.Approvers):
+	// nil for every approver.
+	approvers []int64
 }
 
 // pending is one request inside Decide.
@@ -78,18 +85,16 @@ type pending struct {
 	// p, so that notify can take them back. Under Core.mu.
 	counted []countedUse
 
+	// parts are the parts of the request, by approvers (parts.go): one
+	// message each. Decide makes them after the checks.
+	parts []*part
+
 	// Under Core.mu:
-	state state
-	msg   MessageID
-	text  string
-	// sendFailed are the approvers whose message did not go out
-	// (Shown.Failed).
-	sendFailed []int64
-	each       map[int64]MessageID // Shown.Each
-	result     *Result
-	ready      chan struct{} // closed when the request leaves the queue
-	poke       chan struct{} // wakes the request in the queue to look again
-	done       chan struct{} // closed when an answer has decided the request
+	state  state
+	result *Result
+	ready  chan struct{} // closed when the request leaves the queue
+	poke   chan struct{} // wakes the request in the queue to look again
+	done   chan struct{} // closed when an answer has decided the request
 }
 
 // grantKey returns the scope of a grant for the item it of p.
@@ -115,8 +120,25 @@ func (p *pending) newGrants() []grantKey {
 	return keys
 }
 
-// prompt returns what the approver shows for p, made at now.
-func (p *pending) prompt(now moment) Prompt {
+// partPrompt returns the prompt of the part i of p: its secrets, its
+// approvers and its buttons, and every part of the request, so each
+// message shows the whole request.
+func (p *pending) partPrompt(now moment, i int) Prompt {
+	pr := p.basePrompt(now)
+	pt := p.parts[i]
+	pr.Approvers = slices.Clone(pt.approvers)
+	pr.Once, pr.WindowMinutes = pt.once, pt.windowMinutes
+	if len(p.parts) > 1 {
+		if labels := p.partLabels(pt); len(labels) > 0 {
+			pr.Secrets = labels
+		}
+		pr.Part, pr.Parts = i+1, p.partInfos()
+	}
+	return pr
+}
+
+// basePrompt returns the prompt of p as one message.
+func (p *pending) basePrompt(now moment) Prompt {
 	left := now.until(p.deadline)
 	pr := Prompt{
 		RequestID:     p.id,
@@ -157,7 +179,7 @@ func (p *pending) prompt(now moment) Prompt {
 
 // notice returns the prompt of a notice: no buttons and no expiry.
 func (p *pending) notice(now moment) Prompt {
-	pr := p.prompt(now)
+	pr := p.basePrompt(now) // one notice with every secret, never in parts
 	pr.Expires, pr.TimeLeft, pr.Once, pr.WindowMinutes = time.Time{}, 0, false, 0
 	if p.used != nil {
 		pr.Via = audit.ViaScheduled
@@ -186,6 +208,10 @@ func (c *Core) Decide(ctx context.Context, r *Request) *Result {
 	p.deadline = p.start.add(c.timeout(r.Kind))
 	if !c.check(r, p) || (r.NoTap && p.kind != audit.KindWebLogin) {
 		return c.denied(p, audit.CauseNotAllowed)
+	}
+	p.makeParts()
+	if p.plan != nil {
+		p.plan.approverSets = p.setsOf()
 	}
 	p.noTap = r.NoTap
 	if p.kind == audit.KindSSHGrant {
@@ -243,13 +269,17 @@ func (c *Core) leave(p *pending) {
 	}
 	switch p.state {
 	case stateQueued:
-		c.client(p.client).remove(p)
+		// A request in parts at the head of the queue may have held back
+		// a smaller one behind it: let it go now.
+		cs := c.client(p.client)
+		cs.remove(p)
+		c.dispatch(cs, c.now())
 	case stateWaiting:
 		delete(c.waiting, p.id)
 		fallthrough
 	case stateAsking:
 		cs := c.client(p.client)
-		cs.release()
+		cs.releaseN(p.places())
 		c.dispatch(cs, c.now())
 	default:
 		return
@@ -337,13 +367,15 @@ func (c *Core) begin(p *pending) *Result {
 	if c.stopped {
 		return c.failed(p, ErrStopped)
 	}
-	if cs.isPaused(p.items, now) {
+	if cs.isPaused(p.items, now) || p.places() > MaxParts {
+		// A request in more parts than may wait at once could never go
+		// out: it is denied at once.
 		return c.denied(p, audit.CauseLimit)
 	}
 	c.dispatch(cs, now) // so the queue keeps its order
 	switch {
-	case len(cs.queue) == 0 && cs.canSend(now):
-		cs.reserve(now)
+	case len(cs.queue) == 0 && cs.canSendN(now, p.places()):
+		cs.reserveN(now, p.places())
 		p.state = stateAsking
 	case len(cs.queue) < MaxQueued && now.until(p.deadline) >= MinTimeLeft:
 		cs.queue = append(cs.queue, p)
@@ -395,16 +427,18 @@ func (c *Core) queueLook(ctx context.Context, p *pending) (res *Result, wake tim
 			return nil, time.Time{}, false
 		}
 		// It got a place, but it ends now: give the place back.
-		cs.release()
+		cs.releaseN(p.places())
 		c.dispatch(cs, now)
 		return c.finish(p, c.ended(ctx, p)), time.Time{}, false
 	}
 	switch {
 	case ctx.Err() != nil || c.stopped:
 		cs.remove(p)
+		c.dispatch(cs, now) // a request behind p may fit now
 		return c.finish(p, c.ended(ctx, p)), time.Time{}, false
 	case now.until(p.deadline) < MinTimeLeft:
 		cs.remove(p)
+		c.dispatch(cs, now)
 		return c.finish(p, c.denied(p, audit.CauseLimit)), time.Time{}, false
 	}
 	// Look again when less than MinTimeLeft is left: with exactly
@@ -412,7 +446,7 @@ func (c *Core) queueLook(ctx context.Context, p *pending) (res *Result, wake tim
 	// the monotonic clock; if the wall clock ends p first, the next look
 	// finds it.
 	wake = p.deadline.mono.Add(-MinTimeLeft + time.Nanosecond)
-	if at, limited := cs.rateFree(now); limited && at.Before(wake) {
+	if at, limited := cs.rateFreeN(now, p.places()); limited && at.Before(wake) {
 		wake = at
 	}
 	return nil, wake, true
@@ -421,35 +455,91 @@ func (c *Core) queueLook(ctx context.Context, p *pending) (res *Result, wake tim
 // ask sends the message of p, which has a place, and waits for the
 // answer.
 func (c *Core) ask(ctx context.Context, p *pending) *Result {
-	prompt, res := c.beforeAsk(ctx, p)
+	prompts, res := c.beforeAsk(ctx, p)
 	if res != nil {
 		return res
 	}
-	actx, cancel := c.callContext(ctx, prompt.TimeLeft)
-	shown, err := c.approver.Ask(actx, prompt)
+	actx, cancel := c.callContext(ctx, prompts[0].TimeLeft)
+	shown, errs := c.askAll(actx, prompts)
 	cancel()
-	if err == nil && shown.ID == "" {
-		err = errors.New("approval: the approver did not name the message it sent")
-	}
-	if res = c.afterAsk(ctx, p, shown, err); res == nil {
+	if res = c.afterAsk(ctx, p, prompts, shown, errs); res == nil {
 		res = c.wait(ctx, p)
 	}
-	if p.msg != "" {
-		c.end(ctx, p, prompt, res)
-		if res.plan != nil {
-			// The grant keeps the message, with a Revoke button, once it
-			// starts (startScheduled).
-			res.msg, res.prompt, res.each = p.msg, prompt, p.each
-		}
+	c.endAll(ctx, p, res)
+	if first := p.parts[0]; first.msg != "" && res.plan != nil {
+		// The grant keeps the message of the first part, with a Revoke
+		// button, once it starts (startScheduled).
+		res.msg, res.prompt, res.each = first.msg, first.prompt, first.each
 	}
 	return res
+}
+
+// askAll sends the messages of all prompts at the same time: the parts
+// of one request go out together. A message that the approver does not
+// name is an error. If Ask panics, the panic goes on in the caller, so
+// that Decide frees what the request holds.
+func (c *Core) askAll(ctx context.Context, prompts []Prompt) ([]Shown, []error) {
+	shown := make([]Shown, len(prompts))
+	errs := make([]error, len(prompts))
+	one := func(i int) {
+		shown[i], errs[i] = c.approver.Ask(ctx, prompts[i])
+		if errs[i] == nil && shown[i].ID == "" {
+			errs[i] = errors.New("approval: the approver did not name the message it sent")
+		}
+	}
+	if len(prompts) == 1 {
+		one(0)
+		return shown, errs
+	}
+	var wg sync.WaitGroup
+	panics := make([]any, len(prompts))
+	for i := range prompts {
+		wg.Go(func() {
+			defer func() { panics[i] = recover() }()
+			one(i)
+		})
+	}
+	wg.Wait()
+	for _, v := range panics {
+		if v != nil {
+			panic(v)
+		}
+	}
+	return shown, errs
+}
+
+// endAll updates every message of p after p ended, all at the same time.
+func (c *Core) endAll(ctx context.Context, p *pending, res *Result) {
+	var sent []*part
+	for _, pt := range p.parts {
+		if pt.msg != "" {
+			sent = append(sent, pt)
+		}
+	}
+	if len(sent) == 1 {
+		c.end(ctx, p, sent[0], res)
+		return
+	}
+	var wg sync.WaitGroup
+	for _, pt := range sent {
+		wg.Go(func() {
+			defer func() {
+				if v := recover(); v != nil {
+					c.logger.LogAttrs(ctx, slog.LevelError, "approval: the approver panicked while it updated a message",
+						slog.String("request_id", p.id), slog.Any("panic", v))
+				}
+			}()
+			c.end(ctx, p, pt, res)
+		})
+	}
+	wg.Wait()
 }
 
 // beforeAsk checks, just before the message goes out, that the person can
 // still answer it: the time is not up, the client has not hung up, and
 // answers can come. Then it returns the prompt. Otherwise it gives the
 // place back and ends p without a message.
-func (c *Core) beforeAsk(ctx context.Context, p *pending) (Prompt, *Result) {
+func (c *Core) beforeAsk(ctx context.Context, p *pending) ([]Prompt, *Result) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := c.now()
@@ -459,41 +549,60 @@ func (c *Core) beforeAsk(ctx context.Context, p *pending) (Prompt, *Result) {
 		res = c.ended(ctx, p)
 	case !now.before(p.deadline):
 		res = c.denied(p, audit.CauseExpired)
+	case p.cfg != c.conf() && !sameApprovers(c.conf(), p):
+		// A reload changed its approvers before its messages went out.
+		res = c.denied(p, audit.CauseConfigChanged)
 	default:
-		return p.prompt(now), nil
+		prompts := make([]Prompt, len(p.parts))
+		for i := range p.parts {
+			prompts[i] = p.partPrompt(now, i)
+		}
+		return prompts, nil
 	}
 	cs := c.client(p.client)
-	cs.release()
+	cs.releaseN(p.places())
 	c.dispatch(cs, now)
-	return Prompt{}, c.finish(p, res)
+	return nil, c.finish(p, res)
 }
 
-// afterAsk records the message that Ask sent, and puts p in the waiting
-// list. It returns the result instead if Ask failed, or if p ended while
-// its message was being sent.
-func (c *Core) afterAsk(ctx context.Context, p *pending, shown Shown, err error) *Result {
+// afterAsk records the messages that Ask sent, and puts p in the waiting
+// list. It returns the result instead if Ask failed for any part (a part
+// that reached none of its approvers denies the request), or if p ended
+// while its messages were being sent.
+func (c *Core) afterAsk(ctx context.Context, p *pending, prompts []Prompt, shown []Shown, errs []error) *Result {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if err == nil {
-		p.msg, p.text, p.sendFailed, p.each = shown.ID, shown.Text, slices.Clone(shown.Failed), maps.Clone(shown.Each)
+	var err error
+	for i, pt := range p.parts {
+		if errs[i] != nil {
+			err = cmp.Or(err, errs[i])
+			continue
+		}
+		s := shown[i]
+		pt.msg, pt.text, pt.sendFailed, pt.each = s.ID, s.Text, slices.Clone(s.Failed), maps.Clone(s.Each)
+		pt.prompt = prompts[i]
 	}
 	now := c.now()
 	var res *Result
 	switch {
 	case err != nil:
-		// No message, or none that the core knows: nothing to update.
+		// A part has no message, or none that the core knows. The
+		// messages of the other parts get the result.
 		res = c.failed(p, err)
 	case ctx.Err() != nil || c.stopped:
 		res = c.ended(ctx, p)
 	case !now.before(p.deadline):
 		res = c.denied(p, audit.CauseExpired)
+	case p.cfg != c.conf() && !sameApprovers(c.conf(), p):
+		// A reload changed its approvers while its messages went out.
+		res = c.denied(p, audit.CauseConfigChanged)
 	default:
 		p.state = stateWaiting
 		c.waiting[p.id] = p
 		return nil
 	}
 	cs := c.client(p.client)
-	cs.release()
+	cs.releaseN(p.places())
 	c.dispatch(cs, now)
 	return c.finish(p, res)
 }
@@ -540,7 +649,7 @@ func (c *Core) waitLook(ctx context.Context, p *pending) *Result {
 	}
 	delete(c.waiting, p.id)
 	cs := c.client(p.client)
-	cs.release()
+	cs.releaseN(p.places())
 	c.dispatch(cs, now)
 	return c.finish(p, res)
 }
@@ -589,52 +698,76 @@ func (c *Core) Answer(a Answer) error {
 		}
 		return ErrUnknownRequest
 	}
-	if a.Message != p.msg || !ownMessage(p.each, a) {
+	i, pt := p.partOf(a.Message)
+	if pt == nil || !ownMessage(pt.each, a) {
 		return ErrWrongMessage
+	}
+	if !pt.allows(a.UserID) {
+		// An approver of the broker, but not of this part's rows.
+		return p.partError(i, ErrNotRowApprover)
 	}
 	now := c.now()
 	if !now.before(p.deadline) {
 		return ErrExpired
 	}
+	tap := partTap{userID: a.UserID, answer: a.Action, at: now}
+	switch a.Action {
+	case audit.AnswerApproveOnce:
+		if !pt.once {
+			return ErrNotAllowed
+		}
+	case audit.AnswerApproveWindow:
+		if pt.windowMinutes < 1 {
+			return ErrNotAllowed
+		}
+		tap.windowMinutes = pt.windowMinutes
+	case audit.AnswerDeny:
+		// A Deny on any message denies the whole request, also on the
+		// message of a part that is approved.
+	default:
+		return ErrNotAllowed
+	}
+	if a.Action != audit.AnswerDeny {
+		if len(pt.approvals) > 0 && (pt.approved() ||
+			slices.ContainsFunc(pt.approvals, func(t partTap) bool { return t.userID == a.UserID })) {
+			// A late tap for this part: it changes nothing, so a later
+			// tap never makes a window that the deciding approver did
+			// not choose.
+			return p.partError(i, &DecidedError{By: c.shownBy(pt.approvals[0].userID)})
+		}
+		c.decisions++
+		tap.seq = c.decisions
+		pt.approvals = append(pt.approvals, tap)
+		if !p.allApproved() {
+			return ErrPartApproved
+		}
+	}
 	res := c.newResult(p)
 	res.Answer = a.Action
 	res.UserID = a.UserID
 	res.Channel = c.channel()
-	switch a.Action {
-	case audit.AnswerApproveOnce:
-		if !p.once {
-			return ErrNotAllowed
-		}
-		res.Allowed = true
-		if p.kind.IsPreapprove() {
-			c.approvePlan(p, res)
-		}
-	case audit.AnswerApproveWindow:
-		if p.windowMinutes < 1 {
-			return ErrNotAllowed
-		}
-		res.Allowed = true
-		res.WindowMinutes = p.windowMinutes
-		res.grants = p.newGrants()
-		// The message shows the time of the tap to the second, and the
-		// minutes. The grants end at the start of the second that they
-		// give, not later.
-		res.grantEnd = now.add(time.Duration(p.windowMinutes) * time.Minute).wholeSecond()
-		if p.kind == audit.KindSSHGrant {
-			res.grantEnd = p.grantEnds // the end shown in the message
-		}
-	case audit.AnswerDeny:
+	res.part = i
+	switch {
+	case a.Action == audit.AnswerDeny:
 		res.Cause = audit.CauseApprover
+	case len(p.parts) > 1 && c.staleApproval(p):
+		// A Deny of another request for a secret of an approved part came
+		// after that part's tap: the pause after it covers this request.
+		res.Cause = audit.CauseLimit
 	default:
-		return ErrNotAllowed
+		res.Allowed = true
+		res.WindowMinutes = tap.windowMinutes
+		c.approveParts(p, res)
 	}
 
-	// The answer counts: take the request out and decide it.
+	// The answer decides the request: take it out.
 	delete(c.waiting, p.id)
-	c.decisions++
+	if a.Action == audit.AnswerDeny {
+		c.decisions++
+	}
 	res.seq = c.decisions
 	cs := c.client(p.client)
-	cs.release()
+	cs.releaseN(p.places())
 	c.finish(p, res)
 	if a.Action == audit.AnswerDeny {
 		c.deny(cs, p, res, now, res.seq)
@@ -660,14 +793,27 @@ func ownMessage(each map[int64]MessageID, a Answer) bool {
 	return ok && m != "" && m == own
 }
 
-// end updates the message of p after p ended.
-func (c *Core) end(ctx context.Context, p *pending, prompt Prompt, res *Result) {
+// end updates the message of the part pt of p after p ended.
+func (c *Core) end(ctx context.Context, p *pending, pt *part, res *Result) {
+	prompt := pt.prompt
 	e := Ending{Answer: res.Answer, WindowMinutes: res.WindowMinutes, Cause: res.Cause, At: res.at, By: c.shownBy(res.UserID)}
+	if len(p.parts) > 1 {
+		parts := slices.Clone(res.parts)
+		for j := range parts {
+			parts[j].By = c.shownBy(parts[j].By)
+		}
+		e.Parts = &parts
+		if res.Allowed && len(pt.approvals) > 0 {
+			// The message of each part says how its own part was approved.
+			t := pt.approvals[0]
+			e.Answer, e.WindowMinutes, e.By = t.answer, t.windowMinutes, c.shownBy(t.userID)
+		}
+	}
 	// The client may have hung up, or the approver stopped polling; the
 	// message must still show how the request ended.
 	ectx, cancel := context.WithTimeout(context.WithoutCancel(ctx), endTimeout)
 	defer cancel()
-	if err := c.approver.End(ectx, p.msg, prompt, e); err != nil {
+	if err := c.approver.End(ectx, pt.msg, prompt, e); err != nil {
 		c.logger.LogAttrs(ectx, slog.LevelWarn, "approval: cannot update the message of a request that ended",
 			slog.String("request_id", p.id), slog.Any("error", err))
 	}
@@ -756,16 +902,31 @@ func (c *Core) newResult(p *pending) *Result {
 	s.Access = slices.Clone(s.Access)
 	s.Hosts = slices.Clone(s.Hosts)
 	now := c.now()
+	var text []string
+	var notSent []int64
+	for i, pt := range p.parts {
+		if pt.msg == "" {
+			continue
+		}
+		t := pt.text
+		if len(p.parts) > 1 {
+			t = fmt.Sprintf("Part %d of %d:\n%s", i+1, len(p.parts), t)
+		}
+		text = append(text, t)
+		notSent = append(notSent, pt.sendFailed...)
+	}
 	return &Result{
-		RequestID: p.id,
-		ShortCode: p.code,
-		Message:   p.text,
-		Subject:   s,
-		notSentTo: slices.Clone(p.sendFailed),
-		core:      c,
-		cfg:       p.cfg,
-		at:        now.wall,
-		tap:       now,
+		RequestID:   p.id,
+		ShortCode:   p.code,
+		Message:     strings.Join(text, "\n\n"),
+		Subject:     s,
+		notSentTo:   notSent,
+		parts:       p.partInfos(),
+		partSecrets: p.allPartSecrets(),
+		core:        c,
+		cfg:         p.cfg,
+		at:          now.wall,
+		tap:         now,
 	}
 }
 

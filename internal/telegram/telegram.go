@@ -362,7 +362,11 @@ func (a *Approver) Ask(ctx context.Context, p approval.Prompt) (approval.Shown, 
 	if err != nil {
 		return approval.Shown{}, err
 	}
-	m, failed, err := a.sendToAll(ctx, t.html.String(), kb)
+	to, err := a.recipients(p.Approvers)
+	if err != nil {
+		return approval.Shown{}, err
+	}
+	m, failed, err := a.sendToAll(ctx, to, t.html.String(), kb)
 	if err != nil {
 		return approval.Shown{}, err
 	}
@@ -373,23 +377,41 @@ func (a *Approver) Ask(ctx context.Context, p approval.Prompt) (approval.Shown, 
 	return shown, nil
 }
 
-// sendToAll sends html with the buttons kb to the private chat of every
-// approver, all at the same time, and remembers each message. It returns
-// the message that the core knows: with one approver its message; with
-// more, the first in the order of the config that went out. failed are
-// the approvers whose message did not go out; each is logged. It fails
-// only when no message went out.
-func (a *Approver) sendToAll(ctx context.Context, html string, kb inlineKeyboard) (approval.MessageID, []int64, error) {
-	if len(a.approvers) == 1 {
-		m, err := a.sendTo(ctx, a.userID, html, kb)
+// recipients returns who gets the message of a prompt whose approvers
+// are ids: every approver for nil, else ids, which must all be approvers
+// of the broker (the core takes them from the config).
+func (a *Approver) recipients(ids []int64) ([]int64, error) {
+	if ids == nil {
+		return a.approvers, nil
+	}
+	if len(ids) == 0 {
+		return nil, errors.New("telegram: the prompt is not valid: an empty list of approvers")
+	}
+	for i, id := range ids {
+		if !a.isApprover(id) || slices.Index(ids, id) != i {
+			return nil, errors.New("telegram: the prompt is not valid: an approver that is not in [telegram] user_ids")
+		}
+	}
+	return ids, nil
+}
+
+// sendToAll sends html with the buttons kb to the private chat of each
+// approver in to, all at the same time, and remembers each message. It
+// returns the message that the core knows: with one approver its message;
+// with more, the first in the order of the config that went out. failed
+// are the approvers whose message did not go out; each is logged. It
+// fails only when no message went out.
+func (a *Approver) sendToAll(ctx context.Context, to []int64, html string, kb inlineKeyboard) (approval.MessageID, []int64, error) {
+	if len(to) == 1 {
+		m, err := a.sendTo(ctx, to[0], html, kb)
 		if err != nil {
 			return "", nil, err
 		}
 		a.join([]approval.MessageID{m})
 		return m, nil, nil
 	}
-	ids := make([]approval.MessageID, len(a.approvers))
-	errs := make([]error, len(a.approvers))
+	ids := make([]approval.MessageID, len(to))
+	errs := make([]error, len(to))
 	// Each send has its own, short deadline, so one approver whose chat
 	// is slow does not hold up the others: until all sends end, a tap is
 	// too early. A send that ends so may still have gone out; a tap on
@@ -397,14 +419,14 @@ func (a *Approver) sendToAll(ctx context.Context, html string, kb inlineKeyboard
 	sctx, cancel := context.WithTimeout(ctx, sendEachTimeout)
 	defer cancel()
 	var wg sync.WaitGroup
-	for i, user := range a.approvers {
+	for i, user := range to {
 		wg.Go(func() { ids[i], errs[i] = a.sendTo(sctx, user, html, kb) })
 	}
 	wg.Wait()
 	var members []approval.MessageID
 	var failed []int64
 	var first error
-	for i, user := range a.approvers {
+	for i, user := range to {
 		if errs[i] != nil {
 			failed = append(failed, user)
 			if first == nil {
@@ -464,7 +486,9 @@ func (a *Approver) End(ctx context.Context, m approval.MessageID, p approval.Pro
 	texts := make([]string, len(members))
 	for i, x := range members {
 		user, _, _ := parseMessageID(x)
-		texts[i] = endingTextBy(p, e, a.byName(e.By, user), a.byName(e.EndedBy, user)).html.String()
+		t := endingTextBy(p, e, a.byName(e.By, user), a.byName(e.EndedBy, user))
+		t.write(partLines(p, e, func(id int64) string { return a.byName(id, user) }))
+		texts[i] = t.html.String()
 	}
 	if e.Revoke {
 		// The message of a scheduled grant that started: it keeps the
