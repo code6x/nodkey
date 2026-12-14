@@ -22,7 +22,7 @@ import (
 func writeFile(t testing.TB, dir, name, content string, mode os.FileMode) string {
 	t.Helper()
 	p := filepath.Join(dir, name)
-	if err := os.WriteFile(p, []byte(content), mode); err != nil {
+	if err := os.WriteFile(p, []byte(content), mode); err != nil { //nolint:gosec // G703: a path in the test's own temp dir.
 		t.Fatal(err)
 	}
 	// WriteFile applies the umask; set the exact mode.

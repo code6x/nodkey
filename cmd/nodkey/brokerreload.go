@@ -122,6 +122,7 @@ func (b *brokerParts) reload(path string) {
 	b.cfg = cfg
 	b.log.Info("nodkey broker: the new config is loaded; the grants that it still allows stay",
 		slog.String("config_sha256", cfg.Sum), slog.Int("grants_ended", ended))
+	logConfigWarnings(b.log, cfg)
 	b.writeReloadStatus(reloadStatus{Reloads: b.reloads, Result: reloadLoaded, ConfigSHA256: cfg.Sum,
 		GrantsEnded: ended})
 }

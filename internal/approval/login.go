@@ -55,13 +55,16 @@ func (c *Core) checkLoginScope(r *Request, p *pending) (rule config.Rule, ok boo
 	if !found {
 		return config.Rule{}, false
 	}
-	clients, cfgRule, known := sec.RuleFor(l.Item)
-	if !known || !slices.Equal(clients, l.Clients) || !sameLoginRule(cfgRule, l.Rule) {
+	row, known := sec.RowFor(l.Item, p.client)
+	if !known || !validRow(row, p.client) || !slices.Equal(row.Clients, l.Clients) || row.Access != l.Access ||
+		!sameLoginRule(row.Rule, l.Rule) {
 		return config.Rule{}, false
 	}
-	p.items = []item{{ref: loginRef(l.Item), rule: l.Rule}}
+	p.items = []item{{ref: loginRef(l.Item), rule: l.Rule, access: l.Access}}
 	p.origin = l.Origin
 	p.subject.Logins, p.subject.Item, p.subject.Origin = l.Section, l.Item, l.Origin
+	p.noteAccess(l.Section, l.Access)
+	p.access = l.Access
 	p.login = &LoginPrompt{Name: loginText(l.Name, noLoginName), Username: loginText(l.Username, ""), Origin: l.Origin}
 	return l.Rule, true
 }
@@ -130,8 +133,8 @@ func (c *Core) LoginGranted(client, item string) bool {
 
 // keepsLogin reports whether the login grant g of the config old is
 // allowed in the same way by the config next: the same sections, each
-// with the same store and collection, and for the item the same clients
-// and the same rule.
+// with the same store and collection, and for the item the same clients,
+// the same rule, and for client the same row (config.SameRow).
 func keepsLogin(old, next *config.Broker, item, client string) bool {
 	if len(old.Logins) != len(next.Logins) {
 		return false
@@ -146,7 +149,9 @@ func keepsLogin(old, next *config.Broker, item, client string) bool {
 		if !ok1 || !ok2 || !slices.Equal(oc, nc) || !reflect.DeepEqual(or, nr) {
 			return false
 		}
-		if slices.Contains(oc, client) != slices.Contains(nc, client) {
+		orow, in1 := o.RowFor(item, client)
+		nrow, in2 := n.RowFor(item, client)
+		if in1 != in2 || (in1 && !config.SameRow(orow, nrow)) {
 			return false
 		}
 	}

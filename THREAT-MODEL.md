@@ -852,7 +852,9 @@ one client. A `window` shorter than one minute is an error, so it cannot
 quietly act like `always`. The approval core checks the rules again: it
 denies an `ask` value it does not know (also an empty one), a `window`
 outside 1 minute to 8 hours, a "never ask" rule that does not name
-exactly one client, and a "never ask" rule for a key without hosts. Two
+exactly one client, and a "never ask" rule for a key without hosts. With
+`[access.*]` blocks, these checks run on each (client, section) row, and
+the approval core checks the rule of the row again (T57). Two
 "never ask" secrets cannot use one store item, and two `[key.*]` sections
 cannot use one key file. A copy of a key in a second file passes that file
 check, so when the broker loads the keys, it also refuses two `[key.*]`
@@ -2177,6 +2179,41 @@ Risk that remains: a careless tap on a credential line, with no
 signers, gives the writer of the repo that credential (for the bot
 token: the approval questions). Set `credential_signers` when others can
 write the repo.
+
+**T57. One edit of an `[access.*]` block gives more than the owner
+meant.** A block holds clients and one rule, and many secrets, keys,
+projects and logins can list it (DESIGN.md section 8, "Access blocks").
+So one edit of a block, such as a new client or a looser `ask`, changes
+the access of every section that lists it, also sections that the person
+who edits does not look at. A client in two blocks of one section could
+get the looser rule of the two.
+Answer:
+- Each (client, section) pair is one row, and the checks of the config
+  run on each row: a `"never"` block has exactly one client, so it still
+  opens only one client; one store item may have one `"never"` row in all
+  sections; a project, a logins section and a logins item cannot list a
+  `"never"` block; a key with a `"never"` row needs `hosts`; a `totp =
+  true` secret takes only blocks with `ask = "always"` and no `standing`.
+  A client in two blocks of one section is an error: nothing is merged.
+  A section with the old form and `access` is an error.
+- The approval core finds the row of the client and checks its rule
+  again. A hand-made config with a client in two blocks of a section, a
+  section with both forms, or a block without a name gives no row, and
+  the request is denied.
+- `nodkey broker config-diff` compares the rows, not the text: it lists
+  each row that a block change adds, removes or loosens, marked with `⚠`,
+  and a row that goes to `"never"` gets its own NO tap line. Read it
+  before a reload, or tap it with pullgate (T52).
+- `hours` and `max_per_day` count per (client, section), so a shared
+  block does not share uses. A grant stays at a reload only while its row
+  has the same block and the same rule. A change of a block that a
+  `[logins.*]` section or item lists needs a restart, as any change of
+  `[logins.*]` does.
+- The message and the audit entry name the block of each row from a
+  block, so the person sees which block allowed a request.
+Risk that remains: a person who approves a block change without reading
+each row of config-diff can open more secrets than meant. Keep blocks
+small and named after the machines and the rule.
 
 ## 7. Assumptions
 

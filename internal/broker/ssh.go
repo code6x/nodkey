@@ -212,10 +212,11 @@ func (s *Service) checkGrant(client string, req *api.GrantRequest) (audit.Subjec
 	var sub audit.Subject
 	ok := true
 	k, known := s.view().cfg.Keys[req.Key]
-	if known && slices.Contains(k.Clients, client) {
+	row, has := k.Row(client)
+	if known && has {
 		sub.Key = k.Name
-		window := int64(k.Rule.Window / time.Second)
-		if k.Rule.Ask != config.AskWindow || req.Seconds < 60 || req.Seconds > window {
+		window := int64(row.Rule.Window / time.Second)
+		if row.Rule.Ask != config.AskWindow || req.Seconds < 60 || req.Seconds > window {
 			ok = false
 		}
 	} else {
@@ -235,10 +236,11 @@ func (s *Service) checkGrant(client string, req *api.GrantRequest) (audit.Subjec
 // "window" rule. It returns the window then.
 func (s *Service) grantTooLong(client string, req *api.GrantRequest) (time.Duration, bool) {
 	k, known := s.view().cfg.Keys[req.Key]
-	if !known || !slices.Contains(k.Clients, client) || k.Rule.Ask != config.AskWindow {
+	row, has := k.Row(client)
+	if !known || !has || row.Rule.Ask != config.AskWindow {
 		return 0, false
 	}
-	return k.Rule.Window, req.Seconds > int64(k.Rule.Window/time.Second)
+	return row.Rule.Window, req.Seconds > int64(row.Rule.Window/time.Second)
 }
 
 // checkHosts checks the host names of an SSH grant or a scheduled grant:

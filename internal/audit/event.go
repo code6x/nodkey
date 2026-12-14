@@ -158,6 +158,15 @@ type ProjectSecret struct {
 	ID   string `json:"id"`   // the secret's ID, in lower case
 }
 
+// AccessUse names the [access.*] block that gave the row of one name of
+// a subject: a secret of Secrets, the key, or the logins section (DESIGN.md
+// section 8, "Access blocks"). A name from a section in the old form has
+// none.
+type AccessUse struct {
+	Name   string `json:"name"`   // a name of Secrets, the Key, or the Logins section
+	Access string `json:"access"` // the name of the [access.*] block
+}
+
 type Subject struct {
 	// RequestID is the request's random ID: 16 bytes in base64url without
 	// padding (22 characters). It is required.
@@ -215,6 +224,9 @@ type Subject struct {
 	// (THREAT-MODEL.md T43). It holds no path, no user name and no
 	// password.
 	Origin string `json:"origin,omitempty"`
+	// Access names the [access.*] block of each name above whose row came
+	// from a block, in the order of the names.
+	Access []AccessUse `json:"access,omitempty"`
 }
 
 // IsPreapprove reports whether k is a request for a grant that nodkey
@@ -610,6 +622,12 @@ func (s *Subject) validate(needRequest bool) error {
 	}
 	if s.Key != "" && !namePattern.MatchString(s.Key) {
 		return errors.New("key must be a name from the config")
+	}
+	for _, a := range s.Access {
+		named := slices.Contains(s.Secrets, a.Name) || (a.Name != "" && (a.Name == s.Key || a.Name == s.Logins))
+		if !namePattern.MatchString(a.Access) || !named {
+			return errors.New("access must name a block from the config, for a name of secrets, key or logins")
+		}
 	}
 	for _, name := range s.Hosts {
 		if !namePattern.MatchString(name) {

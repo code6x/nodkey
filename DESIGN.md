@@ -1621,6 +1621,79 @@ Any other `ask` value, also an empty one, denies the request. So does a
 name exactly one client. The config check refuses all of these (section
 14); the approval core denies them again.
 
+### Access blocks
+
+*(built: `internal/config/access.go`, issue #264)*
+
+A rule lives in an `[access.NAME]` block: a set of clients and one rule
+(the keys `ask`, `window`, `hours`, `max_per_day`, `notify`,
+`preapprove`, `standing`). Each `[secret.*]`, `[key.*]`, `[project.*]`
+and `[logins.*]` section, and each logins item, lists the blocks it
+allows with `access = [...]`. So one person with two machines can have
+one secret that the desktop gets with no tap at night and the laptop
+asks for each time, under one name:
+
+```toml
+[access.laptop]
+clients = ["laptop"]
+ask = "always"
+
+[access.desktop-nightly]
+clients = ["desktop"]          # "never": exactly one client
+ask = "never"
+hours = "03:00-03:20"
+max_per_day = 1
+
+[secret.crm-read]
+store = "vault"
+id = "11111111-1111-1111-1111-111111111111"
+access = ["laptop", "desktop-nightly"]
+```
+
+- **One table.** Each (client, section) pair, and each (client, logins
+  item) pair of an item with its own `access`, is one row: the client,
+  the section, the block and its rule. The broker builds the rows at the
+  start and at each reload, from the config that passed the check. The
+  approval core finds the row of the client for the section of each
+  request, decides with its rule, and checks the rule again (a valid
+  `ask`, a `window` in range, a `never` rule with exactly one client,
+  the row's own). A section with both forms, a client in two of its
+  blocks, or a block without a name gives no row: the request is denied.
+- **One block per client per section.** A client may be in only one of
+  the blocks that a section (or a logins item) lists. Nothing is merged
+  between blocks.
+- **What wins stays.** A logins item's `access` replaces the section's
+  for that item (21.2). A `[secret.*]` entry with the ID of a project
+  secret replaces the project's rows for that ID (section 14,
+  "Projects").
+- **One edit of a block can change many secrets.** Every section that
+  lists the block gets the change. `nodkey broker config-diff` compares
+  the rows, so it lists each row that changes (section 15).
+- `hours` and `max_per_day` count per (client, section): two secrets
+  that share a block do not share their uses. Grants stay per (client,
+  secret), as above. A reload keeps a grant only while the new config
+  has its row with the same block and the same rule (section 14,
+  "Reload").
+- `hosts` stays on the `[key.*]` section.
+- The message and the audit entry name the block of each row from a
+  block: a secret as `crm-read (access laptop)`, a project secret as
+  `ci/GITHUB_TOKEN (project ci, access laptop, ID …1a2b3c4d)` or
+  `ci/GITHUB_TOKEN (rule of secret NAME, access laptop, ID …1a2b3c4d)`,
+  and a key or a login on a verified line `access: NAME`. The audit
+  subject gets `access`: a list of `{"name", "access"}`, one for each
+  secret, key or logins section whose row came from a block. A row of
+  the old form is shown and logged exactly as before.
+- **The old form is deprecated.** `clients` and the rule keys directly
+  on a section still work, as one block without a name. The broker logs a
+  warning for each such section at the start and at each reload, and
+  `nodkey doctor broker` shows it, with the section's name. A section has
+  either the old form or `access`, never both. `nodkey broker
+  config-migrate` prints the config with blocks (section 15). A later
+  release removes the old form (issue #267).
+- Later steps add to a block: approvers (#263), a group chat (#265) and N
+  of M approvals (#266). The row carries its block, so they reach the
+  approval core with it.
+
 - A grant covers (client, secret) for secrets, and (client, key, host key,
   remote user) for SSH keys, until it ends. The host is matched by its host
   key, not by its name. A host can have several host keys, one of each key
@@ -2878,8 +2951,16 @@ client opens no hole on the agent machine.
 **B. A "never ask" rule for one client and one secret or key.**
 The hole: anything on that client can get that one secret (or log in to the
 listed hosts with that key) without a tap. To keep it small:
-- The rule names exactly one client.
-- For SSH keys, it must list the hosts (`hosts = [...]`).
+- The rule names exactly one client. In an `[access.*]` block (section
+  8, "Access blocks"), a `"never"` block has exactly one client, so it
+  still opens only one client. Each section that lists it is one row,
+  and one store item may have one `"never"` row in all sections. A
+  project, a logins section and a logins item cannot list a `"never"`
+  block. A `totp = true` secret takes only blocks with `ask = "always"`
+  and no `standing`. Each check runs on every row, at the start and at
+  each reload, and the approval core checks the row's rule again.
+- For SSH keys, it must list the hosts (`hosts = [...]`), also when the
+  `"never"` rule comes from a block.
 - It can be limited to a time of day (`hours = "03:00-03:20"`, broker
   local time: the time zone of the broker process). The end is not part of
   the hours: `03:20:00` is outside. Outside those hours, the broker asks as
@@ -3122,21 +3203,32 @@ server = "https://app.infisical.com" # https; the EU cloud or your own server
 client_id = "00000000-0000-0000-0000-000000000000" # of the machine identity
 client_secret_file = "${CREDENTIALS_DIRECTORY}/infisical-secret"
 
-[secret.github-token]
-store = "main"
-id = "00000000-0000-0000-0000-000000000000"
+[access.laptop]                     # a block: clients and one rule (section 8, "Access blocks")
+clients = ["laptop"]
+ask = "always"
+
+[access.laptop-window]
 clients = ["laptop"]
 ask = "window"
 window = "15m"
 preapprove = true                   # optional; default false: `nodkey preapprove` may ask for it
 standing = true                     # optional; default false: standing grants (only `always`, `window`)
 
+[access.laptop-otp]
+clients = ["laptop"]
+ask = "always"                      # needed with totp = true
+preapprove = true
+
+[secret.github-token]
+store = "main"
+id = "00000000-0000-0000-0000-000000000000"
+access = ["laptop-window"]          # the blocks that may ask for it
+
 [secret.deploy-token]
 store = "op"
 id = "abcdefghijklmnopqrstuvwxyz"   # the ID of the item, never its name
 field = "password"                  # optional; a field's ID or title; default "password"
-clients = ["laptop"]
-ask = "always"
+access = ["laptop"]
 
 [secret.ci-token]
 store = "inf"
@@ -3144,24 +3236,18 @@ project = "00000000-0000-0000-0000-000000000000" # the ID of the project
 environment = "prod"                # the slug of the environment
 path = "/"                          # the folder; required, no default
 name = "CI_TOKEN"                   # the name of the secret
-clients = ["laptop"]
-ask = "always"
+access = ["laptop"]
 
 [secret.npm-otp]                    # the TOTP code of a bw login item (section 5, "TOTP codes")
 store = "vault"
 id = "11111111-1111-1111-1111-111111111111"
 totp = true                         # optional; default false; only for a store of type bw
-clients = ["laptop"]
-ask = "always"                      # needed with totp = true
-preapprove = true
+access = ["laptop-otp"]             # only blocks with ask = "always" and no standing
 
 [key.deploy]
 file = "${CREDENTIALS_DIRECTORY}/ssh-deploy"
-clients = ["laptop"]
-ask = "window"
-window = "15m"
-hosts = ["web-1", "web-2"]          # optional; empty means any known host
-standing = false                    # optional; as for [secret.*], for SSH logins (section 8)
+access = ["laptop-window"]          # standing grants as for [secret.*], for SSH logins (section 8)
+hosts = ["web-1", "web-2"]          # optional; empty means any known host; stays on the key
 ```
 
 The broker's `known_hosts` uses the OpenSSH format with stricter rules: one
@@ -3431,16 +3517,13 @@ the "allow" step, with no config edit and no reload.
 [project.ci]
 store = "main"                                  # a store of type "bws"
 project = "00000000-0000-0000-0000-000000000000"
-clients = ["laptop"]
-ask = "window"                                  # "always" or "window"
-window = "15m"
-# preapprove and standing as for [secret.*]
+access = ["laptop-window"]                      # blocks with "always" or "window"
 ```
 
 - `store` must name a store of type `bws`. `project` is the project's
   UUID; the broker keeps it in lower case.
-- `ask = "never"` is an error. It would make every secret of the project
-  tap-free, also secrets added later, and the "one `never` per `id`" check
+- `ask = "never"` is an error, also in a block that the project lists. It
+  would make every secret of the project tap-free, also secrets added later, and the "one `never` per `id`" check
   cannot run for secrets the broker has not seen.
 - One project may be in one `[project.*]` section only, in one store or
   in two. Project UUIDs are compared in lower case. A second section is an
@@ -3515,10 +3598,10 @@ rename between the two runs, the request is denied.
 entry with that ID in any store of type `bws`. Two stores can use the
 same machine account, so the store is not part of the match.
 
-- One entry: **the entry wins, completely.** Its `clients`, `ask`,
-  `window`, `preapprove` and `standing` apply, and the project's rule is
-  not used. Nothing is merged. A client in the project's `clients` but not
-  in the entry's is refused. The entry may be looser than the project
+- One entry: **the entry wins, completely.** Its rows (its blocks, or its
+  `clients` and rule in the old form) apply, and the project's rows are
+  not used for that ID. Nothing is merged. A client with a row in the
+  project but not in the entry is refused. The entry may be looser than the project
   (`window` when the project says `always`): the owner wrote it for that
   one secret. The entry's own grants are used, as for its own name.
 - Two or more entries: denied. There is no clear winner.
@@ -3563,10 +3646,12 @@ the grants that the new config takes away.
 1. The broker loads the config file, `known_hosts` and the SSH keys with
    the same code and the same checks as a start (`config.LoadBroker`, then
    the keys). A config that fails any check is refused.
-2. A reload may change only `[client.*]`, `[secret.*]`, `[key.*]`,
-   `[project.*]`, the `known_hosts` path and its hosts. It runs the checks
-   of `[project.*]` again: `ask = "never"` and one project in two
-   sections refuse the reload. Every other part must be equal, also
+2. A reload may change only `[client.*]`, `[access.*]`, `[secret.*]`,
+   `[key.*]`, `[project.*]`, the `known_hosts` path and its hosts. It runs
+   the checks of `[project.*]` again: `ask = "never"` and one project in
+   two sections refuse the reload. A change of `[access.*]` that changes a
+   row of a `[logins.*]` section or item is a change of `[logins.*]`: it
+   needs a restart. Every other part must be equal, also
    a part that a later version adds, until it is decided otherwise. A change of `listen`, `tls_key`,
    `audit_log`, `[telegram]`, `[ntfy]`, `[updates]`, `[preapprove]`,
    `[standing]` or any `[store.*]` is refused with "needs a restart".
@@ -3581,15 +3666,19 @@ the grants that the new config takes away.
    that has a new pin, gets `403` at its next request and is closed.
 5. Each grant stays only when the new config allows it in the same way:
    - its client is still there, with the same pin;
-   - each of its secrets is still there, still lists the client, and has
-     the same store, item and rule (other clients in the list may change);
+   - each of its secrets is still there, still has a row for the client
+     with the same block and the same rule, and has the same store and
+     item (other clients of the section or of the block may change). A
+     row that moves to another block, also from the old form to a block
+     with the same rule, ends the grant;
    - a grant of a project secret: the section is still there, with the
-     same store and project, and the same rule applies to the secret ID,
-     with the client in its `clients`. A project grant for a secret that
-     now has its own `[secret.*]` entry ends;
-   - its key is still there, still lists the client, has the same file,
-     the same public key in it and the same rule, and each host of the
-     grant is still in `known_hosts` and still allowed by `hosts`.
+     same store and project, and the same row (block and rule) applies to
+     the secret ID for the client. A project grant for a secret that now
+     has its own `[secret.*]` entry ends;
+   - its key is still there, still has a row for the client with the same
+     block and rule, has the same file and the same public key in it, and
+     each host of the grant is still in `known_hosts` and still allowed by
+     `hosts`.
 
    A grant that stays keeps its uses left and its end. Every other grant
    ends at once. A scheduled or standing grant that ends gets a
@@ -3624,6 +3713,7 @@ nodkey broker [--config FILE]
 nodkey broker reload [--config FILE] [--timeout DURATION]
 nodkey broker check [--config FILE] [--files DIR] [--credentials DIR]
 nodkey broker config-diff [--short] [--max-chars N] OLD NEW
+nodkey broker config-migrate [--config FILE]
 nodkey broker age-keygen --with-key KEY [--identity FILE]
 nodkey broker age-recipient [--identity FILE]
 nodkey broker age-check FILE...
@@ -3825,6 +3915,33 @@ not compare by name is still compared (`unknown` in
 config-diff does not know". A test fails when a field is in neither
 list. Text from a config is quoted and each line cleaned with
 `claim.Line`.
+
+**Rows.** When a section lists `[access.*]` blocks in OLD or in NEW
+(section 8, "Access blocks"), config-diff compares the rows of the
+section, not its text: one line for each (client, section) row that is
+added, removed or changed, and for each (client, logins item) row. One
+change of a block can change many rows; each gets its line. A new row,
+a looser `ask`, a longer `window`, `preapprove` or `standing` turned on,
+wider `hours`, a higher or no `max_per_day`, and `notify` turned off are
+marked with `⚠`. A row that goes to `never` gets its own line, such as
+`⚠ secret "crm-read": client "desktop" gets it with NO tap (access
+"desktop-nightly")`, followed for a new row by `notify`, `max_per_day`
+and `hours`; a row that changes to `never` also gets the line of the
+rule change, and a row that leaves `never` gets a line too. A row that
+moves to another block with the same rule is a plain line (`now through
+access ...`). A block that no section lists gives no row.
+
+`nodkey broker config-migrate [--config FILE]` prints the broker config
+with `[access.*]` blocks (issue #264): each section in the old form gets
+`access = [...]` in place of its `clients` and rule keys, and one block
+is made for each (clients, rule) pair that is the same in several
+sections, named from the clients and the ask, such as `laptop-always`.
+It reads the config with the parser of the start first, so a config that
+does not pass is refused (exit 1) and nothing is printed. It changes no
+file, keeps no comment, reads no credential and needs no root. Its
+output gives the same (client, section, rule) rows as its input, so
+`config-diff` of the two shows no line with `⚠`. It does not merge two
+sections for one item: that changes a name that a client asks for.
 
 Each line about a new, changed or moved store reference names it (issue
 #196): a new `[secret.*]` names its item (and the field for 1password,
@@ -4260,7 +4377,10 @@ Its checks, in this order:
 
 1. `config`: the broker config loads, as `nodkey broker` loads it. The
    config file and `known_hosts` are checked for root, who runs the
-   check, not for the user of the unit.
+   check, not for the user of the unit. The warnings of the config (each
+   section in the old form, each block that no section lists; section 8,
+   "Access blocks") follow the path on the line, after `warning:`. They do
+   not fail the check.
 2. `unit`: `systemctl cat` shows the unit `nodkey.service`, with its user
    and its encrypted credentials. Only the files of the credentials must
    exist; nothing is decrypted.
@@ -5348,25 +5468,32 @@ no restart.
 [logins.web]                          # any name
 store = "vault"                       # a store of type bw
 collection = "00000000-0000-0000-0000-000000000000"
+access = ["web-window"]               # blocks with always or window (section 8, "Access blocks")
+
+[[logins.web.items]]                  # optional; the rule of one item
+id = "11111111-1111-1111-1111-111111111111"
+access = ["web-always"]               # this item's access replaces the collection's
+
+[access.web-window]
 clients = ["laptop"]
 ask = "window"                        # always or window
 window = "15m"
 preapprove = true                     # optional; `nodkey preapprove --login` may ask for it
 standing = false                      # optional; standing grants of one item
 
-[[logins.web.items]]                  # optional; the rule of one item
-id = "11111111-1111-1111-1111-111111111111"
-clients = ["laptop"]                  # this item's rule replaces the collection's rule
+[access.web-always]
+clients = ["laptop"]
 ask = "always"
 ```
 
 - `store` must be a `bw` store. `collection` and `id` are UUIDs, in
   upper or lower case.
-- `ask = "never"` is refused, for the collection and for an item: a
-  website login always needs a tap, or a grant that came from a tap.
-- **The item's rule wins, completely** (owner, 2026-11-11). Its
-  `clients`, `ask`, `window`, `preapprove` and `standing` replace the
-  collection's rule. Nothing is merged. A client that is in the
+- `ask = "never"` is refused, for the collection and for an item, also
+  in a block that they list: a website login always needs a tap, or a
+  grant that came from a tap.
+- **The item's rule wins, completely** (owner, 2026-11-11). Its rows (its
+  blocks, or its `clients` and rule in the old form) replace the
+  collection's rows. Nothing is merged. A client that is in the
   collection's `clients` but not in the item's `clients` is refused. The
   item's rule may be looser than the collection's: the owner wrote it for
   that one item. Two rules for one item, in one section or in two, are
@@ -5378,7 +5505,9 @@ ask = "always"
 - An item that leaves the collection is no longer served, even if it has
   its own rule.
 - For now, a change of `[logins.*]` needs a restart: a reload refuses
-  it and names `[logins.*]` (section 14, "Reload"). This ends when the
+  it and names `[logins.*]` (section 14, "Reload"). So does a change of
+  an `[access.*]` block that changes a row of a `[logins.*]` section or
+  item. This ends when the
   broker keeps login grants per item (21.7).
 - `nodkey broker config-diff` lists the changes of `[logins.*]`. A new
   or a removed item rule is marked as one that widens: either rule can

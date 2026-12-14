@@ -108,6 +108,7 @@ const brokerUsage = `Usage: nodkey broker [--config FILE]
        nodkey broker reload [--config FILE] [--timeout DURATION]
        nodkey broker check [--config FILE] [--files DIR] [--credentials DIR]
        nodkey broker config-diff [--short] [--max-chars N] OLD NEW
+       nodkey broker config-migrate [--config FILE]
        nodkey broker age-keygen|age-recipient|age-check|age-to-cred ...
 
 Run the broker: the daemon that holds the SSH keys and the access to the
@@ -124,7 +125,9 @@ SIGHUP reloads the config without a restart; see "nodkey broker reload
 --help". To check a config without a start, see "nodkey broker check
 --help". To list the changes between two configs by what they mean, see
 "nodkey broker config-diff --help". For the credentials from age files
-of a config repo, see "nodkey broker age-check --help".
+of a config repo, see "nodkey broker age-check --help". To rewrite a
+config of the old form with [access.*] blocks, see "nodkey broker
+config-migrate --help".
 
 Exit codes: 0 stopped by SIGTERM or SIGINT, 1 any other error, 64 wrong
 usage, 76 Telegram reports a polling conflict: the bot token may be
@@ -143,6 +146,9 @@ func runBroker(args []string, stdout, stderr io.Writer) int {
 	}
 	if len(args) > 0 && args[0] == "config-diff" {
 		return runConfigDiff(args[1:], stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "config-migrate" {
+		return runConfigMigrate(args[1:], stdout, stderr)
 	}
 	if len(args) > 0 {
 		switch args[0] {
@@ -353,6 +359,7 @@ func (b *brokerParts) start(ctx context.Context, path string) error {
 	}
 	b.cfg = cfg
 	b.log.Info("nodkey broker: the config and the files it names passed their checks")
+	logConfigWarnings(b.log, cfg)
 	if err := hardenProcess(); err != nil {
 		return fmt.Errorf("cannot turn off core dumps: %w", err)
 	}

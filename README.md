@@ -242,11 +242,14 @@ root on the broker host on the agent machine
    program = "/usr/local/bin/bws"
    token_file = "${CREDENTIALS_DIRECTORY}/bws-token"
 
+   [access.laptop]                           # these machines, this rule
+   clients = ["laptop"]
+   ask = "always"
+
    [secret.github-token]
    store = "main"
    id = "00000000-0000-0000-0000-000000000000"   # the ID of the secret in Secrets Manager
-   clients = ["laptop"]
-   ask = "always"
+   access = ["laptop"]
    ```
 
    Take the example unit from the tag of the version you installed

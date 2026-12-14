@@ -31,6 +31,9 @@ var errLeft = errors.New("approval: the request ended in a panic")
 type item struct {
 	ref  ref
 	rule config.Rule
+	// access is the [access.*] block of the row that gave rule, or "" for
+	// a section in the old form.
+	access string
 }
 
 // pending is one request inside Decide.
@@ -41,9 +44,12 @@ type pending struct {
 	id, code string
 	client   string
 	kind     audit.Kind
-	items    []item // the secrets, or the one key
-	subject  audit.Subject
-	claim    Claim
+	// access is the [access.*] block of the row of the key or the login
+	// of the request, for the message; "" for the old form.
+	access  string
+	items   []item // the secrets, or the one key
+	subject audit.Subject
+	claim   Claim
 	// labels are the texts of the message for the names in
 	// subject.Secrets, in the same order: the name, and for a project
 	// secret its rule and the end of its ID.
@@ -122,6 +128,7 @@ func (p *pending) prompt(now moment) Prompt {
 		Hosts:         slices.Clone(p.subject.Hosts),
 		HostKey:       p.subject.HostKey,
 		RemoteUser:    p.subject.RemoteUser,
+		Access:        p.access,
 		Claim:         p.claim,
 		Expires:       now.wall.Add(left),
 		TimeLeft:      left,
@@ -746,6 +753,7 @@ func (c *Core) newResult(p *pending) *Result {
 	s.RequestID = p.id
 	s.Secrets = slices.Clone(s.Secrets)
 	s.ProjectSecrets = slices.Clone(s.ProjectSecrets)
+	s.Access = slices.Clone(s.Access)
 	s.Hosts = slices.Clone(s.Hosts)
 	now := c.now()
 	return &Result{
