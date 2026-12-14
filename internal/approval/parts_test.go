@@ -5,6 +5,7 @@ package approval_test
 // Cem thirdID; all IDs are made up.
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -741,5 +742,48 @@ func TestBlockRevokeGate(t *testing.T) {
 		if err := revoke(cem); err != nil {
 			t.Errorf("Cem's Revoke: %v", err)
 		}
+	})
+}
+
+// TestPartsQueueMoves: when a request in parts at the head of the queue
+// leaves it, a smaller request behind it that fits goes out.
+func TestPartsQueueMoves(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t, manyParts)
+		defer e.stop()
+		first := e.decide(secretsReq("laptop", "s1"))
+		e.asked(1)
+		ctx, cancel := context.WithCancel(context.Background())
+		big := e.decideCtx(ctx, secretsReq("laptop", "s1", "s2", "s3", "s4", "s5"))
+		mustWait(t, big)
+		small := e.decide(secretsReq("laptop", "s6"))
+		mustWait(t, small)
+		cancel()
+		checkDenied(t, mustResult(t, big), audit.CauseCancelled)
+		e.asked(2) // s6 went out at once
+		if open, q := e.core.Counts("laptop"); open != 2 || q != 0 {
+			t.Errorf("open %d, queued %d; want 2, 0", open, q)
+		}
+		e.stop()
+		mustResult(t, first)
+		mustResult(t, small)
+	})
+}
+
+// TestReloadWithoutApproversKeepsWaiting: without approvers, a reload
+// that removes a secret of a waiting request leaves the request waiting,
+// as before; the broker's check after the tap refuses it.
+func TestReloadWithoutApproversKeepsWaiting(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t, nil)
+		defer e.stop()
+		ch := e.decide(secretsReq("laptop", "github-token", "db-password"))
+		e.asked(1)
+		next, _ := testConfig(t)
+		delete(next.Secrets, "db-password")
+		e.core.Reload(next, nil)
+		mustWait(t, ch)
+		e.tap(1, audit.AnswerDeny)
+		checkDenied(t, mustResult(t, ch), audit.CauseApprover)
 	})
 }

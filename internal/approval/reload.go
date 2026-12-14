@@ -52,6 +52,7 @@ func (c *Core) Reload(next *config.Broker, sameKey func(name string) bool) int {
 func (c *Core) denyNewApprovers(next *config.Broker) {
 	// The queues first, so that a place that a waiting request frees
 	// never goes to a queued request that is denied here.
+	freed := make(map[*clientState]bool)
 	for _, cs := range c.clients {
 		cs.queue = slices.DeleteFunc(cs.queue, func(q *pending) bool {
 			if sameApprovers(next, q) {
@@ -59,10 +60,10 @@ func (c *Core) denyNewApprovers(next *config.Broker) {
 			}
 			c.finish(q, c.denied(q, audit.CauseConfigChanged))
 			close(q.ready)
+			freed[cs] = true // a request behind q may fit now
 			return true
 		})
 	}
-	freed := make(map[*clientState]bool)
 	for _, p := range c.waiting {
 		if sameApprovers(next, p) {
 			continue
@@ -81,9 +82,11 @@ func (c *Core) denyNewApprovers(next *config.Broker) {
 }
 
 // sameApprovers reports whether cfg gives each secret or key of p the
-// approvers that p has. A row that is gone, or a ref that it cannot
-// look up, counts as changed (fail closed). A login cannot change
-// without a restart, so it is the same.
+// approvers that p has. A row that is gone counts as changed when the
+// item had approvers (fail closed). For an item with every approver, it
+// is left to the check of the broker after the tap, as before approvers
+// (section 14, "Reload", rule 6). A login cannot change without a
+// restart, so it is the same.
 func sameApprovers(cfg *config.Broker, p *pending) bool {
 	for _, it := range p.items {
 		var row config.Row
@@ -105,7 +108,13 @@ func sameApprovers(cfg *config.Broker, p *pending) bool {
 			row, ok = s.Row(p.client)
 			ok = ok && found
 		}
-		if !ok || !slices.Equal(row.Approvers, it.approvers) {
+		if !ok {
+			if it.approvers != nil {
+				return false
+			}
+			continue
+		}
+		if !slices.Equal(row.Approvers, it.approvers) {
 			return false
 		}
 	}

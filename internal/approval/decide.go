@@ -269,7 +269,11 @@ func (c *Core) leave(p *pending) {
 	}
 	switch p.state {
 	case stateQueued:
-		c.client(p.client).remove(p)
+		// A request in parts at the head of the queue may have held back
+		// a smaller one behind it: let it go now.
+		cs := c.client(p.client)
+		cs.remove(p)
+		c.dispatch(cs, c.now())
 	case stateWaiting:
 		delete(c.waiting, p.id)
 		fallthrough
@@ -430,9 +434,11 @@ func (c *Core) queueLook(ctx context.Context, p *pending) (res *Result, wake tim
 	switch {
 	case ctx.Err() != nil || c.stopped:
 		cs.remove(p)
+		c.dispatch(cs, now) // a request behind p may fit now
 		return c.finish(p, c.ended(ctx, p)), time.Time{}, false
 	case now.until(p.deadline) < MinTimeLeft:
 		cs.remove(p)
+		c.dispatch(cs, now)
 		return c.finish(p, c.denied(p, audit.CauseLimit)), time.Time{}, false
 	}
 	// Look again when less than MinTimeLeft is left: with exactly
