@@ -4,7 +4,7 @@ go 1.26.10
 
 require (
 	filippo.io/age v1.4.0
-	github.com/1password/onepassword-sdk-go v0.4.1
+	github.com/1password/onepassword-sdk-go v0.5.0
 	github.com/BurntSushi/toml v1.6.0
 	github.com/go-resty/resty/v2 v2.17.2
 	github.com/infisical/go-sdk v0.9.1
