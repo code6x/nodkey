@@ -1419,13 +1419,19 @@ func (b *Broker) addKeys(m map[string]keySection) error {
 				sectionName("key", other))
 		}
 		files[filepath.Clean(file)] = name
-		clients, rule, blocks, err := b.sectionRows(sec, k.Clients, k.ruleKeys, k.Access)
-		if err != nil {
-			return err
+		if k.Access == nil {
+			// The old form checks clients, then hosts, then the rule, as before.
+			if _, err := b.clientList(sec, k.Clients); err != nil {
+				return err
+			}
 		}
 		if err := checkList(sec, "hosts", k.Hosts, "is not a host in known_hosts", func(h string) bool {
 			return len(b.KnownHosts.KeysFor(h)) > 0
 		}); err != nil {
+			return err
+		}
+		clients, rule, blocks, err := b.sectionRows(sec, k.Clients, k.ruleKeys, k.Access)
+		if err != nil {
 			return err
 		}
 		if rule.Ask == AskNever {

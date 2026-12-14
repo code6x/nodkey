@@ -323,10 +323,7 @@ func (b *Broker) sectionRows(sec string, clients []string, k ruleKeys, access *[
 		blocks, err := b.accessList(sec, *access, clients, k)
 		return nil, Rule{}, blocks, err
 	}
-	if clients == nil {
-		return nil, Rule{}, nil, fmt.Errorf("%s: is missing or empty; list the clients that may use it, "+
-			"or use access = [...]", place(sec, "clients"))
-	}
+	// The old form keeps the errors of before, also for a missing clients.
 	c, err := b.clientList(sec, clients)
 	if err != nil {
 		return nil, Rule{}, nil, err
