@@ -129,6 +129,9 @@ func TestAccessErrors(t *testing.T) {
 		{name: "never block in a logins item", extra: logins + "access = [\"laptop\"]\n[[logins.web.items]]\n" +
 			"id = \"55555555-5555-5555-5555-555555555555\"\naccess = [\"desktop-nightly\"]\n",
 			want: `[[logins.web.items]] number 1 access: [access.desktop-nightly] has ask = "never"`},
+		{name: "two never rows for a key", extra: laptopNever +
+			"\n[key.k2]\nfile = \"${CREDENTIALS_DIRECTORY}/ssh-k2\"\nhosts = [\"web-1\"]\naccess = [\"desktop-nightly\", \"laptop-never\"]\n",
+			want: `[key.k2] access: two blocks with ask = "never"; a key may have one "never" rule`},
 		{name: "never row for a key without hosts", extra: "\n[key.k2]\nfile = \"${CREDENTIALS_DIRECTORY}/ssh-k2\"\naccess = [\"desktop-nightly\"]\n",
 			want: `[key.k2] hosts: is missing; [access.desktop-nightly] has ask = "never", which needs a list of hosts`},
 		{name: "totp with a window block", extra: "\n[access.w]\nclients = [\"backup-box\"]\nask = \"window\"\nwindow = \"5m\"\n" +

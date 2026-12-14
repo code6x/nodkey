@@ -792,16 +792,19 @@ web app of Secrets Manager:
 In the config:
 
 ```toml
-[project.ci]
-store = "main"
-project = "00000000-0000-0000-0000-000000000000"
+[access.laptop-window]
 clients = ["laptop"]
 ask = "window"
 window = "15m"
+
+[project.ci]
+store = "main"
+project = "00000000-0000-0000-0000-000000000000"
+access = ["laptop-window"]
 ```
 
 - `store` must be a store of type `bws`.
-- `ask = "never"` is not allowed here. For a job without a tap, use a
+- A block with `ask = "never"` is not allowed here. For a job without a tap, use a
   `[secret.*]` section for that one secret.
 - One project may be in one `[project.*]` section only.
 
@@ -1168,25 +1171,31 @@ account.
 7. **Add the collection to `broker.toml`** (DESIGN.md section 21.2):
 
    ```toml
-   [logins.web]
-   store = "vault"
-   collection = "00000000-0000-0000-0000-000000000000"
+   [access.web-window]
    clients = ["laptop"]
    ask = "window"
    window = "15m"
    preapprove = true
 
-   [[logins.web.items]]
-   id = "11111111-1111-1111-1111-111111111111"
+   [access.web-always]
    clients = ["laptop"]
    ask = "always"
    preapprove = true
+
+   [logins.web]
+   store = "vault"
+   collection = "00000000-0000-0000-0000-000000000000"
+   access = ["web-window"]
+
+   [[logins.web.items]]
+   id = "11111111-1111-1111-1111-111111111111"
+   access = ["web-always"]
    ```
 
-   `store` is a store of type `bw`. `ask = "never"` is refused for
-   logins. An item's own rule replaces the rule of the collection
-   completely. A change of `[logins.*]` needs a restart of the broker:
-   a reload refuses it. Putting an item into the collection needs no
+   `store` is a store of type `bw`. A block with `ask = "never"` is
+   refused for logins. An item's own `access` replaces the one of the
+   collection completely. A change of `[logins.*]`, also of a block that
+   it lists, needs a restart of the broker: a reload refuses it. Putting an item into the collection needs no
    change of the config.
 
 8. **One login after one tap, for a browser that waits only a short
@@ -1412,20 +1421,26 @@ server = "https://app.infisical.com"
 client_id = "00000000-0000-0000-0000-000000000000" # of the machine identity
 client_secret_file = "${CREDENTIALS_DIRECTORY}/infisical-secret"
 
-[secret.github-token]
-store = "main"
-id = "00000000-0000-0000-0000-000000000000"
+[access.laptop]                     # a block: these machines, this rule
+clients = ["laptop"]
+ask = "always"
+
+[access.laptop-window]
 clients = ["laptop"]
 ask = "window"
 window = "15m"
-preapprove = true                   # new in 0.3.0; optional; default false: allows `nodkey preapprove`
+preapprove = true                   # optional; default false: allows `nodkey preapprove`
+
+[secret.github-token]
+store = "main"
+id = "00000000-0000-0000-0000-000000000000"
+access = ["laptop-window"]          # the blocks that may ask for it
 
 [secret.deploy-token]
 store = "op"
 id = "abcdefghijklmnopqrstuvwxyz"   # the ID of the item, never its name
 field = "password"                  # optional; a field's ID or title; default "password"
-clients = ["laptop"]
-ask = "always"
+access = ["laptop"]
 
 [secret.ci-token]
 store = "inf"
@@ -1433,14 +1448,11 @@ project = "00000000-0000-0000-0000-000000000000" # the ID of the project
 environment = "prod"                # the slug
 path = "/"                          # required; no default
 name = "CI_TOKEN"
-clients = ["laptop"]
-ask = "always"
+access = ["laptop"]
 
 [key.deploy]
 file = "${CREDENTIALS_DIRECTORY}/ssh-deploy"
-clients = ["laptop"]
-ask = "window"
-window = "15m"
+access = ["laptop-window"]
 hosts = ["web-1", "web-2"]          # optional; empty means any known host
 ```
 
@@ -1510,15 +1522,32 @@ each message as `machine:`.
 message shows. `store` names a store section, and `id` is the UUID of
 the item in that store (for `1password`, the 26-character ID of the
 item, and `field` may name the field; for `infisical`, no `id`, but
-`project`, `environment`, `path` and `name`). `clients` lists the clients that
-may ask for it.
+`project`, `environment`, `path` and `name`). `access` lists the
+`[access.*]` blocks that may ask for it.
 
-**`[key.NAME]`.** `file` is the credential with the SSH key. `clients`
-lists the clients that may use it. `hosts` lists the names in the
+**`[key.NAME]`.** `file` is the credential with the SSH key. `access`
+lists the blocks that may use it. `hosts` lists the names in the
 broker's `known_hosts` that it may log in to; without `hosts`, it may
-log in to every host there.
+log in to every host there. `hosts` stays on the key, not on a block.
 
-**The rule of each secret and key, `ask`**
+**`[access.NAME]`.** A block: a set of clients and one rule
+([DESIGN.md section 8](../DESIGN.md#access-blocks)). Each
+`[secret.*]`, `[key.*]`, `[project.*]` and `[logins.*]` section, and each
+logins item, lists the blocks it allows with `access = [...]`. A client
+may be in only one of the blocks that a section lists; nothing is
+merged between blocks. Each (client, section) pair is one row, with the
+rule of its block. One edit of a block changes the rows of every section
+that lists it: check the change with `nodkey broker config-diff`
+([below](#see-what-a-config-change-means)), which lists each row. A
+block that no section lists is a warning, not an error.
+
+The old form, `clients` and the rule keys directly on a section, still
+works, but it is deprecated: the broker logs a warning for each such
+section at the start and at each reload, and `nodkey doctor broker`
+shows it. A section has either `access` or the old form, never both.
+See [Move to access blocks](#move-to-access-blocks).
+
+**The rule of each block, `ask`**
 ([DESIGN.md section 8](../DESIGN.md#8-rules-and-grants)):
 
 - `"always"`: ask for each request. The buttons are **Approve once** and
@@ -1528,31 +1557,47 @@ log in to every host there.
   same secret, or the same key, host and remote user, for N minutes.
 - `"never"`: do not ask. This is an open door for that one secret or key
   ([DESIGN.md section 12](../DESIGN.md#12-decision-3-unattended-runs)).
-  It needs exactly one client, and a key needs `hosts`. It can have
-  `hours`, `max_per_day` and `notify`.
+  A `"never"` block needs exactly one client, and a key with a `"never"`
+  row needs `hosts`. One store item may have one `"never"` row, in all
+  sections. A project, a logins section and a logins item cannot list a
+  `"never"` block. It can have `hours`, `max_per_day` and `notify`.
+  `hours` and `max_per_day` count per (client, section): two secrets
+  that share a block do not share their uses.
 
-Two more examples. A secret in the `bw` store, and a nightly job on a
-machine of its own (`backup-1`) that gets its secret without a tap:
+Two more examples. A secret in the `bw` store, and one person with two
+machines who wants one script on both: the desktop runs a nightly job
+that gets the secret without a tap, and the laptop asks each time. Both
+ask for `crm-read`, and each gets the rule of its own block:
 
 ```toml
 [secret.npm-token]
 store = "vault"
 id = "11111111-1111-1111-1111-111111111111"   # a login item; nodkey hands out its password
-clients = ["laptop"]
-ask = "always"
+access = ["laptop"]
 
-[client.backup-1]
+[client.desktop]
 pin = "sha256:...base64..."
 
-[secret.backup-token]
-store = "backup-job"
-id = "22222222-2222-2222-2222-222222222222"
-clients = ["backup-1"]
+[access.desktop-nightly]
+clients = ["desktop"]     # "never": exactly one client
 ask = "never"
 hours = "03:00-03:20"     # local time of the broker; outside these hours, it asks
 max_per_day = 1           # more uses in a day ask again
 notify = true             # the default: a silent notice for each use
+
+[secret.crm-read]
+store = "backup-job"
+id = "22222222-2222-2222-2222-222222222222"
+access = ["laptop", "desktop-nightly"]
 ```
+
+A second laptop that should also ask each time is one change: add it to
+`clients` of `[access.laptop]`. No secret changes. But the new laptop
+then gets a row in every section that lists `[access.laptop]`, here also
+`deploy-token`, `ci-token` and `npm-token`. Check the rows with `nodkey
+broker config-diff` before the reload
+([below](#see-what-a-config-change-means)).
+
 
 The broker is strict, so that a typo never turns a rule off. An unknown
 key, a key in upper case, or a key that is not below the header of its
@@ -1646,6 +1691,23 @@ change. An example:
   SSH key "deploy": host "web-2" removed
 ```
 
+When a section lists `[access.*]` blocks, in the old or the new config,
+config-diff compares its rows: one line for each (client, section) row
+that is added, removed or changed. One change of a block can change many
+rows, and each of them gets its line. A row that goes to `"never"` gets
+its own line with NO tap:
+
+```text
+⚠ secret "crm-read": client "laptop" may now ask for it (access "laptop"), ask = "always"
+⚠ secret "crm-read": client "desktop" may now ask for it (access "desktop-nightly"), ask = "never"
+⚠ secret "crm-read": client "desktop" gets it with NO tap (access "desktop-nightly"), with notify true, max_per_day 1, hours "03:00-03:20"
+⚠ secret "crm-write" client "desktop": notify changed from true to false
+  secret "npm-token" client "laptop": now through access "laptop" (was the old form)
+```
+
+A row that changes to `"never"` gets the NO tap line and the line of the
+rule change (`new rule: never ask ...`).
+
 A line about a new or changed secret, `[project.*]` or `[logins.*]`
 names what it reads in the store: the item ID (or the project ID or
 collection ID), shortened to its last 8 characters, such as `…3f9a1c2e`.
@@ -1665,6 +1727,76 @@ and 2 when a config cannot be read or is not valid. It reads no
 credential, needs no root, and uses no network. Like `nodkey broker
 check --files`, it needs the files to be owned by the user that runs it,
 or by root.
+
+### Move to access blocks
+
+A config in the old form, with `clients` and the rule keys directly on
+each section, still works. But the broker warns about each such section
+at the start, at each reload, and in `nodkey doctor broker`, and a later
+release removes the old form. `nodkey broker config-migrate` prints the
+whole config with `[access.*]` blocks: one block for each set of clients
+and rule that is the same in several sections. It changes no file, and
+it does not keep the comments of the old file.
+
+For example, before: one secret for two machines needed two sections,
+with two names, so each machine had to ask for its own name:
+
+```toml
+[secret.crm-read]
+store = "vault"
+id = "11111111-1111-1111-1111-111111111111"
+clients = ["desktop"]
+ask = "never"
+hours = "03:00-03:20"
+max_per_day = 1
+
+[secret.crm-read-laptop]
+store = "vault"
+id = "11111111-1111-1111-1111-111111111111"
+clients = ["laptop"]
+ask = "always"
+```
+
+After: one section, and both machines ask for `crm-read`:
+
+```toml
+[access.laptop]
+clients = ["laptop"]
+ask = "always"
+
+[access.desktop-nightly]
+clients = ["desktop"]
+ask = "never"
+hours = "03:00-03:20"
+max_per_day = 1
+
+[secret.crm-read]
+store = "vault"
+id = "11111111-1111-1111-1111-111111111111"
+access = ["laptop", "desktop-nightly"]
+```
+
+`config-migrate` makes the blocks but does not merge sections: merge
+them by hand, as above, and change the name in the scripts of the
+laptop. The steps, as root on the broker host:
+
+```sh
+mkdir -m 700 /etc/nodkey/new
+cp /etc/nodkey/known_hosts /etc/nodkey/new/
+runuser -u nodkey -- nodkey broker config-migrate --config /etc/nodkey/broker.toml > /etc/nodkey/new/broker.toml
+nodkey broker config-diff /etc/nodkey /etc/nodkey/new
+nodkey broker check --files /etc/nodkey/new --credentials /etc/nodkey/credentials
+```
+
+config-diff must show no line with `⚠`: the rows stay the same, and
+only their block changes (`now through access ...`). Then copy the new
+`broker.toml` to `/etc/nodkey/` and reload the broker
+([section 10](#change-the-config-without-a-restart)). Every row moves
+to a block, so every grant ends at this reload, standing and scheduled
+grants too: the next request asks again. Ask for the standing grants of
+nightly jobs again (`nodkey preapprove`, section 11) before their next
+run. A
+change of a `[logins.*]` section needs a restart.
 
 ## 8. The systemd unit
 
@@ -2019,8 +2151,9 @@ To check a config before you use it, run `nodkey broker check`
   The command prints why, and exits with 1. The journal says why too. Fix
   the config, and run the command again.
 
-A reload can change `[client.*]`, `[secret.*]`, `[key.*]`, `[project.*]` and
-`known_hosts`. A change of `listen`, `tls_key`, `audit_log`,
+A reload can change `[client.*]`, `[access.*]`, `[secret.*]`, `[key.*]`,
+`[project.*]` and `known_hosts`. A change of a block that a `[logins.*]`
+section or item lists is a change of `[logins.*]`: it needs a restart. A change of `listen`, `tls_key`, `audit_log`,
 `[telegram]`, `[ntfy]`, `[updates]`, `[preapprove]`, `[standing]` or a
 `[store.*]` section needs a restart: the reload refuses it, and says so.
 A new key file in `${CREDENTIALS_DIRECTORY}` also needs a restart, because
@@ -2737,12 +2870,15 @@ never leaves the broker: the command gets only the code.
    store = "vault"                     # a store of type bw
    id = "11111111-1111-1111-1111-111111111111"   # the ID of the login item
    totp = true
+   access = ["laptop-otp"]
+
+   [access.laptop-otp]
    clients = ["laptop"]
    ask = "always"                      # needed: one tap per code
    preapprove = true                   # optional: a batch with one tap
    ```
 
-   `totp = true` works only with a `bw` store, and needs
+   `totp = true` works only with a `bw` store, and takes only blocks with
    `ask = "always"` and no `standing = true`. Name the section after what
    the code is for: the message shows the name.
 3. **Use it**, on the agent machine:
@@ -2854,18 +2990,21 @@ you approve it once: this client may use these secrets in these daily or
 weekly windows, N times in each window, until a date. It works for an
 SSH key too: see "An SSH key in a nightly job" below.
 
-Turn it on for the secret, in `broker.toml`. It is off by default, and
-it is a separate flag from `preapprove`. The rule must have `ask =
-"always"` or `ask = "window"`. The `[standing]` section must be there,
+Turn it on in the block of the secret, in `broker.toml`. It is off by
+default, and it is a separate flag from `preapprove`. The rule must have
+`ask = "always"` or `ask = "window"`. The `[standing]` section must be there,
 also when it is empty: without it, no standing grant is allowed. These
 are its keys and their defaults:
 
 ```toml
-[secret.backup-token]
-# ...
+[access.backup-standing]
 clients = ["backup"]
 ask = "always"
 standing = true
+
+[secret.backup-token]
+# ...
+access = ["backup-standing"]
 
 [standing]
 max_days = 90                       # from now to the end date; at most 366
@@ -2966,10 +3105,8 @@ for the key, in `broker.toml`:
 ```toml
 [key.deploy]
 # ...
-clients = ["backup"]
-ask = "always"
+access = ["backup-standing"]        # the block above, with standing = true
 hosts = ["web-1"]
-standing = true
 ```
 
 Ask for the grant as the job user, with `--key`, `--user` and `--host`:

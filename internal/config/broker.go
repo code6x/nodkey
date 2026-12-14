@@ -1440,6 +1440,18 @@ func (b *Broker) addKeys(m map[string]keySection) error {
 			return fmt.Errorf(`%s: is missing; %s has ask = "never", which needs a list of hosts`,
 				place(sec, "hosts"), sectionName("access", a.Name))
 		}
+		// Decision 3 on the rows: a key has at most one "never" row, as in
+		// the old form, where "never" names exactly one client.
+		nevers := 0
+		for _, a := range blocks {
+			if a.Rule.Ask == AskNever {
+				nevers++
+			}
+		}
+		if nevers > 1 {
+			return fmt.Errorf(`%s: two blocks with ask = "never"; a key may have one "never" rule, for one client`,
+				place(sec, "access"))
+		}
 		b.Keys[name] = Key{Name: name, File: file, Clients: clients, Hosts: slices.Clone(k.Hosts), Rule: rule,
 			Access: blocks}
 	}
