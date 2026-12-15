@@ -179,6 +179,15 @@ type Prompt struct {
 	// on it: the approvers of the rows of the request's secrets or key
 	// ([access.*] approvers). nil means every approver of the broker.
 	Approvers []int64
+	// Chat is the request chat of the rows ([access.*] request_chat_id),
+	// a supergroup, or 0. When it is set, the message goes as one message
+	// to that group, not to private chats, and only a tap of one of
+	// Approvers (every approver for nil) on that message in that group
+	// counts (DESIGN.md section 7, "A group chat for a block").
+	// ApproverNames are then the names of Approvers, for the line of the
+	// message that says whose taps count.
+	Chat          int64
+	ApproverNames []string
 	// Part and Parts are set for a request in parts: the part of this
 	// message, from 1, and every part, so the message shows the whole
 	// request and who must approve each other part. Then Secrets are the

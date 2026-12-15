@@ -564,6 +564,87 @@ requests, so a person you remove cannot approve a request that already
 waits. Before it, run `nodkey broker config-diff`: it marks each row
 whose approvers change with ⚠.
 
+### A group chat for a block
+
+A shared machine: several people use it, and any of them may approve
+its requests. One message in a group chat of these people can be
+easier to follow than one private message each. Put `request_chat_id`
+on the block:
+
+```toml
+[access.server-team]
+clients = ["server"]
+approvers = ["Ana", "Bea"]
+request_chat_id = -1001234567890
+ask = "window"
+window = "15m"
+```
+
+- The block's part of a request goes as **one message to that group**,
+  not to private chats. The message has the line `✅ approvers: Ana or
+  Bea; only their taps count`.
+- **Only the block's approvers' taps count** (every approver of the
+  broker when the block has no `approvers`), checked by user ID. A tap
+  of anyone else in the group, a tap on a forwarded copy, in another
+  chat, on an edited message, or by a bot changes nothing. The audit log
+  gets a `foreign_tap` entry with the `user_id` and the `chat_id`.
+- The first valid tap decides. When the request ends, the message says
+  who decided, such as "👍 approved for 15 min by Bea at 12:00:00", and
+  loses its buttons. A second tap of the same person shows "Your tap
+  already counted."
+- Revoke on the message of a scheduled grant in the group counts only
+  from the block's approvers. The warning before the end of a standing
+  grant, with its Renew button, goes privately to them, as before.
+  `/grants` works only in your private chat with the bot. Notices still
+  go to `notice_chat_id`, and alerts to each approver privately.
+- A request with secrets of a block with a group and of another block
+  is split in parts: one message to the group, and private messages for
+  the other part.
+
+**Who sees a request.** Every member of the group sees each request:
+the machine, the secret names and the lines that the agent wrote (never
+a value). Members who join later see the new requests, and the older
+ones unless the group hides its history. The messages name the
+approvers by `[telegram] names`, or else by their user IDs, so set
+`names`. So:
+
+- **Keep a request group to the block's people and bots.** Invite
+  nobody else. Turn off invite links. When a person leaves the team,
+  remove them from the group and from `approvers` at once.
+- **Keep the bot's privacy mode on**, and do not make the bot an admin.
+  The bot needs only the right to post in the group. Telegram sends
+  button taps to the bot also with privacy mode on. With privacy mode
+  off, every message of the group comes to the bot, and a busy or
+  hostile member could slow down the taps.
+
+**Set it up:**
+
+1. Make a Telegram group with the block's approvers, and add the bot.
+2. Make it a supergroup. Telegram does this when you change some
+   settings of the group, such as "Chat history for new members". The
+   ID of a supergroup starts with `-100`. Then set "Chat history for new
+   members" to **Hidden**, so that a person who joins later does not see
+   the older requests.
+3. Find the ID as for the notice chat (step 5 of
+   [The Telegram bot](#4-the-telegram-bot)): stop the broker, send a
+   message in the group, run the `getUpdates` command, and read
+   `"chat":{"id":-100...`. With privacy mode on, the bot sees only
+   commands, so send `/start@` and the name of your bot.
+4. Put the ID into `request_chat_id`, and run `nodkey broker
+   config-diff`: it marks a new or changed request chat with ⚠.
+5. Start or reload the broker. It asks Telegram for each
+   `request_chat_id` (`getChat`). If the chat is not a supergroup that
+   the bot can open, the broker refuses the config, and the error names
+   the block and the key, such as `[access.server-team]
+   request_chat_id: Telegram cannot open the chat -1001234567890 (...);
+   add the bot to the group, check the ID, and try again`. `nodkey
+   doctor broker` checks the form of the ID, but never calls Telegram.
+
+A reload that changes a row's `request_chat_id` (new, changed or
+removed) ends the grants of that row and denies its waiting requests.
+For a block of a `[logins.*]` section, such a change needs a restart.
+`request_chat_id` does not work with ntfy: ntfy cannot tell who tapped.
+
 ### ntfy in place of the Telegram bot
 
 The broker can send its requests through an [ntfy](https://ntfy.sh)

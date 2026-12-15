@@ -465,6 +465,10 @@ type (
 		ReplyMarkup inlineKeyboard `json:"reply_markup"`
 	}
 
+	getChatParams struct {
+		ChatID int64 `json:"chat_id"`
+	}
+
 	answerCallbackQueryParams struct {
 		CallbackQueryID string `json:"callback_query_id"`
 		Text            string `json:"text,omitempty"`
@@ -523,6 +527,8 @@ type (
 
 	user struct {
 		ID int64 `json:"id"`
+		// IsBot is set for a bot. A tap of a bot never counts.
+		IsBot bool `json:"is_bot"`
 	}
 
 	message struct {
@@ -537,6 +543,12 @@ type (
 		// ReplyMarkup holds the buttons of the message as Telegram has
 		// them.
 		ReplyMarkup *inlineKeyboard `json:"reply_markup"`
+		// ForwardOrigin, ForwardDate and IsAutomaticForward are set on a
+		// forwarded message. The broker never forwards its messages, so a
+		// tap on such a message never counts.
+		ForwardOrigin      json.RawMessage `json:"forward_origin"`
+		ForwardDate        int64           `json:"forward_date"`
+		IsAutomaticForward bool            `json:"is_automatic_forward"`
 	}
 
 	chat struct {

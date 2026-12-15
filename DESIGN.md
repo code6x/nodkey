@@ -1142,11 +1142,15 @@ Not masked, for example:
 - The broker accepts a button press only when **all** of these are true:
   - it comes from a configured Telegram user ID (`user_id`, or one of
     `user_ids`);
+  - it is not from a bot, and not on a forwarded message;
   - it comes from the private chat with that user, on a message there
-    (a button of an inline message has no chat, so it never counts);
-  - it is on the message the broker sent for that request to that user
-    (same chat and message ID). A tap on another approver's message
-    never counts;
+    (a button of an inline message has no chat, so it never counts).
+    For a part whose block has `request_chat_id`, it comes instead from
+    that supergroup, on the one message that the broker sent there (see
+    "A group chat for a block" below);
+  - it is on the message the broker sent for that request to that user,
+    or to the group of the part (same chat and message ID). A tap on
+    another approver's message never counts;
   - for an Approve, that message is as the broker sent it: nobody edited
     it, and it has the same buttons. A Deny counts on a changed message
     too (see below);
@@ -1249,7 +1253,8 @@ Not masked, for example:
 - Typed replies never count. Only buttons do. Every tap that does not
   count is written to the audit log as a `foreign_tap` entry, with a
   fixed `cause`: `other_user`, `other_chat`, `inline_message`,
-  `no_message`, `bad_data`, `edited_message`, `unknown_request` (a late
+  `no_message`, `bad_data`, `bot`, `forwarded_message`,
+  `edited_message`, `not_approver`, `unknown_request` (a late
   or second tap, or one from before a restart), `expired`,
   `wrong_message` (such as a copy of the message), `not_allowed` (a
   button that the request does not offer) or `refused`. So a forged
@@ -1499,9 +1504,11 @@ the same messages, the same checks, the same audit entries.
 - A change of the list needs a restart, as every `[telegram]` change
   (section 14, "Reload"). `nodkey broker config-diff` marks an added
   approver with ⚠, because it widens who can approve.
-- Why private chats and not a group chat: a group can get new members,
-  and every member reads every request. Each approver's chat stays
-  private, and the private-chat check stays as it is.
+- Why private chats by default, and not a group chat: a group can get
+  new members, and every member reads every request. Each approver's
+  chat stays private, and the private-chat check stays as it is. A
+  block can choose a group chat for its requests (`request_chat_id`,
+  "A group chat for a block" below).
 
 ### Approvers of a block
 
@@ -1593,6 +1600,94 @@ and a section in the old form have every approver, as before.
   a restart, as any change of a logins row.
 - `approvers` with `[ntfy]` is an error: ntfy has one topic for
   everyone.
+
+### A group chat for a block
+
+A shared machine: several people use it, and any of them may approve
+its requests. One message in a group chat of these people is easier to
+follow than one private message each. An `[access.NAME]` block may name
+a Telegram supergroup: `request_chat_id = -1001234567890`. Then the
+part of a request for this block goes as **one message to that group**,
+not to private chats.
+
+- **A part** is made by (approvers, `request_chat_id`). Two blocks with
+  the same approvers but another chat, or one with a chat and one
+  without, are two parts, each with its own message and its own tap.
+- **Who sees it.** Every member of the group sees the request: its
+  machine, its secrets and the claimed lines. Members who join later see
+  the new messages, and the older ones too unless the group hides its
+  history from new members. So a request group holds only the block's
+  people and bots, and nobody else. The lines that name approvers show
+  the names of `[telegram] names`, or else the user IDs: set `names`, so
+  that the group does not read the approvers' user IDs.
+- **The gate: only the block's approvers' taps count**, checked by user
+  ID: the block's `approvers`, or every approver of the broker when the
+  block has none. This changes one check of "How an answer is bound to
+  one request": for such a part, the tap must come in that supergroup,
+  on the message that the broker sent there, not in a private chat. The
+  other checks stay. A tap that does not count changes nothing and is
+  written as a `foreign_tap` entry with its `user_id` and `chat_id`:
+  - a group member who is no approver of the broker: cause
+    `other_user`, and no popup;
+  - another approver of the broker, who is not an approver of the block:
+    cause `not_approver`;
+  - the same message number in another chat, or a chat that is not a
+    supergroup: `other_chat`; a tap in a private chat on the number of
+    the group message: `wrong_message`;
+  - a forwarded copy: `forwarded_message`; a bot: `bot`, and no popup;
+  - an edited message, or other buttons: `edited_message`, with the
+    alert of a changed message, as in a private chat. A Deny still
+    counts there.
+- **The first valid tap decides**, under the one lock of the core. When
+  the request ends, the message says who decided, by name, such as
+  "👍 approved once by Cem at 12:00:00", never "by you": everyone in the
+  group reads it. It loses its buttons. A late tap is a normal late
+  tap; the second tap of the person who decided gets the popup "Your tap
+  already counted." The message is never edited while the request waits.
+- **The message names whose taps count:** the line `✅ approvers: Bea or
+  Cem; only their taps count` (or "any approver"). In a request in parts,
+  the line of a part in a group says so: `✅ part 2: github-token (access
+  team): Bea or Cem, in a group chat`.
+- **Grants.** Revoke on the message of a scheduled grant in the group
+  counts only from the block's approvers (the checks of "Approvers of a
+  block"). The warning before the end of a standing grant, with its Renew
+  button, goes privately to the approvers of its rows, as before.
+  `/grants` stays in private chats only: the bot does not answer it in a
+  group.
+- **Notices and alerts do not change.** Notices go to `notice_chat_id`.
+  Alerts go privately to every approver.
+- **The check of the chat.** At start and at reload, the broker asks
+  Telegram for each `request_chat_id` (`getChat`). The call must succeed
+  and return a supergroup with the same ID. If not, the broker refuses
+  the config, and the error names the block and the key, such as
+  `[access.team] request_chat_id: Telegram cannot open the chat
+  -1001234567890 (...); add the bot to the group, check the ID, and try
+  again`. `nodkey doctor broker` checks the form of the ID with the
+  config (it never calls Telegram, section 15); a broker that does not
+  start because of the chat shows the error in its `service` check.
+- **The bot in the group.** The bot needs only the right to post in the
+  group. Telegram sends button taps to the bot also with privacy mode on.
+  So keep privacy mode on, and do not make the bot an admin: with
+  privacy mode off, every message of the group comes to the bot, and a
+  busy or hostile member could slow down the taps. A member can still
+  tap the buttons many times; each such tap costs the bot one short
+  answer, and its report counts in the budget of other users. With privacy mode on,
+  the bot still gets commands such as `/grants@bot`; it ignores them in
+  a group.
+- **Audit.** The `decision` entry of an answer in a group has `chat_id`,
+  the group, next to `user_id` (section 9). A `foreign_tap` entry always
+  has both.
+- **Reload.** `request_chat_id` is part of the row (section 8), as
+  `approvers` is. A reload that changes a row's `request_chat_id` (new,
+  changed or removed) ends the grants of that row, and denies its
+  requests that wait in the queue or for a tap (cause `config_changed`).
+  For a logins row, such a reload is refused: it needs a restart.
+  `nodkey broker config-diff` marks a new or changed request chat with
+  ⚠, because more people see the requests.
+- **Errors.** `request_chat_id` must be the ID of a supergroup: it starts
+  with `-100`, such as `-1001234567890`. Any other number is an error
+  that names the block and the key. `request_chat_id` with `[ntfy]` is an
+  error: ntfy cannot tell who tapped.
 
 ### ntfy details
 
@@ -2363,13 +2458,13 @@ The fields of each event, after `seq`, `time`, `event` and `prev`:
 | `broker_stopped` | none |
 | `config_reloaded` | `config_sha256`: the SHA-256 of the new config file, in hex; `grants_ended`: how many grants the reload ended, of every kind (section 14, "Reload") |
 | `request` | the request fields; `message`: the exact text the approver saw, if a message was sent |
-| `decision` | the request fields; `user_id`: the Telegram user that answered, or 0 with ntfy; `channel`: only with ntfy, `ntfy:` and the answer topic, such as `ntfy:nodkey-answers`; `answer`: `approve_once`, `approve_window`, `deny` or `renew`; `window_minutes` for `approve_window`; for `renew`, the fields of the new standing grant (a new `request_id` and `grant_id`, `not_before` the time of the tap) and `renew_of`, the ID of the grant it renews. For a request in parts (section 7, "Approvers of a block"): one entry for each part that was approved, and one for the Deny that decided it, each with `part` (from 1) and `parts` (the number of parts), and the secrets and `access` of its part only; the approvals of the parts are written also when the request then expired or ended in another way |
+| `decision` | the request fields; `user_id`: the Telegram user that answered, or 0 with ntfy; `channel`: only with ntfy, `ntfy:` and the answer topic, such as `ntfy:nodkey-answers`; `answer`: `approve_once`, `approve_window`, `deny` or `renew`; `window_minutes` for `approve_window`; `chat_id`: only for an answer in a group chat of a block (section 7, "A group chat for a block"), the ID of that supergroup; for `renew`, the fields of the new standing grant (a new `request_id` and `grant_id`, `not_before` the time of the tap) and `renew_of`, the ID of the grant it renews. For a request in parts (section 7, "Approvers of a block"): one entry for each part that was approved, and one for the Deny that decided it, each with `part` (from 1) and `parts` (the number of parts), and the secrets and `access` of its part only; the approvals of the parts are written also when the request then expired or ended in another way |
 | `grant_used` | the request fields; `via`: `grant`, `never_rule`, `scheduled` or `standing` (then `grant_id` is in the request fields); for `standing` also `new_token_hash` |
 | `grant_ended` | the request fields of the `preapprove` request that made the grant, with its `grant_id`; `cause`: `used_up`, `ended`, `cancelled`, `denied`, `revoked`, `stopped`, `alarm`, `renewed` or `config_changed`; `uses_left`; for `revoked` on Telegram, `user_id`: the approver who tapped Revoke |
 | `grant_alarm` | the request fields; `grant_id` (none for an unknown token); `cause`: `old_token`, `over_uses`, `outside_window`, `unknown_token` or `missed_window` |
 | `secret_sent`, `signed` | the request fields |
 | `denied` | the request fields; `cause`: `approver`, `expired`, `cancelled`, `not_allowed`, `limit`, `error`, `no_tap` (a website login with the no-tap header that nothing covered, section 21.10), or `config_changed` (a reload changed the approvers of a row of the request while it waited, section 14 "Reload") |
-| `foreign_tap` | Telegram only. `user_id`, `chat_id`, `message_id`, `data`: the button data, at most 64 bytes, and `cause`: why it did not count (section 7). For a tap that the core refused on one part of a request (cause `not_approver`: an approver of the broker but not of the part's rows; or `not_allowed`: a second Approve on a part that is approved): `client`, `access` (the blocks of the part, joined with `,`) and `part` (from 1, or none for a request in one part). An entry with cause `edited_message` can belong to a Deny that counted: its `data` is `d:` and the request ID, and that request has a `decision` entry with `deny` |
+| `foreign_tap` | Telegram only. `user_id`, `chat_id`, `message_id`, `data`: the button data, at most 64 bytes, and `cause`: why it did not count (section 7). Causes `bot` and `forwarded_message`: a tap from a bot, or on a forwarded message (section 7, "A group chat for a block"). For a tap that the core refused on one part of a request (cause `not_approver`: an approver of the broker but not of the part's rows; or `not_allowed`: a second Approve on a part that is approved): `client`, `access` (the blocks of the part, joined with `,`) and `part` (from 1, or none for a request in one part). An entry with cause `edited_message` can belong to a Deny that counted: its `data` is `d:` and the request ID, and that request has a `decision` entry with `deny` |
 | `error` | the request fields, if the failure is about one request; `code`: `store_failed`, `sign_failed`, `approver_failed` or `poll_conflict`; `user_id` with `approver_failed` when the message of the request did not reach one approver of `user_ids`, while it reached another (section 7, "More than one approver") |
 | `log_recovered` | `torn_length` and `torn_sha256`: the length and the SHA-256 of the torn line |
 
@@ -3308,6 +3403,9 @@ ask = "always"
 approvers = ["Ana"]                 # optional, [telegram] only: names from names, or user IDs from user_ids;
                                     # only they get the block's requests and their taps count (section 7,
                                     # "Approvers of a block"); default: every approver
+request_chat_id = -1001234567890    # optional, [telegram] only: a supergroup; the block's requests go there as
+                                    # one message, in place of private chats (section 7, "A group chat for a
+                                    # block"); default: private chats
 
 [access.laptop-window]
 clients = ["laptop"]
@@ -3747,7 +3845,9 @@ the grants that the new config takes away.
 
 1. The broker loads the config file, `known_hosts` and the SSH keys with
    the same code and the same checks as a start (`config.LoadBroker`, then
-   the keys). A config that fails any check is refused.
+   the keys). A config that fails any check is refused. It also checks
+   each `request_chat_id` with Telegram (`getChat`), as a start does
+   (section 7, "A group chat for a block").
 2. A reload may change only `[client.*]`, `[access.*]`, `[secret.*]`,
    `[key.*]`, `[project.*]`, the `known_hosts` path and its hosts. It runs
    the checks of `[project.*]` again: `ask = "never"` and one project in
@@ -3769,7 +3869,8 @@ the grants that the new config takes away.
 5. Each grant stays only when the new config allows it in the same way:
    - its client is still there, with the same pin;
    - each of its secrets is still there, still has a row for the client
-     with the same block, the same rule and the same `approvers`, and
+     with the same block, the same rule, the same `approvers` and the
+     same `request_chat_id`, and
      has the same store and item (other clients of the section or of the
      block may change). A
      row that moves to another block, also from the old form to a block
@@ -3798,7 +3899,8 @@ the grants that the new config takes away.
    of now. If not, the request is denied (cause `not_allowed`, `403`),
    after its `decision` entry, and a fetched value is cleared. But a
    request for which the new config has other approvers (section 7,
-   "Approvers of a block") is denied at once by the reload, in the queue
+   "Approvers of a block") or another `request_chat_id` (section 7, "A
+   group chat for a block") is denied at once by the reload, in the queue
    or while it waits for a tap (cause `config_changed`, `403`): a person
    who was just removed must not decide it.
 7. Then the broker writes `config_reloaded`, with the SHA-256 of the new
@@ -3904,7 +4006,11 @@ it started before.
    that connects waits. So an address that is not there yet, such as at
    boot before the private network is up, stops the start here: before
    any entry, any call to Telegram and any alert. systemd starts the
-   broker again later, and no alert goes out each time.
+   broker again later, and no alert goes out each time. Then it checks
+   each `request_chat_id` of the `[access.*]` blocks with Telegram
+   (`getChat`, at most 30 seconds; section 7, "A group chat for a
+   block"). A chat that is not a supergroup that the bot can open stops
+   the start, and the error names the block and the key.
 8. It writes the `broker_started` entry. No later step of the start can
    fail.
 9. It starts to poll Telegram, or the subscription to the ntfy answer

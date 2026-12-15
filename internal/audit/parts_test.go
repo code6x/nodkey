@@ -32,3 +32,20 @@ func TestForeignTapPartFields(t *testing.T) {
 		}
 	}
 }
+
+// TestDecisionChatID: the request chat of a decision (issue #265) is a
+// group chat, below 0, and only for Telegram.
+func TestDecisionChatID(t *testing.T) {
+	ok := Decision{Subject: secretsSubject(), UserID: 1, ChatID: -1001234567890, Answer: AnswerApproveOnce}
+	if err := ok.validate(); err != nil {
+		t.Errorf("%+v: %v", ok, err)
+	}
+	for _, e := range []Decision{
+		{Subject: secretsSubject(), UserID: 1, ChatID: 5, Answer: AnswerApproveOnce},
+		{Subject: secretsSubject(), Channel: "ntfy:ans", ChatID: -1001234567890, Answer: AnswerApproveOnce},
+	} {
+		if err := e.validate(); err == nil {
+			t.Errorf("%+v is valid", e)
+		}
+	}
+}

@@ -82,8 +82,9 @@ func (c *Core) denyNewApprovers(next *config.Broker) {
 }
 
 // sameApprovers reports whether cfg gives each secret or key of p the
-// approvers that p has. A row that is gone counts as changed when the
-// item had approvers (fail closed). For an item with every approver, it
+// approvers and the request chat that p has. A row that is gone counts
+// as changed when the item had approvers or a request chat (fail
+// closed). For an item with every approver, it
 // is left to the check of the broker after the tap, as before approvers
 // (section 14, "Reload", rule 6). A login cannot change without a
 // restart, so it is the same.
@@ -109,12 +110,12 @@ func sameApprovers(cfg *config.Broker, p *pending) bool {
 			ok = ok && found
 		}
 		if !ok {
-			if it.approvers != nil {
+			if it.approvers != nil || it.chat != 0 {
 				return false
 			}
 			continue
 		}
-		if !slices.Equal(row.Approvers, it.approvers) {
+		if !slices.Equal(row.Approvers, it.approvers) || row.RequestChatID != it.chat {
 			return false
 		}
 	}

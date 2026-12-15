@@ -253,7 +253,7 @@ func (c *Core) renew(a Answer) error {
 	n.msg, n.each = g.warnMsg, g.warnEach
 	g.warnMsg, g.warnEach = "", nil
 	c.msgQueue = append(c.msgQueue, msgUpdate{msg: n.msg, prompt: n.prompt,
-		ending: Ending{Answer: audit.AnswerApproveOnce, At: now.wall, Revoke: true, By: c.shownBy(n.approvedBy)}})
+		ending: Ending{Answer: audit.AnswerApproveOnce, At: now.wall, Revoke: true, By: c.shownIn(n.prompt.Chat, n.approvedBy)}})
 	c.wakeGrants()
 	return nil
 }

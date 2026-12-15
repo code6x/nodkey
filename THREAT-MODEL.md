@@ -213,9 +213,10 @@ The broker accepts only the configured Telegram user IDs (`user_id`, or
 the list `user_ids`), each in the private chat with that user, on the
 message that the broker sent to that user. A tap on the message of
 another approver, or in another chat, does not count. With more than one
-approver, each request goes to each approver's private chat, never to a
+approver, each request goes to each approver's private chat, not to a
 group: a group can get new members, and every member reads every
-request.
+request. Only a block with `request_chat_id` sends its part of a request
+to a group; see T58.
 The bot also reads text messages, for the command `/grants` only
 (DESIGN.md section 8). It answers only the text `/grants` (or `/grants@`
 and a name) from an approver, in the private chat with that
@@ -321,6 +322,9 @@ What to do:
 - Turn on Telegram's two-step verification and a passcode on the app.
 - With more than one approver (`user_ids`), all of this holds for every
   listed account: each one can approve every request alone.
+- A request group (`request_chat_id`, T58) is read by every member:
+  each member's account and devices then see the requests, though only
+  the block's approvers can tap.
 
 Risk that remains: real. nodkey cannot see which device pressed a button.
 Each added approver is one more account that can be taken over.
@@ -370,7 +374,10 @@ sound, and the silent one for a client, which comes at most once for each
 client in each round of a daily check.
 With more than one approver, notices go to `notice_chat_id`, which is then
 required, so a notice is one message, and the notice limits stay as they
-are. The budget of refused taps that the audit log gets is kept for each
+are. A part in a request group (T58) is one message in the group, and
+counts as one waiting message, as a part in private chats does. The taps
+of group members who are no approvers count in the budget of other users,
+so they cannot hide an approver's. The budget of refused taps that the audit log gets is kept for each
 approver, so one approver's taps cannot hide another's.
 Risk that remains: low. Telegram counts all the messages of the notice
 chat. With up to 3 notices about versions in a minute, such as right
@@ -2229,6 +2236,51 @@ Answer:
 Risk that remains: a person who approves a block change without reading
 each row of config-diff can open more secrets than meant. Keep blocks
 small and named after the machines and the rule.
+
+**T58. A member of a request group sees or taps a request that is not
+theirs.** An `[access.*]` block with `request_chat_id` sends its part of
+each request as one message to a Telegram supergroup (DESIGN.md section
+7, "A group chat for a block"). Every member of the group reads it, also
+members who join later and read the history, and any member can tap its
+buttons. A hostile member, or the bot token's thief (T6), could also try
+a forwarded copy, another chat, an edit, or a bot.
+Answer:
+- Only the block's approvers' taps count, checked by user ID: the core
+  checks the user ID of each tap against the approvers of the part (or
+  every approver of the broker for a block without `approvers`), after
+  all the checks of T4 and T5. The tap must be in that supergroup, on the
+  message that the broker sent there. A tap of anyone else, in another
+  chat, on a forwarded message, on an edited message, or from a bot,
+  changes nothing, and is written as `foreign_tap` with its `user_id`,
+  `chat_id` and cause. A member who is no approver of the broker gets no
+  popup.
+- The first valid tap decides, under one lock; the message is never
+  edited while the request waits, so an edit is still the sign of a
+  stolen token (T6). When the request ends, the message names who
+  decided, from the config, never "you" and never a display name.
+- The `decision` entry names the group (`chat_id`) and the approver
+  (`user_id`).
+- At start and at reload, the broker checks each `request_chat_id` with
+  Telegram (`getChat`): it must be a supergroup that the bot can open. A
+  config with a wrong ID is refused, so requests never go to an
+  unexpected chat. `nodkey broker config-diff` marks a new or changed
+  request chat with `⚠`, and a reload that changes it denies the waiting
+  requests of the row and ends its grants.
+- The bot keeps privacy mode on and is no admin: it needs only the right
+  to post. Button taps reach it anyway; other messages of the group do
+  not, so a busy or hostile member cannot flood the bot with group
+  messages. `/grants` is never answered in a group. Notices and alerts
+  do not change.
+Risk that remains: every member of the group, now and later, reads each
+request: the machine, the secret names and the claimed lines (never a
+value), and the approvers' names, or their user IDs without `[telegram]
+names`. Keep a request group to the block's people and bots: invite
+nobody else, turn off invite links, hide the history from new members,
+and remove a person who leaves the team from the group and from
+`approvers` at once. A member who taps the buttons again and again
+changes nothing, but each tap costs the bot a short answer, so the taps
+of the approvers can come a little later. Each approver's account still
+decides for the block (T5, T7).
 
 ## 7. Assumptions
 

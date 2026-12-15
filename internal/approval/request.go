@@ -128,6 +128,9 @@ type Result struct {
 	UserID int64
 	// Channel is "ntfy:TOPIC" for an answer through ntfy, else empty.
 	Channel string
+	// ChatID is the request chat (a supergroup) of the message that the
+	// deciding answer was on, or 0 for a private chat.
+	ChatID int64
 	// WindowMinutes is the length of the grants of an approve_window
 	// answer.
 	WindowMinutes int
@@ -235,7 +238,8 @@ func (r *Result) mainEvents() []audit.Event {
 		}
 	case r.Answer != "":
 		events = append(events, audit.Decision{
-			Subject: r.Subject, UserID: r.UserID, Channel: r.Channel, Answer: r.Answer, WindowMinutes: r.WindowMinutes,
+			Subject: r.Subject, UserID: r.UserID, Channel: r.Channel, ChatID: r.ChatID, Answer: r.Answer,
+			WindowMinutes: r.WindowMinutes,
 		})
 		if !r.Allowed {
 			events = append(events, audit.Denied{Subject: r.Subject, Cause: r.Cause})
@@ -402,13 +406,14 @@ func (r *Result) partDecisions() []audit.Event {
 			continue
 		}
 		events = append(events, audit.Decision{
-			Subject: subject(i), UserID: pt.By, Channel: r.Channel, Answer: pt.Answer, WindowMinutes: pt.WindowMinutes,
-			Part: i + 1, Parts: len(r.parts),
+			Subject: subject(i), UserID: pt.By, Channel: r.Channel, ChatID: pt.Chat, Answer: pt.Answer,
+			WindowMinutes: pt.WindowMinutes,
+			Part:          i + 1, Parts: len(r.parts),
 		})
 	}
 	if r.Answer == audit.AnswerDeny {
 		events = append(events, audit.Decision{
-			Subject: subject(r.part), UserID: r.UserID, Channel: r.Channel, Answer: r.Answer,
+			Subject: subject(r.part), UserID: r.UserID, Channel: r.Channel, ChatID: r.ChatID, Answer: r.Answer,
 			Part: r.part + 1, Parts: len(r.parts),
 		})
 	}
