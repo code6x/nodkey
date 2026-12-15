@@ -573,7 +573,9 @@ func (a *Approver) SetChats(chats map[string]int64) {
 func (a *Approver) End(ctx context.Context, m approval.MessageID, p approval.Prompt, e approval.Ending) error {
 	chatID, _, ok := parseMessageID(m)
 	sent, known := a.lookup(m)
-	group := known && sent.chat != 0 && sent.chat == chatID
+	// A group message: also when the approver forgot it, since the core
+	// gives only IDs that Ask returned, and a supergroup is never a user.
+	group := (known && sent.chat != 0 && sent.chat == chatID) || config.IsSupergroupID(chatID)
 	if !ok || (!a.isApprover(chatID) && !group) {
 		return errors.New("telegram: End: the message ID is not one that Ask returned")
 	}
@@ -590,9 +592,13 @@ func (a *Approver) End(ctx context.Context, m approval.MessageID, p approval.Pro
 		t.write(partLines(p, e, name))
 		texts[i] = t.html.String()
 	}
-	if group && e.Answer != "" && e.By != 0 {
+	if group {
 		a.mu.Lock()
-		a.entryLocked(m).decidedBy = e.By
+		x := a.entryLocked(m)
+		x.chat = chatID // also when the approver had forgotten m
+		if e.Answer != "" && e.By != 0 {
+			x.decidedBy = e.By
+		}
 		a.mu.Unlock()
 	}
 	if e.Revoke {

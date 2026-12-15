@@ -33,6 +33,25 @@ func TestForeignTapPartFields(t *testing.T) {
 	}
 }
 
+// TestGrantEndedChatID: a revoke in a group chat names the chat.
+func TestGrantEndedChatID(t *testing.T) {
+	s := secretsSubject()
+	s.Kind, s.GrantID = KindPreapprove, s.RequestID
+	ok := GrantEnded{Subject: s, Cause: EndRevoked, UserID: 1, ChatID: -1001234567890}
+	if err := ok.validate(); err != nil {
+		t.Errorf("%+v: %v", ok, err)
+	}
+	for _, e := range []GrantEnded{
+		{Subject: s, Cause: EndRevoked, UserID: 1, ChatID: 5},
+		{Subject: s, Cause: EndRevoked, ChatID: -1001234567890},
+		{Subject: s, Cause: EndEnded, ChatID: -1001234567890},
+	} {
+		if err := e.validate(); err == nil {
+			t.Errorf("%+v is valid", e)
+		}
+	}
+}
+
 // TestDecisionChatID: the request chat of a decision (issue #265) is a
 // group chat, below 0, and only for Telegram.
 func TestDecisionChatID(t *testing.T) {

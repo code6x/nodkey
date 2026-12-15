@@ -381,8 +381,8 @@ func TestGroupRevoke(t *testing.T) {
 	}
 	select {
 	case ev := <-ended:
-		if ev.Cause != audit.EndRevoked || ev.UserID != cemID {
-			t.Errorf("grant_ended %+v, want revoked by Cem", ev)
+		if ev.Cause != audit.EndRevoked || ev.UserID != cemID || ev.ChatID != groupChat {
+			t.Errorf("grant_ended %+v, want revoked by Cem in the group", ev)
 		}
 	case <-time.After(waitLimit):
 		t.Fatal("the grant did not end")
@@ -395,6 +395,106 @@ func TestGroupRevoke(t *testing.T) {
 		}
 		return false
 	})
+}
+
+// TestGroupRevokeInParts: a scheduled grant of a request in two parts,
+// whose first part is in the group. The Revoke button is on the group
+// message only. Ana approved the other part, in private: as an approver
+// of the grant's rows, her Revoke on the group message counts, and the
+// grant_ended entry names the group. A member who is no approver changes
+// nothing, and a late Revoke never says "already counted".
+func TestGroupRevokeInParts(t *testing.T) {
+	f := newFake(t)
+	cfg := groupConfig()
+	s := cfg.Secrets["db-password"]
+	s.Access[0].Rule.Preapprove = true
+	cfg.Secrets["db-password"] = s
+	ce := newCoreEnvWith(t, f, cfg)
+	ended := make(chan audit.GrantEnded, 1)
+	ce.core.OnGrantEnded(func(ev audit.GrantEnded) { ended <- ev })
+	ch := ce.decide(&approval.Request{
+		Client: "laptop", Kind: audit.KindPreapprove, Secrets: []string{"github-token", "db-password"}, Uses: 2,
+		NotBefore: noon, NotAfter: noon.Add(time.Hour), Claim: approval.Claim{Reason: "job nightly-backup"},
+	})
+	ce.waitTimers(t, 1)
+	m := groupMessages(f)[0]
+	id := m.requestID()
+	ana := sentTo(f)[approverID]
+	if ana.MsgID == 0 {
+		t.Fatal("Ana got no message for her part")
+	}
+	f.tap(groupTap(cemID, m.MsgID, dataOnce+id))
+	f.tap(tapAs(approverID, ana.MsgID, dataOnce+id))
+	r := waitResult(t, ch)
+	if !r.Allowed {
+		t.Fatalf("result %+v, want approved", r)
+	}
+	r.StartGrants()
+	f.waitFor("the Revoke button", func() bool {
+		for _, c := range f.callsOfLocked("editMessageText") {
+			if c.num("chat_id") == groupChat && strings.Contains(c.field("reply_markup"), dataRevoke) {
+				return true
+			}
+		}
+		return false
+	})
+	cb := f.tap(groupTap(strangerID, m.MsgID, dataRevoke+id))
+	f.waitAnswer(cb)
+	f.waitHandled(cb)
+	select {
+	case ev := <-ended:
+		t.Fatalf("a Revoke of a member who is no approver ended the grant: %+v", ev)
+	default:
+	}
+	cb = f.tap(groupTap(approverID, m.MsgID, dataRevoke+id))
+	if got := f.waitAnswer(cb).str("text"); got != tapCountedRevoke {
+		t.Errorf("Ana's popup %q, want %q", got, tapCountedRevoke)
+	}
+	select {
+	case ev := <-ended:
+		if ev.UserID != approverID || ev.ChatID != groupChat {
+			t.Errorf("grant_ended %+v, want revoked by Ana in the group", ev)
+		}
+	case <-time.After(waitLimit):
+		t.Fatal("the grant did not end")
+	}
+	late := f.tap(groupTap(cemID, m.MsgID, dataRevoke+id))
+	if got := f.waitAnswer(late).str("text"); got == tapAlreadyCounted {
+		t.Errorf("a late Revoke shows %q", got)
+	}
+}
+
+// TestGroupSecondTapBeforeEnd: the second tap of the person who decided,
+// before the message is edited, gets "already counted" too; another
+// approver's late tap does not.
+func TestGroupSecondTapBeforeEnd(t *testing.T) {
+	f := newFake(t)
+	ce := newCoreEnvWith(t, f, groupConfig())
+	release := f.hold("editMessageText")
+	released := false
+	defer func() {
+		if !released {
+			release()
+		}
+	}()
+	ch := ce.decide(secretsRequest("github-token"))
+	ce.waitTimers(t, 1)
+	m := groupMessages(f)[0]
+	id := m.requestID()
+	f.tap(groupTap(cemID, m.MsgID, dataOnce+id))
+	if r := waitResult(t, ch); !r.Allowed {
+		t.Fatalf("result %+v, want allowed", r)
+	}
+	again := f.tap(groupTap(cemID, m.MsgID, dataOnce+id))
+	if got := f.waitAnswer(again).str("text"); got != tapAlreadyCounted {
+		t.Errorf("Cem's second popup %q, want %q", got, tapAlreadyCounted)
+	}
+	release() // the edits of End, and of the late tap, go through now
+	released = true
+	other := f.tap(groupTap(secondID, m.MsgID, dataOnce+id))
+	if got := f.waitAnswer(other).str("text"); got != tapEnded {
+		t.Errorf("Bea's popup %q, want %q", got, tapEnded)
+	}
 }
 
 // TestGroupUnknownMessage: a tap of an approver of the block in the

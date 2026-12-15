@@ -287,6 +287,9 @@ func (c *Core) endWhere(cause func(*grant) audit.EndCause) []audit.GrantEnded {
 			ge := audit.GrantEnded{Subject: g.origin, Cause: w, UsesLeft: max(g.uses, 0)}
 			if w == audit.EndRevoked {
 				ge.UserID = g.revokedBy
+				if g.revokedBy != 0 {
+					ge.ChatID = g.prompt.Chat
+				}
 			}
 			ended = append(ended, ge)
 			c.queueMessage(g, w)

@@ -218,8 +218,15 @@ func (a *Approver) handle(ctx context.Context, u update, answer func(approval.An
 		return
 	}
 	err := answer(ans)
+	if err == nil && (ans.Action == audit.AnswerApproveOnce || ans.Action == audit.AnswerApproveWindow ||
+		ans.Action == audit.AnswerDeny) {
+		a.noteDecider(q)
+	}
 	text, cause := tapResult(ans.Action, err, func(id int64) string { return a.byName(id, q.From.ID) })
-	if a.counted(q, err) {
+	if (ans.Action == audit.AnswerApproveOnce || ans.Action == audit.AnswerApproveWindow ||
+		ans.Action == audit.AnswerDeny) && a.counted(q, err) {
+		// Never for a Revoke or a Renew: a late one must say that it
+		// did not count.
 		text = tapAlreadyCounted
 	}
 	if changedDeny {
@@ -258,6 +265,18 @@ func (a *Approver) handle(ctx context.Context, u update, answer func(approval.An
 	if changedDeny {
 		// After the core, so that a slow alert cannot delay the Deny.
 		a.alertChanged(ctx, q)
+	}
+}
+
+// noteDecider notes who decided the request of a message in a group
+// chat, at once, so that a second tap of that person before End gets
+// "already counted" too.
+func (a *Approver) noteDecider(q *callbackQuery) {
+	m := messageID(q.Message.Chat.ID, q.Message.MessageID)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if e := a.sent[m]; e != nil && e.chat != 0 && e.decidedBy == 0 {
+		e.decidedBy = q.From.ID
 	}
 }
 
@@ -453,6 +472,10 @@ func (a *Approver) changed(ctx context.Context, q *callbackQuery, ans approval.A
 // counted" for a second tap, in a group chat, of the person who decided
 // its request; else that the request has ended.
 func lateText(sent sentMessage, q *callbackQuery) string {
+	if action, _, ok := parseData(q.Data); !ok || (action != audit.AnswerApproveOnce &&
+		action != audit.AnswerApproveWindow && action != audit.AnswerDeny) {
+		return tapEnded
+	}
 	if sent.chat != 0 && sent.decidedBy != 0 && sent.decidedBy == q.From.ID {
 		return tapAlreadyCounted
 	}
