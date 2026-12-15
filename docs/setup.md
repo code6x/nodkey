@@ -593,7 +593,9 @@ window = "15m"
   loses its buttons. A second tap of the same person shows "Your tap
   already counted."
 - Revoke on the message of a scheduled grant in the group counts only
-  from the block's approvers. The warning before the end of a standing
+  from an approver of the grant: the block's approvers, and, for a
+  request in parts, also the approvers of its other parts (their own
+  messages have no Revoke button). A Revoke only takes access away. The warning before the end of a standing
   grant, with its Renew button, goes privately to them, as before.
   `/grants` works only in your private chat with the bot. Notices still
   go to `notice_chat_id`, and alerts to each approver privately.
