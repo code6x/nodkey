@@ -41,6 +41,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -190,6 +191,12 @@ type Approver struct {
 	// changedAlertAt is when the last alert about a changed message went
 	// out.
 	changedAlertAt time.Time
+	// groups are the request chats of the config in use ([access.*]
+	// request_chat_id; SetChats), which CheckChats found to be
+	// supergroups. A tap of an approver on a message there that the
+	// approver does not know, such as one from before a restart, goes to
+	// the core, which refuses it.
+	groups map[int64]bool
 }
 
 // sentMessage is what the approver knows about a message that Ask sent.
@@ -206,7 +213,13 @@ type sentMessage struct {
 	held   bool
 	heldID string
 	// user is the approver that the message went to: its private chat.
+	// It is 0 for a message in a group chat.
 	user int64
+	// chat is the group chat ([access.*] request_chat_id) of a message
+	// that went to a group, or 0 for a private chat. decidedBy is then the
+	// user ID of who decided its request, once End knows it.
+	chat      int64
+	decidedBy int64
 	// group is the message that the core knows for the request of this
 	// message: the message itself with one approver; with more, the first
 	// message of the request. It is "" while Ask still sends the
@@ -334,6 +347,7 @@ func newApprover(cfg config.Telegram, opts Options, read func(string) ([]byte, e
 		sent:        make(map[approval.MessageID]*sentMessage),
 		listed:      make(map[int64][]time.Time),
 		moreReports: make(map[int64]*reportWindow),
+		groups:      make(map[int64]bool),
 	}, nil
 }
 
@@ -365,6 +379,15 @@ func (a *Approver) Ask(ctx context.Context, p approval.Prompt) (approval.Shown, 
 	to, err := a.recipients(p.Approvers)
 	if err != nil {
 		return approval.Shown{}, err
+	}
+	if p.Chat != 0 {
+		// One message to the group chat of the block, in place of the
+		// private chats (DESIGN.md section 7, "A group chat for a block").
+		m, err := a.sendToGroup(ctx, p.Chat, t.html.String(), kb)
+		if err != nil {
+			return approval.Shown{}, err
+		}
+		return approval.Shown{ID: m, Text: t.plain.String() + "\n" + buttonsLine(kb)}, nil
 	}
 	m, failed, err := a.sendToAll(ctx, to, t.html.String(), kb)
 	if err != nil {
@@ -468,6 +491,76 @@ func (a *Approver) sendTo(ctx context.Context, user int64, html string, kb inlin
 	return m, nil
 }
 
+// sendToGroup sends html with the buttons kb to the group chat, and
+// remembers the message. The answer must name that chat.
+func (a *Approver) sendToGroup(ctx context.Context, chat int64, html string, kb inlineKeyboard) (approval.MessageID, error) {
+	if !config.IsSupergroupID(chat) {
+		return "", errors.New("telegram: the prompt is not valid: the request chat is not a supergroup")
+	}
+	var sent message
+	err := a.api.call(ctx, "sendMessage", sendMessageParams{
+		ChatID:             chat,
+		Text:               html,
+		ParseMode:          "HTML",
+		LinkPreviewOptions: noPreview,
+		ReplyMarkup:        &kb,
+	}, &sent)
+	if err != nil {
+		a.log.LogAttrs(ctx, slog.LevelWarn, "telegram: cannot send the message to the request chat; check that "+
+			"the bot is a member of the group and may post there", slog.Int64("chat_id", chat),
+			slog.String("error", err.Error()))
+		return "", err
+	}
+	if sent.MessageID <= 0 || sent.Chat.ID != chat {
+		return "", errors.New("telegram: sendMessage: the answer names another chat, or no message")
+	}
+	m := messageID(sent.Chat.ID, sent.MessageID)
+	a.mu.Lock()
+	e := a.entryLocked(m)
+	e.keyboard, e.chat = kb.InlineKeyboard, chat
+	a.mu.Unlock()
+	a.join([]approval.MessageID{m})
+	return m, nil
+}
+
+// CheckChats asks Telegram (getChat) for each request chat of chats, by
+// [access.*] block name. Each must be a supergroup that the bot can
+// open. The broker calls it at start and at reload, and refuses a
+// config when it fails (DESIGN.md section 7). The error names the block
+// and the key, and says how to fix it. It changes nothing: SetChats
+// does, once the config is in use.
+func (a *Approver) CheckChats(ctx context.Context, chats map[string]int64) error {
+	for _, name := range slices.Sorted(maps.Keys(chats)) {
+		id := chats[name]
+		at := "[access." + name + "] request_chat_id"
+		if !config.IsSupergroupID(id) {
+			return fmt.Errorf("%s: %d is not the chat ID of a supergroup; a supergroup ID starts with -100", at, id)
+		}
+		var c chat
+		if err := a.api.call(ctx, "getChat", getChatParams{ChatID: id}, &c); err != nil {
+			return fmt.Errorf("%s: Telegram cannot open the chat %d (%s); add the bot to the group, check the ID, "+
+				"and try again (docs/setup.md, \"A group chat for a block\")", at, id, err.Error())
+		}
+		if c.ID != id || c.Type != "supergroup" {
+			return fmt.Errorf("%s: the chat %d is not a supergroup; use the ID of a supergroup "+
+				"(docs/setup.md, \"A group chat for a block\")", at, id)
+		}
+	}
+	return nil
+}
+
+// SetChats sets the request chats of the config in use, by [access.*]
+// block name, after CheckChats passed on them. It replaces the chats of
+// before.
+func (a *Approver) SetChats(chats map[string]int64) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.groups = make(map[int64]bool, len(chats))
+	for _, id := range chats {
+		a.groups[id] = true
+	}
+}
+
 // End updates the message m after its request ended: the same lines, with
 // the result instead of the expiry, and no buttons. It always sends an
 // empty keyboard. An edit without a keyboard removes the buttons too (the
@@ -479,16 +572,34 @@ func (a *Approver) sendTo(ctx context.Context, user int64, html string, kb inlin
 // message of the approver who answered says "by you", the others say who.
 func (a *Approver) End(ctx context.Context, m approval.MessageID, p approval.Prompt, e approval.Ending) error {
 	chatID, _, ok := parseMessageID(m)
-	if !ok || !a.isApprover(chatID) {
+	sent, known := a.lookup(m)
+	// A group message: also when the approver forgot it, since the core
+	// gives only IDs that Ask returned, and a supergroup is never a user.
+	group := (known && sent.chat != 0 && sent.chat == chatID) || config.IsSupergroupID(chatID)
+	if !ok || (!a.isApprover(chatID) && !group) {
 		return errors.New("telegram: End: the message ID is not one that Ask returned")
 	}
 	members := a.membersOf(m)
 	texts := make([]string, len(members))
 	for i, x := range members {
 		user, _, _ := parseMessageID(x)
-		t := endingTextBy(p, e, a.byName(e.By, user), a.byName(e.EndedBy, user))
-		t.write(partLines(p, e, func(id int64) string { return a.byName(id, user) }))
+		name := func(id int64) string { return a.byName(id, user) }
+		if group {
+			// Everyone in the group sees it: never "you".
+			name = a.groupName
+		}
+		t := endingTextBy(p, e, name(e.By), name(e.EndedBy))
+		t.write(partLines(p, e, name))
 		texts[i] = t.html.String()
+	}
+	if group {
+		a.mu.Lock()
+		x := a.entryLocked(m)
+		x.chat = chatID // also when the approver had forgotten m
+		if e.Answer != "" && e.By != 0 {
+			x.decidedBy = e.By
+		}
+		a.mu.Unlock()
 	}
 	if e.Revoke {
 		// The message of a scheduled grant that started: it keeps the
@@ -557,6 +668,24 @@ func (a *Approver) byName(id, viewer int64) string {
 		return "you"
 	}
 	return a.names.ApproverName(id)
+}
+
+// groupName returns how a message in a group chat names the approver id:
+// the name from the config, or the user ID; "an approver" when it is
+// not known.
+func (a *Approver) groupName(id int64) string {
+	if id == 0 {
+		return "an approver"
+	}
+	return a.names.ApproverName(id)
+}
+
+// isRequestChat reports whether id is a request chat that CheckChats
+// found to be a supergroup.
+func (a *Approver) isRequestChat(id int64) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.groups[id]
 }
 
 // isApprover reports whether id is the user ID of an approver.

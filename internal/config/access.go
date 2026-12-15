@@ -22,11 +22,17 @@ type Access struct {
 	// every approver of the broker (DESIGN.md section 7, "Approvers of a
 	// block").
 	Approvers []int64
+	// RequestChatID is the Telegram supergroup of request_chat_id: the
+	// part of a request for this block goes there as one message, in
+	// place of private chats (DESIGN.md section 7, "A group chat for a
+	// block"). 0 means private chats.
+	RequestChatID int64
 }
 
 type accessSection struct {
-	Clients   []string `toml:"clients"`
-	Approvers *[]any   `toml:"approvers"`
+	Clients       []string `toml:"clients"`
+	Approvers     *[]any   `toml:"approvers"`
+	RequestChatID *int64   `toml:"request_chat_id"`
 	ruleKeys
 }
 
@@ -46,6 +52,8 @@ type Row struct {
 	// of [telegram] user_ids, or nil for every approver of the broker:
 	// the old form, or a block without approvers.
 	Approvers []int64
+	// RequestChatID is the block's request_chat_id, or 0.
+	RequestChatID int64
 }
 
 // FromBlock reports whether the row comes from an [access.*] block.
@@ -82,7 +90,7 @@ func rowOf(clients []string, rule Rule, blocks []Access, client string) (Row, bo
 			return Row{}, false // one block per client per section
 		}
 		row, found = Row{Client: client, Access: a.Name, Clients: a.Clients, Rule: a.Rule,
-			Approvers: a.Approvers}, true
+			Approvers: a.Approvers, RequestChatID: a.RequestChatID}, true
 	}
 	return row, found
 }
@@ -155,12 +163,13 @@ func (l Logins) RowFor(id, client string) (Row, bool) {
 }
 
 // SameRow reports whether two rows allow the same: the same client, the
-// same block, the same rule and the same approvers. Other clients of the
+// same block, the same rule, the same approvers and the same request
+// chat. Other clients of the
 // block do not count; for "never", each row must have exactly one client,
 // which is checked where the row is used.
 func SameRow(a, b Row) bool {
 	return a.Client == b.Client && a.Access == b.Access && reflect.DeepEqual(a.Rule, b.Rule) &&
-		slices.Equal(a.Approvers, b.Approvers)
+		slices.Equal(a.Approvers, b.Approvers) && a.RequestChatID == b.RequestChatID
 }
 
 // TableRow is a Row with the section it belongs to.
@@ -266,9 +275,58 @@ func (b *Broker) addAccess(m map[string]accessSection) error {
 		if err != nil {
 			return err
 		}
-		b.Access[name] = Access{Name: name, Clients: clients, Rule: rule, Approvers: approvers}
+		chat, err := b.requestChat(sec, s.RequestChatID)
+		if err != nil {
+			return err
+		}
+		b.Access[name] = Access{Name: name, Clients: clients, Rule: rule, Approvers: approvers, RequestChatID: chat}
 	}
 	return nil
+}
+
+// Supergroup IDs: Telegram gives a supergroup the chat ID -100 followed
+// by its own number, so every such ID is below minSupergroup. maxChatID
+// bounds IDs to the 52 bits that Telegram promises.
+const (
+	minSupergroup = -1_000_000_000_000
+	maxChatID     = 1<<52 - 1
+)
+
+// IsSupergroupID reports whether id has the form of the chat ID of a
+// Telegram supergroup.
+func IsSupergroupID(id int64) bool { return id < minSupergroup && id >= -maxChatID }
+
+// requestChat checks the request_chat_id key of an [access.*] block: the
+// channel is Telegram, and the ID has the form of a supergroup. The
+// broker also asks Telegram (getChat) at start and at reload. It returns
+// 0 when the key is not in the file.
+func (b *Broker) requestChat(sec string, id *int64) (int64, error) {
+	if id == nil {
+		return 0, nil
+	}
+	at := place(sec, "request_chat_id")
+	if b.Ntfy != nil {
+		return 0, fmt.Errorf("%s: needs [telegram]; ntfy cannot tell who tapped, so remove request_chat_id "+
+			"(docs/setup.md, \"A group chat for a block\")", at)
+	}
+	if !IsSupergroupID(*id) {
+		return 0, fmt.Errorf("%s: %d is not the chat ID of a supergroup; a supergroup ID starts with -100, "+
+			"such as -1001234567890 (docs/setup.md, \"A group chat for a block\")", at, *id)
+	}
+	return *id, nil
+}
+
+// RequestChats returns the request_chat_id of each [access.*] block that
+// has one, by block name. The broker checks each with Telegram (getChat)
+// at start and at reload.
+func (b *Broker) RequestChats() map[string]int64 {
+	out := make(map[string]int64)
+	for n, a := range b.Access {
+		if a.RequestChatID != 0 {
+			out[n] = a.RequestChatID
+		}
+	}
+	return out
 }
 
 // blockApprovers checks the approvers key of an [access.*] block: each
@@ -394,7 +452,7 @@ func (b *Broker) accessList(sec string, names []string, clients []string, k rule
 			in[c] = n
 		}
 		blocks = append(blocks, Access{Name: a.Name, Clients: slices.Clone(a.Clients), Rule: a.Rule,
-			Approvers: slices.Clone(a.Approvers)})
+			Approvers: slices.Clone(a.Approvers), RequestChatID: a.RequestChatID})
 	}
 	return blocks, nil
 }

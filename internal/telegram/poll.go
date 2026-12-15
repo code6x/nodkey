@@ -52,6 +52,9 @@ const (
 	tapRefused       = "This button does not count."
 	tapChanged       = "Someone else changed this message. This tap does not count."
 	tapChangedDenied = "Denied. Someone else changed this message."
+	// tapAlreadyCounted: a second tap, in a group chat, of the person
+	// whose tap counted on this message.
+	tapAlreadyCounted = "Your tap already counted."
 )
 
 // Run gets the button presses with long polling (getUpdates) and passes
@@ -195,7 +198,7 @@ func (a *Approver) handle(ctx context.Context, u update, answer func(approval.An
 	ans, cause, sending := a.check(q)
 	if cause != "" {
 		text := tapRefused
-		if !a.isApprover(q.From.ID) {
+		if !a.isApprover(q.From.ID) || q.From.IsBot {
 			text = "" // say nothing to other users
 		}
 		a.answerTap(tctx, q, text)
@@ -215,7 +218,17 @@ func (a *Approver) handle(ctx context.Context, u update, answer func(approval.An
 		return
 	}
 	err := answer(ans)
+	if err == nil && (ans.Action == audit.AnswerApproveOnce || ans.Action == audit.AnswerApproveWindow ||
+		ans.Action == audit.AnswerDeny) {
+		a.noteDecider(q)
+	}
 	text, cause := tapResult(ans.Action, err, func(id int64) string { return a.byName(id, q.From.ID) })
+	if (ans.Action == audit.AnswerApproveOnce || ans.Action == audit.AnswerApproveWindow ||
+		ans.Action == audit.AnswerDeny) && a.counted(q, err) {
+		// Never for a Revoke or a Renew: a late one must say that it
+		// did not count.
+		text = tapAlreadyCounted
+	}
 	if changedDeny {
 		// A Deny on a message that someone else changed (see changed).
 		// Like every tap on that message, it is reported with cause
@@ -255,6 +268,33 @@ func (a *Approver) handle(ctx context.Context, u update, answer func(approval.An
 	}
 }
 
+// noteDecider notes who decided the request of a message in a group
+// chat, at once, so that a second tap of that person before End gets
+// "already counted" too.
+func (a *Approver) noteDecider(q *callbackQuery) {
+	m := messageID(q.Message.Chat.ID, q.Message.MessageID)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if e := a.sent[m]; e != nil && e.chat != 0 && e.decidedBy == 0 {
+		e.decidedBy = q.From.ID
+	}
+}
+
+// counted reports whether err refuses a second tap, on a message in a
+// group chat, of the person whose tap already counted there: on a part
+// that this person approved, or on a request that this person decided.
+func (a *Approver) counted(q *callbackQuery, err error) bool {
+	sent, known := a.lookup(messageID(q.Message.Chat.ID, q.Message.MessageID))
+	if !known || sent.chat == 0 {
+		return false
+	}
+	var decided *approval.DecidedError
+	if errors.As(err, &decided) {
+		return decided.By == q.From.ID
+	}
+	return errors.Is(err, approval.ErrUnknownRequest) && sent.decidedBy == q.From.ID
+}
+
 // tapResult returns what the phone shows after the core's answer err to a
 // press of the button action, and why the press did not count: "" when it
 // counted, or when it came too early (approval.ErrTooEarly), so that it is
@@ -287,26 +327,43 @@ func tapResult(action audit.Answer, err error, names func(int64) string) (string
 
 // check makes the checks of the Telegram code: the user, the chat, the
 // message and the button data. It returns the answer for the core, or why
-// the press does not count. The press must come from an approver, in the
+// the press does not count. The press must come from an approver who is
+// not a bot, on a message that was not forwarded, and either in the
 // private chat with that approver, on a message that went to that
-// approver. The answer names the message that the core knows for the
-// request of that message (coreMessage).
+// approver, or in a request chat ([access.*] request_chat_id), a
+// supergroup, on a message of the broker there. The core then checks
+// that the approver is one of the part's (DESIGN.md section 7). The
+// answer names the message that the core knows for the request of that
+// message (coreMessage).
 //
 // sending is true when Ask still sends the other messages of the request
 // of the tapped message (coreMessage).
 func (a *Approver) check(q *callbackQuery) (ans approval.Answer, cause audit.TapCause, sending bool) {
 	switch {
+	case q.From.IsBot:
+		return approval.Answer{}, audit.TapBot, false
 	case !a.isApprover(q.From.ID):
 		return approval.Answer{}, audit.TapOtherUser, false
 	case q.InlineMessageID != "":
 		return approval.Answer{}, audit.TapInlineMessage, false
 	case q.Message == nil || q.Message.MessageID <= 0:
 		return approval.Answer{}, audit.TapNoMessage, false
+	case forwarded(q.Message):
+		return approval.Answer{}, audit.TapForwarded, false
+	}
+	m := messageID(q.Message.Chat.ID, q.Message.MessageID)
+	sent, known := a.lookup(m)
+	switch {
+	case known && sent.chat != 0, q.Message.Chat.Type == "supergroup" && a.isRequestChat(q.Message.Chat.ID):
+		// A message in a request chat: the tap must be in that very
+		// supergroup.
+		if q.Message.Chat.Type != "supergroup" || (known && sent.chat != q.Message.Chat.ID) {
+			return approval.Answer{}, audit.TapOtherChat, false
+		}
 	case q.Message.Chat.Type != "private" || q.Message.Chat.ID != q.From.ID:
 		return approval.Answer{}, audit.TapOtherChat, false
 	}
-	m := messageID(q.Message.Chat.ID, q.Message.MessageID)
-	if sent, known := a.lookup(m); known && sent.user != 0 && sent.user != q.From.ID {
+	if known && sent.user != 0 && sent.user != q.From.ID {
 		// The message went to another approver. The message ID holds the
 		// chat, so only a bug could get here.
 		return approval.Answer{}, audit.TapOtherChat, false
@@ -323,6 +380,12 @@ func (a *Approver) check(q *callbackQuery) (ans approval.Answer, cause audit.Tap
 		UserID:    q.From.ID,
 		Own:       ownOf(m, core),
 	}, "", sending
+}
+
+// forwarded reports whether m is a forwarded copy of a message.
+func forwarded(m *message) bool {
+	origin := strings.TrimSpace(string(m.ForwardOrigin))
+	return (origin != "" && origin != "null") || m.ForwardDate != 0 || m.IsAutomaticForward
 }
 
 // changed handles a press on a message that is not as Ask sent it: it was
@@ -380,7 +443,7 @@ func (a *Approver) changed(ctx context.Context, q *callbackQuery, ans approval.A
 			a.alertChanged(ctx, q)
 			return true, false
 		}
-		a.answerTap(ctx, q, tapEnded)
+		a.answerTap(ctx, q, lateText(sent, q))
 		a.report(ctx, q, audit.TapUnknownRequest)
 		return true, false
 	}
@@ -399,10 +462,24 @@ func (a *Approver) changed(ctx context.Context, q *callbackQuery, ans approval.A
 		a.alertChanged(ctx, q)
 		return true, false
 	}
-	a.answerTap(ctx, q, tapEnded)
+	a.answerTap(ctx, q, lateText(sent, q))
 	a.report(ctx, q, audit.TapUnknownRequest)
 	a.ended(ctx, q.Message)
 	return true, false
+}
+
+// lateText is the popup of a late tap on the message sent: "already
+// counted" for a second tap, in a group chat, of the person who decided
+// its request; else that the request has ended.
+func lateText(sent sentMessage, q *callbackQuery) string {
+	if action, _, ok := parseData(q.Data); !ok || (action != audit.AnswerApproveOnce &&
+		action != audit.AnswerApproveWindow && action != audit.AnswerDeny) {
+		return tapEnded
+	}
+	if sent.chat != 0 && sent.decidedBy != 0 && sent.decidedBy == q.From.ID {
+		return tapAlreadyCounted
+	}
+	return tapEnded
 }
 
 // alertChanged alerts that someone else changed a message of the broker

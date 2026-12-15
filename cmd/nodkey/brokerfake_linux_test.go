@@ -352,6 +352,14 @@ func (f *fakeTelegram) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeTelegram(w, http.StatusOK, message(p.MessageID))
 	case "answerCallbackQuery":
 		writeTelegram(w, http.StatusOK, `{"ok":true,"result":true}`)
+	case "getChat":
+		// Every chat is a supergroup, except missingChat, which the bot
+		// cannot open.
+		if p.ChatID == missingChat {
+			writeTelegram(w, http.StatusBadRequest, `{"ok":false,"error_code":400,"description":"Bad Request: chat not found"}`)
+			return
+		}
+		writeTelegram(w, http.StatusOK, fmt.Sprintf(`{"ok":true,"result":{"id":%d,"type":"supergroup"}}`, p.ChatID))
 	default:
 		writeTelegram(w, http.StatusNotFound, `{"ok":false,"error_code":404,"description":"Not Found"}`)
 	}

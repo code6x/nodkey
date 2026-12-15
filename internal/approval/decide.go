@@ -41,6 +41,9 @@ type item struct {
 	// approvers are the approvers of that row (config.Row.Approvers):
 	// nil for every approver.
 	approvers []int64
+	// chat is the request chat of that row (config.Row.RequestChatID): a
+	// supergroup, or 0 for private chats.
+	chat int64
 }
 
 // pending is one request inside Decide.
@@ -127,6 +130,12 @@ func (p *pending) partPrompt(now moment, i int) Prompt {
 	pr := p.basePrompt(now)
 	pt := p.parts[i]
 	pr.Approvers = slices.Clone(pt.approvers)
+	if pt.chat != 0 {
+		pr.Chat = pt.chat
+		for _, id := range pt.approvers {
+			pr.ApproverNames = append(pr.ApproverNames, p.cfg.Telegram.ApproverName(id))
+		}
+	}
 	pr.Once, pr.WindowMinutes = pt.once, pt.windowMinutes
 	if len(p.parts) > 1 {
 		if labels := p.partLabels(pt); len(labels) > 0 {
@@ -733,7 +742,7 @@ func (c *Core) Answer(a Answer) error {
 			// A late tap for this part: it changes nothing, so a later
 			// tap never makes a window that the deciding approver did
 			// not choose.
-			return p.partError(i, &DecidedError{By: c.shownBy(pt.approvals[0].userID)})
+			return p.partError(i, &DecidedError{By: c.shownOn(pt, pt.approvals[0].userID)})
 		}
 		c.decisions++
 		tap.seq = c.decisions
@@ -745,6 +754,7 @@ func (c *Core) Answer(a Answer) error {
 	res := c.newResult(p)
 	res.Answer = a.Action
 	res.UserID = a.UserID
+	res.ChatID = pt.chat
 	res.Channel = c.channel()
 	res.part = i
 	switch {
@@ -793,20 +803,35 @@ func ownMessage(each map[int64]MessageID, a Answer) bool {
 	return ok && m != "" && m == own
 }
 
+// shownOn is shownBy for the message of the part pt: a message in a
+// group chat always names who decided, as everyone in the group sees it,
+// so "you" would be wrong there.
+func (c *Core) shownOn(pt *part, id int64) int64 { return c.shownIn(pt.chat, id) }
+
+// shownIn is shownBy for a message in the request chat chat (0 for a
+// private chat).
+func (c *Core) shownIn(chat, id int64) int64 {
+	if chat != 0 {
+		return id
+	}
+	return c.shownBy(id)
+}
+
 // end updates the message of the part pt of p after p ended.
 func (c *Core) end(ctx context.Context, p *pending, pt *part, res *Result) {
 	prompt := pt.prompt
-	e := Ending{Answer: res.Answer, WindowMinutes: res.WindowMinutes, Cause: res.Cause, At: res.at, By: c.shownBy(res.UserID)}
+	by := func(id int64) int64 { return c.shownOn(pt, id) }
+	e := Ending{Answer: res.Answer, WindowMinutes: res.WindowMinutes, Cause: res.Cause, At: res.at, By: by(res.UserID)}
 	if len(p.parts) > 1 {
 		parts := slices.Clone(res.parts)
 		for j := range parts {
-			parts[j].By = c.shownBy(parts[j].By)
+			parts[j].By = by(parts[j].By)
 		}
 		e.Parts = &parts
 		if res.Allowed && len(pt.approvals) > 0 {
 			// The message of each part says how its own part was approved.
 			t := pt.approvals[0]
-			e.Answer, e.WindowMinutes, e.By = t.answer, t.windowMinutes, c.shownBy(t.userID)
+			e.Answer, e.WindowMinutes, e.By = t.answer, t.windowMinutes, by(t.userID)
 		}
 	}
 	// The client may have hung up, or the approver stopped polling; the

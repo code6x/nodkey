@@ -287,6 +287,9 @@ func (c *Core) endWhere(cause func(*grant) audit.EndCause) []audit.GrantEnded {
 			ge := audit.GrantEnded{Subject: g.origin, Cause: w, UsesLeft: max(g.uses, 0)}
 			if w == audit.EndRevoked {
 				ge.UserID = g.revokedBy
+				if g.revokedBy != 0 {
+					ge.ChatID = g.prompt.Chat
+				}
 			}
 			ended = append(ended, ge)
 			c.queueMessage(g, w)
@@ -322,7 +325,7 @@ func (c *Core) queueMessage(g *grant, why audit.EndCause) {
 		msg:    g.msg,
 		prompt: g.prompt,
 		ending: Ending{Answer: audit.AnswerApproveOnce, At: at, GrantEnd: why, UsesLeft: left, Approved: g.approved,
-			By: c.shownBy(g.approvedBy), EndedBy: c.shownBy(endedBy)},
+			By: c.shownIn(g.prompt.Chat, g.approvedBy), EndedBy: c.shownIn(g.prompt.Chat, endedBy)},
 		notice: why == audit.EndEnded && left > 0, grantID: g.id,
 	})
 	c.wakeGrants()
@@ -805,7 +808,7 @@ func (c *Core) startScheduled(r *Result, now moment) {
 	if r.msg != "" {
 		g.msg, g.prompt, g.approved, g.approvedBy, g.each = r.msg, r.prompt, r.at, r.UserID, r.each
 		c.msgQueue = append(c.msgQueue, msgUpdate{msg: g.msg, prompt: g.prompt,
-			ending: Ending{Answer: audit.AnswerApproveOnce, At: r.at, Revoke: true, By: c.shownBy(g.approvedBy)}})
+			ending: Ending{Answer: audit.AnswerApproveOnce, At: r.at, Revoke: true, By: c.shownIn(g.prompt.Chat, g.approvedBy)}})
 	}
 	c.wakeGrants()
 }

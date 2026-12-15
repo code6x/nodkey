@@ -545,6 +545,15 @@ func (l Logins) anyItemAccess() bool {
 	return false
 }
 
+// chatText names the request chat of a row: the group chat ID, or the
+// private chats.
+func chatText(id int64) string {
+	if id == 0 {
+		return "private chats"
+	}
+	return "group chat " + strconv.FormatInt(id, 10)
+}
+
 // blockText names the block of a row for config-diff: access "NAME", or
 // the old form.
 func blockText(r Row) string {
@@ -570,6 +579,10 @@ func (d *differ) rows(group, name, what, verb string, old, next map[string]Row) 
 				d.add(group, name, true, "%s: client %s gets it with NO tap (%s)%s", what, q(c), blockText(n),
 					neverText(n.Rule))
 			}
+			if n.RequestChatID != 0 {
+				d.add(group, name, true, "%s: client %s: requests go to the group chat %d; every member sees them (%s)",
+					what, q(c), n.RequestChatID, blockText(n))
+			}
 			continue
 		case !inNew:
 			d.add(group, name, false, "%s: client %s may no longer %s (was %s)", what, q(c), verb, blockText(o))
@@ -584,6 +597,13 @@ func (d *differ) rows(group, name, what, verb string, old, next map[string]Row) 
 			// waiting requests are denied (DESIGN.md section 7).
 			d.add(group, name, true, "%s: approvers changed from %s to %s (%s)", cw,
 				approverText(d.oldTG, o.Approvers), approverText(d.newTG, n.Approvers), blockText(n))
+		}
+		if o.RequestChatID != n.RequestChatID {
+			// Who sees the requests changes: the grants of the row end,
+			// and its waiting requests are denied (DESIGN.md section 7).
+			// A new or other group is marked: its members see them.
+			d.add(group, name, n.RequestChatID != 0, "%s: request chat changed from %s to %s (%s)", cw,
+				chatText(o.RequestChatID), chatText(n.RequestChatID), blockText(n))
 		}
 		if n.Rule.Ask == AskNever && o.Rule.Ask != AskNever {
 			d.add(group, name, true, "%s: client %s gets it with NO tap (%s)", what, q(c), blockText(n))

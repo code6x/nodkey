@@ -283,6 +283,9 @@ func checkPrompt(p approval.Prompt, notice bool) error {
 	if err := checkParts(p, notice); err != nil {
 		return err
 	}
+	if err := checkChat(p, notice); err != nil {
+		return err
+	}
 	switch p.Kind {
 	case audit.KindWebLogin:
 		if len(p.Secrets) != 0 || p.Key != "" || len(p.Hosts) != 0 || p.HostKey != "" || p.RemoteUser != "" ||
@@ -511,9 +514,18 @@ func body(p approval.Prompt, notice bool, cv claimedValues, c caps) *text {
 			"when every part is approved")
 		for i, pi := range p.Parts {
 			if i+1 != p.Part {
-				verified("part "+strconv.Itoa(i+1), strings.Join(pi.Secrets, ", ")+": "+approversText(pi))
+				where := ""
+				if pi.Chat != 0 {
+					where = ", in a group chat"
+				}
+				verified("part "+strconv.Itoa(i+1), strings.Join(pi.Secrets, ", ")+": "+approversText(pi)+where)
 			}
 		}
+	}
+	if p.Chat != 0 {
+		// A message in a group chat: every member sees it, but only these
+		// approvers' taps count (DESIGN.md section 7).
+		verified("approvers", approversText(approval.PartInfo{Names: p.ApproverNames})+"; only their taps count")
 	}
 	switch p.Kind {
 	case audit.KindSecrets:
@@ -612,6 +624,27 @@ func checkParts(p approval.Prompt, notice bool) error {
 			if !partNamePattern.MatchString(n) {
 				return bad
 			}
+		}
+	}
+	return nil
+}
+
+// checkChat checks the request chat of a prompt: a supergroup ID, never
+// on a notice, and a name for each approver.
+func checkChat(p approval.Prompt, notice bool) error {
+	bad := errors.New("telegram: the prompt is not valid: the request chat")
+	if p.Chat == 0 {
+		if len(p.ApproverNames) != 0 {
+			return bad
+		}
+		return nil
+	}
+	if notice || !config.IsSupergroupID(p.Chat) || len(p.ApproverNames) != len(p.Approvers) {
+		return bad
+	}
+	for _, n := range p.ApproverNames {
+		if !partNamePattern.MatchString(n) {
+			return bad
 		}
 	}
 	return nil

@@ -279,6 +279,10 @@ func (f *fakeTelegram) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeBody(w, http.StatusOK, `{"ok":true,"result":`+string(msg)+`}`)
 	case "answerCallbackQuery":
 		writeBody(w, http.StatusOK, `{"ok":true,"result":true}`)
+	case "getChat":
+		// A supergroup by default; a test can answer otherwise with reply.
+		c, _ := json.Marshal(map[string]any{"id": call.num("chat_id"), "type": "supergroup", "title": "a group"})
+		writeBody(w, http.StatusOK, `{"ok":true,"result":`+string(c)+`}`)
 	default:
 		writeBody(w, http.StatusNotFound, `{"ok":false,"error_code":404,"description":"Not Found"}`)
 	}
@@ -426,6 +430,9 @@ type tapSpec struct {
 	edited bool // the press says the message was edited
 	markup any  // the buttons in the press, instead of the fake's
 	bare   bool // the press holds no buttons and no edit date
+	// bot: the press is from a bot; forwarded: on a forwarded message.
+	bot       bool
+	forwarded bool
 }
 
 // goodTap returns a press by the approver in the private chat on message
@@ -443,7 +450,7 @@ func (f *fakeTelegram) tap(s tapSpec) string {
 	id := "cb" + strconv.Itoa(f.nextTap)
 	q := map[string]any{
 		"id":            id,
-		"from":          map[string]any{"id": s.from, "is_bot": false, "first_name": "Test"},
+		"from":          map[string]any{"id": s.from, "is_bot": s.bot, "first_name": "Test"},
 		"chat_instance": "42",
 		"data":          s.data,
 	}
@@ -476,6 +483,10 @@ func (f *fakeTelegram) tap(s tapSpec) string {
 		}
 		if s.markup != nil {
 			m["reply_markup"] = s.markup
+		}
+		if s.forwarded {
+			m["forward_origin"] = map[string]any{"type": "hidden_user", "date": 1, "sender_user_name": "Test"}
+			m["forward_date"] = 1
 		}
 		q["message"] = m
 	}

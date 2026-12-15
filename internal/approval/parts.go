@@ -29,6 +29,10 @@ type part struct {
 	// whose taps count on it, in the order of [telegram] user_ids; nil
 	// means every approver of the broker.
 	approvers []int64
+	// chat is the request chat of the part's rows ([access.*]
+	// request_chat_id): the part's one message goes to this supergroup,
+	// and only the approvers' taps there count. 0 means private chats.
+	chat int64
 	// items are the indexes in pending.items of the part's secrets or key.
 	items []int
 	// once and windowMinutes are the buttons of the part's message.
@@ -70,7 +74,9 @@ func (pt *part) allows(id int64) bool {
 	return pt.approvers == nil || slices.Contains(pt.approvers, id)
 }
 
-// makeParts splits p in parts by the approvers of its items, in the order
+// makeParts splits p in parts by the approvers and the request chat of
+// its items (issue #265: two blocks with the same approvers but another
+// chat are two parts), in the order
 // of the first item of each part. A request for SSH, a website login or
 // an SSH grant has one item, so one part. The buttons of each part follow
 // its own items: "Approve N min" only when every secret of the part has
@@ -78,9 +84,11 @@ func (pt *part) allows(id int64) bool {
 func (p *pending) makeParts() {
 	p.parts = nil
 	for i, it := range p.items {
-		j := slices.IndexFunc(p.parts, func(pt *part) bool { return slices.Equal(pt.approvers, it.approvers) })
+		j := slices.IndexFunc(p.parts, func(pt *part) bool {
+			return slices.Equal(pt.approvers, it.approvers) && pt.chat == it.chat
+		})
 		if j < 0 {
-			p.parts = append(p.parts, &part{approvers: slices.Clone(it.approvers), need: 1})
+			p.parts = append(p.parts, &part{approvers: slices.Clone(it.approvers), chat: it.chat, need: 1})
 			j = len(p.parts) - 1
 		}
 		p.parts[j].items = append(p.parts[j].items, i)
@@ -218,6 +226,9 @@ type PartInfo struct {
 	Answer audit.Answer
 	// WindowMinutes is the N of an approve_window approval of the part.
 	WindowMinutes int
+	// Chat is the request chat of the part (a supergroup), or 0 for
+	// private chats.
+	Chat int64
 }
 
 // partInfos returns the parts of p for a Prompt or an Ending, or nil when
@@ -228,7 +239,7 @@ func (p *pending) partInfos() []PartInfo {
 	}
 	out := make([]PartInfo, 0, len(p.parts))
 	for _, pt := range p.parts {
-		pi := PartInfo{Secrets: p.partLabels(pt), Approvers: slices.Clone(pt.approvers)}
+		pi := PartInfo{Secrets: p.partLabels(pt), Approvers: slices.Clone(pt.approvers), Chat: pt.chat}
 		for _, id := range pt.approvers {
 			pi.Names = append(pi.Names, p.cfg.Telegram.ApproverName(id))
 		}

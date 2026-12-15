@@ -347,7 +347,8 @@ type brokerParts struct {
 // 15): the config and the checks of the files it names, no core dumps,
 // the broker's TLS key, the SSH keys, the audit log, the stores, the
 // service, the Telegram approver and the approval core, the server and
-// its listen address, the broker_started entry, the approver's Run, the
+// its listen address, the check of the request chats with Telegram, the
+// broker_started entry, the approver's Run, the
 // check for a newer release, and only then Serve. On an error it returns
 // at once; stop then ends what start made. It returns context.Canceled
 // when ctx ended during the start.
@@ -446,6 +447,12 @@ func (b *brokerParts) start(ctx context.Context, path string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	// The request chats of [access.*] blocks: after the listen address,
+	// so that a start at boot calls Telegram only once the network is up.
+	if err := ch.checkRequestChats(ctx, cfg); err != nil {
+		return err
+	}
+	ch.useChats(cfg)
 
 	// The broker_started entry is the last step of the start that can
 	// fail.
@@ -692,7 +699,7 @@ func (b *brokerParts) wait(ctx context.Context) bool {
 	for {
 		select {
 		case <-b.hup:
-			b.reload(b.path)
+			b.reload(ctx, b.path)
 		case <-ctx.Done():
 			b.log.Info("nodkey broker: stopping, as a signal asked")
 			return true

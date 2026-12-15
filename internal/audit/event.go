@@ -134,6 +134,11 @@ const (
 	// TapNotApprover: from an approver of the broker, but not one of the
 	// approvers of the rows of the request ([access.*] approvers).
 	TapNotApprover TapCause = "not_approver"
+	// TapForwarded: on a forwarded copy of a message. The broker never
+	// forwards its messages.
+	TapForwarded TapCause = "forwarded_message"
+	// TapBot: from a bot. A bot never approves.
+	TapBot TapCause = "bot"
 )
 
 // Code says what failed. It is a fixed code, never an error message,
@@ -285,6 +290,9 @@ type Decision struct {
 	// Channel is "ntfy:" and the answer topic, for an answer through ntfy.
 	// It is empty for Telegram.
 	Channel string `json:"channel,omitempty"`
+	// ChatID is the Telegram group chat ([access.*] request_chat_id) of
+	// the message that the answer was on. It is 0 for a private chat.
+	ChatID int64 `json:"chat_id,omitempty"`
 	// Answer is the button that was pressed.
 	Answer Answer `json:"answer"`
 	// WindowMinutes is the length of the grant, for AnswerApproveWindow
@@ -347,6 +355,10 @@ type GrantEnded struct {
 	// for cause revoked on [telegram]. It is 0 for every other cause, and
 	// on ntfy, where a tap does not say who tapped.
 	UserID int64 `json:"user_id,omitempty"`
+	// ChatID is the Telegram group chat ([access.*] request_chat_id) of
+	// the message where Revoke was tapped, for cause revoked; 0 for a
+	// private chat.
+	ChatID int64 `json:"chat_id,omitempty"`
 }
 
 // SecretSent records that the broker sent the values of the secrets
@@ -762,6 +774,9 @@ func (e Decision) validate() error {
 	case e.UserID <= 0:
 		return errors.New("user_id must be a Telegram user ID")
 	}
+	if e.ChatID > 0 || (e.ChatID != 0 && e.Channel != "") {
+		return errors.New("chat_id must be the ID of a Telegram group chat (below 0), and only for Telegram")
+	}
 	if (e.Answer == AnswerRenew) != (e.RenewOf != "") {
 		return errors.New("renew_of is for a renew answer, and a renew answer needs it")
 	}
@@ -829,6 +844,9 @@ func (e GrantEnded) validate() error {
 	}
 	if !e.Kind.IsPreapprove() || e.GrantID == "" || e.UsesLeft < 0 {
 		return errors.New("it needs a preapprove request, a grant_id and a number of uses left")
+	}
+	if e.ChatID > 0 || (e.ChatID != 0 && (e.Cause != EndRevoked || e.UserID == 0)) {
+		return errors.New("only cause revoked with a user_id may have a chat_id, and it must be below 0")
 	}
 	if e.UserID < 0 || (e.UserID != 0 && e.Cause != EndRevoked) {
 		return errors.New("only cause revoked may have a user_id, and it must be more than 0")
