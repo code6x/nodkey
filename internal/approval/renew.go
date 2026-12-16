@@ -33,6 +33,9 @@ type Warning struct {
 	// Approvers are who gets the warning: the approvers of the rows of
 	// the grant, or nil for every approver.
 	Approvers []int64
+	// Need is the number of Renew taps, each by another approver, that
+	// the renewal needs (issue #266); 0 or 1 means one.
+	Need int
 }
 
 // Warner is an Approver that can send the warning before the end of a
@@ -107,6 +110,9 @@ func (c *Core) scanWarnings(now moment) {
 		loc := c.clock.Wall().Location()
 		w := Warning{RequestID: g.reqID, ShortCode: g.code, Client: g.client, Uses: g.perWindow,
 			GrantID: g.id, End: g.end.wall.In(loc), Approvers: g.audience(c.conf().Telegram.Approvers())}
+		if g.need > 1 {
+			w.Need = g.need
+		}
 		for _, r := range g.refs {
 			if r.key {
 				w.Key, w.Hosts, w.RemoteUser = r.name, slices.Clone(g.origin.Hosts), g.user
@@ -325,6 +331,7 @@ func (c *Core) renewTap(g *grant, a Answer) error {
 	ev.Hosts = slices.Clone(g.origin.Hosts)
 	ev.Windows = slices.Clone(g.origin.Windows)
 	ev.GrantID = g.id
+	at := c.now()     // the time of the tap, not of the end of the write
 	g.renewing = true // a tap at the same time waits for nothing: it is refused
 	c.mu.Unlock()
 	werr := f(ev)
@@ -342,7 +349,7 @@ func (c *Core) renewTap(g *grant, a Answer) error {
 		return nil
 	}
 	if len(g.renewBy) == 0 {
-		g.renewAt = c.now()
+		g.renewAt = at
 	}
 	g.renewBy = append(g.renewBy, a.UserID)
 	return &CountedError{Count: len(g.renewBy), Need: g.need}

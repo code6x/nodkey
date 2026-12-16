@@ -594,7 +594,8 @@ func (a *Approver) End(ctx context.Context, m approval.MessageID, p approval.Pro
 			by = joinNames(*e.ApprovedBy, name)
 		}
 		t := endingTextBy(p, e, by, name(e.EndedBy))
-		if e.ApprovedBy != nil && e.Need > 1 && len(*e.ApprovedBy) > 0 && len(*e.ApprovedBy) < e.Need {
+		approved := e.Answer == audit.AnswerApproveOnce || e.Answer == audit.AnswerApproveWindow
+		if e.ApprovedBy != nil && e.Need > 1 && len(*e.ApprovedBy) > 0 && !approved {
 			// Not approved: who approved before it ended.
 			t.write("\napprovals: " + approvedCount(*e.ApprovedBy, e.Need, name))
 		}

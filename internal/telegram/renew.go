@@ -57,7 +57,13 @@ func warningText(w approval.Warning) (*text, error) {
 	t.write("\n✅ windows: " + strings.Join(w.Windows, ", ") + ", " + strconv.Itoa(w.Uses) + " use(s) in each")
 	t.write("\n✅ grant: " + w.GrantID)
 	t.write("\n✅ ends: " + w.End.Format(dateTimeFormat))
-	t.write("\nRenew makes a new grant of the same length from now. The next use of the job's token gets a token of the new grant.")
+	if w.Need > 1 {
+		// N of M approvals (issue #266).
+		t.write("\nRenew needs taps by " + strconv.Itoa(w.Need) + " different approvers. It makes a new grant of the " +
+			"same length from the first Renew tap. The next use of the job's token gets a token of the new grant.")
+	} else {
+		t.write("\nRenew makes a new grant of the same length from now. The next use of the job's token gets a token of the new grant.")
+	}
 	return t, nil
 }
 

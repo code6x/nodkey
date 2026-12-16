@@ -541,6 +541,9 @@ func TestRequiredApprovalsStandingAndRenew(t *testing.T) {
 		synctest.Wait()
 		e.pass(23*day + time.Minute)
 		w := e.warning()
+		if w.Warning.Need != 2 {
+			t.Errorf("the warning's need %d, want 2", w.Warning.Need)
+		}
 		renew := func(user int64) error {
 			return e.fake.Answer(approval.Answer{RequestID: w.Warning.RequestID, Action: audit.AnswerRenew,
 				Message: w.Message, UserID: user})

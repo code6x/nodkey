@@ -204,3 +204,19 @@ func TestRequiredPromptCheck(t *testing.T) {
 		t.Error("a notice with a number of approvals is valid")
 	}
 }
+
+// TestRequiredWarningText: the warning of a grant that needs 2 Renew taps
+// says so, and that the new grant counts from the first tap.
+func TestRequiredWarningText(t *testing.T) {
+	w := approval.Warning{RequestID: "AQIDBAUGBwgJCgsMDQ4PEA", ShortCode: "k3f9", Client: "laptop",
+		Secrets: []string{"github-token"}, Windows: []string{"daily 03:00-05:00"}, Uses: 1,
+		GrantID: "AQIDBAUGBwgJCgsMDQ4PEQ", End: noon.Add(24 * time.Hour), Need: 2}
+	text, err := warningText(w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := text.plain.String(); !strings.Contains(s, "Renew needs taps by 2 different approvers") ||
+		!strings.Contains(s, "from the first Renew tap") {
+		t.Errorf("the warning:\n%s", s)
+	}
+}
