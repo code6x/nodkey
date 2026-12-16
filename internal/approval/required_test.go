@@ -76,6 +76,11 @@ func TestRequiredApprovalsPass(t *testing.T) {
 		r := mustResult(t, ch)
 		checkAllowed(t, r)
 		checkEvents(t, r, "request", "approval:approve_window", "approval:approve_window", "decision:approve_window")
+		for _, ev := range r.Events() {
+			if err := audit.CheckEvent(ev); err != nil {
+				t.Errorf("%T: %v", ev, err)
+			}
+		}
 		ev := r.Events()
 		a1, a2, d := ev[1].(audit.Approval), ev[2].(audit.Approval), ev[3].(audit.Decision)
 		if a1.UserID != ana || a1.Count != 1 || a1.RequiredApprovals != 2 || a2.UserID != bea || a2.Count != 2 {
@@ -142,6 +147,11 @@ func TestRequiredApprovalsDeny(t *testing.T) {
 			r := mustResult(t, ch)
 			checkDenied(t, r, audit.CauseApprover)
 			checkEvents(t, r, "request", "approval:approve_window", "decision:deny", "denied:approver")
+			for _, ev := range r.Events() {
+				if err := audit.CheckEvent(ev); err != nil {
+					t.Errorf("%T: %v", ev, err)
+				}
+			}
 			// No grant came from Ana's tap, and the pause covers it.
 			checkDenied(t, e.now(secretsReq("laptop", "github-token")), audit.CauseLimit)
 		})
@@ -326,6 +336,11 @@ func TestRequiredApprovalsParts(t *testing.T) {
 		checkAllowed(t, r)
 		checkEvents(t, r, "request", "approval:approve_once", "approval:approve_once", "decision:approve_once",
 			"decision:approve_once")
+		for _, ev := range r.Events() {
+			if err := audit.CheckEvent(ev); err != nil {
+				t.Errorf("%T: %v", ev, err)
+			}
+		}
 		ev := r.Events()
 		if a := ev[1].(audit.Approval); a.Part != 1 || a.Parts != 2 || !slices.Equal(a.Secrets, []string{"github-token"}) {
 			t.Errorf("approval entry %+v", a)
@@ -705,6 +720,35 @@ func TestRequiredApprovalsTapTime(t *testing.T) {
 		}
 		if got := mustResult(t, ch).SinceTap(); got != 40*time.Second {
 			t.Errorf("SinceTap %v; want 40s, from Ana's tap", got)
+		}
+	})
+}
+
+// TestRequiredApprovalsStaleEntries: a Deny of another request for the
+// secret after the first approval denies the request at its last
+// approval (cause limit), and every entry passes the audit check.
+func TestRequiredApprovalsStaleEntries(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t, twoOfThree)
+		defer e.stop()
+		ch := e.decide(secretsReq("laptop", "github-token"))
+		e.asked(1)
+		wantCounted(t, as(e, 1, ana, audit.AnswerApproveWindow), 1, 2)
+		other := e.decide(secretsReq("laptop", "github-token"))
+		e.asked(2)
+		denyAs(t, e, 2, bea)
+		mustResult(t, other)
+		if err := as(e, 1, cem, audit.AnswerApproveWindow); err != nil {
+			t.Fatal(err)
+		}
+		r := mustResult(t, ch)
+		checkDenied(t, r, audit.CauseLimit)
+		checkEvents(t, r, "request", "approval:approve_window", "approval:approve_window", "decision:approve_window",
+			"denied:limit")
+		for _, ev := range r.Events() {
+			if err := audit.CheckEvent(ev); err != nil {
+				t.Errorf("%T: %v", ev, err)
+			}
 		}
 	})
 }

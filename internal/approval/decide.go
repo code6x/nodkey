@@ -782,6 +782,14 @@ func (c *Core) Answer(a Answer) error {
 	res.ChatID = pt.chat
 	res.Channel = c.channel()
 	res.part = i
+	if a.Action != audit.AnswerDeny && pt.need > 1 {
+		// What all the approvals of the part give (part.result), also
+		// for a deny after a stale approval. A time that starts at the
+		// tap, as the one minute of a login pre-approval, starts at the
+		// first approval: a later tap never makes it longer.
+		res.Answer, res.WindowMinutes, _, _ = pt.result()
+		res.tap = pt.approvals[0].at
+	}
 	switch {
 	case a.Action == audit.AnswerDeny:
 		res.Cause = audit.CauseApprover
@@ -792,14 +800,8 @@ func (c *Core) Answer(a Answer) error {
 		res.Cause = audit.CauseLimit
 	default:
 		res.Allowed = true
-		res.WindowMinutes = tap.windowMinutes
-		if pt.need > 1 {
-			// What all the approvals of the part give (part.result). A
-			// time that starts at the tap, as the one minute of a login
-			// pre-approval, starts at the first approval: a later tap
-			// never makes it longer.
-			res.Answer, res.WindowMinutes, _, _ = pt.result()
-			res.tap = pt.approvals[0].at
+		if pt.need < 2 {
+			res.WindowMinutes = tap.windowMinutes
 		}
 		c.approveParts(p, res)
 	}

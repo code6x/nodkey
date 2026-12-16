@@ -361,8 +361,10 @@ func (p *pending) partInfos() []PartInfo {
 
 // wholePrompt returns the prompt of the whole request from the prompt of
 // one of its parts: every secret, no part and no approvers. A notice is
-// one message to the notice chat, never in parts.
+// one message to the notice chat, never in parts, with no request chat and
+// no number of approvals.
 func wholePrompt(pr Prompt) Prompt {
+	pr.Chat, pr.ApproverNames, pr.Need = 0, nil, 0
 	if pr.Part == 0 {
 		return pr
 	}
