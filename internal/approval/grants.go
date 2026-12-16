@@ -77,6 +77,11 @@ type grant struct {
 	approved   time.Time
 	approvedBy int64
 	revokedBy  int64
+	// approvedAll are the user IDs of every approval of a grant whose
+	// request needed more than one (issue #266), in order, for its
+	// messages; else nil. renewAt is when the first Renew tap counted.
+	approvedAll []int64
+	renewAt     moment
 	// each is the message of each approver, with more than one
 	// (Shown.Each): a Revoke counts only on the tapper's own.
 	each map[int64]MessageID
@@ -330,8 +335,8 @@ func (c *Core) queueMessage(g *grant, why audit.EndCause) {
 	c.msgQueue = append(c.msgQueue, msgUpdate{
 		msg:    g.msg,
 		prompt: g.prompt,
-		ending: Ending{Answer: audit.AnswerApproveOnce, At: at, GrantEnd: why, UsesLeft: left, Approved: g.approved,
-			By: c.shownIn(g.prompt.Chat, g.approvedBy), EndedBy: c.shownIn(g.prompt.Chat, endedBy)},
+		ending: g.allApprovers(Ending{Answer: audit.AnswerApproveOnce, At: at, GrantEnd: why, UsesLeft: left, Approved: g.approved,
+			By: c.shownIn(g.prompt.Chat, g.approvedBy), EndedBy: c.shownIn(g.prompt.Chat, endedBy)}),
 		notice: why == audit.EndEnded && left > 0, grantID: g.id,
 	})
 	c.wakeGrants()
@@ -813,8 +818,22 @@ func (c *Core) startScheduled(r *Result, now moment) {
 	r.live = true
 	if r.msg != "" {
 		g.msg, g.prompt, g.approved, g.approvedBy, g.each = r.msg, r.prompt, r.at, r.UserID, r.each
+		if len(r.needs) == 1 && r.needs[0] > 1 {
+			g.approvedAll = tapUsers(r.counted[0])
+		}
 		c.msgQueue = append(c.msgQueue, msgUpdate{msg: g.msg, prompt: g.prompt,
-			ending: Ending{Answer: audit.AnswerApproveOnce, At: r.at, Revoke: true, By: c.shownIn(g.prompt.Chat, g.approvedBy)}})
+			ending: g.allApprovers(Ending{Answer: audit.AnswerApproveOnce, At: r.at, Revoke: true, By: c.shownIn(g.prompt.Chat, g.approvedBy)})})
 	}
 	c.wakeGrants()
+}
+
+// allApprovers adds to e every approver of g, when its request needed
+// more than one approval (issue #266), so that its message keeps naming
+// them all.
+func (g *grant) allApprovers(e Ending) Ending {
+	if len(g.approvedAll) > 1 {
+		ids := slices.Clone(g.approvedAll)
+		e.ApprovedBy, e.Need = &ids, len(ids)
+	}
+	return e
 }

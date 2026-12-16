@@ -870,6 +870,12 @@ func (c *Core) end(ctx context.Context, p *pending, pt *part, res *Result) {
 			e.Answer, e.WindowMinutes, e.By = t.answer, t.windowMinutes, by(t.userID)
 		}
 	}
+	if !res.Allowed && res.Answer != audit.AnswerDeny && slices.ContainsFunc(p.parts, func(x *part) bool { return x.need > 1 }) {
+		// The approvals came, but the request was denied after them (a
+		// Deny of the same secret came between them): the message says
+		// denied, never approved.
+		e.Answer, e.WindowMinutes, e.By = "", 0, 0
+	}
 	if pt.need > 1 {
 		// Every message says who approved its part, also when the request
 		// did not pass (issue #266).

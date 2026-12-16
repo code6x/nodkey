@@ -782,11 +782,22 @@ func expiryLine(p approval.Prompt) string {
 // p. The last lines need room: one, or for a scheduled grant two, because
 // its message ends with the line of its approval and the line of its end.
 func bodyLimit(p approval.Prompt) int {
+	limit := maxTextUnits - lastLineRoom
 	if p.Kind.IsPreapprove() {
-		return maxTextUnits - 2*lastLineRoom
+		limit -= lastLineRoom
 	}
-	return maxTextUnits - lastLineRoom
+	if p.Need > 1 {
+		// The end names every approver who approved (issue #266).
+		limit -= approvalsRoom
+	}
+	return limit
 }
+
+// approvalsRoom is the room that a message of a part that needs more
+// than one approval keeps for the names of who approved, at its end:
+// up to config.MaxApprovers names of up to 16 characters, and the time
+// until a window ends.
+const approvalsRoom = 300
 
 // promptMessage returns the message that Ask sends for p: its text and
 // its buttons.

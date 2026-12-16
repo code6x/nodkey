@@ -330,6 +330,9 @@ func (b *Broker) requiredApprovals(sec string, n *int64, approvers []int64) (int
 		return 0, fmt.Errorf("%s: is %d, but %s are only %d, so no request could pass; "+
 			"make it %d or less, or add approvers (docs/setup.md, \"N of M approvals\")", at, *n, who, count, count)
 	}
+	if *n == 1 {
+		return 0, nil // the same as no key, so the two compare equal everywhere
+	}
 	return int(*n), nil
 }
 

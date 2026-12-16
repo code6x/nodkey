@@ -96,9 +96,13 @@ func (pt *part) result() (answer audit.Answer, windowMinutes int, end moment, la
 			return audit.AnswerApproveOnce, 0, moment{}, last
 		}
 		e := t.at.add(time.Duration(t.windowMinutes) * time.Minute).wholeSecond()
-		if i == 0 || e.before(end) {
+		if i == 0 {
 			end, windowMinutes = e, t.windowMinutes
+			continue
 		}
+		// The earlier end on each clock: a wall clock that is set back
+		// between two taps cannot make the grant longer.
+		end, windowMinutes = earlier(end, e), min(windowMinutes, t.windowMinutes)
 	}
 	return answer, windowMinutes, end, last
 }

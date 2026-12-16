@@ -217,7 +217,22 @@ func (c *Core) renew(a Answer) error {
 		begin = g.approved
 	}
 	length := min(g.end.wall.Sub(begin), time.Duration(lim.MaxDays)*24*time.Hour)
-	end := now.wall.Add(length).Truncate(time.Second)
+	from := now.wall
+	if g.need > 1 && len(g.renewBy) > 0 {
+		// The length counts from the first Renew tap: a later tap never
+		// makes the renewal longer than an earlier one chose (issue #266).
+		from = g.renewAt.wall
+	}
+	end := from.Add(length).Truncate(time.Second)
+	if g.need > 1 && len(g.renewBy) > 0 {
+		// Also on the monotonic clock from the first tap: a wall clock
+		// that is set back between the taps cannot make it longer. The
+		// end on the wall is then the one that the monotonic clock gives.
+		if w := now.wall.Add(g.renewAt.mono.Add(length).Sub(now.mono)); w.Before(end) {
+			end = w.Truncate(time.Second)
+		}
+	}
+	endAt := moment{wall: end, mono: now.mono.Add(end.Sub(now.wall))}
 	if length <= 0 || !now.wall.Before(end) {
 		return ErrNotAllowed
 	}
@@ -232,10 +247,13 @@ func (c *Core) renew(a Answer) error {
 	n := &grant{
 		kind: kindStanding, id: id, client: g.client, refs: slices.Clone(g.refs),
 		hostKeys: slices.Clone(g.hostKeys), user: g.user,
-		end: moment{wall: end, mono: now.mono.Add(end.Sub(now.wall))}, uses: noLimit,
+		end: endAt, uses: noLimit,
 		reqID: reqID, code: g.code, approved: now.wall, approvedBy: a.UserID,
 		windows: slices.Clone(g.windows), perWindow: g.perWindow, scanned: now.wall,
 		approverSets: slices.Clone(g.approverSets),
+	}
+	if g.need > 1 {
+		n.approvedAll = append(slices.Clone(g.renewBy), a.UserID)
 	}
 	n.warnAt = c.warnTime(n, now.wall)
 	n.origin = g.origin
@@ -281,7 +299,7 @@ func (c *Core) renew(a Answer) error {
 	n.msg, n.each = g.warnMsg, g.warnEach
 	g.warnMsg, g.warnEach = "", nil
 	c.msgQueue = append(c.msgQueue, msgUpdate{msg: n.msg, prompt: n.prompt,
-		ending: Ending{Answer: audit.AnswerApproveOnce, At: now.wall, Revoke: true, By: c.shownIn(n.prompt.Chat, n.approvedBy)}})
+		ending: n.allApprovers(Ending{Answer: audit.AnswerApproveOnce, At: now.wall, Revoke: true, By: c.shownIn(n.prompt.Chat, n.approvedBy)})})
 	c.wakeGrants()
 	return nil
 }
@@ -322,6 +340,9 @@ func (c *Core) renewTap(g *grant, a Answer) error {
 	}
 	if len(g.renewBy)+1 >= g.need {
 		return nil
+	}
+	if len(g.renewBy) == 0 {
+		g.renewAt = c.now()
 	}
 	g.renewBy = append(g.renewBy, a.UserID)
 	return &CountedError{Count: len(g.renewBy), Need: g.need}

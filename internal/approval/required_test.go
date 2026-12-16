@@ -487,6 +487,15 @@ func TestRequiredApprovalsPreapprove(t *testing.T) {
 		// One Revoke, by any approver of the row, ends it.
 		r.StartGrants()
 		synctest.Wait()
+		var hold *approval.Ending
+		for _, u := range e.fake.Ended() {
+			if u.Ending.Revoke {
+				hold = &u.Ending
+			}
+		}
+		if hold == nil || hold.ApprovedBy == nil || !slices.Equal(*hold.ApprovedBy, []int64{cem, bea}) {
+			t.Errorf("the message with the Revoke button %+v; want it to name Cem and Bea", hold)
+		}
 		if err := as(e, 1, ana, audit.AnswerRevoke); err != nil {
 			t.Fatalf("Ana's Revoke: %v", err)
 		}
@@ -536,10 +545,13 @@ func TestRequiredApprovalsStandingAndRenew(t *testing.T) {
 			return e.fake.Answer(approval.Answer{RequestID: w.Warning.RequestID, Action: audit.AnswerRenew,
 				Message: w.Message, UserID: user})
 		}
+		firstTap := e.clock.Wall()
 		wantCounted(t, renew(bea), 1, 2)
 		if err := renew(bea); !errors.Is(err, approval.ErrAlreadyCounted) {
 			t.Errorf("Bea's second Renew: %v", err)
 		}
+		e.pass(day)            // a later tap never makes the renewal longer
+		e.clock.JumpWall(-day) // nor a wall clock that is set back
 		if len(rec.all()) != 0 {
 			t.Fatal("one Renew tap renewed the grant")
 		}
@@ -550,6 +562,12 @@ func TestRequiredApprovalsStandingAndRenew(t *testing.T) {
 		evs := rec.all()
 		if len(evs) != 1 || !slices.Equal(evs[0].ApprovedBy, []int64{bea, ana}) || evs[0].RequiredApprovals != 2 {
 			t.Fatalf("renew entries %+v", evs)
+		}
+		// The wall clock was set back by a day after the first tap, so the
+		// end on the wall shows one day earlier; on the monotonic clock the
+		// renewal ends 30 days after the first tap.
+		if want := firstTap.Add(29 * day).UTC().Truncate(time.Second).Format(time.RFC3339); evs[0].NotAfter != want {
+			t.Errorf("the renewal ends %s; want %s", evs[0].NotAfter, want)
 		}
 		apr.mu.Lock()
 		if len(apr.evs) != 2 || apr.evs[0].UserID != bea || apr.evs[1].UserID != ana || apr.evs[1].Count != 2 {
@@ -743,6 +761,12 @@ func TestRequiredApprovalsStaleEntries(t *testing.T) {
 		}
 		r := mustResult(t, ch)
 		checkDenied(t, r, audit.CauseLimit)
+		synctest.Wait()
+		for _, x := range e.fake.Ended() {
+			if x.Message == e.fake.Asked()[0].Message && (x.Ending.Answer != "" || x.Ending.Cause != audit.CauseLimit) {
+				t.Errorf("the message of a denied request shows %+v", x.Ending)
+			}
+		}
 		checkEvents(t, r, "request", "approval:approve_window", "approval:approve_window", "decision:approve_window",
 			"denied:limit")
 		for _, ev := range r.Events() {
@@ -750,5 +774,28 @@ func TestRequiredApprovalsStaleEntries(t *testing.T) {
 				t.Errorf("%T: %v", ev, err)
 			}
 		}
+	})
+}
+
+// TestRequiredApprovalsClockSetBack: a wall clock that is set back between
+// two taps cannot make the grant longer: the end is the earlier one on
+// each clock.
+func TestRequiredApprovalsClockSetBack(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t, twoOfThree)
+		defer e.stop()
+		ch := e.decide(secretsReq("laptop", "github-token"))
+		e.asked(1)
+		wantCounted(t, as(e, 1, ana, audit.AnswerApproveWindow), 1, 2) // 12:00
+		e.clock.JumpWall(-10 * time.Minute)
+		if err := as(e, 1, cem, audit.AnswerApproveWindow); err != nil { // 11:50 on the wall
+			t.Fatal(err)
+		}
+		mustResult(t, ch).StartGrants()
+		e.clock.JumpWall(16 * time.Minute) // 12:06 on the wall: past Cem's end at 12:05
+		ch = e.decide(secretsReq("laptop", "github-token"))
+		e.asked(2)
+		denyAs(t, e, 2, bea)
+		mustResult(t, ch)
 	})
 }

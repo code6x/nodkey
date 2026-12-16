@@ -1751,8 +1751,10 @@ approvers** of the block.
   The grant keeps N: its **Renew** needs taps by N different approvers
   who may renew it (an approver of every one of its rows). Each Renew
   tap that counts gets its popup ("Renew counted 1 of 2. Waits for 1
-  more.") and its `approval` entry before it counts. The Renew taps wait
-  on the warning until the grant ends; a reload that changes N ends the
+  more.") and its `approval` entry before it counts. The renewal's
+  length counts from the first Renew tap that counted, not the last. The
+  messages of the grant keep naming every approver who approved it. The
+  Renew taps wait on the warning until the grant ends; a reload that changes N ends the
   grant. A grant whose rows have different approvers needs N people who
   are approvers of every row; when fewer people are, it cannot be
   renewed, and a new grant is made instead. **Any one approver can
