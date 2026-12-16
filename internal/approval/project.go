@@ -78,7 +78,7 @@ func secretItem(p *pending, name string, projects map[string]ProjectSecret) (it 
 		if row.FromBlock() {
 			label += " (access " + row.Access + ")"
 		}
-		return item{ref: ref{name: name}, rule: row.Rule, access: row.Access, approvers: row.Approvers, chat: row.RequestChatID}, row, label, true
+		return item{ref: ref{name: name}, rule: row.Rule, access: row.Access, approvers: row.Approvers, chat: row.RequestChatID, need: row.Need()}, row, label, true
 	}
 	ps, found := projects[name]
 	if !found || ps.Section != pn.Section || ps.Key != pn.Key || !loginItemPattern.MatchString(ps.ID) {
@@ -101,7 +101,7 @@ func secretItem(p *pending, name string, projects map[string]ProjectSecret) (it 
 		block = ", access " + row.Access
 	}
 	if pr.Entry != "" {
-		return item{ref: ref{name: pr.Entry}, rule: row.Rule, access: row.Access, approvers: row.Approvers, chat: row.RequestChatID}, row, shown + " (rule of secret " +
+		return item{ref: ref{name: pr.Entry}, rule: row.Rule, access: row.Access, approvers: row.Approvers, chat: row.RequestChatID, need: row.Need()}, row, shown + " (rule of secret " +
 			pr.Entry + block + ", ID …" + idEnd(ps.ID) + ")", true
 	}
 	if row.Rule.Ask == config.AskNever {
@@ -111,7 +111,7 @@ func secretItem(p *pending, name string, projects map[string]ProjectSecret) (it 
 	if row.FromBlock() {
 		text = " (project " + ps.Section + block + ", ID …"
 	}
-	return item{ref: projectRef(ps.Section, ps.ID), rule: row.Rule, access: row.Access, approvers: row.Approvers, chat: row.RequestChatID}, row,
+	return item{ref: projectRef(ps.Section, ps.ID), rule: row.Rule, access: row.Access, approvers: row.Approvers, chat: row.RequestChatID, need: row.Need()}, row,
 		shown + text + idEnd(ps.ID) + ")", true
 }
 

@@ -475,6 +475,15 @@ func (s *Service) Run(ctx context.Context, core *approval.Core, alert AlertFunc,
 		}
 		return nil
 	})
+	// A Renew tap of a grant that needs more than one counts only when
+	// its approval entry is on disk.
+	core.OnApproval(func(ev audit.Approval) error {
+		if _, err := s.append(ev); err != nil {
+			s.log.Warn("broker: cannot write the approval entry of a Renew tap; the tap does not count")
+			return err
+		}
+		return nil
+	})
 	err := core.Run(ctx)
 	s.coreStopped.Store(true) // first: deny every request from now on
 	s.forgetLogins()

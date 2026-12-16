@@ -588,7 +588,17 @@ func (a *Approver) End(ctx context.Context, m approval.MessageID, p approval.Pro
 			// Everyone in the group sees it: never "you".
 			name = a.groupName
 		}
-		t := endingTextBy(p, e, name(e.By), name(e.EndedBy))
+		by := name(e.By)
+		if e.ApprovedBy != nil && e.Need > 1 && len(*e.ApprovedBy) >= e.Need && e.Answer != audit.AnswerDeny {
+			// N of M approvals: every approver who approved (issue #266).
+			by = joinNames(*e.ApprovedBy, name)
+		}
+		t := endingTextBy(p, e, by, name(e.EndedBy))
+		approved := e.Answer == audit.AnswerApproveOnce || e.Answer == audit.AnswerApproveWindow
+		if e.ApprovedBy != nil && e.Need > 1 && len(*e.ApprovedBy) > 0 && !approved {
+			// Not approved: who approved before it ended.
+			t.write("\napprovals: " + approvedCount(*e.ApprovedBy, e.Need, name))
+		}
 		t.write(partLines(p, e, name))
 		texts[i] = t.html.String()
 	}

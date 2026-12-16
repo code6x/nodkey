@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -301,6 +302,7 @@ func (a *Approver) counted(q *callbackQuery, err error) bool {
 // not reported.
 func tapResult(action audit.Answer, err error, names func(int64) string) (string, audit.TapCause) {
 	var decided *approval.DecidedError
+	var counted *approval.CountedError
 	switch {
 	case err == nil && action == audit.AnswerDeny:
 		return tapCountedDeny, ""
@@ -314,6 +316,14 @@ func tapResult(action audit.Answer, err error, names func(int64) string) (string
 		return tapTooEarly, ""
 	case errors.Is(err, approval.ErrPartApproved):
 		return tapPartApproved, "" // it counted
+	case errors.As(err, &counted):
+		// It counted, and the request needs approvals by more people.
+		return countedText(action, counted), ""
+	case errors.Is(err, approval.ErrAlreadyCounted):
+		// The same person counts once; this tap changes nothing.
+		return tapAlreadyCounted, audit.TapNotAllowed
+	case errors.As(err, &decided) && len(decided.All) > 1:
+		return "This part is approved already, by " + joinNames(decided.All, names) + ".", audit.TapNotAllowed
 	case errors.As(err, &decided):
 		// A late tap on a part that is approved: it changes nothing.
 		return "This part is approved already, by " + names(decided.By) + ".", audit.TapNotAllowed
@@ -323,6 +333,31 @@ func tapResult(action audit.Answer, err error, names func(int64) string) (string
 		return tapExpired, audit.TapExpired // the core ends it, and End updates the message
 	}
 	return tapRefused, refusalCause(err)
+}
+
+// countedText is the popup of a tap that counted on a request that needs
+// approvals by more people (issue #266), such as "Approved 1 of 2. Waits
+// for 1 more."
+func countedText(action audit.Answer, c *approval.CountedError) string {
+	verb := "Approved"
+	if action == audit.AnswerRenew {
+		verb = "Renew counted"
+	}
+	return verb + " " + strconv.Itoa(c.Count) + " of " + strconv.Itoa(c.Need) + ". Waits for " +
+		strconv.Itoa(c.Need-c.Count) + " more."
+}
+
+// joinNames names the users ids for a message: "Ana", "Ana and Bea",
+// "Ana, Bea and Cem".
+func joinNames(ids []int64, name func(int64) string) string {
+	names := make([]string, 0, len(ids))
+	for _, id := range ids {
+		names = append(names, name(id))
+	}
+	if len(names) < 2 {
+		return strings.Join(names, "")
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
 }
 
 // check makes the checks of the Telegram code: the user, the chat, the

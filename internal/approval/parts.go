@@ -38,8 +38,8 @@ type part struct {
 	// once and windowMinutes are the buttons of the part's message.
 	once          bool
 	windowMinutes int
-	// need is the number of approvals the part needs. It is 1; a later
-	// step (N of M approvals) may make it more.
+	// need is the number of approvals the part needs, each by another
+	// approver: the required_approvals of its rows, or 1 (issue #266).
 	need int
 
 	// Under Core.mu, once the message is out:
@@ -68,15 +68,75 @@ func (p *pending) places() int { return max(len(p.parts), 1) }
 // approved reports whether the part has all the approvals it needs.
 func (pt *part) approved() bool { return len(pt.approvals) >= pt.need }
 
+// tappedBy reports whether an approval of the user id counted on the part.
+func (pt *part) tappedBy(id int64) bool {
+	return slices.ContainsFunc(pt.approvals, func(t partTap) bool { return t.userID == id })
+}
+
+// approvedBy returns the user IDs of the approvals that counted on the
+// part, in order.
+func (pt *part) approvedBy() []int64 {
+	ids := make([]int64, 0, len(pt.approvals))
+	for _, t := range pt.approvals {
+		ids = append(ids, t.userID)
+	}
+	return ids
+}
+
+// result returns what the approvals of an approved part give (issue
+// #266): "Approve once" when any of them chose it, so no window; else
+// "Approve N min", whose grants end at the earliest end that a tap
+// chose. A later tap never makes a grant longer than an earlier one
+// chose. last is the approval that made the part approved.
+func (pt *part) result() (answer audit.Answer, windowMinutes int, end moment, last partTap) {
+	last = pt.approvals[len(pt.approvals)-1]
+	answer = audit.AnswerApproveWindow
+	for i, t := range pt.approvals {
+		if t.answer != audit.AnswerApproveWindow {
+			return audit.AnswerApproveOnce, 0, moment{}, last
+		}
+		e := t.at.add(time.Duration(t.windowMinutes) * time.Minute).wholeSecond()
+		if i == 0 {
+			end, windowMinutes = e, t.windowMinutes
+			continue
+		}
+		// The earlier end on each clock: a wall clock that is set back
+		// between two taps cannot make the grant longer.
+		end, windowMinutes = earlier(end, e), min(windowMinutes, t.windowMinutes)
+	}
+	return answer, windowMinutes, end, last
+}
+
+// reached returns how many of the part's approvers its message reached:
+// every approver of the part for a message in a group chat, else those
+// whose private message went out. all are the approvers of the broker.
+func (pt *part) reached(all []int64) int {
+	who := pt.approvers
+	if who == nil {
+		who = all
+	}
+	if pt.chat != 0 {
+		return len(who)
+	}
+	n := 0
+	for _, id := range who {
+		if !slices.Contains(pt.sendFailed, id) {
+			n++
+		}
+	}
+	return n
+}
+
 // allows reports whether the user id may answer on the part: one of its
 // approvers, or, with nil approvers, anyone the core takes answers from.
 func (pt *part) allows(id int64) bool {
 	return pt.approvers == nil || slices.Contains(pt.approvers, id)
 }
 
-// makeParts splits p in parts by the approvers and the request chat of
-// its items (issue #265: two blocks with the same approvers but another
-// chat are two parts), in the order
+// makeParts splits p in parts by the approvers, the request chat and the
+// number of approvals of its items (issues #265 and #266: two blocks with
+// the same approvers but another chat, or another required_approvals, are
+// two parts), in the order
 // of the first item of each part. A request for SSH, a website login or
 // an SSH grant has one item, so one part. The buttons of each part follow
 // its own items: "Approve N min" only when every secret of the part has
@@ -85,10 +145,10 @@ func (p *pending) makeParts() {
 	p.parts = nil
 	for i, it := range p.items {
 		j := slices.IndexFunc(p.parts, func(pt *part) bool {
-			return slices.Equal(pt.approvers, it.approvers) && pt.chat == it.chat
+			return slices.Equal(pt.approvers, it.approvers) && pt.chat == it.chat && pt.need == max(it.need, 1)
 		})
 		if j < 0 {
-			p.parts = append(p.parts, &part{approvers: slices.Clone(it.approvers), chat: it.chat, need: 1})
+			p.parts = append(p.parts, &part{approvers: slices.Clone(it.approvers), chat: it.chat, need: max(it.need, 1)})
 			j = len(p.parts) - 1
 		}
 		p.parts[j].items = append(p.parts[j].items, i)
@@ -114,6 +174,23 @@ func (p *pending) makeParts() {
 // login. An SSH grant and the pre-approvals set it in another way.
 func (p *pending) perItemWindow() bool {
 	return p.kind == audit.KindSecrets || p.kind == audit.KindSSHLogin || p.kind == audit.KindWebLogin
+}
+
+// tooFewReached returns an error when the message of a part of p
+// reached fewer of its approvers than the part needs, so it could never
+// be approved; else nil.
+func (p *pending) tooFewReached() error {
+	all := p.cfg.Telegram.Approvers()
+	for i, pt := range p.parts {
+		if pt.msg == "" || pt.need < 2 {
+			continue
+		}
+		if n := pt.reached(all); n < pt.need {
+			return fmt.Errorf("approval: the message of part %d reached %d of its approvers, but it needs %d "+
+				"approvals; see the error entries of the approvers whose message did not go out", i+1, n, pt.need)
+		}
+	}
+	return nil
 }
 
 // partOf returns the part whose message the core knows as m.
@@ -161,6 +238,22 @@ func (p *pending) partLabels(pt *part) []string {
 // approved. The approver tells the person what is left.
 var ErrPartApproved = errors.New("approval: the part is approved; the request waits for its other parts")
 
+// CountedError says that an approval counted on a part that needs more
+// approvals, each by another approver (issue #266): the part has Count of
+// its Need approvals, and the request still waits. Like ErrPartApproved,
+// the answer changed something. The approver tells the person the count.
+type CountedError struct{ Count, Need int }
+
+func (e *CountedError) Error() string {
+	return fmt.Sprintf("approval: the approval counted, %d of %d; the request waits for more approvals", e.Count, e.Need)
+}
+
+// ErrAlreadyCounted: an approval of this user counted on this part
+// already, on a part that needs more than one approval (issue #266). The
+// same person counts once: the first approval stays, and this tap changes
+// nothing. It matches ErrNotAllowed with errors.Is.
+var ErrAlreadyCounted = fmt.Errorf("approval: the approval of this user counted already: %w", ErrNotAllowed)
+
 // ErrNotRowApprover: the answer is from an approver of the broker, but not
 // from an approver of the rows of the part it is on ([access.*]
 // approvers). It changes nothing (foreign_tap, cause not_approver).
@@ -199,9 +292,13 @@ func (p *pending) partError(i int, err error) error {
 
 // DecidedError says that a part of the request is approved already, so
 // an Approve on it changes nothing: a late tap for that part. By is the
-// user ID of who approved it, or 0 on ntfy. It matches ErrNotAllowed
-// with errors.Is.
-type DecidedError struct{ By int64 }
+// user ID of who approved it, or 0 on ntfy. All are the user IDs of
+// every approval of a part that needs more than one (issue #266), else
+// nil. It matches ErrNotAllowed with errors.Is.
+type DecidedError struct {
+	By  int64
+	All []int64
+}
 
 func (e *DecidedError) Error() string {
 	return fmt.Sprintf("approval: the part is approved already, by user %d", e.By)
@@ -221,11 +318,19 @@ type PartInfo struct {
 	Approvers []int64
 	Names     []string
 	// By is the user ID of who approved the part, in an Ending; 0 when
-	// nobody did. Answer is that approval.
+	// nobody did. Answer is that approval. For a part that needs more than
+	// one approval, By is the approval that made it approved, and Answer
+	// and WindowMinutes are what all its approvals give (part.result).
 	By     int64
 	Answer audit.Answer
 	// WindowMinutes is the N of an approve_window approval of the part.
 	WindowMinutes int
+	// Need is the number of approvals the part needs, each by another
+	// approver; 0 or 1 means one (issue #266). ApprovedBy are the user IDs
+	// of the approvals that counted on it, in order, when Need is more
+	// than 1; in an Ending also when the part did not get them all.
+	Need       int
+	ApprovedBy []int64
 	// Chat is the request chat of the part (a supergroup), or 0 for
 	// private chats.
 	Chat int64
@@ -243,7 +348,13 @@ func (p *pending) partInfos() []PartInfo {
 		for _, id := range pt.approvers {
 			pi.Names = append(pi.Names, p.cfg.Telegram.ApproverName(id))
 		}
-		if len(pt.approvals) > 0 {
+		if pt.need > 1 {
+			pi.Need, pi.ApprovedBy = pt.need, pt.approvedBy()
+			if pt.approved() {
+				answer, minutes, _, last := pt.result()
+				pi.By, pi.Answer, pi.WindowMinutes = last.userID, answer, minutes
+			}
+		} else if len(pt.approvals) > 0 {
 			t := pt.approvals[0]
 			pi.By, pi.Answer, pi.WindowMinutes = t.userID, t.answer, t.windowMinutes
 		}
@@ -254,8 +365,10 @@ func (p *pending) partInfos() []PartInfo {
 
 // wholePrompt returns the prompt of the whole request from the prompt of
 // one of its parts: every secret, no part and no approvers. A notice is
-// one message to the notice chat, never in parts.
+// one message to the notice chat, never in parts, with no request chat and
+// no number of approvals.
 func wholePrompt(pr Prompt) Prompt {
+	pr.Chat, pr.ApproverNames, pr.Need = 0, nil, 0
 	if pr.Part == 0 {
 		return pr
 	}
@@ -302,7 +415,9 @@ func (p *pending) allPartSecrets() [][]string {
 
 // approveParts makes what the approval of every part of p gives: the
 // grants of each part's "Approve N min" tap, each ending at its own tap
-// time plus its N, or for a pre-approval the scheduled grant. Core.mu
+// time plus its N, or for a pre-approval the scheduled grant. A part
+// with more than one approval gives what part.result says: no window
+// when any of them chose "Approve once", else the earliest end. Core.mu
 // must be held.
 func (c *Core) approveParts(p *pending, res *Result) {
 	if p.kind.IsPreapprove() {
@@ -310,11 +425,16 @@ func (c *Core) approveParts(p *pending, res *Result) {
 		return
 	}
 	for _, pt := range p.parts {
-		if len(pt.approvals) == 0 || pt.approvals[0].answer != audit.AnswerApproveWindow {
+		if len(pt.approvals) == 0 {
 			continue
 		}
-		t := pt.approvals[0]
-		w := windowGrant{seq: t.seq}
+		answer, _, end, _ := pt.result()
+		if answer != audit.AnswerApproveWindow {
+			continue
+		}
+		// The first approval: a Deny of a secret of the part after it
+		// stops the grant (StartGrants).
+		w := windowGrant{seq: pt.approvals[0].seq}
 		if p.kind == audit.KindSSHGrant {
 			w.keys, w.end = p.newGrants(), p.grantEnds // the end shown in the message
 		} else {
@@ -324,7 +444,7 @@ func (c *Core) approveParts(p *pending, res *Result) {
 			// The message shows the time of the tap to the second, and
 			// the minutes. The grants end at the start of the second that
 			// they give, not later.
-			w.end = t.at.add(time.Duration(t.windowMinutes) * time.Minute).wholeSecond()
+			w.end = end
 		}
 		res.windows = append(res.windows, w)
 	}

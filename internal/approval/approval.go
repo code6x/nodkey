@@ -127,6 +127,9 @@ type Core struct {
 	// until watchGrants sends them. onRenewed writes the entry of a Renew.
 	warnQueue []warnItem
 	onRenewed func(audit.Decision) error
+	// onApproval writes the entry of a Renew tap that counted on a
+	// grant that needs more than one (issue #266).
+	onApproval func(audit.Approval) error
 	// msgQueue holds the updates of the messages of scheduled grants that
 	// ended, until watchGrants makes them.
 	msgQueue  []msgUpdate

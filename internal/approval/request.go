@@ -181,9 +181,16 @@ type Result struct {
 	part        int
 	parts       []PartInfo
 	partSecrets [][]string
-	started     bool // StartGrants ran; under core.mu
-	live        bool // the scheduled grant started; under core.mu
-	stopped     bool // the scheduled grant did not start: the core had stopped; under core.mu
+	// counted are the approvals that counted on each part that needs
+	// more than one (issue #266), by part; nil for the other parts.
+	// needs are the approvals each part needs, and chats the request
+	// chat of each part (0 for private chats).
+	counted [][]partTap
+	needs   []int
+	chats   []int64
+	started bool // StartGrants ran; under core.mu
+	live    bool // the scheduled grant started; under core.mu
+	stopped bool // the scheduled grant did not start: the core had stopped; under core.mu
 }
 
 // Events returns the audit entries of the request, in order (DESIGN.md
@@ -226,6 +233,9 @@ func (r *Result) mainEvents() []audit.Event {
 		// The message went out to another approver: the request goes on.
 		events = append(events, audit.Failure{Subject: r.Subject, Code: audit.CodeApproverFailed, UserID: id})
 	}
+	// Each approval that counted on a part that needs more than one, also
+	// when the request ended in another way (issue #266).
+	events = append(events, r.approvalEvents()...)
 	if len(r.parts) > 1 {
 		// The approvals of parts are in the log, also when the request
 		// ended in another way, such as a part that was not answered.
@@ -237,10 +247,14 @@ func (r *Result) mainEvents() []audit.Event {
 			events = append(events, audit.Denied{Subject: r.Subject, Cause: r.Cause})
 		}
 	case r.Answer != "":
-		events = append(events, audit.Decision{
+		d := audit.Decision{
 			Subject: r.Subject, UserID: r.UserID, Channel: r.Channel, ChatID: r.ChatID, Answer: r.Answer,
 			WindowMinutes: r.WindowMinutes,
-		})
+		}
+		if r.Answer != audit.AnswerDeny && len(r.needs) == 1 && r.needs[0] > 1 {
+			d.RequiredApprovals, d.ApprovedBy = r.needs[0], tapUsers(r.counted[0])
+		}
+		events = append(events, d)
 		if !r.Allowed {
 			events = append(events, audit.Denied{Subject: r.Subject, Cause: r.Cause})
 		}
@@ -386,6 +400,44 @@ func onlySecrets(s audit.Subject, names []string) audit.Subject {
 	return s
 }
 
+// approvalEvents returns an approval entry for each approval that
+// counted on a part that needs more than one (issue #266), by part and
+// in order: who tapped, which button, and its number among the part's
+// approvals.
+func (r *Result) approvalEvents() []audit.Event {
+	var events []audit.Event
+	for i, taps := range r.counted {
+		if len(taps) == 0 {
+			continue
+		}
+		s := r.Subject
+		part, parts := 0, 0
+		if len(r.parts) > 1 {
+			part, parts = i+1, len(r.parts)
+			if i < len(r.partSecrets) && r.partSecrets[i] != nil {
+				s = onlySecrets(s, r.partSecrets[i])
+			}
+		}
+		chat := r.chats[i]
+		for k, t := range taps {
+			events = append(events, audit.Approval{
+				Subject: s, UserID: t.userID, ChatID: chat, Answer: t.answer, WindowMinutes: t.windowMinutes,
+				Count: k + 1, RequiredApprovals: r.needs[i], Part: part, Parts: parts,
+			})
+		}
+	}
+	return events
+}
+
+// tapUsers returns the user IDs of taps, in order.
+func tapUsers(taps []partTap) []int64 {
+	ids := make([]int64, 0, len(taps))
+	for _, t := range taps {
+		ids = append(ids, t.userID)
+	}
+	return ids
+}
+
 // partDecisions returns the decision entries of a request in parts: one
 // for each approval that counted on a part, in the order of the parts,
 // and the Deny that decided it, if one did. A request that ended without
@@ -405,11 +457,15 @@ func (r *Result) partDecisions() []audit.Event {
 		if pt.By == 0 && pt.Answer == "" {
 			continue
 		}
-		events = append(events, audit.Decision{
+		d := audit.Decision{
 			Subject: subject(i), UserID: pt.By, Channel: r.Channel, ChatID: pt.Chat, Answer: pt.Answer,
 			WindowMinutes: pt.WindowMinutes,
 			Part:          i + 1, Parts: len(r.parts),
-		})
+		}
+		if pt.Need > 1 {
+			d.RequiredApprovals, d.ApprovedBy = pt.Need, slices.Clone(pt.ApprovedBy)
+		}
+		events = append(events, d)
 	}
 	if r.Answer == audit.AnswerDeny {
 		events = append(events, audit.Decision{

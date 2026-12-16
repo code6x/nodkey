@@ -515,8 +515,11 @@ func body(p approval.Prompt, notice bool, cv claimedValues, c caps) *text {
 		for i, pi := range p.Parts {
 			if i+1 != p.Part {
 				where := ""
+				if pi.Need > 1 {
+					where = ", " + strconv.Itoa(pi.Need) + " of them"
+				}
 				if pi.Chat != 0 {
-					where = ", in a group chat"
+					where += ", in a group chat"
 				}
 				verified("part "+strconv.Itoa(i+1), strings.Join(pi.Secrets, ", ")+": "+approversText(pi)+where)
 			}
@@ -526,6 +529,15 @@ func body(p approval.Prompt, notice bool, cv claimedValues, c caps) *text {
 		// A message in a group chat: every member sees it, but only these
 		// approvers' taps count (DESIGN.md section 7).
 		verified("approvers", approversText(approval.PartInfo{Names: p.ApproverNames})+"; only their taps count")
+	}
+	if p.Need > 1 {
+		// N of M approvals (issue #266): each approver sees that one tap
+		// is not enough, and who else must tap.
+		who := "each by another approver"
+		if len(p.ApproverNames) > 0 {
+			who = "each by another of " + strings.Join(p.ApproverNames, ", ")
+		}
+		verified("needs", strconv.Itoa(p.Need)+" approvals, "+who+"; one Deny denies")
 	}
 	switch p.Kind {
 	case audit.KindSecrets:
@@ -633,13 +645,16 @@ func checkParts(p approval.Prompt, notice bool) error {
 // on a notice, and a name for each approver.
 func checkChat(p approval.Prompt, notice bool) error {
 	bad := errors.New("telegram: the prompt is not valid: the request chat")
-	if p.Chat == 0 {
+	if p.Need < 0 || p.Need > config.MaxApprovers || (p.Need > 1 && (notice || (p.Approvers != nil && p.Need > len(p.Approvers)))) {
+		return errors.New("telegram: the prompt is not valid: the number of approvals")
+	}
+	if p.Chat == 0 && p.Need < 2 {
 		if len(p.ApproverNames) != 0 {
 			return bad
 		}
 		return nil
 	}
-	if notice || !config.IsSupergroupID(p.Chat) || len(p.ApproverNames) != len(p.Approvers) {
+	if notice || (p.Chat != 0 && !config.IsSupergroupID(p.Chat)) || len(p.ApproverNames) != len(p.Approvers) {
 		return bad
 	}
 	for _, n := range p.ApproverNames {
@@ -672,17 +687,30 @@ func partLines(p approval.Prompt, e approval.Ending, byName func(int64) string) 
 	var lines []string
 	for i, pi := range *e.Parts {
 		line := "part " + strconv.Itoa(i+1) + " (" + strings.Join(pi.Secrets, ", ") + "): "
+		by := byName(pi.By)
+		if pi.Need > 1 {
+			by = joinNames(pi.ApprovedBy, byName)
+		}
 		switch pi.Answer {
 		case audit.AnswerApproveOnce:
-			line += "approved once by " + byName(pi.By)
+			line += "approved once by " + by
 		case audit.AnswerApproveWindow:
-			line += "approved for " + strconv.Itoa(pi.WindowMinutes) + " min by " + byName(pi.By)
+			line += "approved for " + strconv.Itoa(pi.WindowMinutes) + " min by " + by
 		default:
 			line += "not approved"
+			if pi.Need > 1 && len(pi.ApprovedBy) > 0 {
+				line += " (" + approvedCount(pi.ApprovedBy, pi.Need, byName) + ")"
+			}
 		}
 		lines = append(lines, line)
 	}
 	return "\n" + strings.Join(lines, "\n")
+}
+
+// approvedCount says who approved a part that needs more than one
+// approval and did not get them all: "Ana, 1 of 2".
+func approvedCount(ids []int64, need int, byName func(int64) string) string {
+	return joinNames(ids, byName) + ", " + strconv.Itoa(len(ids)) + " of " + strconv.Itoa(need)
 }
 
 // fitBody returns the body of p that is at most limit UTF-16 code units
@@ -754,11 +782,22 @@ func expiryLine(p approval.Prompt) string {
 // p. The last lines need room: one, or for a scheduled grant two, because
 // its message ends with the line of its approval and the line of its end.
 func bodyLimit(p approval.Prompt) int {
+	limit := maxTextUnits - lastLineRoom
 	if p.Kind.IsPreapprove() {
-		return maxTextUnits - 2*lastLineRoom
+		limit -= lastLineRoom
 	}
-	return maxTextUnits - lastLineRoom
+	if p.Need > 1 {
+		// The end names every approver who approved (issue #266).
+		limit -= approvalsRoom
+	}
+	return limit
 }
+
+// approvalsRoom is the room that a message of a part that needs more
+// than one approval keeps for the names of who approved, at its end:
+// up to config.MaxApprovers names of up to 16 characters, and the time
+// until a window ends.
+const approvalsRoom = 300
 
 // promptMessage returns the message that Ask sends for p: its text and
 // its buttons.
@@ -831,6 +870,12 @@ func resultLineBy(p approval.Prompt, e approval.Ending, by, endedBy string) stri
 	case audit.AnswerApproveWindow:
 		if p.Kind == audit.KindSSHGrant {
 			return "👍 approved by " + by + " at " + at + ", until " + p.GrantEnds.Format(clockFormat)
+		}
+		if !e.GrantUntil.IsZero() {
+			// N of M approvals: the grants end at the earliest end that
+			// one of the taps chose (issue #266).
+			return "👍 approved for " + strconv.Itoa(e.WindowMinutes) + " min by " + by + " at " + at + ", until " +
+				e.GrantUntil.Format(clockFormat)
 		}
 		return "👍 approved for " + strconv.Itoa(e.WindowMinutes) + " min by " + by + " at " + at
 	case audit.AnswerDeny:
