@@ -254,6 +254,28 @@ marks an added approver, and every change of a row's approvers, with
 tap of the wrong person can be found later. The message shows the name
 of who decided from the config, never Telegram's display name, which the
 user chooses.
+**With `required_approvals = N` of 2 or more on a block** (DESIGN.md
+section 7, "N of M approvals"), **one account is not enough**: the
+block's part of a request passes only after taps by N different
+approvers of the block, counted by user ID, each after all the checks
+above. A taken-over account counts once, however often it taps; its
+second tap changes nothing and is written as `foreign_tap`. Each
+approval has its own `approval` entry, and the `decision` entry lists
+every approver who approved (`approved_by`). The grant ends at the
+earliest end that one of the taps chose, so the taken-over account
+cannot make it longer, and one Deny by any approver of the part denies
+the request. Scheduled and standing grants and their Renew need N taps
+too; Revoke needs one, as ending a grant is always safe. N cannot be
+more than the block's approvers, and a reload that lowers N ends the
+row's grants, denies its waiting requests, and is marked with ⚠ by
+`nodkey broker config-diff`. Risk that remains: N accounts that are
+taken over together, or one person who holds two of the approvers'
+accounts, still approve. A Renew tap counts until the grant ends, so
+the N taps of a Renew may come days apart. With N equal to the number
+of approvers, one approver who is away, or one message that cannot be
+sent, blocks every request of the block: it is denied at once when its
+message reached fewer than N approvers. ntfy cannot tell who tapped,
+so it cannot have N of M.
 
 **T6. The bot token is stolen.**
 With the token, an attacker can read updates before the broker does, send

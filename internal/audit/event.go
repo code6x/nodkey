@@ -307,6 +307,42 @@ type Decision struct {
 	// are 0 for a request in one part.
 	Part  int `json:"part,omitempty"`
 	Parts int `json:"parts,omitempty"`
+	// RequiredApprovals and ApprovedBy are set on the approval of a
+	// request, or of a part, that needs taps by more than one approver
+	// ([access.*] required_approvals, DESIGN.md section 7, "N of M
+	// approvals"): the number of approvals it needs, and the user ID of
+	// every approver who approved, in order. UserID is then the last of
+	// them, and Answer and WindowMinutes are what all the approvals give.
+	// Each approval also has its own approval entry.
+	RequiredApprovals int     `json:"required_approvals,omitempty"`
+	ApprovedBy        []int64 `json:"approved_by,omitempty"`
+}
+
+// Approval records one approval that counted on a request, or a part of
+// one, that needs taps by more than one approver (DESIGN.md section 7,
+// "N of M approvals"), or one Renew tap on a standing grant that needs
+// them. The broker writes these entries before the decision entry of the
+// request; a Renew tap counts only when its entry is on disk.
+type Approval struct {
+	Subject
+	// UserID is the Telegram user ID that tapped.
+	UserID int64 `json:"user_id"`
+	// ChatID is the Telegram group chat of the message, or 0 for a
+	// private chat.
+	ChatID int64 `json:"chat_id,omitempty"`
+	// Answer is the button: approve_once, approve_window or renew.
+	Answer Answer `json:"answer"`
+	// WindowMinutes is the N of an approve_window tap.
+	WindowMinutes int `json:"window_minutes,omitempty"`
+	// RenewOf is the ID of the standing grant of a Renew tap.
+	RenewOf string `json:"renew_of,omitempty"`
+	// Count is the number of this approval, from 1, and
+	// RequiredApprovals the number that the request or the part needs.
+	Count             int `json:"approval"`
+	RequiredApprovals int `json:"required_approvals"`
+	// Part and Parts are as in Decision.
+	Part  int `json:"part,omitempty"`
+	Parts int `json:"parts,omitempty"`
 }
 
 // GrantUsed records a request that a grant or a "never ask" rule allowed
@@ -491,6 +527,7 @@ const (
 	eventConfigReload  = "config_reloaded"
 	eventRequest       = "request"
 	eventDecision      = "decision"
+	eventApproval      = "approval"
 	eventGrantUsed     = "grant_used"
 	eventGrantEnded    = "grant_ended"
 	eventGrantAlarm    = "grant_alarm"
@@ -511,6 +548,7 @@ func (BrokerStopped) eventName() string  { return eventBrokerStopped }
 func (ConfigReloaded) eventName() string { return eventConfigReload }
 func (Request) eventName() string        { return eventRequest }
 func (Decision) eventName() string       { return eventDecision }
+func (Approval) eventName() string       { return eventApproval }
 func (GrantUsed) eventName() string      { return eventGrantUsed }
 func (GrantEnded) eventName() string     { return eventGrantEnded }
 func (GrantAlarm) eventName() string     { return eventGrantAlarm }
@@ -797,6 +835,58 @@ func (e Decision) validate() error {
 	default:
 		return errors.New("answer is not known")
 	}
+	if e.RequiredApprovals == 0 && e.ApprovedBy == nil {
+		return nil
+	}
+	if e.Answer == AnswerDeny || e.Channel != "" || e.RequiredApprovals < 2 || e.RequiredApprovals > maxApprovals ||
+		len(e.ApprovedBy) != e.RequiredApprovals || e.ApprovedBy[len(e.ApprovedBy)-1] != e.UserID {
+		return errors.New("required_approvals is 2 to 10, on an approval through Telegram, and approved_by lists " +
+			"that many user IDs, the last one the user_id")
+	}
+	for i, id := range e.ApprovedBy {
+		if id <= 0 || slices.Index(e.ApprovedBy, id) != i {
+			return errors.New("approved_by lists Telegram user IDs, each once")
+		}
+	}
+	return nil
+}
+
+// maxApprovals is the most approvals of one request or part: the most
+// approvers of a broker.
+const maxApprovals = 10
+
+func (e Approval) validate() error {
+	if err := e.Subject.validate(true); err != nil {
+		return err
+	}
+	switch {
+	case e.UserID <= 0:
+		return errors.New("user_id must be a Telegram user ID")
+	case e.ChatID > 0:
+		return errors.New("chat_id must be the ID of a Telegram group chat (below 0)")
+	case e.RequiredApprovals < 2 || e.RequiredApprovals > maxApprovals || e.Count < 1 || e.Count > e.RequiredApprovals:
+		return errors.New("required_approvals is 2 to 10, and approval is 1 to required_approvals")
+	case e.Part < 0 || e.Part > 32 || e.Parts < 0 || e.Parts > 32 || (e.Part == 0) != (e.Parts == 0) || e.Part > e.Parts:
+		return errors.New("part is 1 to parts, or both are 0")
+	case (e.Answer == AnswerRenew) != (e.RenewOf != ""):
+		return errors.New("renew_of is for a renew answer, and a renew answer needs it")
+	}
+	switch e.Answer {
+	case AnswerRenew:
+		if e.Kind != KindStanding || e.WindowMinutes != 0 || !requestIDPattern.MatchString(e.RenewOf) {
+			return errors.New("a renew answer needs a standing request and the renew_of grant")
+		}
+	case AnswerApproveOnce:
+		if e.WindowMinutes != 0 {
+			return errors.New("window_minutes is only for approve_window")
+		}
+	case AnswerApproveWindow:
+		if e.WindowMinutes < 1 || e.WindowMinutes > maxWindowMinutes {
+			return fmt.Errorf("window_minutes must be 1 to %d", maxWindowMinutes)
+		}
+	default:
+		return errors.New("answer is not one that counts toward approvals")
+	}
 	return nil
 }
 
@@ -923,7 +1013,7 @@ func encodeEvent(ev Event) (string, []byte, error) {
 	// pointer has the methods as well, and a nil pointer would panic in
 	// them.
 	switch ev.(type) {
-	case BrokerStarted, BrokerStopped, ConfigReloaded, Request, Decision, GrantUsed, GrantEnded, GrantAlarm, SecretSent, Signed, Denied, ForeignTap, Failure,
+	case BrokerStarted, BrokerStopped, ConfigReloaded, Request, Decision, Approval, GrantUsed, GrantEnded, GrantAlarm, SecretSent, Signed, Denied, ForeignTap, Failure,
 		logRecovered, LoginList, LoginTOTP:
 	default:
 		return "", nil, errors.New("not an event of the audit package; pass an event such as audit.Signed{...} as a value")

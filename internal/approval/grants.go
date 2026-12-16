@@ -26,6 +26,12 @@ type grant struct {
 	// summary, and get its warning; any of them may Revoke it, and only
 	// a person in every set may Renew it.
 	approverSets [][]int64
+	// need is the most approvals that a row of the grant needs
+	// (required_approvals, issue #266): a Renew needs taps by this many
+	// different approvers. 0 or 1 means one tap. renewBy are the users
+	// whose Renew tap counted so far.
+	need    int
+	renewBy []int64
 	// kind says what the grant is. The zero value is a window grant.
 	kind grantKind
 	// id is the ID of a scheduled or standing grant. It is "" for a window

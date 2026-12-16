@@ -647,6 +647,67 @@ removed) ends the grants of that row and denies its waiting requests.
 For a block of a `[logins.*]` section, such a change needs a restart.
 `request_chat_id` does not work with ntfy: ntfy cannot tell who tapped.
 
+### N of M approvals
+
+One tap approves a request. So one approver's Telegram account, if it
+is stolen or misused, is enough. For a strong secret, such as a
+production deploy key, ask for taps by more than one person. Put
+`required_approvals` on the block:
+
+```toml
+[access.prod-deploy]
+clients = ["deploy-box"]
+approvers = ["Ana", "Bea", "Cem"]
+required_approvals = 2
+ask = "always"
+```
+
+- The block's part of a request passes only after taps by **2
+  different approvers** of the block. Without the key, one tap is
+  enough, as before.
+- The message says it from the start: `✅ needs: 2 approvals, each by
+  another of Ana, Bea, Cem; one Deny denies`. A tap that counts shows
+  "Approved 1 of 2. Waits for 1 more." The message does not change
+  while the request waits, so its buttons stay for the others.
+- **The same person counts once.** A second tap of the same person
+  changes nothing, also with another button, and shows "Your tap already
+  counted."
+- **One Deny denies**, from any approver of the block, also from one
+  who approved before.
+- All the taps must come before the request expires. A request whose
+  message did not reach enough approvers (for example, one of them
+  never started the bot) is denied at once.
+- **The grant ends at the earliest end of the taps.** If Ana taps
+  "Approve 15 min" at 12:00 and Bea taps it at 12:02, the grant ends at
+  12:15. If one of them taps "Approve once", there is no grant.
+- When the request ends, every message says who approved, such as
+  "👍 approved once by Ana and Bea at 12:02:10", or, if it did not pass,
+  `approvals: Ana, 1 of 2`.
+- It works in private chats and in a group chat (`request_chat_id`).
+- Scheduled and standing grants need the same taps, and so does
+  **Renew**: each of the 2 approvers taps Renew on their warning. Only
+  a person who approves every block of the grant may renew it; if fewer
+  than 2 people do, make a new grant instead. Any one approver can
+  **Revoke** a grant.
+- A `never` block asks outside its `hours` and over its `max_per_day`;
+  those asks need the same taps.
+- `required_approvals` is at least 1, and at most the number of the
+  block's approvers (all approvers in `[telegram] user_ids` when the
+  block has no `approvers`). A larger number is an error that names the
+  block and the key. A reload that would leave fewer approvers than
+  `required_approvals`, such as one that removes a person from
+  `user_ids`, is refused.
+- A reload that changes `required_approvals`, up or down, ends the
+  grants of the block's rows and denies their waiting requests. For a
+  block of a `[logins.*]` section, such a change needs a restart.
+  `nodkey broker config-diff` marks a lower number with ⚠.
+- Each tap that counts has an `approval` entry in the audit log, and the
+  `decision` entry lists every approver who approved (`approved_by`).
+- Choose N so that the block still works when one person is away:
+  with 2 of 3, two people can approve while the third is on holiday.
+- `required_approvals` does not work with ntfy: ntfy cannot tell who
+  tapped.
+
 ### ntfy in place of the Telegram bot
 
 The broker can send its requests through an [ntfy](https://ntfy.sh)

@@ -44,6 +44,9 @@ type item struct {
 	// chat is the request chat of that row (config.Row.RequestChatID): a
 	// supergroup, or 0 for private chats.
 	chat int64
+	// need is the number of different approvers whose taps the row needs
+	// (config.Row.Need): 1, or its block's required_approvals.
+	need int
 }
 
 // pending is one request inside Decide.
@@ -130,7 +133,10 @@ func (p *pending) partPrompt(now moment, i int) Prompt {
 	pr := p.basePrompt(now)
 	pt := p.parts[i]
 	pr.Approvers = slices.Clone(pt.approvers)
-	if pt.chat != 0 {
+	if pt.need > 1 {
+		pr.Need = pt.need
+	}
+	if pt.chat != 0 || pt.need > 1 {
 		pr.Chat = pt.chat
 		for _, id := range pt.approvers {
 			pr.ApproverNames = append(pr.ApproverNames, p.cfg.Telegram.ApproverName(id))
@@ -221,6 +227,9 @@ func (c *Core) Decide(ctx context.Context, r *Request) *Result {
 	p.makeParts()
 	if p.plan != nil {
 		p.plan.approverSets = p.setsOf()
+		for _, pt := range p.parts {
+			p.plan.need = max(p.plan.need, pt.need)
+		}
 	}
 	p.noTap = r.NoTap
 	if p.kind == audit.KindSSHGrant {
@@ -598,6 +607,10 @@ func (c *Core) afterAsk(ctx context.Context, p *pending, prompts []Prompt, shown
 		// A part has no message, or none that the core knows. The
 		// messages of the other parts get the result.
 		res = c.failed(p, err)
+	case p.tooFewReached() != nil:
+		// A part whose message reached fewer approvers than it needs can
+		// never pass (issue #266).
+		res = c.failed(p, p.tooFewReached())
 	case ctx.Err() != nil || c.stopped:
 		res = c.ended(ctx, p)
 	case !now.before(p.deadline):
@@ -737,16 +750,28 @@ func (c *Core) Answer(a Answer) error {
 		return ErrNotAllowed
 	}
 	if a.Action != audit.AnswerDeny {
-		if len(pt.approvals) > 0 && (pt.approved() ||
-			slices.ContainsFunc(pt.approvals, func(t partTap) bool { return t.userID == a.UserID })) {
+		if pt.need > 1 && pt.tappedBy(a.UserID) {
+			// The same person counts once (issue #266): the first
+			// approval stays, also when this tap chose another button.
+			return p.partError(i, ErrAlreadyCounted)
+		}
+		if len(pt.approvals) > 0 && (pt.approved() || pt.tappedBy(a.UserID)) {
 			// A late tap for this part: it changes nothing, so a later
 			// tap never makes a window that the deciding approver did
 			// not choose.
-			return p.partError(i, &DecidedError{By: c.shownOn(pt, pt.approvals[0].userID)})
+			d := &DecidedError{By: c.shownOn(pt, pt.approvals[0].userID)}
+			if pt.need > 1 {
+				d.All = pt.approvedBy()
+			}
+			return p.partError(i, d)
 		}
 		c.decisions++
 		tap.seq = c.decisions
 		pt.approvals = append(pt.approvals, tap)
+		if !pt.approved() {
+			// The part needs approvals by more approvers.
+			return &CountedError{Count: len(pt.approvals), Need: pt.need}
+		}
 		if !p.allApproved() {
 			return ErrPartApproved
 		}
@@ -760,13 +785,22 @@ func (c *Core) Answer(a Answer) error {
 	switch {
 	case a.Action == audit.AnswerDeny:
 		res.Cause = audit.CauseApprover
-	case len(p.parts) > 1 && c.staleApproval(p):
+	case (len(p.parts) > 1 || pt.need > 1) && c.staleApproval(p):
 		// A Deny of another request for a secret of an approved part came
-		// after that part's tap: the pause after it covers this request.
+		// after that part's first tap: the pause after it covers this
+		// request.
 		res.Cause = audit.CauseLimit
 	default:
 		res.Allowed = true
 		res.WindowMinutes = tap.windowMinutes
+		if pt.need > 1 {
+			// What all the approvals of the part give (part.result). A
+			// time that starts at the tap, as the one minute of a login
+			// pre-approval, starts at the first approval: a later tap
+			// never makes it longer.
+			res.Answer, res.WindowMinutes, _, _ = pt.result()
+			res.tap = pt.approvals[0].at
+		}
 		c.approveParts(p, res)
 	}
 
@@ -832,6 +866,21 @@ func (c *Core) end(ctx context.Context, p *pending, pt *part, res *Result) {
 			// The message of each part says how its own part was approved.
 			t := pt.approvals[0]
 			e.Answer, e.WindowMinutes, e.By = t.answer, t.windowMinutes, by(t.userID)
+		}
+	}
+	if pt.need > 1 {
+		// Every message says who approved its part, also when the request
+		// did not pass (issue #266).
+		ids := pt.approvedBy()
+		e.ApprovedBy, e.Need = &ids, pt.need
+		if res.Allowed && pt.approved() {
+			var end moment
+			var last partTap
+			e.Answer, e.WindowMinutes, end, last = pt.result()
+			e.By = by(last.userID)
+			if e.Answer == audit.AnswerApproveWindow && p.kind != audit.KindSSHGrant {
+				e.GrantUntil = end.wall
+			}
 		}
 	}
 	// The client may have hung up, or the approver stopped polling; the
@@ -929,6 +978,16 @@ func (c *Core) newResult(p *pending) *Result {
 	now := c.now()
 	var text []string
 	var notSent []int64
+	var counted [][]partTap
+	var needs []int
+	var chats []int64
+	for _, pt := range p.parts {
+		var taps []partTap
+		if pt.need > 1 {
+			taps = slices.Clone(pt.approvals)
+		}
+		counted, needs, chats = append(counted, taps), append(needs, pt.need), append(chats, pt.chat)
+	}
 	for i, pt := range p.parts {
 		if pt.msg == "" {
 			continue
@@ -948,6 +1007,9 @@ func (c *Core) newResult(p *pending) *Result {
 		notSentTo:   notSent,
 		parts:       p.partInfos(),
 		partSecrets: p.allPartSecrets(),
+		counted:     counted,
+		needs:       needs,
+		chats:       chats,
 		core:        c,
 		cfg:         p.cfg,
 		at:          now.wall,

@@ -1693,6 +1693,90 @@ not to private chats.
   that names the block and the key. `request_chat_id` with `[ntfy]` is an
   error: ntfy cannot tell who tapped.
 
+### N of M approvals
+
+One tap approves a request. So one approver's Telegram account, if it
+is stolen or misused, is enough to get any secret that this approver
+may approve. For a strong secret, such as a production deploy key, an
+`[access.NAME]` block may ask for taps by more than one person:
+`required_approvals = 2`. Then the block's part of a request (see
+"Approvers of a block") passes only after taps by **2 different
+approvers** of the block.
+
+- **A part** is made by (approvers, `request_chat_id`,
+  `required_approvals`). Two blocks with the same approvers but another
+  N are two parts. Without the key, N is 1, and nothing changes.
+- **Limits.** N is at least 1, and at most the number of the block's
+  approvers: its `approvers`, or every approver of the broker when it
+  has none. A larger N, or 0, is a config error that names the block
+  and the key. `required_approvals` with `[ntfy]` is an error: ntfy
+  cannot tell who tapped.
+- **Different people.** Taps count by user ID. The same person tapping
+  twice counts once: the first approval stays, and the second one
+  changes nothing, also with another button. It gets the popup "Your
+  tap already counted." and a `foreign_tap` entry with cause
+  `not_allowed`. Once the part has its N approvals, a further Approve is
+  a late tap for that part, as in "Approvers of a block".
+- **One Deny denies**, from any approver of the part, at any time
+  before the request ends, also from an approver who approved before.
+  A Deny says that something looks wrong, and a deny is always safe. It
+  denies the whole request, with the 60-second pause.
+- **Not enough people reached.** A part whose message reached fewer than
+  N of its approvers (a private message that could not be sent, or ran
+  out of time) can never pass. The request is denied at once, as a part
+  that reached nobody is: cause `error`, code `approver_failed`, with an
+  `error` entry for each approver that the message did not reach. A
+  message in a group chat reaches every approver of the part.
+- **One deadline.** All N taps must come before the deadline of the
+  request. With fewer taps, the request expires and is denied.
+- **The grant ends at the earliest end of the N taps:** each tap's time
+  plus the N minutes that it chose ("Approve 15 min"). When one of them
+  taps "Approve once", there is no window. So a later tap never makes a
+  grant longer than an earlier one chose. A Deny of the same secret by
+  another request after the first tap stops the grant, as for a request
+  in parts.
+- **The messages.** A message is never edited while its request waits
+  (section 7). So the buttons stay on every message of the part until
+  the request ends, and the message says from the start what is needed:
+  `✅ needs: 2 approvals, each by another of Ana, Bea, Cem; one Deny
+  denies`. A tap that counts gets the popup "Approved 1 of 2. Waits for
+  1 more." When the request ends, every message shows who approved,
+  such as `👍 approved once by Ana and you at 12:00:05`, and for a
+  window when it ends, `..., until 12:15:00`. A request that did not
+  pass shows the approvals that it had: `approvals: Ana, 1 of 2`.
+- **Private chats and group chats.** Both work. In a group chat (see "A
+  group chat for a block"), the N approvers tap on the one message in
+  the group.
+- **Scheduled and standing grants** need N taps too, on their request.
+  The grant keeps N: its **Renew** needs taps by N different approvers
+  who may renew it (an approver of every one of its rows). Each Renew
+  tap that counts gets its popup ("Renew counted 1 of 2. Waits for 1
+  more.") and its `approval` entry before it counts. The Renew taps wait
+  on the warning until the grant ends; a reload that changes N ends the
+  grant. A grant whose rows have different approvers needs N people who
+  are approvers of every row; when fewer people are, it cannot be
+  renewed, and a new grant is made instead. **Any one approver can
+  Revoke:** ending a grant is always safe.
+- **A time that starts at the tap**, such as the one minute of a login
+  pre-approval (section 21.7), starts at the first approval of the part,
+  so a later tap never makes it longer.
+- **A "never" block** asks the person outside its `hours` and over its
+  `max_per_day` (section 12). Those asks need N taps too.
+- **Audit.** Each approval that counts has an `approval` entry: who
+  tapped, the button, its number and N (section 9). The `decision` entry
+  of the part, or of the request, names in `approved_by` the user ID of
+  every approver who approved, and `required_approvals`; its `user_id`
+  is the last of them, and its answer and window are what all of them
+  give.
+- **Reload.** `required_approvals` is part of the row (section 8), as
+  `approvers` and `request_chat_id` are. A reload that changes N, up or
+  down, ends the grants of that row, and denies its requests that wait
+  in the queue or for a tap (cause `config_changed`). For a logins row,
+  such a reload is refused: it needs a restart. A reload whose
+  `[telegram] user_ids` or `approvers` leave fewer approvers than N is
+  refused, as any config error is. `nodkey broker config-diff` marks a
+  lower N with ⚠: one account can then do more.
+
 ### ntfy details
 
 [ntfy](https://ntfy.sh) is an open-source push service that can be
@@ -2413,7 +2497,7 @@ and the alarm comes. Run the job as its own system user (see
   written and without its newline, in hex. The first entry has 64 zeros.
 - A line is at most 64 KiB. The broker refuses a longer entry, so the
   request is denied.
-- Events: `broker_started`, `config_reloaded`, `request`, `decision`, `grant_used`,
+- Events: `broker_started`, `config_reloaded`, `request`, `approval`, `decision`, `grant_used`,
   `grant_ended`, `grant_alarm`, `secret_sent`, `signed`, `denied`, `foreign_tap`, `error`,
   `log_recovered`, `broker_stopped`. Each event about a request holds the
   request ID, the client, the names, the verified host if any, and the
@@ -2462,7 +2546,8 @@ The fields of each event, after `seq`, `time`, `event` and `prev`:
 | `broker_stopped` | none |
 | `config_reloaded` | `config_sha256`: the SHA-256 of the new config file, in hex; `grants_ended`: how many grants the reload ended, of every kind (section 14, "Reload") |
 | `request` | the request fields; `message`: the exact text the approver saw, if a message was sent |
-| `decision` | the request fields; `user_id`: the Telegram user that answered, or 0 with ntfy; `channel`: only with ntfy, `ntfy:` and the answer topic, such as `ntfy:nodkey-answers`; `answer`: `approve_once`, `approve_window`, `deny` or `renew`; `window_minutes` for `approve_window`; `chat_id`: only for an answer in a group chat of a block (section 7, "A group chat for a block"), the ID of that supergroup; for `renew`, the fields of the new standing grant (a new `request_id` and `grant_id`, `not_before` the time of the tap) and `renew_of`, the ID of the grant it renews. For a request in parts (section 7, "Approvers of a block"): one entry for each part that was approved, and one for the Deny that decided it, each with `part` (from 1) and `parts` (the number of parts), and the secrets and `access` of its part only; the approvals of the parts are written also when the request then expired or ended in another way |
+| `decision` | the request fields; `user_id`: the Telegram user that answered, or 0 with ntfy; `channel`: only with ntfy, `ntfy:` and the answer topic, such as `ntfy:nodkey-answers`; `answer`: `approve_once`, `approve_window`, `deny` or `renew`; `window_minutes` for `approve_window`; `chat_id`: only for an answer in a group chat of a block (section 7, "A group chat for a block"), the ID of that supergroup; for `renew`, the fields of the new standing grant (a new `request_id` and `grant_id`, `not_before` the time of the tap) and `renew_of`, the ID of the grant it renews. For a request in parts (section 7, "Approvers of a block"): one entry for each part that was approved, and one for the Deny that decided it, each with `part` (from 1) and `parts` (the number of parts), and the secrets and `access` of its part only; the approvals of the parts are written also when the request then expired or ended in another way. For an approval of a request or a part that needs more than one approval (section 7, "N of M approvals"): `required_approvals`, the N, and `approved_by`, the user ID of every approver who approved, in order; `user_id` is the last of them, and `answer` and `window_minutes` are what all of them give |
+| `approval` | Telegram only. One approval that counted on a request, or a part of one, that needs taps by more than one approver (section 7, "N of M approvals"), or one Renew tap of a standing grant that needs them: the request fields (for a Renew, those of the grant), `user_id`, `chat_id` for a group chat, `answer` (`approve_once`, `approve_window` or `renew`), `window_minutes`, `renew_of` for a Renew, `approval`: the number of this approval, from 1, `required_approvals`: N, and `part` and `parts` for a request in parts. The entries of a request come after its `request` entry and before its `decision`, also when it then expired or was denied. A Renew tap counts only once its entry is on disk |
 | `grant_used` | the request fields; `via`: `grant`, `never_rule`, `scheduled` or `standing` (then `grant_id` is in the request fields); for `standing` also `new_token_hash` |
 | `grant_ended` | the request fields of the `preapprove` request that made the grant, with its `grant_id`; `cause`: `used_up`, `ended`, `cancelled`, `denied`, `revoked`, `stopped`, `alarm`, `renewed` or `config_changed`; `uses_left`; for `revoked` on Telegram, `user_id`: the approver who tapped Revoke, and `chat_id` when the tap was in a group chat of a block (section 7, "A group chat for a block") |
 | `grant_alarm` | the request fields; `grant_id` (none for an unknown token); `cause`: `old_token`, `over_uses`, `outside_window`, `unknown_token` or `missed_window` |
@@ -2493,7 +2578,8 @@ stop in order. A crash, a kill or a power cut leaves no
 `broker_stopped`. A start that fails writes neither.
 
 For each request, the broker writes its entries in this order. First
-`request`. Then one of these: `decision` (and `denied` with cause
+`request`. Then the `approval` entries of a request that needs more
+than one approval, if any. Then one of these: `decision` (and `denied` with cause
 `approver` after a Deny); `grant_used`; or `denied` (with an `error` entry
 before it when the cause is `error`). After an approval, `secret_sent` or
 `signed` follows: the broker writes it just before the answer with the
@@ -3410,6 +3496,8 @@ approvers = ["Ana"]                 # optional, [telegram] only: names from name
 request_chat_id = -1001234567890    # optional, [telegram] only: a supergroup; the block's requests go there as
                                     # one message, in place of private chats (section 7, "A group chat for a
                                     # block"); default: private chats
+required_approvals = 1              # optional, [telegram] only: taps by this many different approvers of the
+                                    # block (section 7, "N of M approvals"); default 1
 
 [access.laptop-window]
 clients = ["laptop"]
@@ -3873,8 +3961,8 @@ the grants that the new config takes away.
 5. Each grant stays only when the new config allows it in the same way:
    - its client is still there, with the same pin;
    - each of its secrets is still there, still has a row for the client
-     with the same block, the same rule, the same `approvers` and the
-     same `request_chat_id`, and
+     with the same block, the same rule, the same `approvers`, the
+     same `request_chat_id` and the same `required_approvals`, and
      has the same store and item (other clients of the section or of the
      block may change). A
      row that moves to another block, also from the old form to a block
@@ -3903,8 +3991,9 @@ the grants that the new config takes away.
    of now. If not, the request is denied (cause `not_allowed`, `403`),
    after its `decision` entry, and a fetched value is cleared. But a
    request for which the new config has other approvers (section 7,
-   "Approvers of a block") or another `request_chat_id` (section 7, "A
-   group chat for a block") is denied at once by the reload, in the queue
+   "Approvers of a block"), another `request_chat_id` (section 7, "A
+   group chat for a block") or another `required_approvals` (section 7,
+   "N of M approvals") is denied at once by the reload, in the queue
    or while it waits for a tap (cause `config_changed`, `403`): a person
    who was just removed must not decide it.
 7. Then the broker writes `config_reloaded`, with the SHA-256 of the new
@@ -4139,8 +4228,9 @@ section, not its text: one line for each (client, section) row that is
 added, removed or changed, and for each (client, logins item) row. One
 change of a block can change many rows; each gets its line. A new row,
 a looser `ask`, a longer `window`, `preapprove` or `standing` turned on,
-wider `hours`, a higher or no `max_per_day`, and `notify` turned off are
-marked with `⚠`. A row that goes to `never` gets its own line, such as
+wider `hours`, a higher or no `max_per_day`, `notify` turned off, other
+`approvers`, a new or other request chat, and a lower
+`required_approvals` are marked with `⚠`. A row that goes to `never` gets its own line, such as
 `⚠ secret "crm-read": client "desktop" gets it with NO tap (access
 "desktop-nightly")`, followed for a new row by `notify`, `max_per_day`
 and `hours`; a row that changes to `never` also gets the line of the

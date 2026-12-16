@@ -67,6 +67,17 @@ func (c *Core) OnRenewed(f func(audit.Decision) error) {
 	c.onRenewed = f
 }
 
+// OnApproval sets the function that writes the approval entry of a
+// Renew tap on a standing grant that needs taps by more than one approver
+// (issue #266). The tap counts only after f returned nil; with no f, or
+// when f fails, it does not count. f is called as the function of
+// OnRenewed. Call it before Run.
+func (c *Core) OnApproval(f func(audit.Approval) error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.onApproval = f
+}
+
 // warnTime returns when the warning of the standing grant g comes, if g
 // was approved at now: warnDays before its end. A grant that is not longer
 // than that gets no warning (zero).
@@ -173,7 +184,7 @@ func (c *Core) renew(a Answer) error {
 	}
 	g := c.grants[i]
 	switch {
-	case g.next != nil || g.renewing:
+	case g.next != nil || (g.renewing && g.need < 2):
 		return ErrUnknownRequest // renewed already
 	case g.warned && g.warnMsg == "":
 		return ErrTooEarly
@@ -181,8 +192,20 @@ func (c *Core) renew(a Answer) error {
 		return ErrNotRowApprover
 	case g.warnMsg == "" || a.Message != g.warnMsg || !ownMessage(g.warnEach, a):
 		return ErrWrongMessage
+	case g.renewing:
+		// The entry of another Renew tap is being written; the person
+		// may tap again. Never ErrUnknownRequest: the warning keeps its
+		// button.
+		return ErrTooEarly
 	case c.onRenewed == nil:
 		return ErrNotAllowed
+	}
+	if g.need > 1 {
+		// A Renew needs taps by g.need different approvers (issue #266).
+		if err := c.renewTap(g, a); err != nil {
+			return err
+		}
+		now = c.now() // the lock was let go while the entry was written
 	}
 	lim := c.conf().Standing
 	// The new grant takes the place of g: g is counted, n is not.
@@ -231,6 +254,11 @@ func (c *Core) renew(a Answer) error {
 	ev.Secrets = slices.Clone(n.origin.Secrets)
 	ev.Hosts = slices.Clone(n.origin.Hosts)
 	ev.Windows = slices.Clone(n.origin.Windows)
+	if g.need > 1 {
+		// renewTap does not count the last tap: it counts once the
+		// renewal is made, so a renewal that fails leaves it out.
+		ev.RequiredApprovals, ev.ApprovedBy, n.need = g.need, append(slices.Clone(g.renewBy), a.UserID), g.need
+	}
 	f := c.onRenewed
 	g.renewing = true // a second tap waits for nothing: it is refused
 	c.mu.Unlock()
@@ -256,6 +284,47 @@ func (c *Core) renew(a Answer) error {
 		ending: Ending{Answer: audit.AnswerApproveOnce, At: now.wall, Revoke: true, By: c.shownIn(n.prompt.Chat, n.approvedBy)}})
 	c.wakeGrants()
 	return nil
+}
+
+// renewTap counts the Renew tap a on the standing grant g, which needs
+// taps by g.need different approvers. It returns nil when this tap is the
+// last one needed: then the renewal goes on, and the tap is not added to
+// g.renewBy (a renewal that fails leaves the tap out, so it may come
+// again). Otherwise it returns why the tap changed nothing, or a
+// *CountedError when it counted and more taps are needed. The approval entry of the tap is written first, without
+// the lock; c.mu must be held, and is held again on return.
+func (c *Core) renewTap(g *grant, a Answer) error {
+	if slices.Contains(g.renewBy, a.UserID) {
+		return ErrAlreadyCounted
+	}
+	f := c.onApproval
+	if f == nil {
+		return ErrNotAllowed
+	}
+	ev := audit.Approval{Subject: g.origin, UserID: a.UserID, Answer: audit.AnswerRenew, RenewOf: g.id,
+		Count: len(g.renewBy) + 1, RequiredApprovals: g.need}
+	ev.Secrets = slices.Clone(g.origin.Secrets)
+	ev.Hosts = slices.Clone(g.origin.Hosts)
+	ev.Windows = slices.Clone(g.origin.Windows)
+	ev.GrantID = g.id
+	g.renewing = true // a tap at the same time waits for nothing: it is refused
+	c.mu.Unlock()
+	werr := f(ev)
+	c.mu.Lock()
+	g.renewing = false
+	switch {
+	case werr != nil:
+		return ErrNotAllowed
+	case !slices.Contains(c.grants, g) || g.next != nil:
+		return ErrUnknownRequest
+	case slices.Contains(g.renewBy, a.UserID):
+		return ErrAlreadyCounted
+	}
+	if len(g.renewBy)+1 >= g.need {
+		return nil
+	}
+	g.renewBy = append(g.renewBy, a.UserID)
+	return &CountedError{Count: len(g.renewBy), Need: g.need}
 }
 
 // handOver ends the standing grant g, which has a renewal, with cause

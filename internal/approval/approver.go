@@ -188,6 +188,11 @@ type Prompt struct {
 	// message that says whose taps count.
 	Chat          int64
 	ApproverNames []string
+	// Need is the number of approvals the message's part needs, each by
+	// another of Approvers ([access.*] required_approvals, issue #266).
+	// 0 or 1 means one tap decides. When it is more, the message names
+	// Approvers in ApproverNames, also in private chats.
+	Need int
 	// Part and Parts are set for a request in parts: the part of this
 	// message, from 1, and every part, so the message shows the whole
 	// request and who must approve each other part. Then Secrets are the
@@ -261,6 +266,17 @@ type Ending struct {
 	// message's own part when the request was approved, or of the Deny.
 	// It is a pointer, so that an Ending stays comparable.
 	Parts *[]PartInfo
+	// ApprovedBy are the user IDs of the approvals that counted on the
+	// message's part, in order, when the part needs more than one (Need;
+	// issue #266), also when the request was not approved. By is then the
+	// approval that made the part approved, or the Deny. A pointer, as
+	// Parts.
+	ApprovedBy *[]int64
+	Need       int
+	// GrantUntil is when the grants of an approve_window approval of a
+	// part that needs more than one approval end: the earliest end that
+	// one of its approvals chose. It is zero otherwise.
+	GrantUntil time.Time
 }
 
 // Answer is a button press that the approver passes to the core.

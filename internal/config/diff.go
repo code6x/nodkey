@@ -605,6 +605,13 @@ func (d *differ) rows(group, name, what, verb string, old, next map[string]Row) 
 			d.add(group, name, n.RequestChatID != 0, "%s: request chat changed from %s to %s (%s)", cw,
 				chatText(o.RequestChatID), chatText(n.RequestChatID), blockText(n))
 		}
+		if o.Need() != n.Need() {
+			// How many taps a request needs changes: the grants of the
+			// row end, and its waiting requests are denied (DESIGN.md
+			// section 7). Fewer taps is marked: one account can do more.
+			d.add(group, name, n.Need() < o.Need(), "%s: required approvals changed from %d to %d (%s)", cw,
+				o.Need(), n.Need(), blockText(n))
+		}
 		if n.Rule.Ask == AskNever && o.Rule.Ask != AskNever {
 			d.add(group, name, true, "%s: client %s gets it with NO tap (%s)", what, q(c), blockText(n))
 		}

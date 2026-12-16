@@ -27,12 +27,17 @@ type Access struct {
 	// place of private chats (DESIGN.md section 7, "A group chat for a
 	// block"). 0 means private chats.
 	RequestChatID int64
+	// RequiredApprovals is required_approvals: the block's part of a
+	// request needs taps by this many different approvers (DESIGN.md
+	// section 7, "N of M approvals"). 0 means the key is not set: one tap.
+	RequiredApprovals int
 }
 
 type accessSection struct {
-	Clients       []string `toml:"clients"`
-	Approvers     *[]any   `toml:"approvers"`
-	RequestChatID *int64   `toml:"request_chat_id"`
+	Clients           []string `toml:"clients"`
+	Approvers         *[]any   `toml:"approvers"`
+	RequestChatID     *int64   `toml:"request_chat_id"`
+	RequiredApprovals *int64   `toml:"required_approvals"`
 	ruleKeys
 }
 
@@ -54,7 +59,14 @@ type Row struct {
 	Approvers []int64
 	// RequestChatID is the block's request_chat_id, or 0.
 	RequestChatID int64
+	// RequiredApprovals is the block's required_approvals, or 0 when it
+	// is not set. Use Need.
+	RequiredApprovals int
 }
+
+// Need returns the number of different approvers whose taps the row's
+// part of a request needs: required_approvals, and 1 without it.
+func (r Row) Need() int { return max(r.RequiredApprovals, 1) }
 
 // FromBlock reports whether the row comes from an [access.*] block.
 func (r Row) FromBlock() bool { return r.Access != "" }
@@ -90,7 +102,7 @@ func rowOf(clients []string, rule Rule, blocks []Access, client string) (Row, bo
 			return Row{}, false // one block per client per section
 		}
 		row, found = Row{Client: client, Access: a.Name, Clients: a.Clients, Rule: a.Rule,
-			Approvers: a.Approvers, RequestChatID: a.RequestChatID}, true
+			Approvers: a.Approvers, RequestChatID: a.RequestChatID, RequiredApprovals: a.RequiredApprovals}, true
 	}
 	return row, found
 }
@@ -163,13 +175,13 @@ func (l Logins) RowFor(id, client string) (Row, bool) {
 }
 
 // SameRow reports whether two rows allow the same: the same client, the
-// same block, the same rule, the same approvers and the same request
-// chat. Other clients of the
+// same block, the same rule, the same approvers, the same request chat
+// and the same number of approvals (Need). Other clients of the
 // block do not count; for "never", each row must have exactly one client,
 // which is checked where the row is used.
 func SameRow(a, b Row) bool {
 	return a.Client == b.Client && a.Access == b.Access && reflect.DeepEqual(a.Rule, b.Rule) &&
-		slices.Equal(a.Approvers, b.Approvers) && a.RequestChatID == b.RequestChatID
+		slices.Equal(a.Approvers, b.Approvers) && a.RequestChatID == b.RequestChatID && a.Need() == b.Need()
 }
 
 // TableRow is a Row with the section it belongs to.
@@ -279,9 +291,46 @@ func (b *Broker) addAccess(m map[string]accessSection) error {
 		if err != nil {
 			return err
 		}
-		b.Access[name] = Access{Name: name, Clients: clients, Rule: rule, Approvers: approvers, RequestChatID: chat}
+		need, err := b.requiredApprovals(sec, s.RequiredApprovals, approvers)
+		if err != nil {
+			return err
+		}
+		b.Access[name] = Access{Name: name, Clients: clients, Rule: rule, Approvers: approvers, RequestChatID: chat,
+			RequiredApprovals: need}
 	}
 	return nil
+}
+
+// requiredApprovals checks the required_approvals key of an [access.*]
+// block: the channel is Telegram, and N is at least 1 and at most the
+// number of the block's approvers (every approver of the broker when the
+// block has no approvers). It returns 0 when the key is not in the file.
+// A reload whose [telegram] user_ids leave fewer approvers than N fails
+// here, so the broker keeps its config.
+func (b *Broker) requiredApprovals(sec string, n *int64, approvers []int64) (int, error) {
+	if n == nil {
+		return 0, nil
+	}
+	at := place(sec, "required_approvals")
+	if b.Ntfy != nil {
+		return 0, fmt.Errorf("%s: needs [telegram]; ntfy cannot tell who tapped, so it cannot count different "+
+			"approvers; remove required_approvals (docs/setup.md, \"N of M approvals\")", at)
+	}
+	if *n < 1 {
+		return 0, fmt.Errorf("%s: is %d; it must be at least 1, the number of different approvers whose taps "+
+			"a request needs (docs/setup.md, \"N of M approvals\")", at, *n)
+	}
+	count := len(approvers)
+	who := "the block's approvers"
+	if approvers == nil {
+		count = len(b.Telegram.Approvers())
+		who = "the approvers in [telegram] user_ids"
+	}
+	if *n > int64(count) {
+		return 0, fmt.Errorf("%s: is %d, but %s are only %d, so no request could pass; "+
+			"make it %d or less, or add approvers (docs/setup.md, \"N of M approvals\")", at, *n, who, count, count)
+	}
+	return int(*n), nil
 }
 
 // Supergroup IDs: Telegram gives a supergroup the chat ID -100 followed
@@ -452,7 +501,7 @@ func (b *Broker) accessList(sec string, names []string, clients []string, k rule
 			in[c] = n
 		}
 		blocks = append(blocks, Access{Name: a.Name, Clients: slices.Clone(a.Clients), Rule: a.Rule,
-			Approvers: slices.Clone(a.Approvers), RequestChatID: a.RequestChatID})
+			Approvers: slices.Clone(a.Approvers), RequestChatID: a.RequestChatID, RequiredApprovals: a.RequiredApprovals})
 	}
 	return blocks, nil
 }
