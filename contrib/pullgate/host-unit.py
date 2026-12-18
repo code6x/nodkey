@@ -231,7 +231,7 @@ def analyze(new_yml, old_yml, unit, stock):
         own_ssh = []
         for n, text in drops:
             if n == "ssh-keys.conf":
-                own_ssh = settings_of(text)[0]
+                own_ssh = [c for c in settings_of(text)[0] if re.fullmatch(r"ssh-[a-z0-9-]+", c)]
         hand = stock_text is not None and not is_stock(live_text, stock, stock_text)
         if nc or nm:
             for n, text in drops:
@@ -248,13 +248,13 @@ def analyze(new_yml, old_yml, unit, stock):
                         "⚠ the drop-in %s sets MemoryMax=: Apply stops before any change."
                         " As root, remove that line; nodkey_memory_max sets it" % plain(n)
                     )
-            if hand:
-                names = differ(live_text, stock_text)
-                if names:
-                    stops.append(
-                        "⚠ %s was changed by hand in %s: Apply stops before any change."
-                        " As root, keep that change in a drop-in such as local.conf" % (unit, few(names))
-                    )
+        if hand:
+            names = differ(live_text, stock_text)
+            if names:
+                stops.append(
+                    "⚠ %s was changed by hand in %s: Apply stops before any change."
+                    " As root, keep that change in a drop-in such as local.conf" % (unit, few(names))
+                )
         # What systemd loads after the Apply: the unit of the recipe, the
         # drop-ins of the host, and the two drop-ins of the role as the
         # data writes them.
@@ -272,17 +272,22 @@ def analyze(new_yml, old_yml, unit, stock):
             after_drops.append(("ssh-keys.conf", "".join("LoadCredentialEncrypted=%s:x\n" % c for c in ssh)))
         after_drops.sort()
         after, _ = view(stock_text if stock_text is not None else live_text, after_drops)
-        lost = [c for c in live_creds if c not in after and c not in own_ssh]
-        if lost:
-            names = " ".join(plain(c) for c in lost)
-            if hand:
+        if hand:
+            # The rule of the role: a unit changed by hand is replaced only
+            # when the data lists every credential that it loads. Without
+            # nodkey_credentials, the stock lines would come back, with
+            # files that may not be there.
+            unlisted = [c for c in live_creds if c not in nc and c not in ssh and c not in own_ssh]
+            if unlisted:
                 stops.append(
                     "⚠ %s was changed by hand and loads %s, which nodkey_credentials does not list:"
-                    " the Apply would replace it, and the broker would lose them. Add them to nodkey_credentials"
-                    % (unit, names)
+                    " the Apply would replace it, and the broker could lose them or fail to start."
+                    " List each credential in nodkey_credentials" % (unit, " ".join(plain(c) for c in unlisted))
                 )
-            else:
-                warn.append("⚠ credentials that the broker loses at the restart: %s" % names)
+        else:
+            lost = [c for c in live_creds if c not in after and c not in own_ssh]
+            if lost:
+                warn.append("⚠ credentials that the broker loses at the restart: %s" % " ".join(plain(c) for c in lost))
         stock_mem = settings_of(stock_text)[1] if stock_text is not None else None
         unit_mem = settings_of(live_text)[1]
         if not nm and hand and stock_mem and unit_mem != stock_mem:

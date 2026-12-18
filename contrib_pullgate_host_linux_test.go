@@ -861,6 +861,7 @@ func TestPullgateHostUnitData(t *testing.T) {
 	for _, c := range []struct {
 		name          string
 		unit, dropins string // the live unit ("" is stock); a drop-in credentials.conf, local.conf
+		sshKeys       string // the drop-in ssh-keys.conf
 		local         string
 		tree, old     string // host.yml lines; old "-" means the first apply
 		first         []string
@@ -909,7 +910,27 @@ func TestPullgateHostUnitData(t *testing.T) {
 		{name: "a hand-edited unit, no keys",
 			unit: e.unitWith(t, hostOld, "LoadCredentialEncrypted=ssh-example:/etc/nodkey/credentials/ssh-example.cred\n", ""),
 			tree: "", old: "-",
-			checkFails: "was changed by hand and loads ssh-example, which nodkey_credentials does not list"},
+			checkFails: "infisical-secret ssh-deploy ssh-example, which nodkey_credentials does not list"},
+		{name: "a hand-edited unit with fewer lines, no keys",
+			unit: strings.Replace(stock, "LoadCredentialEncrypted=op-token:/etc/nodkey/credentials/op-token.cred\n", "", 1),
+			tree: "", old: "-",
+			checkFails: "was changed by hand and loads broker-tls-key telegram-token"},
+		{name: "a hand-edited unit with fewer lines, only MemoryMax",
+			unit: strings.Replace(stock, "LoadCredentialEncrypted=op-token:/etc/nodkey/credentials/op-token.cred\n", "", 1),
+			tree: "nodkey_memory_max: \"2G\"\n", old: "-",
+			checkFails: "which nodkey_credentials does not list"},
+		{name: "a hand-edited unit with fewer lines, listed",
+			unit: strings.Replace(stock, "LoadCredentialEncrypted=op-token:/etc/nodkey/credentials/op-token.cred\n", "", 1),
+			tree: "nodkey_credentials: [broker-tls-key, telegram-token, ntfy-token, bws-token, bws-token-backup, bw-master-password, infisical-secret, ssh-deploy]\n", old: "-",
+			hasNot: []string{"Apply stops", "loses", "does not list"}},
+		{name: "a hand-edited unit, another setting, no keys",
+			unit: e.unitWith(t, hostOld, "Environment=EXAMPLE_TOKEN=do-not-show\n", ""), tree: "", old: "-",
+			checkFails: "was changed by hand in Environment: Apply stops before any change."},
+		{name: "a hand-edited unit, another name in ssh-keys.conf",
+			unit:    e.unitWith(t, hostOld, "LoadCredentialEncrypted=ssh-example:/etc/nodkey/credentials/ssh-example.cred\n", ""),
+			sshKeys: "[Service]\nLoadCredentialEncrypted=example-other:/etc/nodkey/credentials/example-other.cred\n",
+			tree:    "nodkey_credentials: " + strings.TrimSuffix(stockCreds, "]") + ", ssh-example]\n", old: "-",
+			checkFails: "loads example-other, which nodkey_credentials does not list"},
 		{name: "a hand-edited unit, an SSH key of the data",
 			unit: e.unitWith(t, hostOld, "LoadCredentialEncrypted=ssh-example:/etc/nodkey/credentials/ssh-example.cred\n", ""),
 			tree: "nodkey_credentials: " + stockCreds + "\nnodkey_ssh_keys:\n  - name: example\n", old: "-",
@@ -943,6 +964,7 @@ func TestPullgateHostUnitData(t *testing.T) {
 			pgWrite(t, unitFile, unit)
 			e.dropIn(t, "credentials.conf", c.dropins)
 			e.dropIn(t, "local.conf", c.local)
+			e.dropIn(t, "ssh-keys.conf", c.sshKeys)
 			tree := e.tree(t, hostYML(hostOld, c.tree))
 			old := ""
 			if c.old != "-" {
