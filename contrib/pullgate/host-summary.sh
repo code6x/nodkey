@@ -36,10 +36,18 @@ fi
 # host is replaced, and that restarts the broker too. Only known when the
 # recipe is here already.
 unit=same
+unitnote=
 recunit=-
 if rec=$(nkh_recipe "$want" 2>/dev/null); then
 	recunit=$rec/roles/nodkey/files/nodkey.service
 	cmp -s "$recunit" "$NKH_UNIT_FILE" || unit=new
+elif rec=$(nkh_recipe "$inst" 2>/dev/null); then
+	# Only for the lines of the data: the recipe of the new version is
+	# not here yet.
+	recunit=$rec/roles/nodkey/files/nodkey.service
+	if ! cmp -s "$recunit" "$NKH_UNIT_FILE"; then
+		unitnote="$NKH_UNIT_FILE was checked against the unit of nodkey $inst; the role of nodkey $want checks it again before any change."
+	fi
 fi
 
 # The SSH keys of the broker: a change of nodkey_ssh_keys or
@@ -97,6 +105,7 @@ fi
 if [ "$unit" = new ] && [ "$want" = "$inst" ]; then
 	echo "$NKH_UNIT_FILE is not the unit of nodkey $want: Apply installs it."
 fi
+[ -z "$unitnote" ] || echo "$unitnote"
 if [ "$prev" != "$inst" ]; then
 	echo "The last apply did not finish after nodkey $inst was installed: a broker restart may be due."
 fi

@@ -355,6 +355,11 @@ check changes nothing and restarts nothing:
 Without both keys, the role does what it did before: it replaces any
 unit, and keeps the old one as a backup file.
 
+On a new host, the credential files come after nodkey is installed (the
+TLS key of the broker is made with `nodkey keygen`, docs/setup.md
+section 3). So run the role without `nodkey_credentials` first, put the
+files there as root, and then add the key to the data.
+
 ## Update
 
 Get the recipe of the new release, and check it, as in "Get the role".

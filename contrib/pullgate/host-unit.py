@@ -183,9 +183,10 @@ def setup(unit, stock):
     if names:
         print(few(names))
         return 1
-    creds, mem, _ = settings_of(live)
+    creds, _ = view(live, dropins(unit))
+    mem = settings_of(live)[1]
     print("data")
-    print(" ".join(plain(c) for c in creds))
+    print(" ".join(plain(c) for c in creds) or "(none)")
     print(size(mem) if mem else "(none)")
     return 0
 
@@ -228,6 +229,24 @@ def analyze(new_yml, old_yml, unit, stock):
     warn, info, stops = [], [], []
     if live_text is not None:
         live_creds, _ = view(live_text, drops)
+        # The drop-in of the role on the host: the Apply changes it, and
+        # restarts the broker, only when it differs from the data.
+        # The setting lines that the template of the role writes; a file
+        # that differs in any of them, or cannot be read, is written again.
+        want_lines = []
+        if nc:
+            want_lines += ["LoadCredentialEncrypted="] + [
+                "LoadCredentialEncrypted=%s:/etc/nodkey/credentials/%s.cred" % (c, c) for c in nc
+            ]
+        if nm:
+            want_lines.append("MemoryMax=%s" % nm)
+        names = [n for n, _ in drops]
+        if "credentials.conf" not in names:
+            changed = bool(nc or nm)
+        else:
+            cc = dict(drops)["credentials.conf"]
+            have = [ln for ln in lines(cc) if ln and ln[0] not in "#;" and ln != "[Service]"] if cc is not None else None
+            changed = not (nc or nm) or have != want_lines
         own_ssh = []
         for n, text in drops:
             if n == "ssh-keys.conf":

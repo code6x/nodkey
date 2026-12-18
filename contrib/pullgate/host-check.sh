@@ -65,8 +65,11 @@ want=$(nkh_version "$data") || {
 # The unit and the data keys nodkey_credentials and nodkey_memory_max:
 # an Apply that the role would stop, or that would replace a unit changed
 # by hand and lose credentials, gets no question.
+# The unit of the recipe of the new version, or, before that recipe is
+# here, of the installed one. The role of the new version checks the
+# unit again against its own unit, before any change.
 recunit=-
-if rec=$(nkh_recipe "$want" 2>/dev/null); then
+if rec=$(nkh_recipe "$want" 2>/dev/null) || rec=$(nkh_recipe "$inst" 2>/dev/null); then
 	recunit=$rec/roles/nodkey/files/nodkey.service
 fi
 if ! out=$("$NKH_PYTHON" -I "${0%/*}/host-unit.py" check "$data" "$NKH_UNIT_FILE" "$recunit"); then

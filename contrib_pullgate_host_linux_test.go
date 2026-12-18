@@ -797,6 +797,14 @@ func TestPullgateSetup(t *testing.T) {
 	}
 	pgWrite(t, filepath.Join(e.dir, "nodkey.service"), string(unit))
 
+	e.dropIn(t, "local.conf", "[Service]\nLoadCredentialEncrypted=example-local:/etc/nodkey/credentials/example-local.cred\n")
+	pgWrite(t, filepath.Join(e.dir, "nodkey.service"), strings.Replace(string(unit), "MemoryMax=1G", "MemoryMax=2G", 1))
+	if code, out := run(t, "host"); code != 0 || !strings.Contains(out, "ssh-deploy example-local; MemoryMax: 2G.") {
+		t.Errorf("a unit with a drop-in: exit %d, output:\n%s", code, out)
+	}
+	e.dropIn(t, "local.conf", "")
+	pgWrite(t, filepath.Join(e.dir, "nodkey.service"), string(unit))
+
 	if code, out := run(t, "other"); code != 64 {
 		t.Errorf("an unknown role: exit %d, output:\n%s", code, out)
 	}
@@ -843,6 +851,23 @@ const stockCreds = "[broker-tls-key, telegram-token, ntfy-token, bws-token, bws-
 // the summary and in the check: the restart line first, the credentials
 // that come and go, a drop-in of the host or a unit changed by hand that
 // would stop the Apply, and a second commit with no change.
+// TestPullgateHostUnitDataNewVersion: a commit with a new version, before
+// its recipe is here, still checks the unit against the recipe of the
+// installed version.
+func TestPullgateHostUnitDataNewVersion(t *testing.T) {
+	e := newHostEnv(t)
+	if err := os.RemoveAll(e.recipes[hostNew]); err != nil {
+		t.Fatal(err)
+	}
+	pgWrite(t, filepath.Join(e.dir, "nodkey.service"), e.unitWith(t, hostOld, "LoadCredentialEncrypted=example-extra:/etc/nodkey/credentials/example-extra.cred\n", ""))
+	old := e.tree(t, hostYML(hostOld))
+	tree := e.tree(t, hostYML(hostNew))
+	code, out := e.check(t, tree, old)
+	if code != 1 || !strings.Contains(out, "which nodkey_credentials does not list") {
+		t.Fatalf("check: exit %d, want 1; output:\n%s", code, out)
+	}
+}
+
 func TestPullgateHostUnitData(t *testing.T) {
 	e := newHostEnv(t)
 	unitFile := filepath.Join(e.dir, "nodkey.service")
@@ -947,6 +972,13 @@ func TestPullgateHostUnitData(t *testing.T) {
 			unit: e.unitWith(t, hostOld, "LoadCredentialEncrypted=ssh-example:/etc/nodkey/credentials/ssh-example.cred \\\nMemoryMax=topsecret42\n", ""),
 			tree: "nodkey_credentials: " + strings.TrimSuffix(stockCreds, "]") + ", ssh-example]\n", old: "-",
 			hasNot: []string{"topsecret42", "MemoryMax goes back"}},
+		{name: "the drop-in of the role is there already, the same", dropins: roleDropIn, tree: three, old: "-",
+			hasNot: []string{"⚠", "Apply writes"}},
+		{name: "the drop-in of the role is there, no keys", dropins: roleDropIn, tree: "", old: "",
+			first: []string{"⚠ broker restart: all grants end"}, has: []string{"Apply removes the drop-in credentials.conf"}},
+		{name: "the drop-in of the role was changed by hand",
+			dropins: strings.Replace(roleDropIn, "/etc/nodkey/credentials/bws-token.cred", "/tmp/example.cred", 1), tree: three, old: three,
+			first: []string{"⚠ broker restart: all grants end"}, has: []string{"Apply writes the drop-in credentials.conf"}},
 		{name: "an old stock unit of the list",
 			unit: oldStock,
 			tree: "nodkey_credentials: [broker-tls-key]\n", old: "-",
