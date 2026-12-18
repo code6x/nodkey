@@ -62,4 +62,16 @@ want=$(nkh_version "$data") || {
 	echo "$want"
 	exit 1
 }
+# The unit and the data keys nodkey_credentials and nodkey_memory_max:
+# an Apply that the role would stop, or that would replace a unit changed
+# by hand and lose credentials, gets no question.
+recunit=-
+if rec=$(nkh_recipe "$want" 2>/dev/null); then
+	recunit=$rec/roles/nodkey/files/nodkey.service
+fi
+if ! out=$("$NKH_PYTHON" -I "${0%/*}/host-unit.py" check "$data" "$NKH_UNIT_FILE" "$recunit"); then
+	printf '%s\n' "$out"
+	echo "Fix host.yml in the data repo, or the unit as root (docs/setup.md, \"The host instance\")."
+	exit 1
+fi
 echo "host.yml passed check-data of nodkey $inst (nodkey_version $want)."

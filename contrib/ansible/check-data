@@ -36,6 +36,13 @@ SSH_KEY_NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 SSH_KEY_TYPES = ("ed25519", "ecdsa-p256", "ecdsa-p384", "ecdsa-p521")
 SSH_KEY_WITH = ("auto", "host", "host+tpm2")
 MAX_SSH_KEYS = 64
+# nodkey_credentials: the names of the LoadCredentialEncrypted= lines of
+# the drop-in credentials.conf, each NAME from /etc/nodkey/credentials/NAME.cred.
+CREDENTIAL_NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+MAX_CREDENTIALS = 64
+# nodkey_memory_max: MemoryMax= of the drop-in, a whole number with K, M,
+# G or T, such as 512M or 2G.
+MEMORY_MAX_RE = re.compile(r"[1-9][0-9]{0,5}[KMGT]")
 
 # The keys of each side, with what they must be. README.md, "The data
 # file", lists the same keys; change both together.
@@ -49,6 +56,8 @@ SIDES = {
         nodkey_broker_config="path",
         nodkey_ssh_keys="ssh_keys",
         nodkey_ssh_key_with_key="with_key",
+        nodkey_credentials="credentials",
+        nodkey_memory_max="memory_max",
     ),
     "agent": dict(COMMON, nodkey_ssh_agent_user="user", nodkey_ssh_agent_linger="bool"),
 }
@@ -143,6 +152,14 @@ def check_value(key, kind, value):
             raise Bad("%s must not have . or .. in it; %s" % (key, fix))
     elif kind == "ssh_keys":
         check_ssh_keys(key, value, fix)
+    elif kind == "credentials":
+        check_credentials(key, value, fix)
+    elif kind == "memory_max":
+        if not isinstance(value, str) or not MEMORY_MAX_RE.fullmatch(value):
+            raise Bad(
+                "%s must be a size in quotes, a whole number of 1 to 6 digits with K, M, G or T,"
+                ' such as "512M" or "2G"; %s' % (key, fix)
+            )
     elif kind == "with_key":
         if not isinstance(value, str) or value not in SSH_KEY_WITH:
             raise Bad("%s must be auto, host or host+tpm2; %s" % (key, fix))
@@ -181,6 +198,39 @@ def check_ssh_keys(key, value, fix):
             raise Bad("%s: the type must be one of %s; %s" % (where, ", ".join(SSH_KEY_TYPES), fix))
 
 
+def check_credentials(key, value, fix):
+    """A list of names, each once; not empty (leave the key out instead)."""
+    if not isinstance(value, list):
+        raise Bad("%s must be a list of names, such as [broker-tls-key, telegram-token]; %s" % (key, fix))
+    if not value:
+        raise Bad("%s is empty; list each credential that the broker loads, or leave the key out; %s" % (key, fix))
+    if len(value) > MAX_CREDENTIALS:
+        raise Bad("%s has more than %d names; %s" % (key, MAX_CREDENTIALS, fix))
+    names = set()
+    for i, name in enumerate(value, 1):
+        if not isinstance(name, str) or not CREDENTIAL_NAME_RE.fullmatch(name):
+            raise Bad(
+                '%s, item %d: a name must have 1 to 64 characters, a-z, 0-9 and "-", and not start with "-"; %s'
+                % (key, i, fix)
+            )
+        if name in names:
+            raise Bad("%s, item %d: the name %s is there twice; %s" % (key, i, name, fix))
+        names.add(name)
+
+
+def check_overlap(data):
+    """A name in nodkey_credentials that nodkey_ssh_keys loads already."""
+    creds = data.get("nodkey_credentials") or []
+    for item in data.get("nodkey_ssh_keys") or []:
+        name = "ssh-" + item["name"]
+        if name in creds:
+            raise Bad(
+                "nodkey_credentials has %s, and nodkey_ssh_keys has %s, which loads it already;"
+                ' list it once: remove %s from nodkey_credentials; see README.md, "The data file"'
+                % (name, item["name"], name)
+            )
+
+
 def check(side, installed, path):
     try:
         with open(path, "rb") as f:
@@ -213,6 +263,8 @@ def check(side, installed, path):
             raise Bad('it has no %s; add it, such as nodkey_version: "0.8.0"' % key)
     for key, value in data.items():
         check_value(key, schema[key], value)
+    if side == "broker":
+        check_overlap(data)
     if installed == "none":
         installed = None
     want = data["nodkey_version"]

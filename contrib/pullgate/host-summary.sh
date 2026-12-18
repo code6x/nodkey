@@ -36,8 +36,11 @@ fi
 # host is replaced, and that restarts the broker too. Only known when the
 # recipe is here already.
 unit=same
-rec=$(nkh_recipe "$want" 2>/dev/null) &&
-	! cmp -s "$rec/roles/nodkey/files/nodkey.service" "$NKH_UNIT_FILE" && unit=new
+recunit=-
+if rec=$(nkh_recipe "$want" 2>/dev/null); then
+	recunit=$rec/roles/nodkey/files/nodkey.service
+	cmp -s "$recunit" "$NKH_UNIT_FILE" || unit=new
+fi
 
 # The SSH keys of the broker: a change of nodkey_ssh_keys or
 # nodkey_ssh_key_with_key rewrites the drop-in of the unit, so the role
@@ -65,6 +68,13 @@ print(" ".join(k.get("name", "") for k in nk if k.get("name") not in ok))
 ' "$data" "$oldfile") || exit 1
 keys_changed=${keys%%
 *}
+
+# The credentials and MemoryMax of the data: a change rewrites the
+# drop-in credentials.conf, so the role restarts the broker. host-unit.py
+# prints "same" or "changed", then its ⚠ lines, then its other lines.
+unitdata=$("$NKH_PYTHON" -I "${0%/*}/host-unit.py" summary "$data" "${oldfile:--}" "$NKH_UNIT_FILE" "$recunit") || exit 1
+unitdata_changed=${unitdata%%
+*}
 keys_new=$(printf '%s\n' "$keys" | sed -n 2p)
 
 # A held commit: its apply stopped part way. The role may have a restart
@@ -73,13 +83,14 @@ keys_new=$(printf '%s\n' "$keys" | sed -n 2p)
 if [ -n "${PULLGATE_FAILED_SHA:-}" ]; then
 	echo "⚠ the last apply failed part way: a broker restart may be due"
 fi
-if [ "$want" != "$inst" ] || [ "$prev" != "$inst" ] || [ "$unit" = new ] || [ "$keys_changed" = changed ]; then
+if [ "$want" != "$inst" ] || [ "$prev" != "$inst" ] || [ "$unit" = new ] || [ "$keys_changed" = changed ] || [ "$unitdata_changed" = changed ]; then
 	if [ "$restart" = false ]; then
 		echo "⚠ a broker restart is due, but nodkey_restart is false: the broker runs as before until you restart it by hand (all grants end then)"
 	else
 		echo "⚠ broker restart: all grants end"
 	fi
 fi
+printf '%s\n' "$unitdata" | sed -n '2,$p' | grep '^⚠' || :
 if [ -n "$keys_new" ]; then
 	echo "⚠ new SSH keys made on the broker: $keys_new"
 fi
@@ -89,6 +100,7 @@ fi
 if [ "$prev" != "$inst" ]; then
 	echo "The last apply did not finish after nodkey $inst was installed: a broker restart may be due."
 fi
+printf '%s\n' "$unitdata" | sed -n '2,$p' | grep -v '^⚠' || :
 if [ "$want" != "$inst" ]; then
 	echo "nodkey $inst → $want: Apply gets the recipes of $want and checks them (SHA-256, build attestation),"
 	echo "then its playbook runs nodkey update --version $want with the installed nodkey,"
@@ -96,7 +108,8 @@ if [ "$want" != "$inst" ]; then
 fi
 
 # The changed keys and values. check-data allows only the characters of a
-# version, a path or a bool, so a value is safe to show.
+# version, a path, a bool, a size or a name, so a value is safe to show.
+# A list of credentials shows the names that come and go.
 "$NKH_PYTHON" -I -c '
 import sys, yaml
 with open(sys.argv[1], encoding="utf-8") as f:
@@ -114,12 +127,21 @@ def show(v):
 if old is None or not isinstance(old, dict):
     print("First apply: the values in host.yml.")
     for k in sorted(new):
+        if k == "nodkey_credentials" and isinstance(new[k], list):
+            print("  %s: %s" % (k, " ".join(new[k])))
+            continue
         print("  %s: %s" % (k, show(new[k])))
     sys.exit(0)
 changed = [k for k in sorted(set(old) | set(new)) if old.get(k) != new.get(k)]
 if not changed:
     print("host.yml: no key changed.")
 for k in changed:
+    if k == "nodkey_credentials":
+        o, n = old.get(k) or [], new.get(k) or []
+        add = [c for c in n if c not in o]
+        gone = [c for c in o if c not in n]
+        print("  %s: added %s; removed %s" % (k, " ".join(add) or "none", " ".join(gone) or "none"))
+        continue
     print("  %s: %s → %s" % (k, show(old.get(k)), show(new.get(k))))
 ' "$data" "$oldfile" || exit 1
 

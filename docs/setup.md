@@ -2434,7 +2434,9 @@ One `pullgate bootstrap --recipe` command sets up one or both
 - `setup.sh` runs once, as root, when `pullgate bootstrap --recipe`
   sets up an instance, before it writes the instance config. It checks
   what were steps by hand: the installed nodkey is the version of the
-  recipe; `/etc/nodkey/broker.toml` and `known_hosts` are plain files,
+  recipe; for the host instance, the unit is the unit of the release, or
+  differs from it only in `LoadCredentialEncrypted=` and `MemoryMax=`
+  lines ("The host instance" below); `/etc/nodkey/broker.toml` and `known_hosts` are plain files,
   with the `known_hosts` line and one `audit_log` line at the top; the
   check user can read them; `health.sh` passes. Each problem is a line
   `PROBLEM:` with its fix. Then bootstrap writes no config and enables
@@ -2769,10 +2771,45 @@ nodkey_restart: true
 A CI check in the data repo can run `check-data` of the Ansible recipe
 on `host.yml`. It is only a help: the gate is your tap.
 
+The credentials and the memory limit of the broker are data too
+(contrib/ansible/README.md, "Credentials and MemoryMax"):
+
+```yaml
+nodkey_credentials: [broker-tls-key, telegram-token, ssh-deploy]
+nodkey_memory_max: "2G"
+```
+
+- `nodkey_credentials` loads only these credentials, each NAME from
+  `/etc/nodkey/credentials/NAME.cred`. It replaces all lines of the
+  unit, also `ssh-deploy`: list `ssh-deploy` here, or `deploy` in
+  `nodkey_ssh_keys`. Leave it out to keep the lines of the unit.
+- `nodkey_memory_max` sets `MemoryMax=`. Leave it out to keep `1G`.
+- A change of either key restarts the broker. You still put each
+  `.cred` file on the host as root (section 5): a missing file stops the
+  apply before any change.
+- Set them in the data, not in a drop-in of your own: an apply stops
+  when another drop-in sets the same setting.
+
+**A unit that was changed by hand.** If `/etc/systemd/system/nodkey.service`
+differs from the unit of the release only in `LoadCredentialEncrypted=`
+and `MemoryMax=` lines, setup takes it, and lists its credentials and
+its size. Put them into `host.yml` before the first apply:
+`nodkey_credentials` with every credential that it loads (an SSH key
+`ssh-NAME` may be `NAME` in `nodkey_ssh_keys`), and `nodkey_memory_max`
+for its size. The first apply then replaces the unit with the unit of
+the release. If a credential is missing from the list, the check fails,
+and you get no question; the role would stop before any change too. A
+size that you leave out goes back to `1G`, and the question says so with
+a `⚠` line. Any other change of the unit, such as `Environment=`, fails
+the setup: keep it in a drop-in, such as `local.conf`.
+
 #### What the host instance does
 
 - `host-check.sh` (check user): the files of the layout above, `check-data`
-  of the installed nodkey's Ansible recipe, and the rules above.
+  of the installed nodkey's Ansible recipe, and the rules above. It also
+  fails when the apply would stop before any change (another drop-in that
+  sets a setting of the data, a unit changed by hand in another setting),
+  or would replace a unit changed by hand and lose a credential.
 - `host-summary.sh` (check user): the change list. The `⚠` lines come
   first:
   - `⚠ the last apply failed part way: a broker restart may be due`: a
@@ -2784,6 +2821,13 @@ on `host.yml`. It is only a help: the gate is your tap.
     you do it by hand.
   - `⚠ new SSH keys made on the broker: NAMES`: the role makes a new SSH
     key on the broker for each new name.
+  - `⚠ credentials that the broker loses at the restart: NAMES`: the
+    broker loads them now, and `nodkey_credentials` does not list them.
+  - `⚠ MemoryMax goes back to 1G of the unit`: a unit changed by hand
+    has another size, and `nodkey_memory_max` is not set.
+  - The broker restart line also comes for a change of
+    `nodkey_credentials` or `nodkey_memory_max`, and the question says
+    what the drop-in `credentials.conf` does.
   - Then the changed keys, old → new. On the first apply, all values.
 - `host-apply.sh` (root): for a new version, it first gets the recipes
   of that release and checks them: the Ansible recipe into

@@ -147,6 +147,14 @@
       {{ 'install' if nodkey_installed == ''
          else ('update' if nodkey_installed is version(nodkey_version, '<') else 'none') }}
 
+# nodkey_credentials and nodkey_memory_max: every check before any
+# change. Without them, the role does what it did before.
+- name: Check the credentials and MemoryMax of the data
+  ansible.builtin.include_tasks: unit-data.yml
+  when:
+    - nodkey_side == 'broker'
+    - nodkey_credentials | length > 0 or nodkey_memory_max != ''
+
 - name: Show the change in check mode
   ansible.builtin.debug:
     msg: >-
@@ -271,4 +279,5 @@
   notify: nodkey restart due
   when: >-
     nodkey_restart_due.stat.exists
-    or (ansible_check_mode and (nodkey_action != 'none' or nodkey_ssh_keys_changed | default(false)))
+    or (ansible_check_mode and (nodkey_action != 'none' or nodkey_ssh_keys_changed | default(false)
+                             or nodkey_unit_data_changed | default(false)))
