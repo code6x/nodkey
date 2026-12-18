@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.13.0](https://github.com/code6x/nodkey/compare/v0.12.0...v0.13.0) (2026-12-18)
+
+
+### Features
+
+* [access.*] blocks: machines and a tap rule that many secrets share ([#271](https://github.com/code6x/nodkey/issues/271)) ([c7a30b9](https://github.com/code6x/nodkey/commit/c7a30b9c20cb785daef18947e6f2aea0aec8218c))
+* a group chat for the requests of an [access.*] block (request_chat_id) ([#274](https://github.com/code6x/nodkey/issues/274)) ([2fbc442](https://github.com/code6x/nodkey/commit/2fbc442e1a905a2efe5b222ddaba0e1e790fbde1))
+* approvers on an [access.*] block, and a request split in parts by approvers ([#273](https://github.com/code6x/nodkey/issues/273)) ([1cc78b4](https://github.com/code6x/nodkey/commit/1cc78b463bca6035a46a82c6a3c735556604d8ae))
+* N of M approvals on an [access.*] block (required_approvals) ([#275](https://github.com/code6x/nodkey/issues/275)) ([acd7656](https://github.com/code6x/nodkey/commit/acd76563daf4e52f8ab810f584bd4f8a97545e3b))
+* the credentials and MemoryMax of the broker unit as data of the Ansible role ([#276](https://github.com/code6x/nodkey/issues/276)) ([bb58249](https://github.com/code6x/nodkey/commit/bb58249a10090cd272aa9e6adf3561f7a1e7901f))
+
 ## [0.12.0](https://github.com/code6x/nodkey/compare/v0.11.0...v0.12.0) (2026-12-10)
 
 
