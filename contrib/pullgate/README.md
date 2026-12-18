@@ -32,6 +32,7 @@ config from git with pullgate" and "The host instance".
 | `host-apply.sh` | root | host: the recipes of a new version first, then `broker-host.yml`, then `pullgate recipe use` |
 | `host-get-recipe.sh` | root | host: gets and checks the Ansible recipe of a release (and the pullgate recipe) |
 | `host-lib.sh` | - | host: the shared part |
+| `host-unit.py` | check user, root | host: the unit and its drop-ins against `nodkey_credentials` and `nodkey_memory_max`, for the check, the summary and setup |
 
 Both `apply` commands take one lock, so the two instances never restart
 the broker at the same time. A new version moves both instances to the

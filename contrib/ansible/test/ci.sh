@@ -9,7 +9,10 @@
 #   - an older version is refused; a newer one installs with nodkey update;
 #   - a data file with an unknown key fails before any change;
 #   - the broker side makes the SSH keys of nodkey_ssh_keys, and a broker
-#     signs an SSH login with a new key, through a fake ntfy server.
+#     signs an SSH login with a new key, through a fake ntfy server;
+#   - nodkey_credentials and nodkey_memory_max: the drop-in credentials.conf,
+#     a missing credential, a drop-in of the host, and a unit changed by
+#     hand.
 #
 #   sh contrib/ansible/test/ci.sh OLD NEW
 #
@@ -359,6 +362,154 @@ play "$ct" "$new" broker keys-none.yml || { show; fail "keys: the run with no ke
 docker exec "$ct" test ! -e "$dropin" || fail "keys: the drop-in is still there"
 docker exec "$ct" test -e /etc/nodkey/credentials/ssh-deploy.cred || fail "keys: an empty list removed a key"
 pass "keys: an empty list removes the drop-in, and keeps the keys"
+
+# --- nodkey_credentials and nodkey_memory_max: the drop-in credentials.conf.
+# The broker of the SSH keys runs; local.conf keeps only its Environment=.
+docker exec "$ct" sh -c 'printf "[Service]\nEnvironment=SSL_CERT_FILE=/etc/nodkey/test-ca.pem\n" >/etc/systemd/system/nodkey.service.d/local.conf &&
+	systemctl daemon-reload && systemctl restart nodkey.service'
+wait_broker
+cdropin=/etc/systemd/system/nodkey.service.d/credentials.conf
+unit_data() { # FILE LINES: a data file with nodkey_version and these lines.
+	printf 'nodkey_version: "%s"\n%s' "$new" "$2" >"$work/$1"
+	docker cp "$work/$1" "$ct:/opt/data/$1"
+}
+main_pid() { docker exec "$ct" systemctl show -p MainPID --value nodkey.service; }
+creds_loaded() { # the names that systemd loads, sorted, on one line
+	docker exec "$ct" busctl get-property org.freedesktop.systemd1 /org/freedesktop/systemd1/unit/nodkey_2eservice \
+		org.freedesktop.systemd1.Service LoadCredentialEncrypted | grep -o '"[a-z0-9-]*" "/' | cut -d'"' -f2 | sort | tr '\n' ' '
+}
+active() {
+	docker exec "$ct" systemctl is-active --quiet nodkey.service || {
+		docker exec "$ct" journalctl -u nodkey --no-pager | tail -n 30 >&2
+		fail "$1: the broker does not run"
+	}
+}
+nothing_due() { docker exec "$ct" test ! -e /var/lib/nodkey-ansible/restart-due || fail "$1: a restart is due"; }
+
+unit_data creds.yml 'nodkey_credentials: [broker-tls-key, ntfy-token, ssh-deploy]
+'
+pid=$(main_pid)
+play "$ct" "$new" broker creds.yml || { show; fail "creds: the run with nodkey_credentials failed"; }
+docker exec "$ct" sh -c "grep -v '^#' $cdropin" >"$work/got"
+printf '%s\n' '[Service]' 'LoadCredentialEncrypted=' \
+	'LoadCredentialEncrypted=broker-tls-key:/etc/nodkey/credentials/broker-tls-key.cred' \
+	'LoadCredentialEncrypted=ntfy-token:/etc/nodkey/credentials/ntfy-token.cred' \
+	'LoadCredentialEncrypted=ssh-deploy:/etc/nodkey/credentials/ssh-deploy.cred' >"$work/want"
+cmp -s "$work/got" "$work/want" || { cat "$work/got" >&2; fail "creds: the drop-in is not the list"; }
+[ "$(creds_loaded)" = "broker-tls-key ntfy-token ssh-deploy " ] || fail "creds: systemd loads $(creds_loaded)"
+[ "$(main_pid)" != "$pid" ] || fail "creds: the new drop-in did not restart the broker"
+active creds
+wait_broker
+login || { show; fail "creds: the SSH login with the listed credentials failed"; }
+pass "creds: the drop-in is written, and the broker starts with only the listed credentials"
+
+pid=$(main_pid)
+play "$ct" "$new" broker creds.yml || { show; fail "creds: the second run failed"; }
+[ "$(recap_changed)" = 0 ] || { show; fail "creds: the second run changed something"; }
+[ "$(main_pid)" = "$pid" ] || fail "creds: the second run restarted the broker"
+pass "creds: a second run changes nothing and restarts nothing"
+
+# A changed list restarts the broker.
+unit_data creds-more.yml 'nodkey_credentials: [broker-tls-key, ntfy-token, ssh-deploy, telegram-token]
+'
+play "$ct" "$new" broker creds-more.yml || { show; fail "creds: the run with a longer list failed"; }
+[ "$(creds_loaded)" = "broker-tls-key ntfy-token ssh-deploy telegram-token " ] || fail "creds: systemd loads $(creds_loaded)"
+[ "$(main_pid)" != "$pid" ] || fail "creds: a changed list did not restart the broker"
+active creds-more
+nothing_due creds-more
+pass "creds: a changed list restarts the broker"
+
+# A missing credential file stops the play before any change.
+docker exec "$ct" sha256sum /etc/systemd/system/nodkey.service "$cdropin" >"$work/sums"
+pid=$(main_pid)
+unit_data creds-missing.yml 'nodkey_credentials: [broker-tls-key, ntfy-token, ssh-deploy, example-missing]
+nodkey_memory_max: "900M"
+'
+play "$ct" "$new" broker creds-missing.yml && { show; fail "creds: a missing credential passed"; }
+grep -q '/etc/nodkey/credentials/example-missing.cred is missing' "$work/out" || { show; fail "creds: no error for the missing file"; }
+docker exec -i "$ct" sha256sum -c --quiet - <"$work/sums" || fail "creds: a missing credential changed the unit or the drop-in"
+[ "$(main_pid)" = "$pid" ] || fail "creds: a missing credential restarted the broker"
+nothing_due creds-missing
+pass "creds: a missing credential file stops the play, with no change and no restart"
+
+# A drop-in of the host that sets the same setting would win: refused.
+docker exec "$ct" sh -c 'printf "[Service]\nMemoryMax=800M\n" >/etc/systemd/system/nodkey.service.d/zz-host.conf && systemctl daemon-reload'
+unit_data mem-host.yml 'nodkey_credentials: [broker-tls-key, ntfy-token, ssh-deploy, telegram-token]
+nodkey_memory_max: "900M"
+'
+play "$ct" "$new" broker mem-host.yml && { show; fail "creds: a drop-in of the host with MemoryMax= passed"; }
+grep -q 'zz-host.conf sets MemoryMax=' "$work/out" || { show; fail "creds: no error for the drop-in of the host"; }
+docker exec -i "$ct" sha256sum -c --quiet - <"$work/sums" || fail "creds: the drop-in of the host let the role change something"
+[ "$(main_pid)" = "$pid" ] || fail "creds: the drop-in of the host restarted the broker"
+docker exec "$ct" sh -c 'rm /etc/systemd/system/nodkey.service.d/zz-host.conf && systemctl daemon-reload'
+pass "creds: a drop-in of the host that sets the same setting is refused, with no change"
+
+# Only nodkey_memory_max: the stock credential lines stay.
+unit_data mem.yml 'nodkey_memory_max: "900M"
+'
+play "$ct" "$new" broker mem.yml || { show; fail "creds: the run with only nodkey_memory_max failed"; }
+docker exec "$ct" sh -c "grep -v '^#' $cdropin" >"$work/got"
+printf '%s\n' '[Service]' 'MemoryMax=900M' >"$work/want"
+cmp -s "$work/got" "$work/want" || { cat "$work/got" >&2; fail "creds: the drop-in of only MemoryMax is wrong"; }
+[ "$(docker exec "$ct" systemctl show -p MemoryMax --value nodkey.service)" = 943718400 ] || fail "creds: MemoryMax is not 900M"
+[ "$(creds_loaded)" = "broker-tls-key bw-master-password bws-token bws-token-backup infisical-secret ntfy-token op-token ssh-deploy telegram-token " ] ||
+	fail "creds: with only nodkey_memory_max, systemd loads $(creds_loaded)"
+[ "$(main_pid)" != "$pid" ] || fail "creds: a new MemoryMax did not restart the broker"
+active mem
+pass "creds: only nodkey_memory_max keeps the stock credential lines"
+
+# Neither key: the drop-in of the role goes.
+pid=$(main_pid)
+unit_data none.yml ''
+play "$ct" "$new" broker none.yml || { show; fail "creds: the run with neither key failed"; }
+docker exec "$ct" test ! -e "$cdropin" || fail "creds: the drop-in is still there"
+[ "$(docker exec "$ct" systemctl show -p MemoryMax --value nodkey.service)" = 1073741824 ] || fail "creds: MemoryMax is not 1G again"
+[ "$(main_pid)" != "$pid" ] || fail "creds: the removed drop-in did not restart the broker"
+active none
+pass "creds: with neither key, the drop-in of the role is removed"
+
+# A unit changed by hand: a credential more, and another size.
+docker exec "$ct" sh -c 'printf unused | systemd-creds encrypt --with-key=host --name=example-extra - /etc/nodkey/credentials/example-extra.cred 2>/dev/null &&
+	chmod 0600 /etc/nodkey/credentials/example-extra.cred &&
+	sed -i -e "s|^LoadCredentialEncrypted=ssh-deploy:.*|&\nLoadCredentialEncrypted=example-extra:/etc/nodkey/credentials/example-extra.cred|" \
+		-e "s|^MemoryMax=1G\$|MemoryMax=2G|" /etc/systemd/system/nodkey.service &&
+	systemctl daemon-reload && systemctl restart nodkey.service'
+wait_broker
+docker exec "$ct" sha256sum /etc/systemd/system/nodkey.service >"$work/sums"
+pid=$(main_pid)
+stock='broker-tls-key, telegram-token, ntfy-token, bws-token, bws-token-backup, bw-master-password, op-token, infisical-secret, ssh-deploy'
+unit_data hand.yml "nodkey_credentials: [$stock]
+"
+play "$ct" "$new" broker hand.yml && { show; fail "creds: a hand-edited unit with a credential that the data does not list passed"; }
+grep -q 'the live unit loads the credentials example-extra, which nodkey_credentials does not list' "$work/out" || { show; fail "creds: no error for the unlisted credential"; }
+docker exec -i "$ct" sha256sum -c --quiet - <"$work/sums" || fail "creds: the hand-edited unit was changed"
+docker exec "$ct" test ! -e "$cdropin" || fail "creds: the refused run wrote the drop-in"
+[ "$(main_pid)" = "$pid" ] || fail "creds: the refused run restarted the broker"
+pass "creds: a hand-edited unit with a credential that the data does not list is refused and left as it is"
+
+docker exec "$ct" sh -c 'cp /etc/systemd/system/nodkey.service /run/unit-hand && sed -i "s|^Type=exec|&\nEnvironment=EXAMPLE=do-not-show \\\\\n  doNotShowEither=|" /etc/systemd/system/nodkey.service && systemctl daemon-reload'
+unit_data hand-env.yml "nodkey_credentials: [$stock, example-extra]
+"
+play "$ct" "$new" broker hand-env.yml && { show; fail "creds: a hand-edited unit with Environment= passed"; }
+docker exec "$ct" grep -q '^  doNotShowEither=$' /etc/systemd/system/nodkey.service || fail "creds: the test unit has no second line"
+grep -q 'in other lines than LoadCredentialEncrypted= and MemoryMax=: .*Environment' "$work/out" || { show; fail "creds: no error that names Environment"; }
+grep -q -e 'do-not-show' -e 'doNotShowEither' "$work/out" && { show; fail "creds: the error shows a value of the unit"; }
+docker exec "$ct" sh -c 'cp /run/unit-hand /etc/systemd/system/nodkey.service && systemctl daemon-reload'
+pass "creds: a hand-edited unit with another setting is refused, and the error names only the setting"
+
+play "$ct" "$new" broker hand-env.yml || { show; fail "creds: the hand-edited unit with the full list failed"; }
+grep -q 'warning: the live unit has MemoryMax=2G' "$work/out" || { show; fail "creds: no warning that MemoryMax goes back"; }
+docker cp "$ct:/etc/systemd/system/nodkey.service" "$work/unit-host"
+cmp -s "$work/unit-tag" "$work/unit-host" || fail "creds: the hand-edited unit was not replaced with the unit of the tag"
+case $(creds_loaded) in *example-extra*) ;; *) fail "creds: the broker does not load example-extra: $(creds_loaded)" ;; esac
+[ "$(main_pid)" != "$pid" ] || fail "creds: the replaced unit did not restart the broker"
+active hand
+wait_broker
+login || { show; fail "creds: the SSH login after the unit was replaced failed"; }
+pass "creds: a hand-edited unit with the full list is replaced, and the broker runs"
+
+# Back to the state before this part.
+play "$ct" "$new" broker none.yml || { show; fail "creds: the run back to no keys failed"; }
 
 # --- A new host: --check --diff passes and changes nothing.
 start sha

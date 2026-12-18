@@ -39,7 +39,7 @@
 
 # The unit of the tag, unchanged. Fit it to the host with a drop-in in
 # /etc/systemd/system/nodkey.service.d/. The role writes only its own
-# drop-in there, ssh-keys.conf.
+# drop-ins there, credentials.conf and ssh-keys.conf.
 # A unit changed by hand is kept as a backup file next to it. The mark
 # is a task, not a handler, so that it stays when the play fails later.
 - name: Install the unit of the tag
@@ -55,6 +55,45 @@
 - name: Note that a restart is due  # noqa: no-handler
   ansible.builtin.include_tasks: restart-due.yml
   when: nodkey_unit_copy is changed
+
+# nodkey_credentials and nodkey_memory_max: the drop-in credentials.conf.
+# Its name sorts before ssh-keys.conf, so its empty
+# LoadCredentialEncrypted= keeps the lines of the SSH keys. unit-data.yml
+# checked the files and the other drop-ins before any change.
+- name: Make the drop-in directory of the unit for the data
+  ansible.builtin.file:
+    path: /etc/systemd/system/nodkey.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: nodkey_credentials | length > 0 or nodkey_memory_max != ''
+
+- name: Write the drop-in of the credentials and MemoryMax
+  ansible.builtin.template:
+    src: nodkey-credentials.conf.j2
+    dest: /etc/systemd/system/nodkey.service.d/credentials.conf
+    owner: root
+    group: root
+    mode: "0644"
+  register: nodkey_data_dropin_write
+  when: nodkey_credentials | length > 0 or nodkey_memory_max != ''
+
+- name: Remove the drop-in of the credentials and MemoryMax
+  ansible.builtin.file:
+    path: /etc/systemd/system/nodkey.service.d/credentials.conf
+    state: absent
+  register: nodkey_data_dropin_remove
+  when: nodkey_credentials | length == 0 and nodkey_memory_max == ''
+
+- name: Note that a restart is due for the drop-in of the data  # noqa: no-handler
+  ansible.builtin.include_tasks: restart-due.yml
+  when: nodkey_data_dropin_write is changed or nodkey_data_dropin_remove is changed
+
+- name: Note the change of the drop-in of the data
+  ansible.builtin.set_fact:
+    nodkey_unit_data_changed: >-
+      {{ nodkey_data_dropin_write is changed or nodkey_data_dropin_remove is changed }}
 
 - name: Make the SSH keys of the broker
   ansible.builtin.include_tasks: ssh-keys.yml

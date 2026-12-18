@@ -96,3 +96,5 @@
         nodkey_broker_config: "{{ nodkey_data.nodkey_broker_config | default('') }}"
         nodkey_ssh_keys: "{{ nodkey_data.nodkey_ssh_keys | default([]) }}"
         nodkey_ssh_key_with_key: "{{ nodkey_data.nodkey_ssh_key_with_key | default('auto') }}"
+        nodkey_credentials: "{{ nodkey_data.nodkey_credentials | default([]) }}"
+        nodkey_memory_max: "{{ nodkey_data.nodkey_memory_max | default('') }}"

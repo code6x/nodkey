@@ -1,0 +1,6 @@
+# The SHA-256 of contrib/systemd/nodkey.service of each release from
+# 0.8.0 on, one per line. The role replaces such a unit as before; any
+# other unit counts as changed by hand (README.md, "Credentials and
+# MemoryMax"). When the unit changes, add the SHA-256 of the new one:
+# a test fails until it is here.
+74355d624e77c1930a11642e0ce359091f302f8a12782c74d4283f5b8518711a 0.8.0 to 0.12.0

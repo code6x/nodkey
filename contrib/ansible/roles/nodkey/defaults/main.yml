@@ -41,3 +41,15 @@ nodkey_ssh_keys: []
 # auto: host+tpm2 when "systemd-creds has-tpm2" says yes, else host
 # (docs/setup.md section 3).
 nodkey_ssh_key_with_key: auto
+
+# Broker side: the credentials that the broker loads, a list of names,
+# such as [broker-tls-key, telegram-token]. Each NAME loads
+# /etc/nodkey/credentials/NAME.cred. Empty: the lines of the unit stay.
+# When set, the drop-in credentials.conf removes the lines of the unit
+# (also ssh-deploy) and loads only these, and the keys of
+# nodkey_ssh_keys. README.md, "Credentials and MemoryMax".
+nodkey_credentials: []
+
+# Broker side: MemoryMax= of the broker, such as "512M" or "2G". Empty:
+# the 1G of the unit stays.
+nodkey_memory_max: ""

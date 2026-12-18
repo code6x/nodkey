@@ -5502,9 +5502,20 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
   changes no other key. `host-summary.sh` (check user): the `⚠` lines
   first (a held commit: `⚠ the last apply failed part way: a broker
   restart may be due`; a new version, a new unit or a change of
-  `nodkey_ssh_keys` or `nodkey_ssh_key_with_key`: `⚠ broker restart: all
-  grants end`; a new SSH key name: `⚠ new SSH keys made on the broker`),
-  then the changed keys, old → new. `host-apply.sh` (root,
+  `nodkey_ssh_keys` or `nodkey_ssh_key_with_key`, `nodkey_credentials` or
+  `nodkey_memory_max`: `⚠ broker restart: all grants end`; a new SSH key
+  name: `⚠ new SSH keys made on the broker`; credentials that the broker
+  loads now and the new data drops; a size of a unit changed by hand that
+  goes back to `1G`), then the changed keys, old → new. `host-unit.py`
+  (run by `host-check.sh`, `host-summary.sh` and `setup.sh`) reads the
+  unit and its drop-ins in `/etc/systemd/system/nodkey.service.d` as files,
+  the way systemd treats these two settings; it prints only the names of
+  settings, credentials and drop-ins, and sizes, never another value of a
+  unit. `host-check.sh` fails a commit whose apply the role would stop, or
+  that would replace a unit changed by hand and lose a credential. The
+  setup of the host instance takes a unit that differs from the unit of
+  the release only in `LoadCredentialEncrypted=` and `MemoryMax=` lines,
+  and lists its credentials and size. `host-apply.sh` (root,
   `on_failure = "pause"`): checks the file again; for a new version it
   first gets the recipes of that release (`host-get-recipe.sh
   --with-pullgate`: the Ansible recipe into
@@ -5596,6 +5607,31 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
     the run that takes its line out. It prints each new public key and
     its fingerprint. In `--check` mode it makes nothing and says what it
     would make. It never writes `[key.NAME]` into `broker.toml`.
+  - Broker side, credentials and `MemoryMax` (issue #255):
+    `nodkey_credentials` (a list of names, `^[a-z0-9][a-z0-9-]{0,63}$`,
+    each once, at most 64, not `ssh-NAME` of a key of
+    `nodkey_ssh_keys`) and `nodkey_memory_max` (a size,
+    `^[1-9][0-9]{0,5}[KMGT]$`). With one of them set, the role writes
+    the drop-in `nodkey.service.d/credentials.conf`: an empty
+    `LoadCredentialEncrypted=` and a line `NAME:/etc/nodkey/credentials/NAME.cred`
+    for each name, only when `nodkey_credentials` is set, and
+    `MemoryMax=` only when `nodkey_memory_max` is set. Its name sorts
+    before `ssh-keys.conf`, so the lines of the SSH keys stay; one name
+    always loads the one file `NAME.cred`. With neither key, it removes
+    the drop-in. A changed drop-in writes the restart mark. Before any
+    change (before the install or the update), with a key set, the role
+    checks as root: each listed `.cred` is a plain file of root, not a
+    link (a missing one would stop the broker at its start); no other
+    drop-in in systemd's `DropInPaths` or in `nodkey.service.d` sets the
+    same setting (it would win over the data, or load a credential that
+    the data does not list); and a unit that is not a stock unit (its
+    SHA-256 is not in `stock-units.txt` or the unit of the tag) differs
+    from the unit of the role only in these two settings, comments and
+    empty lines, and every credential that systemd loads for it
+    (`busctl`, after a `daemon-reload`) is in the data. The error names
+    the setting or the credential, never a value of the unit. A
+    `MemoryMax=` of such a unit that the data does not keep gets a
+    warning. Without both keys, the role works as before.
   - Agent side, with `nodkey_ssh_agent_user`: the user unit
     `/etc/systemd/user/nodkey-ssh-agent.service` with `ConditionUser=`,
     enabled for all accounts by a link in
@@ -5614,7 +5650,9 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
     nodkey). A text value may hold only the characters of a path or an
     account name, so no value is an Ansible template, and a config path
     must be in `/etc/nodkey/`. An SSH key name must match
-    `^[a-z0-9][a-z0-9-]{0,31}$`, and its type is one of the four above. It prints no value of the file, and a key
+    `^[a-z0-9][a-z0-9-]{0,31}$`, and its type is one of the four above.
+    A credential name and a size have the patterns above, so neither can
+    add a line to the drop-in. It prints no value of the file, and a key
     name only if it is plain. The role needs ansible-core 2.19 or newer.
   - Its tests: `contrib_ansible_linux_test.go` tests `check-data` and
     `build.sh`; `contrib/ansible/test/ci.sh`, in the CI job `ansible`,

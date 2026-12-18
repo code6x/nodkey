@@ -117,10 +117,22 @@ if [ "$role" = host ] && [ -n "$inst" ]; then
 	if out=$("$dir/host-get-recipe.sh" "$inst" 2>&1); then
 		ok "the Ansible recipe of nodkey $inst is checked and in $NKH_OPT/nodkey-ansible-$inst"
 		rec=$NKH_OPT/nodkey-ansible-$inst
-		if cmp -s "$rec/roles/nodkey/files/nodkey.service" "$NKH_UNIT_FILE"; then
-			ok "$NKH_UNIT_FILE is the unit of the role of nodkey $inst"
+		# A unit that differs only in LoadCredentialEncrypted= and
+		# MemoryMax= lines moves to the data: nodkey_credentials and
+		# nodkey_memory_max. The names and the size are safe to show.
+		if u=$("$NKH_PYTHON" -I "$dir/host-unit.py" setup "$NKH_UNIT_FILE" "$rec/roles/nodkey/files/nodkey.service" 2>&1); then
+			case $u in
+			stock) ok "$NKH_UNIT_FILE is the unit of the role of nodkey $inst" ;;
+			*)
+				ok "$NKH_UNIT_FILE differs from the unit of nodkey $inst only in LoadCredentialEncrypted= and MemoryMax= lines"
+				echo "  It loads the credentials: $(printf '%s\n' "$u" | sed -n 2p); MemoryMax: $(printf '%s\n' "$u" | sed -n 3p)."
+				echo "  The first Apply replaces the unit only when host.yml lists each of these credentials in"
+				echo "  nodkey_credentials (or an SSH key ssh-NAME as NAME in nodkey_ssh_keys), with nodkey_memory_max"
+				echo "  for the size; else it stops before any change (docs/setup.md, \"The host instance\")."
+				;;
+			esac
 		else
-			bad "$NKH_UNIT_FILE is not the unit of nodkey $inst (contrib/systemd/nodkey.service). Fix: as root, install $rec/roles/nodkey/files/nodkey.service as $NKH_UNIT_FILE, keep your changes in a drop-in, run systemctl daemon-reload and systemctl restart nodkey (docs/setup.md section 9)"
+			bad "$NKH_UNIT_FILE is not the unit of nodkey $inst: it differs in other lines than LoadCredentialEncrypted= and MemoryMax= ($u). Fix: as root, keep that change in a drop-in, such as /etc/systemd/system/nodkey.service.d/local.conf, install $rec/roles/nodkey/files/nodkey.service as $NKH_UNIT_FILE, run systemctl daemon-reload and systemctl restart nodkey (docs/setup.md section 9)"
 		fi
 	else
 		printf '%s\n' "$out"

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -66,6 +67,12 @@ func TestCheckDataGood(t *testing.T) {
 		{"broker, SSH keys", "broker", "none", "nodkey_version: \"0.8.0\"\nnodkey_ssh_key_with_key: host\nnodkey_ssh_keys:\n  - name: deploy\n  - name: backup-2\n    type: ecdsa-p384\n  - {name: 0ops, type: ed25519}\n"},
 		{"broker, no SSH keys", "broker", "none", "nodkey_version: \"0.8.0\"\nnodkey_ssh_keys: []\nnodkey_ssh_key_with_key: auto\n"},
 		{"broker, a name of 32 characters", "broker", "none", "nodkey_version: \"0.8.0\"\nnodkey_ssh_keys: [{name: " + strings.Repeat("a", 32) + "}]\n"},
+		{"broker, credentials and MemoryMax", "broker", "none", "nodkey_version: \"0.8.0\"\nnodkey_credentials: [broker-tls-key, telegram-token, 0-x]\nnodkey_memory_max: \"512M\"\n"},
+		{"broker, only MemoryMax", "broker", "none", "nodkey_version: \"0.8.0\"\nnodkey_memory_max: \"2G\"\n"},
+		{"broker, a credential name of 64 characters", "broker", "none", "nodkey_version: \"0.8.0\"\nnodkey_credentials: [" + strings.Repeat("a", 64) + "]\n"},
+		{"broker, 64 credentials", "broker", "none", "nodkey_version: \"0.8.0\"\nnodkey_credentials: [" + credNames(64) + "]\n"},
+		{"broker, credentials and other SSH keys", "broker", "none", "nodkey_version: \"0.8.0\"\nnodkey_credentials: [broker-tls-key, ssh-old]\nnodkey_ssh_keys: [{name: deploy}]\n"},
+		{"broker, sizes", "broker", "none", "nodkey_version: \"0.8.0\"\nnodkey_memory_max: \"999999T\"\n"},
 		{"agent, all keys", "agent", "none", "nodkey_version: \"0.8.0\"\nnodkey_restart: true\nnodkey_ssh_agent_user: example-user\nnodkey_ssh_agent_linger: false\n"},
 	}
 	for _, c := range cases {
@@ -76,6 +83,15 @@ func TestCheckDataGood(t *testing.T) {
 			}
 		})
 	}
+}
+
+// credNames is a YAML list of n names: c1, c2, ...
+func credNames(n int) string {
+	names := make([]string, n)
+	for i := range names {
+		names[i] = "c" + strconv.Itoa(i+1)
+	}
+	return strings.Join(names, ", ")
 }
 
 func TestCheckDataBad(t *testing.T) {
@@ -97,6 +113,26 @@ func TestCheckDataBad(t *testing.T) {
 		{"not a map", "broker", "none", "- nodkey_version\n", "it must be a map of keys"},
 		{"empty", "broker", "none", "", "it must be a map of keys"},
 		{"not YAML", "broker", "none", "nodkey_version: [\n", "it is not valid YAML (line"},
+		{"credentials not a list", "broker", "none", "nodkey_version: \"0.8.0\"\nnodkey_credentials: broker-tls-key\n", "nodkey_credentials must be a list of names"},
+		{"credentials empty", "broker", "none", "nodkey_version: \"0.8.0\"\nnodkey_credentials: []\n", "nodkey_credentials is empty"},
+		{"credential with a capital", "broker", "none", "nodkey_version: \"0.8.0\"\nnodkey_credentials: [Broker]\n", "nodkey_credentials, item 1: a name must have"},
+		{"credential with a dash first", "broker", "none", "nodkey_version: \"0.8.0\"\nnodkey_credentials: [a, -b]\n", "nodkey_credentials, item 2: a name must have"},
+		{"credential with a slash", "broker", "none", "nodkey_version: \"0.8.0\"\nnodkey_credentials: [\"../x\"]\n", "nodkey_credentials, item 1: a name must have"},
+		{"credential with a colon", "broker", "none", "nodkey_version: \"0.8.0\"\nnodkey_credentials: [\"a:b\"]\n", "nodkey_credentials, item 1: a name must have"},
+		{"credential name too long", "broker", "none", "nodkey_version: \"0.8.0\"\nnodkey_credentials: [" + strings.Repeat("a", 65) + "]\n", "a name must have 1 to 64 characters"},
+		{"credential not a text", "broker", "none", "nodkey_version: \"0.8.0\"\nnodkey_credentials: [12]\n", "nodkey_credentials, item 1: a name must have"},
+		{"credential twice", "broker", "none", "nodkey_version: \"0.8.0\"\nnodkey_credentials: [a, b, a]\n", "nodkey_credentials, item 3: the name a is there twice"},
+		{"too many credentials", "broker", "none", "nodkey_version: \"0.8.0\"\nnodkey_credentials: [" + credNames(65) + "]\n", "nodkey_credentials has more than 64 names"},
+		{"credential of an SSH key", "broker", "none", "nodkey_version: \"0.8.0\"\nnodkey_credentials: [ssh-deploy]\nnodkey_ssh_keys: [{name: deploy}]\n", "nodkey_credentials has ssh-deploy, and nodkey_ssh_keys has deploy"},
+		{"credentials on the agent side", "agent", "none", "nodkey_version: \"0.8.0\"\nnodkey_credentials: [a]\n", "the key nodkey_credentials is not a key of the agent side"},
+		{"size with no unit", "broker", "none", "nodkey_version: \"0.8.0\"\nnodkey_memory_max: \"1024\"\n", "nodkey_memory_max must be a size"},
+		{"size as a number", "broker", "none", "nodkey_version: \"0.8.0\"\nnodkey_memory_max: 512\n", "nodkey_memory_max must be a size"},
+		{"size with a small unit", "broker", "none", "nodkey_version: \"0.8.0\"\nnodkey_memory_max: \"512m\"\n", "nodkey_memory_max must be a size"},
+		{"size zero", "broker", "none", "nodkey_version: \"0.8.0\"\nnodkey_memory_max: \"0G\"\n", "nodkey_memory_max must be a size"},
+		{"size infinity", "broker", "none", "nodkey_version: \"0.8.0\"\nnodkey_memory_max: infinity\n", "nodkey_memory_max must be a size"},
+		{"size in percent", "broker", "none", "nodkey_version: \"0.8.0\"\nnodkey_memory_max: \"50%\"\n", "nodkey_memory_max must be a size"},
+		{"size with a new line", "broker", "none", "nodkey_version: \"0.8.0\"\nnodkey_memory_max: \"1G\\nUser=root\"\n", "nodkey_memory_max must be a size"},
+		{"size too long", "broker", "none", "nodkey_version: \"0.8.0\"\nnodkey_memory_max: \"1234567G\"\n", "nodkey_memory_max must be a size"},
 		{"relative config path", "broker", "none", "nodkey_version: \"0.8.0\"\nnodkey_broker_config: etc/broker.toml\n", "nodkey_broker_config must be the path of a file in /etc/nodkey/"},
 		{"config path outside /etc/nodkey", "broker", "none", "nodkey_version: \"0.8.0\"\nnodkey_broker_config: /root/secret.txt\n", "nodkey_broker_config must be the path of a file in /etc/nodkey/"},
 		{"config path with ..", "broker", "none", "nodkey_version: \"0.8.0\"\nnodkey_broker_config: /etc/nodkey/../shadow\n", "must not have . or .. in it"},
@@ -212,6 +248,8 @@ func TestAnsibleBuild(t *testing.T) {
 		`nodkey_role_version: "1.2.3"`,
 		`nodkey_install_sh_sha256: "` + sum(installSh) + `"`,
 		`nodkey_unit_sha256: "` + sum(unit) + `"`,
+		`nodkey_stock_unit_sha256s:`,
+		`  - "` + sum(unit) + `"`,
 	} {
 		if !strings.Contains(string(vars), line+"\n") {
 			t.Errorf("vars/main.yml has no line %s:\n%s", line, vars)
@@ -256,5 +294,35 @@ func TestAnsibleBuildRefuses(t *testing.T) {
 				t.Fatalf("err %v, want exit %d and %q; output:\n%s", err, c.code, c.want, b)
 			}
 		})
+	}
+}
+
+// The unit of this tree is a stock unit of the role: its SHA-256 is in
+// contrib/ansible/stock-units.txt, which build.sh puts into the role. A
+// new unit that is not there would count as changed by hand on a host.
+func TestAnsibleStockUnits(t *testing.T) {
+	unit, err := os.ReadFile(filepath.Join("contrib", "systemd", "nodkey.service"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := os.ReadFile(filepath.Join("contrib", "ansible", "stock-units.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := sha256.Sum256(unit)
+	want := hex.EncodeToString(s[:])
+	found := false
+	for _, line := range strings.Split(string(list), "\n") {
+		if strings.HasPrefix(line, "#") || line == "" {
+			continue
+		}
+		f := strings.Fields(line)
+		if len(f[0]) != 64 {
+			t.Errorf("stock-units.txt: the line %q does not start with a SHA-256", line)
+		}
+		found = found || f[0] == want
+	}
+	if !found {
+		t.Fatalf("the SHA-256 %s of contrib/systemd/nodkey.service is not in contrib/ansible/stock-units.txt; add a line for it", want)
 	}
 }

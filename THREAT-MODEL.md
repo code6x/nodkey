@@ -2056,9 +2056,25 @@ What nodkey does:
   one. It also refuses to make a key whose credential name the unit
   already loads from another file. The credential is written last, by a
   link that fails if a file is there, and one run at a time makes keys
-  (a lock), so a run that stops leaves no half key. The only drop-in
-  that the role writes is `ssh-keys.conf`, with one line per listed key
-  in a fixed form.
+  (a lock), so a run that stops leaves no half key. The drop-ins that
+  the role writes are `ssh-keys.conf`, with one line per listed key in a
+  fixed form, and `credentials.conf` (below).
+- **Credentials and `MemoryMax` as data.** With `nodkey_credentials`,
+  the drop-in `credentials.conf` loads only the listed credentials, each
+  `NAME` from `/etc/nodkey/credentials/NAME.cred`: a fixed directory and
+  a name of `[a-z0-9-]`, so the data cannot point a credential at
+  another file, and one name loads one file. The size of
+  `nodkey_memory_max` is a number and a unit letter. So no value adds a
+  line to the unit. The role writes no credential: the files stay a
+  step as root, encrypted with `systemd-creds`, and no value is in the
+  data, a log or the summary. Before any change, the role checks that
+  each listed file is a plain file of root (else the broker would not
+  start), that no other drop-in sets the same setting (it would win over
+  the data, or load a credential that the data does not show), and that
+  a unit that was changed by hand differs only in these two settings and
+  loads no credential that the data does not list (systemd's own view).
+  An error names a setting or a credential, never a value of the unit,
+  which may hold a secret.
 - On an agent machine, the role writes no file in the home directory of
   the account, which the agent controls: a link there would turn a
   write as root into a write anywhere.
@@ -2077,7 +2093,12 @@ What nodkey does not do:
   restart off). A new key is no use until the owner adds `[key.NAME]`
   to the config and its public key to the target hosts; a key that
   leaves the drop-in makes the broker fail to start if the config still
-  names it, which fails closed. Who
+  names it, which fails closed. Approved host data can also choose
+  which of the credential files in `/etc/nodkey/credentials/` the broker
+  loads, and its memory limit: a credential that leaves the list, or a
+  size that is too small, makes the broker fail to start or stop, which
+  fails closed (no request is approved). The summary shows each
+  credential that goes with a `⚠` line. Who
   installs a newer recipe on the host chooses the release. A restart
   ends all grants. Nobody can choose an older release or a file that is
   not checked through the data file.
