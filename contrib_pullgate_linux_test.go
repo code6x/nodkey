@@ -75,6 +75,8 @@ type pgEnv struct {
 	// host settings, for the tests of credentials/ (and of setup.sh). The
 	// other tests do not use them.
 	creds, settings string
+	// args are the arguments of each script.
+	args []string
 	// extra is added to the environment of each script.
 	extra []string
 	// trace runs each script with /bin/sh -x, so its output has the
@@ -265,9 +267,9 @@ func (e *pgEnv) run(t *testing.T, script, tree, oldTree string) (int, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(t.Context(), path) //nolint:gosec // G204: a script of contrib/pullgate.
+	cmd := exec.CommandContext(t.Context(), path, e.args...) //nolint:gosec // G204: a script of contrib/pullgate.
 	if e.trace {
-		cmd = exec.CommandContext(t.Context(), "/bin/sh", "-x", path) //nolint:gosec // G204: a script of contrib/pullgate.
+		cmd = exec.CommandContext(t.Context(), "/bin/sh", append([]string{"-x", path}, e.args...)...) //nolint:gosec // G204: a script of contrib/pullgate.
 	}
 	cmd.Dir = tree
 	cmd.Env = []string{

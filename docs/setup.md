@@ -2434,7 +2434,9 @@ One `pullgate bootstrap --recipe` command sets up one or both
 - `setup.sh` runs once, as root, when `pullgate bootstrap --recipe`
   sets up an instance, before it writes the instance config. It checks
   what were steps by hand: the installed nodkey is the version of the
-  recipe; for the host instance, the unit is the unit of the release, or
+  recipe (the host instance also takes an older one, from 0.8.0 on:
+  [Take over a host with an older nodkey](#take-over-a-host-with-an-older-nodkey));
+  for the host instance, the unit is the unit of the release, or
   differs from it only in `LoadCredentialEncrypted=` and `MemoryMax=`
   lines ("The host instance" below); `/etc/nodkey/broker.toml` and `known_hosts` are plain files,
   with the `known_hosts` line and one `audit_log` line at the top; the
@@ -2542,7 +2544,9 @@ NAME` shows the recipe and its version in the line `recipe:`.
 
 **Updates.** With the host instance, a new `nodkey_version` in
 `host.yml` updates nodkey and moves both instances to the recipe of the
-new version ([The host instance](#the-host-instance)). Without it, after
+new version ([The host instance](#the-host-instance)). A host with an
+older nodkey (from 0.8.0 on) can start with the host instance of a newer
+recipe: [Take over a host with an older nodkey](#take-over-a-host-with-an-older-nodkey). Without it, after
 you update nodkey (section 13), move the instance to the recipe of the
 same version, as root:
 
@@ -2806,7 +2810,9 @@ the setup: keep it in a drop-in, such as `local.conf`.
 #### What the host instance does
 
 - `host-check.sh` (check user): the files of the layout above, `check-data`
-  of the installed nodkey's Ansible recipe, and the rules above. It also
+  of the installed nodkey's Ansible recipe (on a takeover: of the
+  recipe's version, with `--installed` of the installed nodkey), and the
+  rules above. It also
   fails when the apply would stop before any change (another drop-in that
   sets a setting of the data, a unit changed by hand in another setting),
   or would replace a unit changed by hand and lose a credential.
@@ -2814,11 +2820,21 @@ the setup: keep it in a drop-in, such as `local.conf`.
   first:
   - `⚠ the last apply failed part way: a broker restart may be due`: a
     commit failed, and is held. The next apply finishes the work.
+  - `⚠ nodkey A → B: Apply updates nodkey and restarts the broker; all
+    grants end`: the first question of a takeover. With
+    `nodkey_restart: false`, the line says only `Apply updates nodkey`,
+    and the next line says that the restart is due, and you do it by hand.
   - `⚠ broker restart: all grants end`: a new version, a new unit, or a
     change of `nodkey_ssh_keys` or `nodkey_ssh_key_with_key`. Every open
     grant ends, and requests that wait for a tap are denied. With
     `nodkey_restart: false` the line says that the restart is due, and
-    you do it by hand.
+    you do it by hand. The line also comes when the broker started
+    before `/usr/local/bin/nodkey` last changed (such as after
+    `nodkey update` by hand, with no restart): it may run an older
+    binary. The question says so in a line of its own. When the check
+    cannot ask systemd (such as in pullgate's check sandbox), the
+    question says that it cannot tell, with no `⚠`; the Apply still
+    restarts a broker that runs an older binary.
   - `⚠ new SSH keys made on the broker: NAMES`: the role makes a new SSH
     key on the broker for each new name.
   - `⚠ credentials that the broker loses at the restart: NAMES`: the
@@ -2840,8 +2856,53 @@ the setup: keep it in a drop-in, such as `local.conf`.
   version never runs with an older nodkey. When the playbook fails, both
   instances stay on the recipe they had, and the instance pauses at that
   commit (`on_failure = "pause"`): fix it with a new commit.
-- `health.sh` of the broker config instance checks that the broker runs
-  `/etc/nodkey/broker.toml` after the apply.
+- `health.sh --binary` checks that the broker runs
+  `/etc/nodkey/broker.toml` after the apply, and that its process runs
+  the installed `/usr/local/bin/nodkey`, not a file that was replaced
+  since it started. It fails with a fix, and the instance pauses.
+  With `nodkey_restart: false` in `host.yml` it passes, with a note:
+  you restart the broker by hand.
+- The role, as root, compares the broker's process with
+  `/usr/local/bin/nodkey` (`/proc/PID/exe`). When it runs an older file
+  (`nodkey update` or `install.sh` by hand, with no restart), the role
+  restarts the broker at the end of the play, or says that the restart
+  is due with `nodkey_restart: false`. With no change, it never
+  restarts the broker.
+
+#### Take over a host with an older nodkey
+
+A broker host that was set up by hand, on an older nodkey, moves to the
+host instance with no root shell after the setup. The host instance
+takes an installed nodkey A that is older than the recipe B, from 0.8.0
+on (the first release with an Ansible recipe). Never a newer one: the
+role never goes back. The broker config instance still needs the
+recipe of the installed version.
+
+The order:
+
+1. The host instance first. Run `pullgate bootstrap --recipe` with the
+   recipe of B, the version that you want, and only the line
+   `--instance nodkey-host`. Its setup says
+   `ok: nodkey A is installed; the first Apply updates it to B (the
+   broker restarts, all grants end)`, and gets the Ansible recipe of B.
+   It takes the stock unit of any release from 0.8.0 on, and says that
+   the first Apply replaces it with the unit of B. A unit changed by hand
+   follows the rules of
+   [The data repo of the host instance](#the-data-repo-of-the-host-instance):
+   put its credentials and `MemoryMax` in `host.yml` first.
+2. The first commit of the data repo: `nodkey_version` must be B. A
+   newer version comes in a later commit. The question starts with
+   `⚠ nodkey A → B: Apply updates nodkey and restarts the broker; all
+   grants end`. Tap **Apply**: the playbook of B runs
+   `nodkey update --version B` with the installed nodkey A, installs the
+   unit of B, and restarts the broker. `health.sh --binary` checks that
+   the broker runs the new file.
+3. Then the broker config instance: run `pullgate bootstrap --recipe`
+   with the recipe of B and only the line `--instance nodkey-broker`.
+
+If the broker runs an older binary than the file on disk (you ran
+`nodkey update` or `install.sh` by hand, with no restart), the next
+Apply of the host instance restarts it.
 
 Read the question as in [Read the question](#read-the-question): tap
 **Skip** on a `⚠` line or a version that you did not ask for. When an
@@ -3702,7 +3763,16 @@ With the Ansible role ([section 2](#the-ansible-role)), get the role of
 the new release, and run it instead of steps 2 to 5. It runs
 `nodkey update`, installs the unit of the new tag, and restarts the
 broker and `nodkey ssh-agent`, unless you set `nodkey_restart: false`. Keep your changes to the unit in a
-drop-in, as its README says.
+drop-in, as its README says. The role also restarts a broker that runs
+an older file than `/usr/local/bin/nodkey` (after an update by hand,
+with no restart).
+
+With the host instance of the pullgate recipe, change `nodkey_version`
+in `host.yml` instead ([The host instance](#the-host-instance)). A host
+that runs nodkey 0.8.0 or newer, set up by hand, moves to the host
+instance with a takeover: the host instance first, its first Apply
+updates nodkey, then the broker config instance
+([Take over a host with an older nodkey](#take-over-a-host-with-an-older-nodkey)).
 
 A restart ends all grants. Rarely, right after a restart, Telegram
 reports a polling conflict, and the broker stops with exit code 76: a

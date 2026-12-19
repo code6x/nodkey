@@ -21,8 +21,9 @@ summary = ["@RECIPE_DIR@/host-summary.sh"]
 # waits up to 25 minutes for it; an apply there is short.
 apply = ["/usr/bin/flock", "-w", "1500", "/run/nodkey-broker-apply.lock", "@RECIPE_DIR@/host-apply.sh"]
 # The health check of the broker config instance: the broker runs the
-# config in /etc/nodkey/broker.toml, after a restart too.
-health = ["@RECIPE_DIR@/health.sh"]
+# config in /etc/nodkey/broker.toml, after a restart too. With --binary,
+# it also runs the installed nodkey file, not an older one.
+health = ["@RECIPE_DIR@/health.sh", "--binary"]
 check_timeout = "2m"
 # The downloads of the recipes, gh and nodkey, and the playbook; and the
 # wait for the lock.
