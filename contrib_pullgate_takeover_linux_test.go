@@ -368,25 +368,35 @@ func TestPullgateHostSummaryReplacedBinary(t *testing.T) {
 // with a fix, when the broker's process does not run the installed nodkey
 // file: it was replaced since the process started, or it is another
 // file. With nodkey_restart: false in the applied host.yml it passes,
-// with a note. The "broker" is a copy of sleep, started from the path of
+// with a note. The "broker" is a copy of sh, started from the path of
 // the installed nodkey.
 func TestPullgateHealthBinary(t *testing.T) {
-	sleep, err := exec.LookPath("sleep")
+	// A shell that waits for its input: a copy of a multi-call program,
+	// such as sleep of some systems, would act by its new name and end.
+	sh, err := exec.LookPath("sh")
+	if err == nil {
+		sh, err = filepath.EvalSymlinks(sh)
+	}
 	if err != nil {
-		t.Skip("no sleep")
+		t.Skip("no sh")
 	}
 	start := func(t *testing.T, e *pgEnv) string {
 		t.Helper()
 		bin := filepath.Join(e.dir, "installed", "nodkey")
-		pgWrite(t, bin, string(readFile(t, sleep)))
+		pgWrite(t, bin, string(readFile(t, sh)))
 		if err := os.Chmod(bin, 0o755); err != nil { //nolint:gosec // G302: a program of the test.
 			t.Fatal(err)
 		}
-		cmd := exec.CommandContext(t.Context(), bin, "300") //nolint:gosec // G204: the test's own copy of sleep.
+		cmd := exec.CommandContext(t.Context(), bin, "-c", "read -r x") //nolint:gosec // G204: the test's own copy of sh.
+		in, err := cmd.StdinPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
 		if err := cmd.Start(); err != nil {
 			t.Skipf("cannot run a program from %s: %v", bin, err)
 		}
 		t.Cleanup(func() {
+			_ = in.Close()
 			_ = cmd.Process.Kill()
 			_ = cmd.Wait()
 		})
@@ -431,8 +441,8 @@ func TestPullgateHealthBinary(t *testing.T) {
 	t.Run("another file", func(t *testing.T) {
 		e := newPGEnv(t)
 		start(t, e)
-		e.extra = []string{"NKH_NODKEY=" + sleep}
-		if code, out := e.run(t, "health.sh", e.dir, ""); code != 1 || !strings.Contains(out, "does not run "+sleep) {
+		e.extra = []string{"NKH_NODKEY=" + sh}
+		if code, out := e.run(t, "health.sh", e.dir, ""); code != 1 || !strings.Contains(out, "does not run "+sh) {
 			t.Errorf("exit %d:\n%s", code, out)
 		}
 	})
