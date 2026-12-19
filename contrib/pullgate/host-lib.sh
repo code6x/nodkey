@@ -125,14 +125,16 @@ nkh_takeover() {
 }
 
 # nkh_started_before_binary: the broker runs, and it started before the
-# installed nodkey file last changed (its ctime): it may run an older
-# binary. The check user cannot read /proc/PID/exe of the broker, so
-# this is the view of host-summary.sh; the role and health.sh --binary
-# check the process itself, as root. In whole seconds, so a change in
-# the second of the start does not count: else a broker that was
-# installed and started in one second would show a restart line on each
-# question. Exit 0: it started before; 1: no, or no broker runs; 2: a
-# broker runs, but the times cannot be compared.
+# installed nodkey file was last written (its mtime: nodkey update and
+# install.sh write a new file; a chmod or chown does not count): it may
+# run an older binary. The check user cannot read /proc/PID/exe of the
+# broker, so this is the view of host-summary.sh; the role and health.sh
+# --binary check the process itself, as root. In whole seconds, so a
+# write in the second of the start does not count: else a broker that
+# was installed and started in one second would show a restart line on
+# each question. Exit 0: it started before; 1: no, or no broker runs;
+# 2: it cannot tell: systemd cannot be asked (such as in pullgate's check
+# sandbox), or the start time cannot be read.
 nkh_started_before_binary() {
 	sp=$(systemctl show -P MainPID "$NKH_UNIT" 2>/dev/null) || return 2
 	case $sp in *[!0-9]*) return 2 ;; esac
@@ -151,7 +153,7 @@ nkh_started_before_binary() {
 	esac
 	st=${st%%.*}
 	case $st in "" | *[!0-9]*) return 2 ;; esac
-	bt=$(stat -L -c %Z "$NKH_NODKEY" 2>/dev/null) || return 2
+	bt=$(stat -L -c %Y "$NKH_NODKEY" 2>/dev/null) || return 2
 	[ "$bt" -gt "$st" ] || return 1
 }
 

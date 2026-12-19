@@ -73,7 +73,8 @@ echo "localhost : ok=9 changed=0 unreachable=0 failed=0"
 	pgScript(t, filepath.Join(e.bin, "gh"), "exit 9\n")
 	// The broker unit, for host-summary.sh: no broker runs, unless a test
 	// writes its MainPID and start time.
-	pgScript(t, filepath.Join(e.bin, "systemctl"), fake+`case "$1 $2 $3" in
+	pgScript(t, filepath.Join(e.bin, "systemctl"), fake+`[ ! -e "$FAKE/systemctl-fails" ] || exit 1
+case "$1 $2 $3" in
 "show -P MainPID") cat "$FAKE/mainpid" 2>/dev/null || echo 0 ;;
 "show -P ExecMainStartTimestamp")
 	if [ "$4" = --timestamp=unix ]; then cat "$FAKE/started-unix" 2>/dev/null || exit 1; else cat "$FAKE/started" 2>/dev/null || echo; fi ;;

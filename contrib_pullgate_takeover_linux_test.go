@@ -301,7 +301,7 @@ func TestPullgateSetupTakeover(t *testing.T) {
 
 // TestPullgateHostSummaryReplacedBinary: the summary sees a broker that
 // started before the installed nodkey file changed, from systemd's start
-// time and the change time of the file.
+// time and the time the file was last written (mtime).
 func TestPullgateHostSummaryReplacedBinary(t *testing.T) {
 	for _, c := range []struct {
 		name, started, more string
@@ -309,13 +309,30 @@ func TestPullgateHostSummaryReplacedBinary(t *testing.T) {
 	}{
 		{"started before the change", "Thu 2026-01-01 00:00:00 UTC", "", "⚠ broker restart: all grants end"},
 		{"started before the change, in seconds", "@1767225600", "", "⚠ broker restart: all grants end"},
-		{"a start time that cannot be read", "not a date", "", "⚠ a broker restart may be due: cannot tell whether the broker runs the installed"},
+		{"a start time that cannot be read", "not a date", "", ""},
 		{"started before the change, no restart", "Thu 2026-01-01 00:00:00 UTC", "nodkey_restart: false\n",
 			"⚠ a broker restart is due, but nodkey_restart is false: the broker runs as before until you restart it by hand (all grants end then)"},
 		{"started after the change", time.Now().Add(time.Hour).UTC().Format("Mon 2006-01-02 15:04:05 MST"), "", ""},
+		// A chmod or chown changes the ctime, not the mtime: no restart line.
+		{"a chmod after the start", time.Now().Add(-time.Hour).UTC().Format("Mon 2006-01-02 15:04:05 MST"), "", ""},
+		// systemd cannot be asked, such as in pullgate's check sandbox.
+		{"no systemd", "Thu 2026-01-01 00:00:00 UTC", "", ""},
+		{"no systemd, no restart", "Thu 2026-01-01 00:00:00 UTC", "nodkey_restart: false\n", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e := newHostEnv(t)
+			switch c.name {
+			case "a chmod after the start":
+				old := time.Now().Add(-2 * time.Hour)
+				if err := os.Chtimes(filepath.Join(e.bin, "nodkey"), old, old); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chmod(filepath.Join(e.bin, "nodkey"), 0o700); err != nil { //nolint:gosec // G302: the fake nodkey of the test must run.
+					t.Fatal(err)
+				}
+			case "no systemd", "no systemd, no restart":
+				pgWrite(t, filepath.Join(e.fake, "systemctl-fails"), "")
+			}
 			pgWrite(t, filepath.Join(e.fake, "mainpid"), "4242\n")
 			name := "started"
 			if strings.HasPrefix(c.started, "@") {
@@ -329,12 +346,18 @@ func TestPullgateHostSummaryReplacedBinary(t *testing.T) {
 			}
 			note := "The broker started before " + filepath.Join(e.bin, "nodkey") + " changed: it may run an older binary, so the restart is due."
 			if c.first == "" {
-				if strings.Contains(out, "⚠") || strings.Contains(out, note) {
+				unsure := "This question cannot tell whether the broker runs " + filepath.Join(e.bin, "nodkey") + ": if it does not, "
+				if c.more == "" {
+					unsure += "Apply restarts it (all grants end)."
+				} else {
+					unsure += "a restart is due, but nodkey_restart is false: restart it by hand (all grants end then)."
+				}
+				if strings.Contains(out, "⚠") || strings.Contains(out, note) || (c.started == "not a date" || strings.HasPrefix(c.name, "no systemd")) != strings.Contains(out, unsure) {
 					t.Errorf("output:\n%s", out)
 				}
 				return
 			}
-			if !strings.HasPrefix(out, c.first) || (strings.HasPrefix(c.first, "⚠ broker") || strings.HasPrefix(c.first, "⚠ a broker restart is due")) != strings.Contains(out, note) {
+			if !strings.HasPrefix(out, c.first+"\n") || !strings.Contains(out, note) {
 				t.Errorf("want the first line %q and %q; output:\n%s", c.first, note, out)
 			}
 		})

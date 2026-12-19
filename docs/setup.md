@@ -2831,7 +2831,10 @@ the setup: keep it in a drop-in, such as `local.conf`.
     you do it by hand. The line also comes when the broker started
     before `/usr/local/bin/nodkey` last changed (such as after
     `nodkey update` by hand, with no restart): it may run an older
-    binary. The question says so in a line of its own.
+    binary. The question says so in a line of its own. When the check
+    cannot ask systemd (such as in pullgate's check sandbox), the
+    question says that it cannot tell, with no `⚠`; the Apply still
+    restarts a broker that runs an older binary.
   - `⚠ new SSH keys made on the broker: NAMES`: the role makes a new SSH
     key on the broker for each new name.
   - `⚠ credentials that the broker loses at the restart: NAMES`: the

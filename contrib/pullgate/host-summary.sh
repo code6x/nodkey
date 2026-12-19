@@ -121,9 +121,6 @@ elif [ "$want" != "$inst" ] || [ "$prev" != "$inst" ] || [ "$unit" = new ] || [ 
 		echo "⚠ broker restart: all grants end"
 	fi
 fi
-if [ -n "$unsure" ] && [ -z "$stale" ]; then
-	echo "⚠ a broker restart may be due: cannot tell whether the broker runs the installed $NKH_NODKEY (Apply restarts it if not)"
-fi
 printf '%s\n' "$unitdata" | sed -n '2,$p' | grep '^⚠' || :
 if [ -n "$keys_new" ]; then
 	echo "⚠ new SSH keys made on the broker: $keys_new"
@@ -137,6 +134,12 @@ if [ "$prev" != "$inst" ]; then
 fi
 if [ -n "$stale" ]; then
 	echo "The broker started before $NKH_NODKEY changed: it may run an older binary, so the restart is due."
+elif [ -n "$unsure" ]; then
+	if [ "$restart" = false ]; then
+		echo "This question cannot tell whether the broker runs $NKH_NODKEY: if it does not, a restart is due, but nodkey_restart is false: restart it by hand (all grants end then)."
+	else
+		echo "This question cannot tell whether the broker runs $NKH_NODKEY: if it does not, Apply restarts it (all grants end)."
+	fi
 fi
 printf '%s\n' "$unitdata" | sed -n '2,$p' | grep -v '^⚠' || :
 if [ -n "$takeover" ]; then

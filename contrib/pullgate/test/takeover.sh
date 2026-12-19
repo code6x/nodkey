@@ -217,6 +217,7 @@ journalctl --no-pager >/srv/work/journal
 grep -q -F "nodkey host apply: done, nodkey $new" /srv/work/journal || fail "host-apply.sh did not finish"
 grep -q "nodkey health: the broker (process [0-9]*) runs /etc/nodkey/broker.toml" /srv/work/journal || fail "the health check did not pass"
 grep -q "^version = \"$new\"$" /etc/pullgate/nodkey-host.recipe || fail "nodkey-host does not run the recipe of $new"
+grep -q -F '/health.sh", "--binary"]' /etc/pullgate/nodkey-host.toml || fail "the health check of nodkey-host has no --binary"
 ok "the first Apply updated nodkey $old to $new; the broker runs the new file; the health check passed"
 
 # --- A binary replaced with no restart (as nodkey update by hand), then

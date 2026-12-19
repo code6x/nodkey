@@ -236,10 +236,20 @@
 # The broker must run the file on disk. A nodkey update or install.sh by
 # hand, with no restart, leaves the old code running: then the restart
 # is due too. Read only; a broker that does not run needs no restart.
+# When systemd runs, but cannot be asked, the task fails: fail closed.
 - name: Check that the broker runs the installed nodkey
   ansible.builtin.shell: |
     set -eu
-    pid=$(systemctl show -P MainPID nodkey.service)
+    if ! pid=$(systemctl show -P MainPID nodkey.service); then
+      # No systemd (a chroot, an image build): no broker runs. With
+      # systemd, a failed call fails the task.
+      if [ -d /run/systemd/system ]; then
+        echo "nodkey role: cannot ask systemd for the MainPID of nodkey.service;" \
+          "check it as root with systemctl status nodkey.service, then run the play again" >&2
+        exit 1
+      fi
+      echo none; exit 0
+    fi
     case $pid in *[!0-9]*) echo none; exit 0 ;; esac
     if [ -z "$pid" ] || [ "$pid" = 0 ]; then echo none; exit 0; fi
     if ! exe=$(readlink "/proc/$pid/exe"); then echo none; exit 0; fi

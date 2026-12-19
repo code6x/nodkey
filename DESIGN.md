@@ -5564,7 +5564,7 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
   unless `nodkey_restart` is `false` in the applied `host.yml` (then a
   note). `host-summary.sh` runs as the check user, which cannot read
   `/proc/PID/exe` of the broker: it compares `ExecMainStartTimestamp`
-  of the unit (`systemctl show`) with the change time of the file, in
+  of the unit (`systemctl show`) with the time the file was last written (mtime), in
   whole seconds, and shows the restart line and why.
 - The Ansible recipe (`contrib/ansible/`, issue #193) installs nodkey
   on the broker host or an agent machine (THREAT-MODEL.md T53). It is a
