@@ -9,7 +9,10 @@
 #
 #   broker  the broker config instance (nodkey-broker)
 #   host    the host instance (nodkey-host); it also gets the Ansible
-#           recipe of the installed nodkey into /opt
+#           recipe of the installed nodkey into /opt. It also takes over
+#           a host with an older nodkey, from NKH_OLDEST on: then it gets
+#           the Ansible recipe of this recipe's version, and the first
+#           Apply updates nodkey to it.
 #
 # It changes nothing on the host, but the Ansible recipe in /opt, and for
 # broker: the host settings (if there are none), the age identity of the
@@ -46,12 +49,27 @@ fi
 recipe_v=$(sed -n 's/^version = "\([0-9.]*\)"$/\1/p' "$dir/pullgate-recipe.toml" | head -n 1)
 
 # 1. The installed nodkey is the version of this recipe: a script of a
-# new version never runs with an older nodkey.
+# new version never runs with an older nodkey. Only the host instance
+# takes over an older nodkey (from NKH_OLDEST on): its scripts run the
+# Ansible recipe of this version, and its first Apply updates nodkey to
+# it. Never a newer one: the role never goes back.
+# target is the version of the Ansible recipe that the host instance runs.
+takeover=
+target=
 if inst=$(nkh_installed); then
+	target=$inst
 	if [ "$inst" = "$recipe_v" ]; then
 		ok "nodkey $inst is installed, the version of this recipe"
+	elif [ "$role" = host ] && nkh_older "$inst" "$recipe_v" && ! nkh_older "$inst" "$NKH_OLDEST"; then
+		takeover=1
+		target=$recipe_v
+		ok "nodkey $inst is installed; the first Apply updates it to $recipe_v (the broker restarts, all grants end)"
+	elif [ "$role" = host ] && nkh_older "$inst" "$recipe_v"; then
+		bad "nodkey $inst is installed, older than $NKH_OLDEST, the oldest nodkey that the host instance takes over. Fix: as root, update nodkey to $NKH_OLDEST or newer first (docs/setup.md section 13, \"Upgrades and key changes\")"
+	elif [ "$role" = host ]; then
+		bad "this is the recipe of nodkey $recipe_v, but nodkey $inst is installed, which is newer: the host instance never goes back. Fix: give the recipe of the installed version, https://github.com/code6x/nodkey/releases/download/v$inst/nodkey_${inst}_pullgate.tar.gz"
 	else
-		bad "this is the recipe of nodkey $recipe_v, but nodkey $inst is installed. Fix: give the recipe of the installed version, https://github.com/code6x/nodkey/releases/download/v$inst/nodkey_${inst}_pullgate.tar.gz (or update nodkey first, docs/setup.md \"Upgrades\")"
+		bad "this is the recipe of nodkey $recipe_v, but nodkey $inst is installed. Fix: give the recipe of the installed version, https://github.com/code6x/nodkey/releases/download/v$inst/nodkey_${inst}_pullgate.tar.gz (or set up the host instance first: its first Apply updates nodkey, docs/setup.md \"Take over a host with an older nodkey\")"
 	fi
 else
 	bad "$inst"
@@ -111,9 +129,13 @@ else
 	fi
 fi
 
-# 4. The host instance: the Ansible recipe of the installed nodkey, and
-# the unit of its role.
-if [ "$role" = host ] && [ -n "$inst" ]; then
+# 4. The host instance: the Ansible recipe of the installed nodkey (on a
+# takeover: of this recipe's version, which the first Apply runs), and
+# the unit of its role. The role of that version takes a stock unit of
+# any release from NKH_OLDEST on (nodkey_stock_unit_sha256s).
+if [ "$role" = host ] && [ -n "$inst" ] && [ -n "$target" ] && { [ "$inst" = "$recipe_v" ] || [ -n "$takeover" ]; }; then
+	# From here on, inst is the version of the Ansible recipe.
+	inst=$target
 	if out=$("$dir/host-get-recipe.sh" "$inst" 2>&1); then
 		ok "the Ansible recipe of nodkey $inst is checked and in $NKH_OPT/nodkey-ansible-$inst"
 		rec=$NKH_OPT/nodkey-ansible-$inst
@@ -122,7 +144,13 @@ if [ "$role" = host ] && [ -n "$inst" ]; then
 		# nodkey_memory_max. The names and the size are safe to show.
 		if u=$("$NKH_PYTHON" -I "$dir/host-unit.py" setup "$NKH_UNIT_FILE" "$rec/roles/nodkey/files/nodkey.service" 2>&1); then
 			case $u in
-			stock) ok "$NKH_UNIT_FILE is the unit of the role of nodkey $inst" ;;
+			stock)
+				if [ -n "$takeover" ]; then
+					ok "$NKH_UNIT_FILE is the stock unit of a release; the first Apply replaces it with the unit of nodkey $inst"
+				else
+					ok "$NKH_UNIT_FILE is the unit of the role of nodkey $inst"
+				fi
+				;;
 			*)
 				ok "$NKH_UNIT_FILE differs from the unit of nodkey $inst only in LoadCredentialEncrypted= and MemoryMax= lines"
 				echo "  It loads the credentials: $(printf '%s\n' "$u" | sed -n 2p); MemoryMax: $(printf '%s\n' "$u" | sed -n 3p)."

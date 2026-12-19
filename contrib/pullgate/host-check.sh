@@ -2,7 +2,8 @@
 # The check of the host instance of the pullgate recipe of nodkey
 # (docs/setup.md, "The host instance"). pullgate runs it as the check user
 # on each new commit, before it asks. It reads host.yml only as data, with
-# check-data of the Ansible recipe of the installed nodkey. A failure means
+# check-data of the Ansible recipe of the installed nodkey (on a takeover
+# of an older nodkey: of the recipe's version). A failure means
 # no question: the owner gets the end of this output.
 set -u
 . "${0%/*}/host-lib.sh"
@@ -33,15 +34,21 @@ inst=$(nkh_installed) || {
 	echo "$inst"
 	exit 1
 }
-recipe=$(nkh_recipe "$inst") || {
+# On a takeover (the installed nodkey is older than this recipe, from
+# NKH_OLDEST on), the Ansible recipe of this recipe's version: the first
+# Apply runs it.
+takeover=$(nkh_takeover "$inst") || takeover=
+recv=${takeover:-$inst}
+recipe=$(nkh_recipe "$recv") || {
 	echo "$recipe"
 	exit 1
 }
 
-# check-data of the installed release: only its keys, each with its type,
-# and no nodkey_version older than the installed one.
+# check-data of the installed release (on a takeover: of the recipe's
+# version, with --installed of the installed one): only its keys, each
+# with its type, and no nodkey_version older than the installed one.
 if ! nkh_check_data "$recipe" "$inst" "$data"; then
-	echo "Fix host.yml in the data repo. Only the keys of nodkey $inst are allowed;"
+	echo "Fix host.yml in the data repo. Only the keys of nodkey $recv are allowed;"
 	echo "change nodkey_version alone, never to an older version than $inst."
 	exit 1
 fi
@@ -62,6 +69,12 @@ want=$(nkh_version "$data") || {
 	echo "$want"
 	exit 1
 }
+if [ -n "$takeover" ] && [ "$want" != "$takeover" ]; then
+	echo "nodkey $inst is installed, and the host instance runs the recipe of nodkey $takeover: until its first Apply"
+	echo "updates nodkey to $takeover, nodkey_version must be \"$takeover\" (a newer version comes in a later commit)."
+	echo "Fix host.yml in the data repo: set nodkey_version: \"$takeover\"."
+	exit 1
+fi
 # The unit and the data keys nodkey_credentials and nodkey_memory_max:
 # an Apply that the role would stop, or that would replace a unit changed
 # by hand and lose credentials, gets no question.
@@ -77,4 +90,4 @@ if ! out=$("$NKH_PYTHON" -I "${0%/*}/host-unit.py" check "$data" "$NKH_UNIT_FILE
 	echo "Fix host.yml in the data repo, or the unit as root (docs/setup.md, \"The host instance\")."
 	exit 1
 fi
-echo "host.yml passed check-data of nodkey $inst (nodkey_version $want)."
+echo "host.yml passed check-data of nodkey $recv (nodkey_version $want)."

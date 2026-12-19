@@ -1,0 +1,257 @@
+#!/bin/sh
+# takeover.sh OLD NEW: the part of contrib/pullgate/test/ci.sh that runs as
+# root inside the container with systemd, for the takeover of a broker
+# host that runs an older nodkey (docs/setup.md, "Take over a host with an
+# older nodkey"). ci.sh put there:
+#   /opt/test/dist      the files of a test build of NEW (build-release.sh)
+#   /opt/test/*         this script, install.sh and faketg.py
+#   /usr/local/bin/pullgate   pullgate of the pinned release
+#
+# NEW is a published release: the first Apply runs "nodkey update
+# --version NEW" with the installed nodkey OLD, which gets NEW from GitHub
+# and checks it. The scripts and the Ansible recipe are those of the test
+# build of NEW.
+#
+# - A broker host set up by hand: nodkey OLD, installed with install.sh,
+#   the stock unit and a broker that runs.
+# - pullgate bootstrap --recipe of the host instance: its setup passes
+#   and says that the first Apply updates nodkey.
+# - The first commit is asked with the ⚠ line of the takeover, tapped and
+#   applied: then nodkey NEW is installed, the broker runs it, and the
+#   health check passed.
+# - A binary replaced with no restart, then a commit: the question has
+#   the restart line, and after the Apply the broker runs the new file.
+# - A commit with no change: no ⚠ line, and no restart.
+set -eu
+
+old=$1
+new=$2
+t=/opt/test
+dist=$t/dist
+tg=18444
+rel=18445
+ok() { echo "PASS: $*"; }
+fail() {
+	echo "FAIL: $*" >&2
+	exit 1
+}
+wait_for() {
+	n=$1
+	shift
+	while [ "$n" -gt 0 ]; do
+		if "$@" >/dev/null 2>&1; then
+			return 0
+		fi
+		n=$((n - 1))
+		sleep 1
+	done
+	return 1
+}
+broker_runs() {
+	pid=$(systemctl show -P MainPID nodkey) && [ "$pid" != 0 ] &&
+		grep -q "^{\"pid\":$pid," /var/lib/nodkey/reload-status.json
+}
+# runs_installed: the broker's process runs /usr/local/bin/nodkey, the
+# file on disk now.
+runs_installed() {
+	pid=$(systemctl show -P MainPID nodkey) && [ "$pid" != 0 ] || return 1
+	case $(readlink "/proc/$pid/exe") in *" (deleted)") return 1 ;; esac
+	[ "$(stat -L -c %d:%i "/proc/$pid/exe")" = "$(stat -c %d:%i /usr/local/bin/nodkey)" ]
+}
+
+# --- A broker host set up by hand, with nodkey OLD.
+sh "$t/install.sh" --version "$old"
+[ "$(nodkey version --offline)" = "nodkey $old" ] || fail "nodkey $old is not installed"
+useradd --system --home-dir /var/lib/nodkey --shell /usr/sbin/nologin nodkey
+install -d -o root -g root -m 0755 /etc/nodkey
+install -d -o root -g root -m 0700 /etc/nodkey/credentials
+# The stock unit: the same file in every release from 0.8.0 on
+# (contrib/ansible/stock-units.txt).
+tar -xzf "$dist/nodkey_${new}_ansible.tar.gz" -C /tmp roles/nodkey/files/nodkey.service
+install -o root -g root -m 0644 /tmp/roles/nodkey/files/nodkey.service /etc/systemd/system/nodkey.service
+install -d -o root -g root -m 0700 /etc/nodkey/test
+nodkey keygen --out /etc/nodkey/test/broker-tls-key >/dev/null
+pin=$(nodkey keygen --out /root/client-tls-key)
+printf '123456789:%s\n' AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA >/etc/nodkey/test/telegram-token
+chown -R nodkey:nodkey /etc/nodkey/test
+chmod 0600 /etc/nodkey/test/*
+: >/etc/nodkey/known_hosts
+chmod 0644 /etc/nodkey/known_hosts
+cat >/etc/nodkey/broker.toml <<EOF
+listen = "127.0.0.1:7743"
+tls_key = "/etc/nodkey/test/broker-tls-key"
+audit_log = "/var/lib/nodkey/audit.jsonl"
+known_hosts = "/etc/nodkey/known_hosts"
+
+[telegram]
+token_file = "/etc/nodkey/test/telegram-token"
+user_id = 123456789
+
+[updates]
+check = false
+
+[client.test]
+pin = "$pin"
+EOF
+chmod 0644 /etc/nodkey/broker.toml
+# The container cannot give the unit encrypted credentials: a drop-in
+# turns them off (the test key and token are plain files).
+install -d -m 0755 /etc/systemd/system/nodkey.service.d
+printf '[Service]\nLoadCredentialEncrypted=\n' >/etc/systemd/system/nodkey.service.d/test.conf
+systemctl daemon-reload
+systemctl enable --now nodkey
+wait_for 30 broker_runs || {
+	journalctl -u nodkey --no-pager | tail -n 30
+	fail "the broker of nodkey $old does not run"
+}
+runs_installed || fail "the broker does not run /usr/local/bin/nodkey"
+ok "a broker host set up by hand: nodkey $old, a broker that runs"
+
+# The Ansible recipe of NEW in /opt, as host-get-recipe.sh puts it there
+# (it keeps a recipe that is there; the download is tested by the Go tests).
+install -d -o root -g root -m 0755 "/opt/nodkey-ansible-$new"
+tar --no-same-owner -xzf "$dist/nodkey_${new}_ansible.tar.gz" -C "/opt/nodkey-ansible-$new"
+chown -R root:root "/opt/nodkey-ansible-$new"
+chmod -R go-w "/opt/nodkey-ansible-$new"
+
+# --- The data repo of the host instance.
+repo() {
+	install -d -m 0755 "/srv/git/$1.git" "/srv/src/$1"
+	git init -q --bare -b main "/srv/git/$1.git"
+	git -C "/srv/src/$1" init -q -b main
+	git -C "/srv/src/$1" remote add origin "/srv/git/$1.git"
+}
+commit() {
+	git -C "/srv/src/$1" add -A
+	git -C "/srv/src/$1" -c user.name=test -c user.email=test@example.com commit -q -m "$2"
+	git -C "/srv/src/$1" push -q origin main
+}
+repo host-data
+printf 'nodkey_version: "%s"\nnodkey_broker_config: /etc/nodkey/broker.toml\n' "$new" >/srv/src/host-data/host.yml
+printf '# host-data\n\nThe host settings of example-host.\n' >/srv/src/host-data/README.md
+commit host-data "the host settings"
+
+# --- The fake release of the recipe, a fake gh, a fake Telegram.
+d=/srv/releases/code6x/nodkey/releases/download/v$new
+install -d -m 0755 "$d"
+cp "$dist/nodkey_${new}_pullgate.tar.gz" "$dist/SHA256SUMS" "$d/"
+printf '{}\n' >"$d/nodkey_${new}_pullgate.sigstore.json"
+install -d -o root -g root -m 0755 /usr/local/lib/nodkey-test
+cat >/usr/local/lib/nodkey-test/gh <<'EOF'
+#!/bin/sh
+# A fake gh: it prints the signed statement with the name and SHA-256 of
+# the file.
+set -eu
+if [ "$1" = --version ]; then echo "gh version 2.102.0 (2026-01-01)"; exit 0; fi
+[ "$1 $2" = "attestation verify" ] || exit 9
+printf '[{"verificationResult":{"statement":{"subject":[{"name":"%s","digest":{"sha256":"%s"}}]}}}]' "$(basename "$3")" "$(sha256sum "$3" | cut -d ' ' -f 1)"
+EOF
+chmod 0755 /usr/local/lib/nodkey-test/gh
+texts=/srv/work/texts
+install -d -m 0755 /srv/work
+python3 -I "$t/faketg.py" "$tg" /srv/work/tg.log --tap "$texts" &
+python3 -I -m http.server --bind 127.0.0.1 --directory /srv/releases "$rel" >/dev/null 2>&1 &
+port_open() { python3 -I -c 'import socket, sys; socket.create_connection(("127.0.0.1", int(sys.argv[1])), 1)' "$1"; }
+wait_for 20 port_open "$tg" || fail "the fake Telegram did not start"
+wait_for 20 port_open "$rel" || fail "the fake release server did not start"
+
+# --- pullgate bootstrap --recipe, the host instance first.
+url=http://127.0.0.1:$rel/code6x/nodkey/releases/download/v$new/nodkey_${new}_pullgate.tar.gz
+boot=/srv/work/bootstrap.out
+printf '123:a-test-token-made-by-the-test\n' |
+	pullgate bootstrap --token-stdin --api-url "http://127.0.0.1:$tg" \
+		--recipe "$url" --gh /usr/local/lib/nodkey-test/gh \
+		--instance nodkey-host --repo /srv/git/host-data.git >"$boot" 2>&1 &
+bpid=$!
+code=
+n=0
+while [ -z "$code" ]; do
+	code=$(sed -n 's/^    \([0-9]\{4\}\) \([0-9]\{4\}\)$/\1\2/p' "$boot")
+	[ -z "$code" ] || break
+	n=$((n + 1))
+	[ "$n" -lt 240 ] || {
+		cat "$boot"
+		fail "pullgate bootstrap printed no pairing code"
+	}
+	sleep 0.5
+done
+python3 -I -c 'import json, sys, urllib.request
+urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:%s/test/say" % sys.argv[1], data=json.dumps({"text": sys.argv[2]}).encode(), method="POST"), timeout=5)' "$tg" "$code"
+wait "$bpid" || {
+	cat "$boot"
+	fail "pullgate bootstrap --recipe failed"
+}
+cat "$boot"
+grep -q "^nodkey setup (nodkey-host): ok: nodkey $old is installed; the first Apply updates it to $new (the broker restarts, all grants end)$" "$boot" ||
+	fail "the setup did not take over nodkey $old"
+grep -q "^nodkey setup (nodkey-host): ok: .* is the stock unit of a release; the first Apply replaces it with the unit of nodkey $new$" "$boot" ||
+	fail "the setup did not take the stock unit"
+grep -q "^nodkey setup (nodkey-host): every check passed" "$boot" || fail "the setup of nodkey-host did not pass"
+ok "pullgate bootstrap --recipe of nodkey $new set up nodkey-host on a host with nodkey $old"
+
+# apply_tip NAME: start runs until the tip of the data repo is applied.
+apply_tip() {
+	tip=$(git -C /srv/src/host-data rev-parse HEAD)
+	n=0
+	until pullgate status nodkey-host | grep -q "^applied: *$tip\$"; do
+		systemctl start pullgate-run@nodkey-host.service || :
+		n=$((n + 1))
+		[ "$n" -lt 150 ] || {
+			pullgate status nodkey-host || :
+			journalctl -t pullgate --no-pager | tail -n 80
+			cat "$texts" 2>/dev/null || :
+			fail "$1 was not applied"
+		}
+		sleep 2
+	done
+}
+
+# --- The first commit: asked with the ⚠ line, tapped, applied.
+apply_tip "the first commit"
+grep -q -F "⚠ nodkey $old → $new: Apply updates nodkey and restarts the broker; all grants end" "$texts" ||
+	fail "the first question has no ⚠ line of the takeover"
+[ "$(nodkey version --offline)" = "nodkey $new" ] || fail "nodkey $new is not installed after the first Apply"
+wait_for 30 broker_runs || fail "the broker does not run after the first Apply"
+runs_installed || fail "the broker does not run the new nodkey file after the first Apply"
+journalctl --no-pager >/srv/work/journal
+grep -q -F "nodkey host apply: done, nodkey $new" /srv/work/journal || fail "host-apply.sh did not finish"
+grep -q "nodkey health: the broker (process [0-9]*) runs /etc/nodkey/broker.toml" /srv/work/journal || fail "the health check did not pass"
+grep -q "^version = \"$new\"$" /etc/pullgate/nodkey-host.recipe || fail "nodkey-host does not run the recipe of $new"
+ok "the first Apply updated nodkey $old to $new; the broker runs the new file; the health check passed"
+
+# --- A binary replaced with no restart (as nodkey update by hand), then
+# a commit: the question says that the restart is due, and the Apply
+# restarts the broker.
+sleep 1.1
+cp /usr/local/bin/nodkey /tmp/nodkey-copy
+install -o root -g root -m 0755 /tmp/nodkey-copy /usr/local/bin/nodkey
+runs_installed && fail "the broker still runs the file on disk after it was replaced"
+before=$(systemctl show -P MainPID nodkey)
+: >"$texts"
+printf '\nA note.\n' >>/srv/src/host-data/README.md
+commit host-data "a note"
+apply_tip "the commit after the binary was replaced"
+grep -q -F "⚠ broker restart: all grants end" "$texts" || fail "the question has no restart line for the replaced binary"
+grep -q -F "The broker started before /usr/local/bin/nodkey changed" "$texts" || fail "the question does not say why the restart is due"
+wait_for 30 broker_runs || fail "the broker does not run after the Apply"
+[ "$(systemctl show -P MainPID nodkey)" != "$before" ] || fail "the broker did not restart"
+runs_installed || fail "the broker does not run the new nodkey file after the Apply"
+ok "a binary replaced with no restart: the question says so, and after the Apply the broker runs the new file"
+
+# --- A commit with no change for the broker: no ⚠ line, no restart.
+before=$(systemctl show -P MainPID nodkey)
+: >"$texts"
+printf '\nAnother note.\n' >>/srv/src/host-data/README.md
+commit host-data "another note"
+apply_tip "the commit with no change"
+grep -q '⚠' "$texts" && {
+	cat "$texts"
+	fail "a question with a ⚠ line, but nothing changed"
+}
+[ "$(systemctl show -P MainPID nodkey)" = "$before" ] || fail "the broker restarted, but nothing changed"
+journalctl --no-pager | grep -E 'localhost +: ok=[0-9]+ +changed=0 ' >/dev/null ||
+	fail "the playbook of the commit with no change did not run with changed=0"
+ok "a commit with no change: no ⚠ line, no restart, changed=0"
+
+pullgate doctor || fail "pullgate doctor found a problem"
+ok "pullgate doctor finds no problem"

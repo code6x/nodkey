@@ -5482,7 +5482,8 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
   update runs. `setup.sh broker|host` is the recipe's setup: it runs
   once at the bootstrap, as root, before pullgate writes a config, and
   checks what were steps by hand: the installed nodkey is the version of
-  the recipe; `broker.toml` and `known_hosts` are plain files, with the
+  the recipe (the host instance also takes an older one, from 0.8.0 on:
+  a takeover, below); `broker.toml` and `known_hosts` are plain files, with the
   `known_hosts` line and one `audit_log` line at the top; the check user
   (with no other group, as pullgate runs it) can read them, or run
   `nodkey`; for the host instance, the Ansible recipe of the installed
@@ -5535,6 +5536,36 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
   pinned pullgate release on a test build, in a Debian container with
   systemd, a real broker, a fake release server, a fake gh and a fake
   Telegram, and applies the first commit of both data repos.
+- A **takeover** by the host instance: nodkey A is installed, older
+  than the recipe B, and not older than 0.8.0 (`NKH_OLDEST` in
+  `host-lib.sh`, the first release with an Ansible recipe). Never a newer
+  one: the role never goes back. `setup.sh host` says
+  `nodkey A is installed; the first Apply updates it to B (the broker
+  restarts, all grants end)`, gets the Ansible recipe of B, and takes a
+  stock unit of any release from 0.8.0 on (`nodkey_stock_unit_sha256s`
+  of B), or a unit changed by hand whose credentials and `MemoryMax` the data covers. Until the installed nodkey
+  is B, `host-check.sh` and `host-apply.sh` run `check-data` of B with
+  `--installed A`, and refuse any `nodkey_version` but B;
+  `host-apply.sh` does not move this instance (it runs B already), only
+  other instances of the recipe after the playbook. The first question
+  starts with `⚠ nodkey A → B: Apply updates nodkey and restarts the
+  broker; all grants end` (with `nodkey_restart: false`:
+  `⚠ nodkey A → B: Apply updates nodkey` and the line of the restart by
+  hand). `setup.sh broker` still needs the version of the recipe: the
+  host instance comes first.
+- **The broker runs the installed binary.** The role, as root, reads
+  `/proc/MAINPID/exe` of `nodkey.service`: when it ends in ` (deleted)`,
+  or its device and inode are not those of `/usr/local/bin/nodkey`, it
+  marks the restart as due (`restart-due.yml`), so the handler restarts
+  the broker, or says that it is due with `nodkey_restart: false`. A
+  broker that does not run, or that runs the file on disk, is not
+  restarted. `health.sh --binary` (only the host instance) fails, with
+  a fix, when the broker's process does not run the installed file,
+  unless `nodkey_restart` is `false` in the applied `host.yml` (then a
+  note). `host-summary.sh` runs as the check user, which cannot read
+  `/proc/PID/exe` of the broker: it compares `ExecMainStartTimestamp`
+  of the unit (`systemctl show`) with the change time of the file, in
+  whole seconds, and shows the restart line and why.
 - The Ansible recipe (`contrib/ansible/`, issue #193) installs nodkey
   on the broker host or an agent machine (THREAT-MODEL.md T53). It is a
   plain role, `contrib/ansible/roles/nodkey`, not an Ansible collection:

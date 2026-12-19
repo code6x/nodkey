@@ -71,6 +71,15 @@ echo "localhost : ok=9 changed=0 unreachable=0 failed=0"
 [ ! -e "$FAKE/pullgate-fails" ] || exit 1
 `)
 	pgScript(t, filepath.Join(e.bin, "gh"), "exit 9\n")
+	// The broker unit, for host-summary.sh: no broker runs, unless a test
+	// writes its MainPID and start time.
+	pgScript(t, filepath.Join(e.bin, "systemctl"), fake+`case "$1 $2 $3" in
+"show -P MainPID") cat "$FAKE/mainpid" 2>/dev/null || echo 0 ;;
+"show -P ExecMainStartTimestamp")
+	if [ "$4" = --timestamp=unix ]; then cat "$FAKE/started-unix" 2>/dev/null || exit 1; else cat "$FAKE/started" 2>/dev/null || echo; fi ;;
+*) echo "fake systemctl: $*" >&2; exit 2 ;;
+esac
+`)
 	pgWrite(t, filepath.Join(e.fake, "version"), hostOld+"\n")
 	for _, v := range []string{hostOld, hostNew} {
 		e.recipe(t, v)
@@ -164,6 +173,8 @@ func (e *hostEnv) changed(t *testing.T, tree string, names ...string) string {
 
 // hostRun is one run of a script.
 type hostRun struct {
+	// dir is the folder of the scripts; "" is contrib/pullgate.
+	dir                        string
 	tree, old, changed, failed string
 	args                       []string
 	env                        []string
@@ -171,7 +182,11 @@ type hostRun struct {
 
 func (e *hostEnv) run(t *testing.T, script string, r hostRun) (int, string) {
 	t.Helper()
-	path, err := filepath.Abs(filepath.Join("contrib", "pullgate", script))
+	base := filepath.Join("contrib", "pullgate")
+	if r.dir != "" {
+		base = r.dir
+	}
+	path, err := filepath.Abs(filepath.Join(base, script))
 	if err != nil {
 		t.Fatal(err)
 	}

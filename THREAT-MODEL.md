@@ -1970,7 +1970,18 @@ What nodkey does:
   checks the Ansible recipe (SHA-256 and attestation, with a gh pinned
   by SHA-256) and the pullgate recipe before any change, and moves both
   instances to the new recipe only after the playbook passed: a script
-  of a new version never runs with an older nodkey. The playbook runs
+  of a new version never runs with an older nodkey. One exception, the
+  **takeover** of a host with an older nodkey (from 0.8.0 on, never a
+  newer one): the scripts of the host instance of B run with nodkey A
+  until the first Apply. They run nodkey only for `nodkey version
+  --offline`; the playbook of B runs `nodkey update --version B` with A,
+  as any update does, and checks the config with the new binary before a
+  restart. Until then `nodkey_version` must be B, and the first question
+  says `⚠ nodkey A → B: Apply updates nodkey and restarts the broker;
+  all grants end`. A broker that runs an older binary than the file on
+  disk (an update by hand with no restart) is restarted by the role,
+  and fails `health.sh --binary`; the role never restarts a broker that
+  runs the file on disk with no other change. The playbook runs
   outside the tree, with its own `ansible.cfg`. Both applies take one
   lock, so they never restart the broker at the same time.
 What nodkey does not do:

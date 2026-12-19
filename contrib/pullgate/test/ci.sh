@@ -11,10 +11,17 @@
 #     of each data repo is asked, tapped and applied; the playbook of the
 #     host instance with changed=0; pullgate doctor finds no problem.
 #
-#   sh contrib/pullgate/test/ci.sh DIST VERSION
+#   sh contrib/pullgate/test/ci.sh DIST VERSION [OLD]
 #
 # DIST holds the files of a test build of VERSION:
 #   sh scripts/build-release.sh VERSION DIST
+#
+# With OLD, it tests the takeover of a host with nodkey OLD instead
+# (takeover.sh): the host instance alone, set up on a host where nodkey
+# OLD was installed by hand, and its first Apply updates nodkey to
+# VERSION. Then VERSION must be a published release, newer than OLD: the
+# first Apply gets it from GitHub with "nodkey update" of OLD. It needs
+# network access to GitHub.
 # It runs from the root of the repository, needs Docker, curl and network
 # access (for the image and pullgate), and removes the container and the
 # image that it makes.
@@ -26,12 +33,17 @@ set -eu
 pullgate_version=0.4.0
 pullgate_sha256=3ec1f734771cad4c0622879a2623e14340164e903d05d6006361b0a3b95350f4
 
-[ "$#" -eq 2 ] || {
-	echo 'ci.sh: give DIST and VERSION, such as: sh contrib/pullgate/test/ci.sh dist 1.2.3 (exit 64)' >&2
+[ "$#" -eq 2 ] || [ "$#" -eq 3 ] || {
+	echo 'ci.sh: give DIST, VERSION and maybe OLD, such as: sh contrib/pullgate/test/ci.sh dist 1.2.3 (exit 64)' >&2
 	exit 64
 }
 dist=$1
 v=$2
+old=${3:-}
+[ -z "$old" ] || printf '%s\n' "$old" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+' || {
+	echo "ci.sh: the version OLD '$old' is not X.Y.Z (exit 64)" >&2
+	exit 64
+}
 printf '%s\n' "$v" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+' || {
 	echo "ci.sh: the version '$v' is not X.Y.Z (exit 64)" >&2
 	exit 64
@@ -81,8 +93,14 @@ docker exec "$ct" mount --make-rshared /
 docker exec "$ct" install -d -o root -g root -m 0755 /opt/test
 docker cp "$dist" "$ct:/opt/test/dist"
 docker cp contrib/pullgate/test/inside.sh "$ct:/opt/test/inside.sh"
+docker cp contrib/pullgate/test/takeover.sh "$ct:/opt/test/takeover.sh"
+docker cp install.sh "$ct:/opt/test/install.sh"
 docker cp contrib/pullgate/test/faketg.py "$ct:/opt/test/faketg.py"
 docker cp "$work/pullgate" "$ct:/usr/local/bin/pullgate"
 docker exec "$ct" sh -c 'chown -R root:root /opt/test /usr/local/bin/pullgate && chmod -R go-w /opt/test && chmod 0755 /usr/local/bin/pullgate'
 docker exec "$ct" pullgate --version
-docker exec "$ct" sh /opt/test/inside.sh "$v"
+if [ -n "$old" ]; then
+	docker exec "$ct" sh /opt/test/takeover.sh "$old" "$v"
+else
+	docker exec "$ct" sh /opt/test/inside.sh "$v"
+fi

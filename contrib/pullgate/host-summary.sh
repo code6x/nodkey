@@ -25,6 +25,22 @@ want=$(nkh_version "$data") || {
 	exit 1
 }
 restart=$(nkh_value "$data" nodkey_restart) || exit 1
+# A takeover: nodkey A is installed, older than this recipe B, and the
+# check passed only with nodkey_version B.
+takeover=$(nkh_takeover "$inst") || takeover=
+# The broker started before the installed file changed (nodkey update or
+# install.sh by hand, with no restart): it may run an older binary, and
+# the role restarts it. Only for the same version: a new one restarts
+# anyway.
+stale=
+unsure=
+if [ "$want" = "$inst" ]; then
+	nkh_started_before_binary
+	case $? in
+	0) stale=1 ;;
+	2) unsure=1 ;;
+	esac
+fi
 # The version of the last applied commit. It differs from the installed
 # one when an apply with a new version failed after nodkey update: then
 # the role still has a restart due.
@@ -91,12 +107,22 @@ keys_new=$(printf '%s\n' "$keys" | sed -n 2p)
 if [ -n "${PULLGATE_FAILED_SHA:-}" ]; then
 	echo "⚠ the last apply failed part way: a broker restart may be due"
 fi
-if [ "$want" != "$inst" ] || [ "$prev" != "$inst" ] || [ "$unit" = new ] || [ "$keys_changed" = changed ] || [ "$unitdata_changed" = changed ]; then
+if [ -n "$takeover" ]; then
+	if [ "$restart" = false ]; then
+		echo "⚠ nodkey $inst → $want: Apply updates nodkey"
+		echo "⚠ a broker restart is due, but nodkey_restart is false: the broker runs as before until you restart it by hand (all grants end then)"
+	else
+		echo "⚠ nodkey $inst → $want: Apply updates nodkey and restarts the broker; all grants end"
+	fi
+elif [ "$want" != "$inst" ] || [ "$prev" != "$inst" ] || [ "$unit" = new ] || [ "$keys_changed" = changed ] || [ "$unitdata_changed" = changed ] || [ -n "$stale" ]; then
 	if [ "$restart" = false ]; then
 		echo "⚠ a broker restart is due, but nodkey_restart is false: the broker runs as before until you restart it by hand (all grants end then)"
 	else
 		echo "⚠ broker restart: all grants end"
 	fi
+fi
+if [ -n "$unsure" ] && [ -z "$stale" ]; then
+	echo "⚠ a broker restart may be due: cannot tell whether the broker runs the installed $NKH_NODKEY (Apply restarts it if not)"
 fi
 printf '%s\n' "$unitdata" | sed -n '2,$p' | grep '^⚠' || :
 if [ -n "$keys_new" ]; then
@@ -109,8 +135,15 @@ fi
 if [ "$prev" != "$inst" ]; then
 	echo "The last apply did not finish after nodkey $inst was installed: a broker restart may be due."
 fi
+if [ -n "$stale" ]; then
+	echo "The broker started before $NKH_NODKEY changed: it may run an older binary, so the restart is due."
+fi
 printf '%s\n' "$unitdata" | sed -n '2,$p' | grep -v '^⚠' || :
-if [ "$want" != "$inst" ]; then
+if [ -n "$takeover" ]; then
+	echo "nodkey $inst → $want: this instance runs the recipe of $want already. Its playbook runs"
+	echo "nodkey update --version $want with the installed nodkey $inst, and installs the unit of $want;"
+	echo "then any other pullgate instance of this recipe moves to the recipe of $want."
+elif [ "$want" != "$inst" ]; then
 	echo "nodkey $inst → $want: Apply gets the recipes of $want and checks them (SHA-256, build attestation),"
 	echo "then its playbook runs nodkey update --version $want with the installed nodkey,"
 	echo "and only then both pullgate instances move to the recipe of $want."

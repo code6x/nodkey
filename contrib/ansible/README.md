@@ -77,6 +77,11 @@ as a failed config check, restarts nothing. The role writes the mark
 changed, and removes it after the restart. So the next run that passes
 does a restart that a failed run left due.
 
+The restart is also due when the broker runs, but not the file
+`/usr/local/bin/nodkey` (its `/proc/PID/exe` ends in ` (deleted)`, or is
+another file): `nodkey update` or `install.sh` ran by hand, with no
+restart. A broker that runs the file on disk is not restarted.
+
 A broker that you set up by hand may have changes in
 `/etc/systemd/system/nodkey.service`. Before the first run, move them to
 a drop-in, and look at `--check --diff`. The role keeps the old unit as

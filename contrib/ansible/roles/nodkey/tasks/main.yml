@@ -233,9 +233,39 @@
     - nodkey_action == 'update'
     - not ansible_check_mode
 
+# The broker must run the file on disk. A nodkey update or install.sh by
+# hand, with no restart, leaves the old code running: then the restart
+# is due too. Read only; a broker that does not run needs no restart.
+- name: Check that the broker runs the installed nodkey
+  ansible.builtin.shell: |
+    set -eu
+    pid=$(systemctl show -P MainPID nodkey.service)
+    case $pid in *[!0-9]*) echo none; exit 0 ;; esac
+    if [ -z "$pid" ] || [ "$pid" = 0 ]; then echo none; exit 0; fi
+    if ! exe=$(readlink "/proc/$pid/exe"); then echo none; exit 0; fi
+    case $exe in *" (deleted)") echo old; exit 0 ;; esac
+    if ! a=$(stat -L -c %d:%i "/proc/$pid/exe"); then echo none; exit 0; fi
+    if ! b=$(stat -L -c %d:%i /usr/local/bin/nodkey); then b=; fi
+    if [ "$a" = "$b" ]; then echo same; else echo old; fi
+  register: nodkey_running_exe
+  changed_when: false
+  check_mode: false
+  when: nodkey_side == 'broker'
+
+- name: Say that the broker runs an older nodkey
+  ansible.builtin.debug:
+    msg: >-
+      nodkey: the broker does not run /usr/local/bin/nodkey (it was
+      replaced since the broker started), so a restart is due.
+  when:
+    - nodkey_side == 'broker'
+    - nodkey_running_exe.stdout | default('') == 'old'
+
 - name: Note that a restart is due
   ansible.builtin.include_tasks: restart-due.yml
-  when: nodkey_install_run is changed or nodkey_update_run is changed
+  when: >-
+    nodkey_install_run is changed or nodkey_update_run is changed
+    or nodkey_running_exe.stdout | default('') == 'old'
 
 - name: Read the version of the new nodkey
   ansible.builtin.command: /usr/local/bin/nodkey version
@@ -280,4 +310,5 @@
   when: >-
     nodkey_restart_due.stat.exists
     or (ansible_check_mode and (nodkey_action != 'none' or nodkey_ssh_keys_changed | default(false)
-                             or nodkey_unit_data_changed | default(false)))
+                             or nodkey_unit_data_changed | default(false)
+                             or nodkey_running_exe.stdout | default('') == 'old'))

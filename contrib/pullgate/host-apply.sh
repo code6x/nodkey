@@ -38,10 +38,17 @@ cp "$new/host.yml" "$work/host.yml" || fail "cannot copy host.yml"
 data=$work/host.yml
 
 inst=$(nkh_installed) || fail "$inst"
-cur=$(nkh_recipe "$inst") || fail "$cur"
-nkh_check_data "$cur" "$inst" "$data" || fail "host.yml did not pass check-data of nodkey $inst; fix it with a new commit"
+# On a takeover (the installed nodkey is older than this recipe, from
+# NKH_OLDEST on), this instance runs the recipe of version B already:
+# check-data of B, and nodkey_version must be B.
+takeover=$(nkh_takeover "$inst") || takeover=
+cur=$(nkh_recipe "${takeover:-$inst}") || fail "$cur"
+nkh_check_data "$cur" "$inst" "$data" || fail "host.yml did not pass check-data of nodkey ${takeover:-$inst}; fix it with a new commit"
 why=$(nkh_rules "$data") || fail "$why"
 want=$(nkh_version "$data") || fail "$want"
+if [ -n "$takeover" ] && [ "$want" != "$takeover" ]; then
+	fail "nodkey $inst is installed, and this instance runs the recipe of nodkey $takeover: until its first Apply, nodkey_version must be \"$takeover\"; fix host.yml with a new commit. Nothing was changed"
+fi
 
 # The pullgate instances of this recipe, and those of them that do not
 # run the recipe of $want yet: they move to it after the playbook. Also
@@ -51,8 +58,9 @@ ours=$(nkh_our_instances) || fail "$ours"
 move=$(printf '%s\n' "$ours" | awk -v w="$want" 'NF == 2 && $2 != w { print $1 }')
 if [ "$want" != "$inst" ]; then
 	# This instance must move too: else it would keep running the scripts
-	# of the old version. Checked before any change.
-	printf '%s\n' "$move" | grep -Fqx "$self" ||
+	# of the old version. Checked before any change. Not on a takeover:
+	# it runs the recipe of $want already.
+	[ -n "$takeover" ] || printf '%s\n' "$move" | grep -Fqx "$self" ||
 		fail "the pullgate instance $self does not run the recipe of nodkey (no $NKH_PGETC/$self.recipe that names it), so it cannot move to the recipe of $want; set it up with pullgate bootstrap --recipe (docs/setup.md, \"The host instance\"). Nothing was changed"
 	echo "nodkey host apply: nodkey $inst → $want"
 fi

@@ -10,11 +10,65 @@
 # that systemd runs now, a result of "started" or "loaded", and the
 # SHA-256 of the config file.
 #
+# With --binary (the host instance), the process must also run the
+# installed nodkey file: not a file that was replaced or removed since it
+# started (/proc/PID/exe ends in " (deleted)", or is another file than
+# NKH_NODKEY). Only when nodkey_restart in the applied host.yml is false,
+# a broker that runs an older binary passes, with a note: the owner
+# restarts it by hand.
+#
 # When apply.sh installed new credentials, it kept the old .cred files in
 # $NKP_CRED_OLD. A pass removes that copy; a failure puts the old files
 # back (also no file for a name that was new) and restarts the broker.
 set -u
 . "${0%/*}/lib.sh"
+
+binary=
+case ${1:-} in
+"") ;;
+--binary)
+	binary=1
+	. "${0%/*}/host-lib.sh"
+	# The restart is by hand only when the applied host.yml says so.
+	# Else, or when it cannot be read, the check counts.
+	# Only a real YAML false counts, not the text "false".
+	norestart=
+	if [ -n "${PULLGATE_TREE:-}" ] && nkh_plain "$PULLGATE_TREE/host.yml" >/dev/null &&
+		"$NKH_PYTHON" -I -c '
+import sys, yaml
+with open(sys.argv[1], encoding="utf-8") as f:
+    d = yaml.safe_load(f)
+sys.exit(0 if isinstance(d, dict) and d.get("nodkey_restart") is False else 1)
+' "$PULLGATE_TREE/host.yml" 2>/dev/null; then
+		norestart=1
+	fi
+	;;
+*)
+	echo "health.sh: unknown option '$1'; the only option is --binary (exit 64)"
+	exit 64
+	;;
+esac
+
+# runs_installed PID: the process PID runs the file NKH_NODKEY. It prints
+# what it found when not.
+runs_installed() {
+	exe=$(readlink "/proc/$1/exe" 2>/dev/null) || {
+		echo "cannot read /proc/$1/exe of the broker"
+		return 1
+	}
+	case $exe in
+	*" (deleted)")
+		echo "the broker (process $1) runs a nodkey file that was replaced or removed since it started, not $NKH_NODKEY"
+		return 1
+		;;
+	esac
+	a=$(stat -L -c %d:%i "/proc/$1/exe" 2>/dev/null) || a=
+	b=$(stat -L -c %d:%i "$NKH_NODKEY" 2>/dev/null) || b=
+	if [ -z "$a" ] || [ "$a" != "$b" ]; then
+		echo "the broker (process $1) does not run $NKH_NODKEY"
+		return 1
+	fi
+}
 
 audit=$(nkp_top_key "$NKP_ETC/broker.toml" audit_log) || {
 	echo "nodkey health: cannot read audit_log = \"...\" at the top of $NKP_ETC/broker.toml; write it as one plain line"
@@ -50,6 +104,14 @@ once() {
 	if [ "$got_sha" != "$want" ]; then
 		echo "the broker runs another config (sha256 $got_sha), not $NKP_ETC/broker.toml (sha256 $want)"
 		return 1
+	fi
+	if [ -n "$binary" ] && ! why=$(runs_installed "$pid"); then
+		if [ -z "$norestart" ]; then
+			echo "$why. Fix: as root, run systemctl restart $NKP_UNIT (all grants end), then pullgate status ${PULLGATE_INSTANCE:-nodkey-host} --resume"
+			return 1
+		fi
+		echo "the broker (process $pid) runs $NKP_ETC/broker.toml (sha256 $want). Note: $why, and nodkey_restart is false: restart it as root when it suits you, systemctl restart $NKP_UNIT (all grants end)"
+		return 0
 	fi
 	echo "the broker (process $pid) runs $NKP_ETC/broker.toml (sha256 $want)"
 }
