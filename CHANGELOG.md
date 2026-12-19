@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.14.0](https://github.com/code6x/nodkey/compare/v0.13.0...v0.14.0) (2026-12-19)
+
+
+### Features
+
+* the pullgate recipe takes over a broker host that runs an older nodkey ([#277](https://github.com/code6x/nodkey/issues/277)) ([ea9dbc3](https://github.com/code6x/nodkey/commit/ea9dbc3e785e78c6727e6e67f9b28e25c2498c98)), closes [#256](https://github.com/code6x/nodkey/issues/256)
+
 ## [0.13.0](https://github.com/code6x/nodkey/compare/v0.12.0...v0.13.0) (2026-12-18)
 
 
