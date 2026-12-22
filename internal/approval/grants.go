@@ -675,7 +675,7 @@ func (c *Core) RevokeAll() int {
 
 // CancelGrant ends the scheduled or standing grant id of client at the client's
 // request, without a tap. It returns the audit entry, which the caller
-// writes. It reports false for an ID that no grant of client has, and the
+// writes; the entry of a renewal that waits goes to OnGrantEnded. It reports false for an ID that no grant of client has, and the
 // answer is the same for the ID of another client: a client learns
 // nothing about the grants of others.
 func (c *Core) CancelGrant(client, id string) (audit.GrantEnded, bool) {
@@ -691,6 +691,8 @@ func (c *Core) CancelGrant(client, id string) (audit.GrantEnded, bool) {
 	if len(ended) == 0 {
 		return audit.GrantEnded{}, false
 	}
+	// A renewal that waits ended with it: its entry goes the usual way.
+	c.queueEnded(ended[1:])
 	return ended[0], true
 }
 

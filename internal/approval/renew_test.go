@@ -154,6 +154,29 @@ func TestNoWarningAfterTheGrantEnded(t *testing.T) {
 	})
 }
 
+// TestCancelEndsTheWaitingRenewal: a cancel of the old grant also gives the
+// end entry of its renewal, so a restart does not report it.
+func TestCancelEndsTheWaitingRenewal(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e, _, old, rec, ended := renewEnv(t)
+		defer e.stop()
+		e.pass(23*day + time.Minute)
+		if err := e.renewTap(e.warning()); err != nil {
+			t.Fatalf("Renew: %v", err)
+		}
+		synctest.Wait()
+		ev, ok := e.core.CancelGrant("laptop", old.GrantID)
+		if !ok || ev.GrantID != old.GrantID || ev.Cause != audit.EndCancelled {
+			t.Fatalf("CancelGrant = %+v, %v", ev, ok)
+		}
+		synctest.Wait()
+		evs := ended.all()
+		if len(evs) != 1 || evs[0].GrantID != rec.all()[0].GrantID || evs[0].Cause != audit.EndCancelled {
+			t.Errorf("end entries %+v, want the one of the renewal", evs)
+		}
+	})
+}
+
 // TestRenewHandsOverOnTheNextUse: Renew writes its entry and makes a new
 // grant with no token. The next use of the old token gets a token of the
 // new grant, and the old grant ends with cause renewed. The old token used

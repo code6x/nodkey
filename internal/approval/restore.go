@@ -1,6 +1,7 @@
 package approval
 
 import (
+	"cmp"
 	"encoding/hex"
 	"errors"
 	"slices"
@@ -176,9 +177,14 @@ func (c *Core) Restore(recs []audit.Record, head uint64) (open, dropped []Restor
 				}
 				add(r, g)
 			case e.Answer == audit.AnswerRenew && s.Kind == audit.KindStanding:
-				if o := grants[e.RenewOf]; o != nil && o.standing && !o.ended {
-					add(r, &logGrant{subject: s, approvals: approvals, standing: true, renewOf: e.RenewOf, reason: reason})
+				n := &logGrant{subject: s, approvals: approvals, standing: true, renewOf: e.RenewOf, reason: reason}
+				if o := grants[e.RenewOf]; o == nil || !o.standing || o.ended {
+					// The old grant ended while this entry was written: the
+					// renewal never had a token. It is dropped, unless its
+					// own grant_ended entry follows.
+					n.renewOf, n.reason = "", cmp.Or(reason, DropParent)
 				}
+				add(r, n)
 			}
 		case audit.Denied:
 			if g := grants[byRequest[e.RequestID]]; g != nil {

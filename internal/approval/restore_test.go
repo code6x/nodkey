@@ -374,6 +374,52 @@ func TestRestoreRenewalAcrossTwoStarts(t *testing.T) {
 	})
 }
 
+// TestRestoreRenewalAfterItsGrantEnded: the old grant ended while the renew
+// decision was written, and the broker stopped before the end entry of the
+// renewal. The start drops the renewal in the open, once; an end entry of
+// its own ends it with no report.
+func TestRestoreRenewalAfterItsGrantEnded(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e, tok, old, rec, _ := renewEnv(t)
+		log := &recordLog{clock: e.clock}
+		log.add(old.Events()...)
+		e.pass(23*day + time.Minute)
+		if err := e.renewTap(e.warning()); err != nil {
+			t.Fatalf("Renew: %v", err)
+		}
+		synctest.Wait()
+		renew := rec.all()[0]
+		oldSubject := renew.Subject
+		oldSubject.GrantID, oldSubject.RequestID = renew.RenewOf, old.RequestID
+		log.add(audit.GrantEnded{Subject: oldSubject, Cause: audit.EndRevoked})
+		head := log.add(renew)
+		e.stop()
+
+		for _, ended := range []bool{false, true} {
+			if ended {
+				head = log.add(audit.GrantEnded{Subject: renew.Subject, Cause: audit.EndStopped})
+			}
+			e2 := standEnv(t)
+			e2.pass(24 * day)
+			open, dropped, err := e2.core.Restore(log.recs, head)
+			if err != nil || len(open) != 0 {
+				t.Fatalf("ended %v: Restore = %+v, %v; want no open grant", ended, open, err)
+			}
+			if ended && len(dropped) != 0 {
+				t.Errorf("an ended renewal is reported again: %+v", dropped)
+			}
+			if !ended && (len(dropped) != 1 || dropped[0].Subject.GrantID != renew.GrantID || dropped[0].Reason != approval.DropParent) {
+				t.Errorf("dropped %+v, want the renewal", dropped)
+			}
+			e2.pass(14 * time.Hour)
+			if e2.use(tok).Allowed {
+				t.Errorf("ended %v: the token of the old grant is allowed", ended)
+			}
+			e2.stop()
+		}
+	})
+}
+
 // TestRestoreRenewalHandedOver: a renewal that took the token at the end
 // of the grant it renews (grant_ended cause renewed) is open again after a
 // restart, with the same token.
