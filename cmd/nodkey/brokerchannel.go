@@ -1,8 +1,11 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/code6x/nodkey/internal/approval"
 	"github.com/code6x/nodkey/internal/audit"
@@ -24,6 +27,41 @@ type channel struct {
 	alert    broker.AlertFunc
 	inform   broker.NoticeFunc
 	loud     broker.NoticeFunc
+	// checkChats checks the request chats of [access.*] blocks with
+	// Telegram (getChat). It is nil for ntfy, which has none.
+	checkChats func(ctx context.Context, chats map[string]int64) error
+	// setChats tells Telegram the request chats of the config in use. It
+	// is nil for ntfy.
+	setChats func(chats map[string]int64)
+}
+
+// useChats tells the approver the request chats of cfg, once cfg is the
+// config in use.
+func (c *channel) useChats(cfg *config.Broker) {
+	if c.setChats != nil {
+		c.setChats(cfg.RequestChats())
+	}
+}
+
+// chatCheckTimeout bounds the check of the request chats at start and
+// at reload.
+const chatCheckTimeout = 30 * time.Second
+
+// checkRequestChats checks each request_chat_id of cfg with Telegram, at
+// start and at reload: each must be a supergroup that the bot can open.
+// On an error the broker refuses the config; the error names the block
+// and the key (DESIGN.md section 7, "A group chat for a block").
+func (c *channel) checkRequestChats(ctx context.Context, cfg *config.Broker) error {
+	chats := cfg.RequestChats()
+	if len(chats) == 0 {
+		return nil
+	}
+	if c.checkChats == nil {
+		return errors.New("request_chat_id needs [telegram]; remove it from the [access.*] blocks")
+	}
+	ctx, cancel := context.WithTimeout(ctx, chatCheckTimeout)
+	defer cancel()
+	return c.checkChats(ctx, chats)
 }
 
 // newChannel makes the approver of the channel that cfg has. foreignTap is
@@ -37,7 +75,8 @@ func newChannel(cfg *config.Broker, log *slog.Logger, foreignTap func(audit.Fore
 		if err != nil {
 			return nil, err
 		}
-		return &channel{approver: tg, alert: tg.Alert, inform: tg.Inform, loud: tg.InformLoud}, nil
+		return &channel{approver: tg, alert: tg.Alert, inform: tg.Inform, loud: tg.InformLoud,
+			checkChats: tg.CheckChats, setChats: tg.SetChats}, nil
 	}
 	n := cfg.Ntfy
 	data, err := config.ReadPrivateFile(n.TokenFile)

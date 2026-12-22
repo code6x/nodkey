@@ -79,6 +79,16 @@ type Shown struct {
 	ID MessageID
 	// Text is the exact text the person sees. It goes into the audit log.
 	Text string
+	// Failed are the user IDs of the approvers of [telegram] user_ids
+	// whose message did not go out, while it went out to at least one
+	// other. The core writes an error entry for each. It is nil with one
+	// approver: then a failed message is an error of Ask.
+	Failed []int64
+	// Each is the message that went to each approver of [telegram]
+	// user_ids, by user ID, when there is more than one. An answer then
+	// counts only on the message of the user who tapped (Answer.Own). It
+	// is nil with one approver.
+	Each map[int64]MessageID
 }
 
 // Claim is what the client says about a request. The agent can write
@@ -135,6 +145,10 @@ type Prompt struct {
 	HostKey string
 	// RemoteUser is the remote user name of an SSH request.
 	RemoteUser string
+	// Access is the [access.*] block of the row of the key of an SSH
+	// request, or of the login of a website login, or "" for a section in
+	// the old form. A secret names its block in Secrets.
+	Access string
 	// GrantEnds is when the grants of an SSH grant end, if the person
 	// approves it (DESIGN.md section 13).
 	GrantEnds time.Time
@@ -160,6 +174,31 @@ type Prompt struct {
 
 	// Claim is the claimed part.
 	Claim Claim
+
+	// Approvers are the user IDs who get the message and whose taps count
+	// on it: the approvers of the rows of the request's secrets or key
+	// ([access.*] approvers). nil means every approver of the broker.
+	Approvers []int64
+	// Chat is the request chat of the rows ([access.*] request_chat_id),
+	// a supergroup, or 0. When it is set, the message goes as one message
+	// to that group, not to private chats, and only a tap of one of
+	// Approvers (every approver for nil) on that message in that group
+	// counts (DESIGN.md section 7, "A group chat for a block").
+	// ApproverNames are then the names of Approvers, for the line of the
+	// message that says whose taps count.
+	Chat          int64
+	ApproverNames []string
+	// Need is the number of approvals the message's part needs, each by
+	// another of Approvers ([access.*] required_approvals, issue #266).
+	// 0 or 1 means one tap decides. When it is more, the message names
+	// Approvers in ApproverNames, also in private chats.
+	Need int
+	// Part and Parts are set for a request in parts: the part of this
+	// message, from 1, and every part, so the message shows the whole
+	// request and who must approve each other part. Then Secrets are the
+	// secrets of this part. Part is 0 for a request in one part.
+	Part  int
+	Parts []PartInfo
 
 	// Expires is when the request ends without an answer, and TimeLeft is
 	// how much time it had left when the message was made. They are zero
@@ -213,6 +252,31 @@ type Ending struct {
 	UsesLeft int
 	// Approved is when the person approved the grant, if GrantEnd is set.
 	Approved time.Time
+	// By is the Telegram user ID of the approver who answered: who
+	// decided the request, or, with Revoke or GrantEnd, who approved the
+	// grant. It is 0 when nobody answered, on ntfy, and when the core does
+	// not know it. With more than one approver, the message of another
+	// approver says who decided.
+	By int64
+	// EndedBy is the Telegram user ID of the approver who tapped Revoke,
+	// for GrantEnd audit.EndRevoked; else 0.
+	EndedBy int64
+	// Parts is set for a request in parts: who approved each part (By,
+	// as above). Answer, WindowMinutes and By are then those of the
+	// message's own part when the request was approved, or of the Deny.
+	// It is a pointer, so that an Ending stays comparable.
+	Parts *[]PartInfo
+	// ApprovedBy are the user IDs of the approvals that counted on the
+	// message's part, in order, when the part needs more than one (Need;
+	// issue #266), also when the request was not approved. By is then the
+	// approval that made the part approved, or the Deny. A pointer, as
+	// Parts.
+	ApprovedBy *[]int64
+	Need       int
+	// GrantUntil is when the grants of an approve_window approval of a
+	// part that needs more than one approval end: the earliest end that
+	// one of its approvals chose. It is zero otherwise.
+	GrantUntil time.Time
 }
 
 // Answer is a button press that the approver passes to the core.
@@ -227,6 +291,11 @@ type Answer struct {
 	Message MessageID
 	// UserID is the Telegram user ID of the person who pressed it.
 	UserID int64
+	// Own is the message that was tapped, when it is not Message: with
+	// more than one approver, Message is the message that the core knows
+	// for the request, and Own the message of the approver who tapped.
+	// The core checks it against Shown.Each.
+	Own MessageID
 }
 
 // Why an answer did not count. An answer that did not count changes
@@ -241,7 +310,7 @@ var (
 	// core does not know it yet. The request still waits: the approver must
 	// not mark the message as expired, and the person may tap again.
 	ErrTooEarly = errors.New("approval: the message of this request is still being sent; tap again")
-	// ErrNotApprover: the answer is not from the configured approver.
+	// ErrNotApprover: the answer is not from a configured approver.
 	ErrNotApprover = errors.New("approval: the answer is not from the approver")
 	// ErrWrongMessage: the answer is not on the message of its request.
 	ErrWrongMessage = errors.New("approval: the answer is not on the message of its request")

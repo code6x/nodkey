@@ -37,7 +37,7 @@ func (h Head) String() string { return h.Anchor.String() + " " + h.LogID.String(
 // standing grant (a standing use makes its next token), the end of such a
 // grant, a denied entry of such a request, or a grants_reset barrier. A use and an end move it too, so that
 // an older copy of the log, from before a revoke or a use, no longer
-// matches the head (THREAT-MODEL.md T55).
+// matches the head (THREAT-MODEL.md T59).
 func makesGrant(ev Event) bool {
 	switch e := ev.(type) {
 	case Decision:

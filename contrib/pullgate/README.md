@@ -23,21 +23,34 @@ config from git with pullgate" and "The host instance".
 | `setup.sh` | root | the setup of an instance at the bootstrap: the checks that were steps by hand |
 | `check.sh` | check user | broker config: checks a new commit |
 | `summary.sh` | check user | broker config: the change list in the question |
-| `apply.sh` | root | broker config: installs the two files and reloads or restarts the broker; puts the old files back on a failure |
-| `health.sh` | root | both: waits for the broker to say that it runs the new config |
-| `lib.sh` | - | broker config: the shared part, such as the one rule for "reload or restart" |
+| `apply.sh` | root | broker config: installs the two files, and the changed credentials of `credentials/`, and reloads or restarts the broker; puts the old files back on a failure |
+| `health.sh` | root | both: waits for the broker to say that it runs the new config; with `--binary` (host), also that it runs the installed nodkey file |
+| `lib.sh` | - | broker config: the shared part, such as the one rule for "reload or restart", and the credentials from `credentials/NAME.age` |
+| `settings.default.toml` | - | the default host settings of the broker config instance (`credential_signers`, `credential_with_key`); `setup.sh` writes them once |
 | `host-check.sh` | check user | host: `check-data` on `host.yml`, only the files of the data repo layout, the rules of the host |
 | `host-summary.sh` | check user | host: the `⚠` lines first, then the changed keys |
 | `host-apply.sh` | root | host: the recipes of a new version first, then `broker-host.yml`, then `pullgate recipe use` |
 | `host-get-recipe.sh` | root | host: gets and checks the Ansible recipe of a release (and the pullgate recipe) |
 | `host-lib.sh` | - | host: the shared part |
+| `host-unit.py` | check user, root | host: the unit and its drop-ins against `nodkey_credentials` and `nodkey_memory_max`, for the check, the summary and setup |
 
 Both `apply` commands take one lock, so the two instances never restart
 the broker at the same time. A new version moves both instances to the
 recipe of that version only after its playbook passed.
 
-Tests: `contrib_pullgate_linux_test.go` and
-`contrib_pullgate_host_linux_test.go` at the root of the module, and
+**A takeover.** The host instance also sets up on a host whose nodkey A
+is older than the recipe B, from 0.8.0 on (never a newer one). Until its
+first Apply updates nodkey to B, its scripts run `check-data` of the
+Ansible recipe of B with `--installed A`, take only `nodkey_version` B,
+and the first question starts with
+`⚠ nodkey A → B: Apply updates nodkey and restarts the broker; all grants end`.
+The order: the host instance, its first Apply, then the broker config
+instance, which needs the recipe of the installed version (docs/setup.md,
+"Take over a host with an older nodkey").
+
+Tests: `contrib_pullgate_linux_test.go`,
+`contrib_pullgate_host_linux_test.go` and
+`contrib_pullgate_takeover_linux_test.go` at the root of the module, and
 `test/ci.sh`: `pullgate bootstrap --recipe` of a pinned pullgate
 release on a test build, in a Debian 13 container with systemd, with a
 real broker (a fake bot token), a fake release server, a fake gh and a
@@ -46,4 +59,14 @@ fake Telegram:
 ```sh
 sh scripts/build-release.sh 1.2.3 /tmp/dist
 sh contrib/pullgate/test/ci.sh /tmp/dist 1.2.3
+```
+
+With a third argument OLD, `test/ci.sh` runs `test/takeover.sh`
+instead: the takeover of a host with nodkey OLD, set up by hand. The
+version of the test build must then be a published release, newer than
+OLD: the first Apply gets it from GitHub with `nodkey update` of OLD.
+
+```sh
+sh scripts/build-release.sh 0.13.0 /tmp/dist
+sh contrib/pullgate/test/ci.sh /tmp/dist 0.13.0 0.8.0
 ```

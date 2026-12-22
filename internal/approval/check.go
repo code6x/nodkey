@@ -109,12 +109,8 @@ func (c *Core) checkSecrets(r *Request, p *pending) bool {
 			continue // two variables for one secret
 		}
 		seen[name] = true
-		it, clients, label, known := secretItem(p, name, r.Projects)
-		if !known || p.client == "" || !slices.Contains(clients, p.client) {
-			ok = false
-			continue
-		}
-		if !validRule(it.rule, clients) {
+		it, row, label, known := secretItem(p, name, r.Projects)
+		if !known || !validRow(row, p.client) {
 			ok = false
 			continue
 		}
@@ -133,9 +129,9 @@ func (c *Core) checkSecrets(r *Request, p *pending) bool {
 
 func (c *Core) checkLogin(r *Request, p *pending) bool {
 	ok := len(r.Secrets) == 0 && len(r.Hosts) == 0 && r.For == 0
-	k, keyOK := c.checkKey(r.Key, p)
+	k, row, keyOK := c.checkKey(r.Key, p)
 	ok = keyOK && ok
-	if keyOK && k.Rule.Ask == config.AskNever && len(k.Hosts) == 0 {
+	if keyOK && row.Rule.Ask == config.AskNever && len(k.Hosts) == 0 {
 		ok = false // a "never" key rule must list its hosts
 	}
 	ok = c.checkUser(r.RemoteUser, p) && ok
@@ -159,10 +155,10 @@ func (c *Core) checkLogin(r *Request, p *pending) bool {
 
 func (c *Core) checkGrant(r *Request, p *pending) bool {
 	ok := len(r.Secrets) == 0 && r.HostKey == nil
-	k, keyOK := c.checkKey(r.Key, p)
+	k, row, keyOK := c.checkKey(r.Key, p)
 	// An SSH grant is an "Approve N min" for many hosts at once, so the
 	// key must have the "window" rule (DESIGN.md section 13).
-	if keyOK && k.Rule.Ask != config.AskWindow {
+	if keyOK && row.Rule.Ask != config.AskWindow {
 		keyOK = false
 	}
 	ok = keyOK && ok
@@ -177,7 +173,7 @@ func (c *Core) checkGrant(r *Request, p *pending) bool {
 	// The grants last whole minutes: at least 1, and at most the key's
 	// window.
 	minutes := int(r.For / time.Minute)
-	if r.For <= 0 || minutes < 1 || !keyOK || r.For > k.Rule.Window {
+	if r.For <= 0 || minutes < 1 || !keyOK || r.For > row.Rule.Window {
 		ok = false
 	}
 	if !ok {
@@ -236,8 +232,8 @@ func (c *Core) addGrantHosts(names []string, k config.Key, keyOK bool, p *pendin
 func (c *Core) checkPreapprove(r *Request, p *pending) bool {
 	lim := p.cfg.Preapprove
 	ok := r.Login == nil && r.HostKey == nil && r.For == 0
-	allowed := func(rule config.Rule, clients []string) bool {
-		return rule.Preapprove && rule.Ask != config.AskNever && validRule(rule, clients)
+	allowed := func(row config.Row) bool {
+		return row.Rule.Preapprove && row.Rule.Ask != config.AskNever && validRow(row, p.client)
 	}
 	var refs []ref
 	var hostKeys []string
@@ -249,8 +245,8 @@ func (c *Core) checkPreapprove(r *Request, p *pending) bool {
 				continue
 			}
 			seen[name] = true
-			it, clients, label, known := secretItem(p, name, r.Projects)
-			if !known || p.client == "" || !slices.Contains(clients, p.client) || !allowed(it.rule, clients) {
+			it, row, label, known := secretItem(p, name, r.Projects)
+			if !known || !allowed(row) {
 				ok = false
 				continue
 			}
@@ -264,8 +260,8 @@ func (c *Core) checkPreapprove(r *Request, p *pending) bool {
 			ok = false
 		}
 	} else {
-		k, keyOK := c.checkKey(r.Key, p)
-		if keyOK && !allowed(k.Rule, k.Clients) {
+		k, row, keyOK := c.checkKey(r.Key, p)
+		if keyOK && !allowed(row) {
 			keyOK = false
 		}
 		ok = keyOK && ok
@@ -303,16 +299,39 @@ func (c *Core) checkPreapprove(r *Request, p *pending) bool {
 	return true
 }
 
-// checkKey checks that the key exists, that the client may use it and
-// that its rule is valid. It adds the key to p.
-func (c *Core) checkKey(name string, p *pending) (config.Key, bool) {
+// checkKey checks that the key exists, that the client has a row for it
+// and that the row's rule is valid. It adds the key to p.
+func (c *Core) checkKey(name string, p *pending) (config.Key, config.Row, bool) {
 	k, known := p.cfg.Keys[name]
-	if !known || p.client == "" || !slices.Contains(k.Clients, p.client) || !validRule(k.Rule, k.Clients) {
-		return config.Key{}, false
+	if !known {
+		return config.Key{}, config.Row{}, false
 	}
-	p.items = []item{{ref: ref{key: true, name: name}, rule: k.Rule}}
+	row, found := k.Row(p.client)
+	if !found || !validRow(row, p.client) {
+		return config.Key{}, config.Row{}, false
+	}
+	p.items = []item{{ref: ref{key: true, name: name}, rule: row.Rule, access: row.Access, approvers: row.Approvers, chat: row.RequestChatID, need: row.Need()}}
 	p.subject.Key = name
-	return k, true
+	p.noteAccess(name, row.Access)
+	p.access = row.Access
+	return k, row, true
+}
+
+// validRow reports whether row is a row of client with a valid rule
+// (validRule). The core checks the row again, also when the config check
+// passed: a "never" rule must name exactly one client, the row's.
+func validRow(row config.Row, client string) bool {
+	return client != "" && row.Client == client && slices.Contains(row.Clients, client) &&
+		validRule(row.Rule, row.Clients)
+}
+
+// noteAccess notes in p the [access.*] block of the row of name, for the
+// message and the audit entry. A row of the old form has none.
+func (p *pending) noteAccess(name, access string) {
+	if access == "" {
+		return
+	}
+	p.subject.Access = append(p.subject.Access, audit.AccessUse{Name: name, Access: access})
 }
 
 // checkUser checks the remote user name.

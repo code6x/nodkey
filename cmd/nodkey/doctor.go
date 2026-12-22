@@ -24,7 +24,7 @@ import (
 // sshVersionTimeout bounds ssh -V.
 const sshVersionTimeout = 5 * time.Second
 
-const doctorUsage = `Usage: nodkey doctor [--offline] [--json]
+const doctorUsage = `Usage: nodkey doctor [--config FILE] [--offline] [--json]
        nodkey doctor broker [--config FILE] [--json]
 
 Check the setup of this client, read only, as the user of the agent:
@@ -36,8 +36,12 @@ It prints one line per check: ok, FAIL, or skip when a check that it
 needs failed. Each FAIL says what is wrong, why it matters, how to fix
 it, and the docs section. It changes nothing, and reads no secret value.
 
-  --offline  do not ask GitHub for a newer release
-  --json     print the result as JSON (DESIGN.md section 15)
+  --config FILE  the client config, an absolute path. Without it, the
+                 config is the file in the environment variable
+                 NODKEY_CONFIG, or ~/.config/nodkey/client.toml. The
+                 config check says which one was used.
+  --offline      do not ask GitHub for a newer release
+  --json         print the result as JSON (DESIGN.md section 15)
 
 nodkey doctor broker checks the broker host, as root: the broker config
 (default /etc/nodkey/broker.toml), loaded as nodkey broker loads it but
@@ -48,7 +52,8 @@ cgroup v2, swap and kernel.core_pattern; and whether the service runs,
 with the error lines of its last start from the journal. It never calls
 Telegram.
 
-  --config FILE  the broker config
+  --config FILE  the broker config. nodkey doctor broker never reads
+                 NODKEY_CONFIG.
 
 The exit code is 0 when every check passes, 1 otherwise, and 64 on
 wrong usage.
@@ -56,7 +61,7 @@ wrong usage.
 
 // runDoctor runs nodkey doctor with args (after "doctor") and returns the
 // exit code. env makes the checks; tests give fakes.
-func runDoctor(args []string, stdout, stderr io.Writer, env func(offline bool) doctor.ClientEnv,
+func runDoctor(args []string, stdout, stderr io.Writer, env func(offline bool, configFlag string) doctor.ClientEnv,
 	brokerEnv func(path string) doctor.BrokerEnv) int {
 	if len(args) > 0 && args[0] == "broker" {
 		return runDoctorBroker(args[1:], stdout, stderr, brokerEnv)
@@ -65,6 +70,13 @@ func runDoctor(args []string, stdout, stderr io.Writer, env func(offline bool) d
 	fs.SetOutput(io.Discard)
 	offline := fs.Bool("offline", false, "do not ask GitHub")
 	asJSON := fs.Bool("json", false, "print JSON")
+	var configFlag string
+	configCount := 0
+	fs.Func("config", "the client config", func(v string) error {
+		configCount++
+		configFlag = v
+		return nil
+	})
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			_, _ = io.WriteString(stderr, doctorUsage)
@@ -74,7 +86,13 @@ func runDoctor(args []string, stdout, stderr io.Writer, env func(offline bool) d
 	if fs.NArg() > 0 {
 		return usageFail(stderr, "doctor", fmt.Sprintf("unexpected argument %.64q", fs.Arg(0)))
 	}
-	r := doctor.Run(doctor.ClientChecks(context.Background(), env(*offline)))
+	switch {
+	case configCount > 1:
+		return usageFail(stderr, "doctor", "--config is given twice")
+	case configCount == 1 && configFlag == "":
+		return usageFail(stderr, "doctor", "--config needs the path of a client config")
+	}
+	r := doctor.Run(doctor.ClientChecks(context.Background(), env(*offline, configFlag)))
 	return writeReport(r, *asJSON, stdout)
 }
 
@@ -109,8 +127,9 @@ func writeReport(r doctor.Report, asJSON bool, stdout io.Writer) int {
 	return exitOK
 }
 
-// realDoctorEnv is the ClientEnv of a real client.
-func realDoctorEnv(offline bool) doctor.ClientEnv {
+// realDoctorEnv is the ClientEnv of a real client. configFlag is the file
+// of --config, or "".
+func realDoctorEnv(offline bool, configFlag string) doctor.ClientEnv {
 	env := doctor.ClientEnv{
 		Version: version,
 		Load: func(path string) (doctor.Prober, error) {
@@ -136,10 +155,22 @@ func realDoctorEnv(offline bool) doctor.ClientEnv {
 			return release.New(own).Lookup(ctx)
 		}
 	}
-	if path, err := client.ConfigPath(); err == nil {
-		env.ConfigPath = path
-	}
+	chooseDoctorConfig(&env, configFlag, os.Getenv, client.ConfigPath)
 	return env
+}
+
+// chooseDoctorConfig sets the client config of env, as the other client
+// commands choose it (client.ChooseConfig). When the home directory is
+// not known, ConfigPath stays "", and the config check says why.
+func chooseDoctorConfig(env *doctor.ClientEnv, configFlag string, getenv func(string) string,
+	defaultPath func() (string, error)) {
+	choice, err := client.ChooseConfig(configFlag, getenv, defaultPath)
+	switch {
+	case err == nil:
+		env.ConfigPath, env.ConfigFrom = choice.Path, choice.Source.String()
+	case configFlag != "" || getenv(client.ConfigVar) != "":
+		env.ConfigErr = err
+	}
 }
 
 // systemdTimeout bounds each call of systemctl and journalctl.

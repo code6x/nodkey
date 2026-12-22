@@ -50,6 +50,11 @@ cp "$tagdir/contrib/systemd/nodkey.service" "$out/roles/nodkey/files/nodkey.serv
 
 install_sh_sha256=$(sha256sum <"$out/roles/nodkey/files/install.sh" | cut -d' ' -f1)
 unit_sha256=$(sha256sum <"$out/roles/nodkey/files/nodkey.service" | cut -d' ' -f1)
+# The stock units of the releases: the list, and the unit of this tag.
+stock=$({
+	sed -n 's/^\([0-9a-f]\{64\}\)\( .*\)\{0,1\}$/\1/p' "$src/stock-units.txt"
+	echo "$unit_sha256"
+} | sort -u | sed 's/^/  - "/; s/$/"/')
 
 cat >"$out/roles/nodkey/vars/main.yml" <<EOF
 ---
@@ -58,6 +63,9 @@ cat >"$out/roles/nodkey/vars/main.yml" <<EOF
 nodkey_role_version: "$version"
 nodkey_install_sh_sha256: "$install_sh_sha256"
 nodkey_unit_sha256: "$unit_sha256"
+# The units of the releases that the role replaces as stock units.
+nodkey_stock_unit_sha256s:
+$stock
 EOF
 
 chmod 0755 "$out/check-data"

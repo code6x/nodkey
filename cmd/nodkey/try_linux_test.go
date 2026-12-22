@@ -79,7 +79,10 @@ func newTryEnv(t *testing.T) *tryEnv {
 // the trial, and PATH for sh.
 func (e *tryEnv) env(mode string, extra ...string) []string {
 	env := []string{tryChildMode + "=" + mode, "HOME=" + e.home, "XDG_RUNTIME_DIR=" + e.runtime,
-		"TMPDIR=" + e.tmp, "PATH=" + os.Getenv("PATH")}
+		"TMPDIR=" + e.tmp, "PATH=" + os.Getenv("PATH"),
+		// nodkey try and nodkey try run never read the client config
+		// variable: every trial runs with one that no client could use.
+		"NODKEY_CONFIG=not/absolute/client.toml"}
 	for _, name := range []string{"GORACE", "GOCOVERDIR"} {
 		if v, ok := os.LookupEnv(name); ok {
 			env = append(env, name+"="+v)

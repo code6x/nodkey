@@ -6,7 +6,9 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -14,6 +16,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 
@@ -27,6 +30,42 @@ func runReload(e *brokerEnv, extra ...string) (code int, stdout, stderr string) 
 	args := append([]string{"broker", "reload", "--config", e.cfgPath, "--timeout", "30s"}, extra...)
 	code = run(args, strings.NewReader(""), &out, &errOut)
 	return code, out.String(), errOut.String()
+}
+
+// reloadStatusFile returns the path of the reload status file of the
+// broker of e, as reloadStatusPath gives it for the config of e.
+func (e *brokerEnv) reloadStatusFile() string {
+	return filepath.Join(filepath.Dir(e.auditPath), reloadStatusName)
+}
+
+// waitReloadStatus waits until the broker of e has written its reload
+// status file. The broker writes the file just after the line
+// lineListening, so nodkey broker reload right after that line can still
+// find no file. Run it after lineListening and before the first
+// runReload of a test.
+func (e *brokerEnv) waitReloadStatus(t *testing.T) {
+	t.Helper()
+	path := e.reloadStatusFile()
+	deadline := time.NewTimer(brokerWait)
+	defer deadline.Stop()
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		_, err := os.Lstat(path)
+		if err == nil {
+			return
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("cannot check the reload status file: %v", err)
+		}
+		select {
+		case <-tick.C:
+		case <-e.exited:
+			t.Fatalf("the broker ended before it wrote %s; its log:\n%s", path, e.stderr.text())
+		case <-deadline.C:
+			t.Fatalf("the broker did not write %s in %s; its log:\n%s", path, brokerWait, e.stderr.text())
+		}
+	}
 }
 
 // listKeys asks the broker for the keys of the client, with c.
@@ -51,6 +90,7 @@ func TestBrokerReload(t *testing.T) {
 	t.Parallel()
 	e := startListening(t, brokerOptions{})
 	e.stderr.wait(t, lineListening)
+	e.waitReloadStatus(t)
 	c := e.httpClient()
 	orig, err := os.ReadFile(e.cfgPath)
 	if err != nil {
@@ -159,6 +199,7 @@ func TestBrokerReloadRestoresPins(t *testing.T) {
 	t.Parallel()
 	e := startListening(t, brokerOptions{})
 	e.stderr.wait(t, lineListening)
+	e.waitReloadStatus(t)
 	orig, err := os.ReadFile(e.cfgPath)
 	if err != nil {
 		t.Fatal(err)
@@ -254,7 +295,7 @@ func TestBrokerReloadNoBroker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	status := filepath.Join(filepath.Dir(e.auditPath), reloadStatusName)
+	status := e.reloadStatusFile()
 	writeTestFile(t, status, data, 0o600)
 	code, _, errOut = runReload(e)
 	if code != exitFailure || !strings.Contains(errOut, "does not run any more") {
@@ -295,6 +336,7 @@ func TestBrokerReloadDuringTap(t *testing.T) {
 	t.Parallel()
 	e := startListening(t, brokerOptions{})
 	e.stderr.wait(t, lineListening)
+	e.waitReloadStatus(t)
 	c := e.httpClient()
 	orig, err := os.ReadFile(e.cfgPath)
 	if err != nil {

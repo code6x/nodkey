@@ -50,8 +50,11 @@ It never writes `broker.toml`, `known_hosts` or a credential from
 outside. It can make the SSH keys of the broker on the host: see
 [SSH keys](#ssh-keys). Fit the unit to the host with a drop-in, such as
 `/etc/systemd/system/nodkey.service.d/local.conf`. The role writes only
-its own drop-in there, `ssh-keys.conf`. For example, to load only two
-credentials:
+its own drop-ins there, `credentials.conf` and `ssh-keys.conf`. The
+credentials and `MemoryMax=` of the unit are data: see
+[Credentials and MemoryMax](#credentials-and-memorymax). Without these
+keys, a drop-in of your own can still change them. For example, to load
+only two credentials:
 
 ```ini
 [Service]
@@ -74,10 +77,17 @@ as a failed config check, restarts nothing. The role writes the mark
 changed, and removes it after the restart. So the next run that passes
 does a restart that a failed run left due.
 
+The restart is also due when the broker runs, but not the file
+`/usr/local/bin/nodkey` (its `/proc/PID/exe` ends in ` (deleted)`, or is
+another file): `nodkey update` or `install.sh` ran by hand, with no
+restart. A broker that runs the file on disk is not restarted.
+
 A broker that you set up by hand may have changes in
 `/etc/systemd/system/nodkey.service`. Before the first run, move them to
 a drop-in, and look at `--check --diff`. The role keeps the old unit as
-a backup file next to it.
+a backup file next to it. Changes of only `LoadCredentialEncrypted=` and
+`MemoryMax=` lines can move to the data instead: see
+[Credentials and MemoryMax](#credentials-and-memorymax).
 
 `nodkey_side: agent` with `nodkey_ssh_agent_user` also runs
 `nodkey ssh-agent` as a user unit of that account (setup.md section 11).
@@ -124,11 +134,14 @@ The defaults are in `roles/nodkey/defaults/main.yml`.
 | `nodkey_broker_config` | `""` | Broker side: the path of the config that the host provides. The role checks it with `runuser -u nodkey -- nodkey broker check --config PATH`, and fails if the check fails. Empty: no check. A data file may name only a file in `/etc/nodkey/`. |
 | `nodkey_ssh_keys` | `[]` | Broker side: the SSH keys that the role makes on the host. See [SSH keys](#ssh-keys). |
 | `nodkey_ssh_key_with_key` | `auto` | Broker side: the `--with-key` of `systemd-creds encrypt` for a new key: `auto`, `host` or `host+tpm2`. `auto` takes `host+tpm2` when `systemd-creds has-tpm2` says yes, else `host`. |
+| `nodkey_credentials` | `[]` | Broker side: the credentials that the broker loads. See [Credentials and MemoryMax](#credentials-and-memorymax). Empty: the lines of the unit. |
+| `nodkey_memory_max` | `""` | Broker side: `MemoryMax=` of the broker, such as `"2G"`. Empty: the `1G` of the unit. |
 | `nodkey_ssh_agent_user` | `""` | Agent side: the account that runs `nodkey ssh-agent`. Never `root`. Empty: no user unit. |
 | `nodkey_ssh_agent_linger` | `true` | Agent side: turn on linger for that account. |
 
 `roles/nodkey/vars/main.yml` is written by `build.sh`: the version of the
-role, and the SHA-256 of its `install.sh` and of its unit. There is no
+role, the SHA-256 of its `install.sh` and of its unit, and the SHA-256
+of the stock units of the releases (`stock-units.txt`). There is no
 setting to skip a check.
 
 The role needs ansible-core 2.19 or newer. An example play, run as root
@@ -177,6 +190,8 @@ The data file is YAML: one map, with only these keys.
 | `nodkey_broker_config` | broker | the path of a file in `/etc/nodkey/`, or `""` | no |
 | `nodkey_ssh_keys` | broker | a list of maps: `name` (required) and `type` (optional), as in [SSH keys](#ssh-keys) | no |
 | `nodkey_ssh_key_with_key` | broker | `auto`, `host` or `host+tpm2` | no |
+| `nodkey_credentials` | broker | a list of 1 to 64 names, as in [Credentials and MemoryMax](#credentials-and-memorymax) | no |
+| `nodkey_memory_max` | broker | a size in quotes: 1 to 6 digits and `K`, `M`, `G` or `T`, such as `"512M"` or `"2G"` | no |
 | `nodkey_ssh_agent_user` | agent | the name of an account, not `root`, or `""` | no |
 | `nodkey_ssh_agent_linger` | agent | `true` or `false` | no |
 
@@ -274,6 +289,81 @@ Some rules:
 - `--check` makes nothing. It says which keys it would make.
 - The host needs `ssh-keygen` (the package `openssh-client` on Debian)
   and `/run` on tmpfs.
+
+## Credentials and MemoryMax
+
+The stock unit loads nine credentials and sets `MemoryMax=1G`. A host
+that needs other names, or another size, sets them in the data:
+
+```yaml
+nodkey_credentials:
+  - broker-tls-key
+  - telegram-token
+  - ssh-deploy
+nodkey_memory_max: "2G"
+```
+
+Each name `NAME` loads `/etc/nodkey/credentials/NAME.cred` as the
+credential `NAME`. A name has 1 to 64 characters: `a` to `z`, `0` to `9`
+and `-`, does not start with `-`, and is in the list once. The role
+writes them into its drop-in
+`/etc/systemd/system/nodkey.service.d/credentials.conf`:
+
+```ini
+[Service]
+LoadCredentialEncrypted=
+LoadCredentialEncrypted=broker-tls-key:/etc/nodkey/credentials/broker-tls-key.cred
+LoadCredentialEncrypted=telegram-token:/etc/nodkey/credentials/telegram-token.cred
+LoadCredentialEncrypted=ssh-deploy:/etc/nodkey/credentials/ssh-deploy.cred
+MemoryMax=2G
+```
+
+- The empty `LoadCredentialEncrypted=` removes all lines of the unit,
+  also `ssh-deploy`. List `ssh-deploy` here, or `deploy` in
+  `nodkey_ssh_keys`. A key of `nodkey_ssh_keys` is not listed here
+  again: `ssh-keys.conf` sorts after `credentials.conf` and loads it.
+- Only `nodkey_memory_max`: the drop-in has only `MemoryMax=`, and the
+  credential lines of the unit stay. Only `nodkey_credentials`: the
+  `1G` of the unit stays.
+- Neither key: the role writes no drop-in, and removes
+  `credentials.conf` if an earlier run wrote it.
+- A new or changed drop-in restarts the broker (only if it runs), as
+  for a new binary. A credential that leaves the list is gone for the
+  broker after the restart; the role never deletes its file.
+
+With a key set, the role checks these before any change, so a failed
+check changes nothing and restarts nothing:
+
+1. Each `/etc/nodkey/credentials/NAME.cred` is a plain file of root,
+   not a link. A missing one stops the play: the broker could not
+   start without it.
+2. No other drop-in of the unit sets the same setting
+   (`LoadCredentialEncrypted=` for `nodkey_credentials`, `MemoryMax=` for
+   `nodkey_memory_max`), such as a `local.conf` with the lines of the
+   example above. It would win over the data, or load a credential that
+   the data does not list. The role stops; remove those lines as root.
+3. A unit that was changed by hand: `/etc/systemd/system/nodkey.service`
+   is not the stock unit of a release. The role replaces it only when:
+   - it differs from the unit of the role only in
+     `LoadCredentialEncrypted=` and `MemoryMax=` lines (and comments).
+     Another change, such as `Environment=`, stops the play: keep it in a
+     drop-in such as `local.conf`. The error names the setting, never
+     its value;
+   - the data lists every credential that systemd loads for the unit
+     and its drop-ins (`busctl`, systemd's own view): in
+     `nodkey_credentials`, or `ssh-NAME` as `NAME` in `nodkey_ssh_keys`.
+     Else the play stops with the names that are missing.
+
+   A `MemoryMax=` of that unit goes back to the `1G` of the stock unit
+   when `nodkey_memory_max` is not set; the run warns about it.
+
+Without both keys, the role does what it did before: it replaces any
+unit, and keeps the old one as a backup file.
+
+On a new host, the credential files come after nodkey is installed (the
+TLS key of the broker is made with `nodkey keygen`, docs/setup.md
+section 3). So run the role without `nodkey_credentials` first, put the
+files there as root, and then add the key to the data.
 
 ## Update
 

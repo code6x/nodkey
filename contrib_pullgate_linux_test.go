@@ -71,6 +71,17 @@ type pgEnv struct {
 	bin   string // the fakes, first in PATH
 	// rollback sets PULLGATE_ROLLBACK=1.
 	rollback bool
+	// creds and settings are a credentials folder and a place for the
+	// host settings, for the tests of credentials/ (and of setup.sh). The
+	// other tests do not use them.
+	creds, settings string
+	// args are the arguments of each script.
+	args []string
+	// extra is added to the environment of each script.
+	extra []string
+	// trace runs each script with /bin/sh -x, so its output has the
+	// trace of each command.
+	trace bool
 }
 
 const pgSecretID = "00000000-0000-4000-8000-00003f9a1c2e"
@@ -153,7 +164,8 @@ func newPGEnv(t *testing.T) *pgEnv {
 	real := pgNodkey(t)
 	dir := pgTestDir(t)
 	e := &pgEnv{dir: dir, etc: filepath.Join(dir, "etc"), audit: filepath.Join(dir, "var"),
-		fake: filepath.Join(dir, "fake"), bin: filepath.Join(dir, "bin")}
+		fake: filepath.Join(dir, "fake"), bin: filepath.Join(dir, "bin"), creds: filepath.Join(dir, "credentials"),
+		settings: filepath.Join(dir, "pullgate-recipes", "nodkey-broker", "settings.toml")}
 	for _, d := range []string{e.etc, e.audit, e.fake, e.bin} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			t.Fatal(err)
@@ -255,7 +267,10 @@ func (e *pgEnv) run(t *testing.T, script, tree, oldTree string) (int, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(t.Context(), path) //nolint:gosec // G204: a script of contrib/pullgate.
+	cmd := exec.CommandContext(t.Context(), path, e.args...) //nolint:gosec // G204: a script of contrib/pullgate.
+	if e.trace {
+		cmd = exec.CommandContext(t.Context(), "/bin/sh", append([]string{"-x", path}, e.args...)...) //nolint:gosec // G204: a script of contrib/pullgate.
+	}
 	cmd.Dir = tree
 	cmd.Env = []string{
 		"PATH=" + e.bin + ":/usr/local/bin:/usr/bin:/bin",
@@ -271,6 +286,7 @@ func (e *pgEnv) run(t *testing.T, script, tree, oldTree string) (int, string) {
 	if e.rollback {
 		cmd.Env = append(cmd.Env, "PULLGATE_ROLLBACK=1")
 	}
+	cmd.Env = append(cmd.Env, e.extra...)
 	out, err := cmd.CombinedOutput()
 	code := 0
 	if err != nil {

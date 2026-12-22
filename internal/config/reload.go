@@ -23,7 +23,7 @@ func (b *Broker) ReloadFixed(next *Broker) error {
 	x, y := *b, *next
 	for _, c := range []*Broker{&x, &y} {
 		c.Path, c.Sum, c.KnownHostsFile, c.KnownHosts = "", "", "", nil
-		c.Clients, c.Secrets, c.Keys, c.Projects = nil, nil, nil, nil
+		c.Clients, c.Secrets, c.Keys, c.Projects, c.Access = nil, nil, nil, nil, nil
 	}
 	type part struct {
 		name     string
@@ -40,7 +40,9 @@ func (b *Broker) ReloadFixed(next *Broker) error {
 		{"[standing]", b.Standing, next.Standing},
 		{"[store.*]", b.Stores, next.Stores},
 		// Until the broker serves logins and keeps their grants per item
-		// (DESIGN.md section 21.7), a change of them needs a restart.
+		// (DESIGN.md section 21.7), a change of them needs a restart. Each
+		// section holds a copy of its blocks, so a change of a block that
+		// a [logins.*] section or item lists is a change of it too.
 		{"[logins.*]", b.Logins, next.Logins},
 	}
 	parts = append(parts, part{"the config", x, y}) // a part that is not named above
@@ -63,18 +65,22 @@ func (b *Broker) SameClient(next *Broker, name string) bool {
 }
 
 // SameSecret reports whether client may still use the secret name in
-// next as it could in b: the client is the same (SameClient), next lists it
-// in the section, and the section is the same in all else (its store, its
-// item and its rule). Another client added to or removed from the list does
-// not count.
+// next as it could in b: the client is the same (SameClient), next has a
+// row for it with the same block and the same rule (SameRow), and the
+// section is the same in all else (its store and its item). Another client
+// added to or removed from the list or the block does not count.
 func (b *Broker) SameSecret(next *Broker, name, client string) bool {
 	old, ok1 := b.Secrets[name]
 	cur, ok2 := next.Secrets[name]
-	if !ok1 || !ok2 || !b.SameClient(next, client) || !slices.Contains(old.Clients, client) ||
-		!slices.Contains(cur.Clients, client) {
+	if !ok1 || !ok2 || !b.SameClient(next, client) {
 		return false
 	}
-	old.Clients, cur.Clients = nil, nil
+	or, ok1 := old.Row(client)
+	nr, ok2 := cur.Row(client)
+	if !ok1 || !ok2 || !SameRow(or, nr) {
+		return false
+	}
+	old.Clients, cur.Clients, old.Access, cur.Access, old.Rule, cur.Rule = nil, nil, nil, nil, Rule{}, Rule{}
 	return reflect.DeepEqual(old, cur)
 }
 
@@ -86,11 +92,16 @@ func (b *Broker) SameSecret(next *Broker, name, client string) bool {
 func (b *Broker) SameKey(next *Broker, name, client string) bool {
 	old, ok1 := b.Keys[name]
 	cur, ok2 := next.Keys[name]
-	if !ok1 || !ok2 || !b.SameClient(next, client) || !slices.Contains(old.Clients, client) ||
-		!slices.Contains(cur.Clients, client) {
+	if !ok1 || !ok2 || !b.SameClient(next, client) {
+		return false
+	}
+	or, ok1 := old.Row(client)
+	nr, ok2 := cur.Row(client)
+	if !ok1 || !ok2 || !SameRow(or, nr) {
 		return false
 	}
 	old.Clients, cur.Clients, old.Hosts, cur.Hosts = nil, nil, nil, nil
+	old.Access, cur.Access, old.Rule, cur.Rule = nil, nil, Rule{}, Rule{}
 	return reflect.DeepEqual(old, cur)
 }
 

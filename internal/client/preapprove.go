@@ -33,6 +33,8 @@ const preapproveUsage = `Usage: nodkey preapprove (--secret NAME... | --key NAME
        nodkey preapprove --login ITEM --url URL [--reason TEXT]
        nodkey preapprove --cancel ID
 
+Each form also takes --config FILE.
+
 Ask the broker now for a grant that you use later, and wait until a person
 approves it on the phone. The grant hands out nothing. From the time given
 by --from (or now), until the time given by --until, the same machine can
@@ -74,11 +76,17 @@ planned.
                   environment variable NODKEY_REASON.
   --cancel ID     end a grant of this machine now, without a tap; ID is
                   what nodkey preapprove printed on its standard output
+  --config FILE   the client config, an absolute path. Without it, the
+                  config is the file in the environment variable
+                  NODKEY_CONFIG, or else ~/.config/nodkey/client.toml. A
+                  grant is for the broker of this config: the command that
+                  uses it must use the same config, also the
+                  agent-browser plugin (its --config).
 
 After an approval, the ID of the grant is printed on standard output. For a
 standing grant, nodkey run --grant-token FILE uses the token, or for a
-key nodkey ssh-agent --grant-token FILE, where one use is one SSH login. The
-client config is ~/.config/nodkey/client.toml. nodkey preapprove exits with
+key nodkey ssh-agent --grant-token FILE, where one use is one SSH login.
+nodkey preapprove exits with
 0 when the person approved or the grant is cancelled, or with 64 (wrong
 usage), 69 (the broker cannot be reached) or 77 (denied, or not a grant of
 this machine). SIGINT or SIGTERM while it waits cancel the request.
@@ -163,11 +171,12 @@ func (g granter) runPreapprove(ctx context.Context, args []string, stdout, w io.
 	if err != nil {
 		return fail(stderr, exitUsage, err.Error())
 	}
-	configPath, err := g.configPath()
+	choice, err := ChooseConfig(o.config, func(name string) string { return lookupEnv(g.environ(), name) },
+		g.configPath)
 	if err != nil {
 		return fail(stderr, exitUnavailable, err.Error())
 	}
-	b, err := g.load(configPath)
+	b, err := loadChosen(g.load, choice)
 	if err != nil {
 		return fail(stderr, exitUnavailable, err.Error())
 	}
@@ -354,7 +363,7 @@ func parsePreapproveArgs(args []string) (*preapproveOptions, error) {
 		name, value, hasValue := splitOption(arg)
 		switch name {
 		case "secret", "key", "user", "host", "from", "until", "uses", "reason", "cancel",
-			"daily", "weekly", "grant-token", "login", "url":
+			"daily", "weekly", "grant-token", "login", "url", "config":
 		case "h", "help":
 			return nil, errors.New("--help must be the only argument")
 		default:
@@ -368,6 +377,15 @@ func parsePreapproveArgs(args []string) (*preapproveOptions, error) {
 				return nil, fmt.Errorf("--%s needs a value", name)
 			}
 			value, rest = rest[0], rest[1:]
+		}
+		if name == "config" {
+			// Not in given: --config goes with every other option, also
+			// with --cancel and --login.
+			if err := configValue(value, o.config != ""); err != nil {
+				return nil, err
+			}
+			o.config = value
+			continue
 		}
 		if name != "host" && name != "secret" {
 			if given[name] {

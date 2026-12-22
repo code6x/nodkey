@@ -1,0 +1,261 @@
+---
+# The checks of nodkey_credentials and nodkey_memory_max, before any
+# change: main.yml runs them before the install or the update. They only
+# read. A failure stops the play with nothing changed, so the broker
+# never restarts without a credential (README.md, "Credentials and
+# MemoryMax").
+
+- name: Check nodkey_credentials and nodkey_memory_max
+  ansible.builtin.assert:
+    that:
+      - nodkey_credentials is sequence and nodkey_credentials is not string
+      - nodkey_credentials | length <= 64
+      - nodkey_credentials | select('string') | select('match', '^[a-z0-9][a-z0-9-]{0,63}\Z') | list | length == nodkey_credentials | length
+      - nodkey_credentials | unique | length == nodkey_credentials | length
+      - nodkey_credentials | intersect(nodkey_ssh_keys | map(attribute='name') | map('regex_replace', '^', 'ssh-') | list) | length == 0
+      - nodkey_memory_max is string
+      - nodkey_memory_max == '' or nodkey_memory_max is match('^[1-9][0-9]{0,5}[KMGT]\Z')
+    fail_msg: >-
+      nodkey role: nodkey_credentials must be a list of at most 64 names,
+      each once, with 1 to 64 characters a-z, 0-9 and "-", not starting
+      with "-", and not ssh-NAME of a key of nodkey_ssh_keys.
+      nodkey_memory_max must be empty or a size such as "512M" or "2G".
+      Nothing was changed. Fix the data file (contrib/ansible/README.md,
+      "The data file"), and check it with check-data.
+    quiet: true
+
+- name: Look for the credential files of nodkey_credentials
+  ansible.builtin.stat:
+    path: "/etc/nodkey/credentials/{{ item }}.cred"
+    follow: false
+    get_checksum: false
+  loop: "{{ nodkey_credentials }}"
+  register: nodkey_cred_files
+
+# A missing file would stop the broker at its next start.
+- name: Check that each credential is a plain file of root
+  ansible.builtin.assert:
+    that:
+      - item.stat.exists
+      - item.stat.isreg
+      - not item.stat.islnk
+      - item.stat.uid == 0
+    fail_msg: >-
+      nodkey role: /etc/nodkey/credentials/{{ item.item }}.cred is missing,
+      or is not a plain file of root (a link is refused). The broker could
+      not start without it. Nothing was changed. As root, make it with
+      systemd-creds encrypt (docs/setup.md section 5), or remove
+      {{ item.item }} from nodkey_credentials.
+    quiet: true
+  loop: "{{ nodkey_cred_files.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+# Another drop-in that sets the same setting would win over the data, or
+# load a credential that the data does not list: the data file is the one
+# place for them. systemd's list of drop-ins, and the files in the drop-in
+# directory that systemd did not read yet.
+- name: Look for other drop-ins that set these settings
+  ansible.builtin.shell: |
+    set -euo pipefail
+    {
+      systemctl show -p DropInPaths --value nodkey.service 2>/dev/null | tr ' ' '\n' || :
+      for f in /etc/systemd/system/nodkey.service.d/*.conf; do
+        if [ -e "$f" ]; then echo "$f"; fi
+      done
+    } | sort -u | while IFS= read -r f; do
+      case $f in
+      '' | /etc/systemd/system/nodkey.service.d/credentials.conf | /etc/systemd/system/nodkey.service.d/ssh-keys.conf) continue ;;
+      esac
+      # grep: 0 found, 1 not found, 2 an error, which counts as found.
+      if [ "$NODKEY_CREDS" = 1 ]; then
+        rc=0
+        grep -Eq '^[[:space:]]*(LoadCredential|LoadCredentialEncrypted|SetCredential|SetCredentialEncrypted|ImportCredential)[[:space:]]*=' "$f" || rc=$?
+        [ "$rc" = 1 ] || echo "$f loads credentials (or cannot be read)"
+      fi
+      if [ "$NODKEY_MEM" = 1 ]; then
+        rc=0
+        grep -Eq '^[[:space:]]*MemoryMax[[:space:]]*=' "$f" || rc=$?
+        [ "$rc" = 1 ] || echo "$f sets MemoryMax= (or cannot be read)"
+      fi
+    done
+  args:
+    executable: /bin/bash
+  environment:
+    NODKEY_CREDS: "{{ '1' if nodkey_credentials | length > 0 else '0' }}"
+    NODKEY_MEM: "{{ '1' if nodkey_memory_max != '' else '0' }}"
+  register: nodkey_other_dropins
+  changed_when: false
+  check_mode: false
+
+- name: Refuse another drop-in that sets these settings
+  ansible.builtin.assert:
+    that:
+      - nodkey_other_dropins.stdout_lines | length == 0
+    fail_msg: >-
+      nodkey role: {{ nodkey_other_dropins.stdout_lines | join('; ') }}.
+      The data file sets this now (nodkey_credentials, nodkey_memory_max),
+      and the drop-in would win over it or load a credential that the data
+      does not list (LoadCredentialEncrypted=, LoadCredential=,
+      SetCredential=, ImportCredential=). Nothing was changed. As root, remove those lines from
+      the drop-in and keep your other changes there; put the credentials
+      and the size into the data file; then run systemctl daemon-reload.
+    quiet: true
+
+# A unit that is not one of the stock units of the releases was changed
+# by hand. The role replaces the unit, so it does that only when the
+# data covers the change: every other line is stock, and the data lists
+# every credential that systemd loads for it.
+- name: Look at the unit on the host
+  ansible.builtin.stat:
+    path: /etc/systemd/system/nodkey.service
+    follow: false
+    checksum_algorithm: sha256
+  register: nodkey_live_unit
+
+- name: Check a unit that was changed by hand
+  when:
+    - nodkey_live_unit.stat.exists
+    - >-
+      not nodkey_live_unit.stat.isreg or nodkey_live_unit.stat.islnk
+      or nodkey_live_unit.stat.checksum not in (nodkey_stock_unit_sha256s | default([nodkey_unit_sha256]))
+  block:
+    - name: Check that the unit is a plain file
+      ansible.builtin.assert:
+        that:
+          - nodkey_live_unit.stat.isreg
+          - not nodkey_live_unit.stat.islnk
+        fail_msg: >-
+          nodkey role: /etc/systemd/system/nodkey.service is a link or not a
+          plain file. Nothing was changed. As root, look at it, and put a
+          plain file there (docs/setup.md section 9).
+        quiet: true
+
+    # The unit may hold a secret, such as in Environment=: no_log.
+    - name: Read the unit on the host
+      ansible.builtin.slurp:
+        src: /etc/systemd/system/nodkey.service
+      register: nodkey_live_unit_text
+      no_log: true
+
+    # Only the lines that are settings count: no comment, no empty line,
+    # and none of the two settings that the data sets. A line that ends
+    # in a backslash goes on in the next one, as systemd reads it.
+    - name: Compare it with the unit of the tag
+      no_log: true
+      ansible.builtin.set_fact:
+        nodkey_unit_lines_live: >-
+          {{ (nodkey_live_unit_text.content | b64decode | regex_replace('\\\r?\n', ' ')).splitlines() | map('trim')
+             | reject('match', '([#;]|$)') | reject('match', '(LoadCredentialEncrypted|MemoryMax)\s*=') | list }}
+        nodkey_unit_lines_stock: >-
+          {{ (lookup('ansible.builtin.file', 'nodkey.service', rstrip=false) | regex_replace('\\\r?\n', ' ')).splitlines() | map('trim')
+             | reject('match', '([#;]|$)') | reject('match', '(LoadCredentialEncrypted|MemoryMax)\s*=') | list }}
+        # The settings that an error may name: those of the unit of the
+        # tag, and a few that a hand edit often adds. The part before a
+        # "=" of any other line may be a part of a value.
+        nodkey_unit_known: >-
+          {{ (((lookup('ansible.builtin.file', 'nodkey.service', rstrip=false) | regex_replace('\\\r?\n', ' ')).splitlines() | map('trim')
+               | select('match', '[A-Za-z][A-Za-z0-9]*\s*=') | map('regex_replace', '^([A-Za-z][A-Za-z0-9]*)\s*=.*$', '\1') | list)
+              + ['Environment', 'EnvironmentFile', 'ExecStartPre', 'ExecStartPost', 'LoadCredential', 'SetCredential',
+                 'SetCredentialEncrypted', 'ImportCredential', 'PassEnvironment']) | unique }}
+        nodkey_unit_mem_live: >-
+          {{ (nodkey_live_unit_text.content | b64decode | regex_replace('\\\r?\n', ' ')).splitlines() | map('trim')
+             | select('match', 'MemoryMax\s*=') | list }}
+        nodkey_unit_mem_stock: >-
+          {{ (lookup('ansible.builtin.file', 'nodkey.service', rstrip=false) | regex_replace('\\\r?\n', ' ')).splitlines() | map('trim')
+             | select('match', 'MemoryMax\s*=') | list }}
+
+    # The names of the settings only: a value may hold a secret.
+    - name: Refuse a change of another setting
+      ansible.builtin.assert:
+        that:
+          - nodkey_unit_lines_live == nodkey_unit_lines_stock
+        fail_msg: >-
+          nodkey role: /etc/systemd/system/nodkey.service was changed by hand
+          in other lines than LoadCredentialEncrypted= and MemoryMax=:
+          {{ (nodkey_unit_lines_live | symmetric_difference(nodkey_unit_lines_stock) or [''])
+             | map('regex_replace', '^(?:([A-Za-z][A-Za-z0-9]*)\s*=.*|.*)$', '\1')
+             | map('regex_replace', '^(?!(' ~ nodkey_unit_known | join('|') ~ ')$).*$', '(a line that is not a known setting)')
+             | unique | join(', ') }}.
+          The role would replace the unit and lose the change. Nothing was
+          changed. As root, keep that change in a drop-in, such as
+          /etc/systemd/system/nodkey.service.d/local.conf, put the unit of
+          the tag back, and run systemctl daemon-reload (contrib/ansible/README.md,
+          "Credentials and MemoryMax").
+        quiet: true
+
+    - name: Read whether systemd read the unit after its last change
+      ansible.builtin.command:
+        argv: [systemctl, show, -p, NeedDaemonReload, --value, nodkey.service]
+      register: nodkey_unit_reload
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Read the credentials that systemd loads for the unit
+      ansible.builtin.command:
+        argv:
+          - busctl
+          - get-property
+          - org.freedesktop.systemd1
+          - /org/freedesktop/systemd1/unit/nodkey_2eservice
+          - org.freedesktop.systemd1.Service
+          - LoadCredentialEncrypted
+      register: nodkey_unit_live_creds
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Check that systemd shows the unit on disk
+      ansible.builtin.assert:
+        that:
+          - nodkey_unit_live_creds.rc == 0
+          - nodkey_unit_live_creds.stdout is match('a\(ss\) ')
+          - (nodkey_unit_reload.stdout | trim) == 'no'
+        fail_msg: >-
+          nodkey role: systemd cannot show the credentials of nodkey.service,
+          or it did not read the unit after its last change. Nothing was
+          changed. As root, run systemctl daemon-reload, check
+          systemctl cat nodkey, and run the role again.
+        quiet: true
+
+    - name: Read the drop-in of the SSH keys of the role
+      ansible.builtin.slurp:
+        src: /etc/systemd/system/nodkey.service.d/ssh-keys.conf
+      register: nodkey_unit_ssh_dropin
+      failed_when: false
+
+    # A name that only the role's ssh-keys.conf loads is the role's own:
+    # ssh-keys.yml handles a key that left nodkey_ssh_keys.
+    - name: Set the credentials that the data does not list
+      ansible.builtin.set_fact:
+        nodkey_unit_unlisted: >-
+          {{ nodkey_unit_live_creds.stdout | regex_findall('"([^"]*)" "[^"]*"') | unique
+             | difference(nodkey_credentials)
+             | difference(nodkey_ssh_keys | map(attribute='name') | map('regex_replace', '^', 'ssh-') | list)
+             | difference((nodkey_unit_ssh_dropin.content | default('') | b64decode)
+                          | regex_findall('(?m)^LoadCredentialEncrypted=(ssh-[a-z0-9-]+):')) }}
+
+    - name: Refuse a credential that the data does not list
+      ansible.builtin.assert:
+        that:
+          - nodkey_unit_unlisted | length == 0
+        fail_msg: >-
+          nodkey role: the live unit loads the credentials
+          {{ nodkey_unit_unlisted | map('regex_replace', '^.*[^A-Za-z0-9._-].*$', '(a name that is not plain)') | join(', ') }},
+          which nodkey_credentials does not list. The role would replace the
+          unit, and the broker would lose them. Add them to nodkey_credentials
+          in the data file (an SSH key ssh-NAME may be NAME in nodkey_ssh_keys),
+          or remove them from the unit as root. Nothing was changed.
+        quiet: true
+
+    - name: Warn that MemoryMax goes back to the unit of the tag
+      ansible.builtin.debug:
+        msg: >-
+          nodkey: warning: the live unit has {{ nodkey_unit_mem_live | join(' ') | regex_replace('[^A-Za-z0-9= ]', '') }},
+          and nodkey_memory_max is not set: the role replaces the unit, and the
+          broker gets {{ nodkey_unit_mem_stock | join(' ') }} of the tag. Set
+          nodkey_memory_max to keep a size.
+      when:
+        - nodkey_memory_max == ''
+        - nodkey_unit_mem_live != nodkey_unit_mem_stock

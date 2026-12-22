@@ -92,11 +92,14 @@ type LoginScope struct {
 	Name, Username string
 	// Origin is the https origin of the page, as the client claimed it.
 	Origin string
-	// Clients and Rule are what config.Logins.RuleFor gave for the item.
-	// For an item with "master password re-prompt", the broker sets
-	// Rule.Ask to config.AskAlways.
+	// Clients, Rule and Access are the row that config.Logins.RowFor gave
+	// for the item and the client: the clients and the rule of the row,
+	// and its [access.*] block ("" for the old form). For an item with
+	// "master password re-prompt", the broker sets Rule.Ask to
+	// config.AskAlways.
 	Clients []string
 	Rule    config.Rule
+	Access  string
 }
 
 // WindowSpec is one daily or weekly window of a KindStanding request, in
@@ -126,6 +129,9 @@ type Result struct {
 	UserID int64
 	// Channel is "ntfy:TOPIC" for an answer through ntfy, else empty.
 	Channel string
+	// ChatID is the request chat (a supergroup) of the message that the
+	// deciding answer was on, or 0 for a private chat.
+	ChatID int64
 	// WindowMinutes is the length of the grants of an approve_window
 	// answer.
 	WindowMinutes int
@@ -150,26 +156,44 @@ type Result struct {
 	GrantID               string
 	GrantFrom, GrantUntil time.Time
 
+	// notSentTo are the approvers of [telegram] user_ids whose message did
+	// not go out, while it went out to another (Shown.Failed).
+	notSentTo []int64
+
 	core      *Core
-	cfg       *config.Broker // the config that the checks used
-	reloaded  bool           // StartGrants started nothing: a reload came after the checks
-	at        time.Time      // when the request was decided, on the wall clock
-	tap       moment         // when the request was decided, on both clocks
-	plan      *grant         // the scheduled grant of an approved KindPreapprove request
-	msg       MessageID      // with plan: the message of the request, and its prompt
-	asked     MessageID      // the message of the request, if one was sent; for the decision entry
-	firstHash [32]byte       // with a standing plan: the hash of the first token, for the decision entry
+	cfg       *config.Broker      // the config that the checks used
+	reloaded  bool                // StartGrants started nothing: a reload came after the checks
+	at        time.Time           // when the request was decided, on the wall clock
+	tap       moment              // when the request was decided, on both clocks
+	plan      *grant              // the scheduled grant of an approved KindPreapprove request
+	asked     MessageID           // the message of the first part, if one was sent; for the decision entry
+	firstHash [32]byte            // with a standing plan: the hash of the first token, for the decision entry
+	msg       MessageID           // with plan: the message of the request, and its prompt
+	each      map[int64]MessageID // with plan: the message of each approver (Shown.Each)
 	prompt    Prompt
 	su        *standingUse       // the use path of a standing grant
 	usedID    string             // the scheduled grant that allowed the request
 	ended     []audit.GrantEnded // entries of grants that this request ended
 	vias      []audit.Via        // what allowed each secret or key without a tap
-	grants    []grantKey         // the grants of an approve_window answer
-	grantEnd  moment
-	seq       uint64 // the number of the answer (see Core.decisions)
-	started   bool   // StartGrants ran; under core.mu
-	live      bool   // the scheduled grant started; under core.mu
-	stopped   bool   // the scheduled grant did not start: the core had stopped; under core.mu
+	windows   []windowGrant      // the grants of the approve_window answers, one per part
+	seq       uint64             // the number of the answer (see Core.decisions)
+	// part is the index of the part whose answer decided the request.
+	// parts and partSecrets are the parts of a request in parts (nil
+	// with one part): for the messages, and the names of the secrets of
+	// each part for its decision entry.
+	part        int
+	parts       []PartInfo
+	partSecrets [][]string
+	// counted are the approvals that counted on each part that needs
+	// more than one (issue #266), by part; nil for the other parts.
+	// needs are the approvals each part needs, and chats the request
+	// chat of each part (0 for private chats).
+	counted [][]partTap
+	needs   []int
+	chats   []int64
+	started bool // StartGrants ran; under core.mu
+	live    bool // the scheduled grant started; under core.mu
+	stopped bool // the scheduled grant did not start: the core had stopped; under core.mu
 }
 
 // Events returns the audit entries of the request, in order (DESIGN.md
@@ -208,14 +232,30 @@ func (r *Result) Events() []audit.Event {
 // mainEvents returns the entries of Events but the ends of grants.
 func (r *Result) mainEvents() []audit.Event {
 	events := []audit.Event{audit.Request{Subject: r.Subject, Message: r.Message}}
+	for _, id := range r.notSentTo {
+		// The message went out to another approver: the request goes on.
+		events = append(events, audit.Failure{Subject: r.Subject, Code: audit.CodeApproverFailed, UserID: id})
+	}
+	// Each approval that counted on a part that needs more than one, also
+	// when the request ended in another way (issue #266).
+	events = append(events, r.approvalEvents()...)
+	if len(r.parts) > 1 {
+		// The approvals of parts are in the log, also when the request
+		// ended in another way, such as a part that was not answered.
+		events = append(events, r.partDecisions()...)
+	}
 	switch {
+	case r.Answer != "" && len(r.parts) > 1:
+		if !r.Allowed {
+			events = append(events, audit.Denied{Subject: r.Subject, Cause: r.Cause})
+		}
 	case r.Answer != "":
 		d := audit.Decision{
-			Subject: r.Subject, UserID: r.UserID, Channel: r.Channel, Answer: r.Answer, WindowMinutes: r.WindowMinutes,
-			MessageID: string(r.asked),
+			Subject: r.Subject, UserID: r.UserID, Channel: r.Channel, ChatID: r.ChatID, Answer: r.Answer,
+			WindowMinutes: r.WindowMinutes, MessageID: string(r.asked), TokenHash: r.firstTokenHash(),
 		}
-		if r.Allowed && r.firstHash != [32]byte{} {
-			d.TokenHash = hex.EncodeToString(r.firstHash[:])
+		if r.Answer != audit.AnswerDeny && len(r.needs) == 1 && r.needs[0] > 1 {
+			d.RequiredApprovals, d.ApprovedBy = r.needs[0], tapUsers(r.counted[0])
 		}
 		events = append(events, d)
 		if !r.Allowed {
@@ -239,13 +279,7 @@ func (r *Result) mainEvents() []audit.Event {
 			}
 			s := r.Subject
 			if s.Kind == audit.KindSecrets {
-				s.Secrets = secrets
-				s.ProjectSecrets = slices.DeleteFunc(slices.Clone(s.ProjectSecrets), func(ps audit.ProjectSecret) bool {
-					return !slices.Contains(secrets, ps.Name)
-				})
-				if len(s.ProjectSecrets) == 0 {
-					s.ProjectSecrets = nil
-				}
+				s = onlySecrets(s, secrets)
 			}
 			gu := audit.GrantUsed{Subject: s, Via: via}
 			if via == audit.ViaScheduled || via == audit.ViaStanding {
@@ -306,7 +340,7 @@ func (r *Result) GrantStarted() bool {
 // scheduled grant also does not start when its client has too many. For
 // any other result, and on a second call, StartGrants does nothing.
 func (r *Result) StartGrants() {
-	if r == nil || r.core == nil || !r.Allowed || (len(r.grants) == 0 && r.plan == nil) {
+	if r == nil || r.core == nil || !r.Allowed || (len(r.windows) == 0 && r.plan == nil) {
 		return
 	}
 	c := r.core
@@ -327,15 +361,135 @@ func (r *Result) StartGrants() {
 		c.startScheduled(r, now)
 		return
 	}
-	if !now.before(r.grantEnd) {
-		return
-	}
 	c.sweepGrants(now)
-	for _, k := range r.grants {
-		if c.client(k.client).denied[k.ref] > r.seq {
-			continue // a Deny came after the tap
+	for _, w := range r.windows {
+		if !now.before(w.end) {
+			continue
 		}
-		// A grant of the same scope from a later tap stays as it is.
-		c.addWindowGrant(k, r.grantEnd)
+		for _, k := range w.keys {
+			if c.client(k.client).denied[k.ref] > w.seq {
+				continue // a Deny came after the tap
+			}
+			// A grant of the same scope from a later tap stays as it is.
+			c.addWindowGrant(k, w.end)
+		}
 	}
+}
+
+// windowGrant is the grants of the approve_window tap on one part: their
+// scopes, their end, and the number of the tap (see Core.decisions).
+type windowGrant struct {
+	keys []grantKey
+	end  moment
+	seq  uint64
+}
+
+// onlySecrets returns s with only the secrets in names: its secrets, its
+// project secrets and its access blocks.
+func onlySecrets(s audit.Subject, names []string) audit.Subject {
+	s.Secrets = slices.Clone(names)
+	s.ProjectSecrets = slices.DeleteFunc(slices.Clone(s.ProjectSecrets), func(ps audit.ProjectSecret) bool {
+		return !slices.Contains(names, ps.Name)
+	})
+	if len(s.ProjectSecrets) == 0 {
+		s.ProjectSecrets = nil
+	}
+	s.Access = slices.DeleteFunc(slices.Clone(s.Access), func(a audit.AccessUse) bool {
+		return !slices.Contains(names, a.Name)
+	})
+	if len(s.Access) == 0 {
+		s.Access = nil
+	}
+	return s
+}
+
+// approvalEvents returns an approval entry for each approval that
+// counted on a part that needs more than one (issue #266), by part and
+// in order: who tapped, which button, and its number among the part's
+// approvals.
+func (r *Result) approvalEvents() []audit.Event {
+	var events []audit.Event
+	for i, taps := range r.counted {
+		if len(taps) == 0 {
+			continue
+		}
+		s := r.Subject
+		part, parts := 0, 0
+		if len(r.parts) > 1 {
+			part, parts = i+1, len(r.parts)
+			if i < len(r.partSecrets) && r.partSecrets[i] != nil {
+				s = onlySecrets(s, r.partSecrets[i])
+			}
+		}
+		chat := r.chats[i]
+		for k, t := range taps {
+			events = append(events, audit.Approval{
+				Subject: s, UserID: t.userID, ChatID: chat, Answer: t.answer, WindowMinutes: t.windowMinutes,
+				Count: k + 1, RequiredApprovals: r.needs[i], Part: part, Parts: parts,
+			})
+		}
+	}
+	return events
+}
+
+// tapUsers returns the user IDs of taps, in order.
+func tapUsers(taps []partTap) []int64 {
+	ids := make([]int64, 0, len(taps))
+	for _, t := range taps {
+		ids = append(ids, t.userID)
+	}
+	return ids
+}
+
+// firstTokenHash returns the hash of the first token of an approved
+// standing request, in hex, for its decision entry; else "".
+func (r *Result) firstTokenHash() string {
+	if !r.Allowed || r.firstHash == [32]byte{} {
+		return ""
+	}
+	return hex.EncodeToString(r.firstHash[:])
+}
+
+// partDecisions returns the decision entries of a request in parts: one
+// for each approval that counted on a part, in the order of the parts,
+// and the Deny that decided it, if one did. A request that ended without
+// an answer has the entries of its approved parts, then its error and
+// denied entries. Each names its part, the
+// number of parts, and the secrets of its part with their blocks.
+func (r *Result) partDecisions() []audit.Event {
+	var events []audit.Event
+	subject := func(i int) audit.Subject {
+		s := r.Subject
+		if i < len(r.partSecrets) && r.partSecrets[i] != nil {
+			s = onlySecrets(s, r.partSecrets[i])
+		}
+		return s
+	}
+	for i, pt := range r.parts {
+		if pt.By == 0 && pt.Answer == "" {
+			continue
+		}
+		d := audit.Decision{
+			Subject: subject(i), UserID: pt.By, Channel: r.Channel, ChatID: pt.Chat, Answer: pt.Answer,
+			WindowMinutes: pt.WindowMinutes,
+			Part:          i + 1, Parts: len(r.parts),
+		}
+		if pt.Answer == audit.AnswerApproveOnce {
+			d.TokenHash = r.firstTokenHash()
+		}
+		if i == 0 {
+			d.MessageID = string(r.asked)
+		}
+		if pt.Need > 1 {
+			d.RequiredApprovals, d.ApprovedBy = pt.Need, slices.Clone(pt.ApprovedBy)
+		}
+		events = append(events, d)
+	}
+	if r.Answer == audit.AnswerDeny {
+		events = append(events, audit.Decision{
+			Subject: subject(r.part), UserID: r.UserID, Channel: r.Channel, ChatID: r.ChatID, Answer: r.Answer,
+			Part: r.part + 1, Parts: len(r.parts),
+		})
+	}
+	return events
 }

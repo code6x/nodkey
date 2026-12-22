@@ -75,7 +75,11 @@ what it protects against, and what it does not.
   as it is, section 5).
 - A pseudo-terminal for a masked command. On a terminal, `nodkey run`
   does not mask by default (section 5).
-- More than one approver, and Telegram and ntfy on one broker at once.
+- Telegram and ntfy on one broker at once, and more than one approver on
+  ntfy (an ntfy tap does not say who tapped). More than one Telegram
+  approver is built (section 7, "More than one approver"), and so are
+  approvers for each `[access.*]` block (section 7, "Approvers of a
+  block"). N of M approvals (more than one tap for one part) are not.
 
 Each of these can become a GitHub issue later.
 
@@ -118,7 +122,9 @@ cannot use them: no flag, config key or variable turns them on
 Inside the broker, the approver and the stores sit behind small Go
 interfaces. There are two approvers, Telegram and ntfy (section 7), and
 four stores (`bws`, `bw`, `1password`, `infisical`). A broker uses one approver: its
-config has `[telegram]` or `[ntfy]` (section 14). Others, such as `sops`,
+config has `[telegram]` or `[ntfy]` (section 14). With `[telegram]`, that
+one approver can send each request to up to 10 people (section 7, "More
+than one approver"). Others, such as `sops`,
 can be added later without changing the rest.
 
 Dependencies are kept small on purpose: the Go standard library,
@@ -195,8 +201,8 @@ nodkey run --secret GH_TOKEN=github-token \
    link, its directory or the file already controls that program (for
    `/usr/bin`, only root). If the command is not there, or cannot be
    run, the client exits at once (127 or 126, section 15), and nobody is
-   asked. Then it reads its config (`~/.config/nodkey/client.toml`,
-   section 14) and its TLS key, and connects to the broker over mutual
+   asked. Then it reads its config (`~/.config/nodkey/client.toml`, or
+   the file of `--config` or `NODKEY_CONFIG`, section 14) and its TLS key, and connects to the broker over mutual
    TLS (see [section 10](#10-decision-1-how-client-and-broker-connect)).
 2. The client sends `POST /v1/secrets` (section 10): for each variable, its
    name and the name of the secret, and the command line, the working
@@ -445,6 +451,7 @@ list in the code (`api.DeniedVar`) are the same.
 | `TF_WORKSPACE` | `terraform init` and `terraform plan` make a directory `terraform.tfstate.d/<value>`. |
 | `TF_LOG`, `TF_LOG_CORE` | terraform prints a log level that it does not know, in upper case: `Invalid log level: "<VALUE>"`. Checked with terraform 1.9.8 on 2026-11-03. |
 | `TF_LOG_PATH` | terraform writes its log to a file named after the value. |
+| `NODKEY_*` | nodkey itself. A `nodkey` call inside the command reads `NODKEY_CONFIG` as the path of its client config and `NODKEY_REASON` as its reason. It prints the path in an error, and the reason goes into the approval message. |
 | `NPM_CONFIG_*` | npm reads its settings from them, also in upper case. `npm run` runs `NPM_CONFIG_SCRIPT_SHELL`. `NPM_CONFIG_CACHE` and `NPM_CONFIG_LOGS_DIR` make a directory named after the value. npm prints others, such as `NPM_CONFIG_PROXY`: `npm warn invalid config proxy="<value>"`. |
 | `GOMEMLIMIT` | Every Go program, such as gh or docker, prints a value that is not valid, and stops. |
 | `GOFLAGS`, `GOTOOLCHAIN`, `GOPATH`, `GOROOT`, `GOEXPERIMENT`, `GO111MODULE`, `GOOS`, `GOARCH`, `GOTMPDIR` | The go command prints a value that it cannot use, and stops. |
@@ -825,11 +832,14 @@ The answer to `/grants` (section 8) has one **Revoke all** button
 (Telegram only; ntfy has no `/grants`, so there the person runs `nodkey
 revoke --all`). Its data is `a:` and a random value of 16 bytes that the
 approver keeps only for the newest answer to `/grants`. A tap counts when
-it comes from the approver's user ID, in the private chat, not on an
-inline message, on that answer, with that value, compared in constant
+it comes from the first approver of `user_ids`, in the private chat, not
+from a bot, not on an inline or a forwarded message, on that answer, with that value, compared in constant
 time. It counts once: a second tap, or a tap on an older answer, is
 refused and reported as a late tap. Like a Revoke, it only takes rights
-away, so it skips the check of a changed message.
+away, so it skips the check of a changed message. With more than one
+approver, only the first of `user_ids` gets the button: it ends the grants
+of every block, and another approver may Revoke only those of their own
+blocks. The others get the list without the button.
 
 A notice of a "never ask" use (section 12) has no buttons and no expiry.
 A notice of a use of a scheduled grant is the same, with the second line
@@ -1146,11 +1156,17 @@ Not masked, for example:
   (`CHAT:MESSAGE`). So the same message number in another chat is another
   message.
 - The broker accepts a button press only when **all** of these are true:
-  - it comes from the configured Telegram user ID;
+  - it comes from a configured Telegram user ID (`user_id`, or one of
+    `user_ids`);
+  - it is not from a bot, and not on a forwarded message;
   - it comes from the private chat with that user, on a message there
-    (a button of an inline message has no chat, so it never counts);
-  - it is on the message the broker sent for that request (same message
-    ID);
+    (a button of an inline message has no chat, so it never counts).
+    For a part whose block has `request_chat_id`, it comes instead from
+    that supergroup, on the one message that the broker sent there (see
+    "A group chat for a block" below);
+  - it is on the message the broker sent for that request to that user,
+    or to the group of the part (same chat and message ID). A tap on
+    another approver's message never counts;
   - for an Approve, that message is as the broker sent it: nobody edited
     it, and it has the same buttons. A Deny counts on a changed message
     too (see below);
@@ -1159,6 +1175,9 @@ Not masked, for example:
   - the action is allowed for that request.
 - The first valid answer wins. Taking a request out of the waiting list and
   deciding it is one step under one lock, so two taps cannot both count.
+- With more than one approver, the Telegram code also names the message
+  that was tapped, and the core checks that it is the message that went
+  to the user who tapped, for a request, a Renew and a Revoke.
 - The Telegram code checks the user, the chat, and that the message is
   as the broker sent it. For a Deny on a changed message, it checks that
   the broker sent this Deny button on that message. Then the approval
@@ -1250,7 +1269,8 @@ Not masked, for example:
 - Typed replies never count. Only buttons do. Every tap that does not
   count is written to the audit log as a `foreign_tap` entry, with a
   fixed `cause`: `other_user`, `other_chat`, `inline_message`,
-  `no_message`, `bad_data`, `edited_message`, `unknown_request` (a late
+  `no_message`, `bad_data`, `bot`, `forwarded_message`,
+  `edited_message`, `not_approver`, `unknown_request` (a late
   or second tap, or one from before a restart), `expired`,
   `wrong_message` (such as a copy of the message), `not_allowed` (a
   button that the request does not offer) or `refused`. So a forged
@@ -1288,9 +1308,10 @@ Not masked, for example:
   were not confirmed again; their taps find no waiting request.
 - The broker asks only for `callback_query` and `message` updates. A
   `message` is read only for the command `/grants` (section 8): the text
-  `/grants`, or `/grants@` and a name, with no space inside, from the
-  approver in the private chat with the approver, at most 3 answers in
-  any 60 seconds. Every other text sent to the bot is ignored, without an
+  `/grants`, or `/grants@` and a name, with no space inside, from an
+  approver in the private chat with that approver, at most 3 answers to
+  each approver in any 60 seconds. The answer goes to the chat of the
+  person who asked. Every other text sent to the bot is ignored, without an
   answer.
 - If `getUpdates` fails with a conflict (another program polls with the same
   token, or a webhook was set), the broker logs an alert and sends a
@@ -1435,6 +1456,345 @@ Not masked, for example:
   client gets one such notice in each start, rarely more than one, and
   at most one try a minute.
 
+### More than one approver
+
+A broker that a small team shares can have more than one approver:
+`[telegram] user_ids = [A, B]`, at most 10 (section 14). `user_id = A`
+is the short form of one approver, and one approver works as before:
+the same messages, the same checks, the same audit entries.
+
+- A request goes to the **private chat of each approver**: one message
+  each, with the same text and buttons. The messages go out at the same
+  time. The core knows one message for the request: the first one in the
+  order of `user_ids` that went out. The Telegram code maps the message
+  of each approver to it. A tap counts only from a listed user, in that
+  user's own private chat, on the message that went to that user: the
+  checks of "How an answer is bound to one request", done for each user.
+- A message that cannot be sent to one approver (for example 403: the
+  person did not send `/start` to the bot, or blocked it) does not stop
+  the request, if the message went out to at least one approver. The
+  broker logs it, and the audit log gets an `error` entry with code
+  `approver_failed` and the `user_id` of that approver (section 9). If no
+  message went out, the request is denied, as with one approver. Each
+  send has its own limit of 20 seconds, so one slow chat does not hold
+  up the others: until all sends end, a tap is too early ("Not ready
+  yet"). A send that ran out of time may still have gone out; a tap on
+  that message never counts, because the broker does not know it. The
+  warning before the end of a standing grant goes out in the same way;
+  a warning that does not reach one approver is only logged, as it asks
+  for no decision.
+- **The first valid tap decides.** The core takes the request out of the
+  waiting list under one lock, so a second tap, on any message, cannot
+  count. Before the broker edits any message, it notes the final text of
+  every message of the request. So a late tap on another approver's
+  message is a normal late tap: it does not count, it raises no alert,
+  and the message gets the result again. Then the broker edits all the
+  messages, at the same time, and removes their buttons.
+- The result line says who decided: "by you" on the message of the
+  approver who tapped, and "by NAME" on the others, such as "👍 approved
+  for 15 min by Bea at 12:00:00". NAME comes from `[telegram] names` in
+  the config, or is the user ID. It is never Telegram's own display name:
+  the user chooses that, and can make it look like anything. With one
+  approver, the line says "by you", as before.
+- A started scheduled grant shows Revoke on the message of every
+  approver, and any approver can revoke it on their own message. The
+  warning before the end of a standing grant goes to every approver, and
+  any approver can tap Renew on their own message. The end of a grant
+  shows who approved it and who revoked it.
+- Notices go to `notice_chat_id`, which is required with two or more
+  approvers (section 14), so a notice is one message that the team
+  reads. Alerts, such as a polling conflict or a changed message, go to
+  the private chat of every approver; an alert fails only when it reached
+  nobody.
+- The budget of refused taps that are reported (section 7, "Telegram
+  details") is kept for each approver, apart from the budget of other
+  users. So one approver's taps cannot crowd out the reports of
+  another's.
+- The limits of section 8 count requests, not messages: a request to
+  three approvers is one message waiting, and one new message. (A
+  request in parts counts each part; see "Approvers of a block" below.)
+- Without `approvers` on the `[access.*]` blocks, all approvers are
+  equal: any listed approver can approve any request of the broker. So
+  the weakest Telegram account among them decides how safe the broker
+  is (THREAT-MODEL.md, T5). With `approvers`, see below.
+- A change of the list needs a restart, as every `[telegram]` change
+  (section 14, "Reload"). `nodkey broker config-diff` marks an added
+  approver with ⚠, because it widens who can approve.
+- Why private chats by default, and not a group chat: a group can get
+  new members, and every member reads every request. Each approver's
+  chat stays private, and the private-chat check stays as it is. A
+  block can choose a group chat for its requests (`request_chat_id`,
+  "A group chat for a block" below).
+
+### Approvers of a block
+
+An `[access.NAME]` block (section 8, "Access blocks") may name its
+approvers: `approvers = ["Ana", "Bea"]`, names from `[telegram] names`
+or user IDs from `user_ids` (section 14). Then the requests of its rows
+go only to these people, each in a private chat, and only their taps
+count. A block without `approvers`, a block that lists every approver,
+and a section in the old form have every approver, as before.
+
+- **The gate.** The core checks the user ID of each tap against the
+  approvers of the part it is on, after all the checks of "How an
+  answer is bound to one request". A tap by another approver of the
+  broker changes nothing, and the Telegram code writes a `foreign_tap`
+  entry with cause `not_approver`, the client, the blocks and the part
+  (section 9). A forwarded or copied message, another chat, an edited
+  message and a bot are refused as before: the tap must be on the
+  message that went to that user, in that user's private chat.
+- **A request in parts.** When the secrets of one request have
+  different approvers, the core splits the request in parts: one part
+  for each set of approvers, in the order of the first secret of each.
+  Each part has its own message to each of its approvers. A request
+  whose secrets all have the same approvers has one part: one message,
+  as before. An SSH login, an SSH grant and a website login have one
+  key or one login, so one part. Requests for scheduled and standing
+  grants (`nodkey preapprove`) are split in the same way.
+  - The request passes only when **every** part is approved. **Any
+    Deny**, on any message of the request, also on the message of a part
+    that is approved, denies the whole request, and starts the pause of
+    section 8 for every secret of the request.
+  - **One deadline** for the whole request. A part that is not answered
+    in time denies the whole request (cause `expired`).
+  - **All parts go out together**, and only when the limits of section 8
+    allow all of them. A part whose message reached none of its approvers
+    denies the request (cause `error`, code `approver_failed`), and the
+    messages of the other parts get the result.
+  - **No message is edited while the request waits** (an edit is the sign
+    of a stolen bot token, above). So each message shows, when it is
+    sent, the whole request: its own secrets, then a line for each other
+    part with its secrets and its approvers, such as
+    `✅ part 2: ana-token (access server-ana): Ana`, and the line
+    `✅ part: 1 of 2; the request passes only when every part is
+    approved`. A tap that approves a part gets its answer in the popup:
+    "Approved. The request waits for its other parts." When the request
+    ends, every message gets the result, loses its buttons, and gets a
+    line for each part that says who approved it, or "not approved".
+  - **"Approve N min" is per part:** it shows only when every secret of
+    the part has `window`, and N is the shortest window in the part.
+  - **No grant before the last part.** Grants start only after the last
+    part is approved, and only once the `decision` entries are on disk.
+    The grants of each part end at that part's tap time plus its N, as
+    today: a later part does not make them longer.
+  - **A part that is approved does not change.** A further Approve on it,
+    by anyone, with any button, is a late tap for that part: it changes
+    nothing, and its popup says who approved it ("This part is approved
+    already, by Ana."). So a later tap can never make a window that the
+    deciding approver did not choose.
+  - **A Deny of another request** for a secret of a part that is
+    approved, after that part's tap, denies the request when its last
+    part is approved (cause `limit`): a grant or a value never comes from
+    a tap that is older than a Deny of the same secret.
+  - A person who is an approver of two parts gets two messages, and taps
+    each.
+  - A notice of a "never ask" use, or of a scheduled grant, is one notice
+    with every secret, as before: notices are never split.
+  - A later step may make a part need more than one tap (N of M); one
+    tap is enough now.
+- **Grants.** A scheduled or standing grant keeps the approvers of each
+  part of its request. Any of them may tap Revoke; the message of the
+  first part keeps the Revoke button. Renew counts only from a person
+  who is an approver of every part, as a new request would need; when
+  nobody is, every Renew is refused (`foreign_tap`, cause
+  `not_approver`), and the client must ask for a new standing grant. The
+  warning before the end of a standing grant goes to the approvers of
+  its rows. `/grants` shows each person only the grants they may act on.
+  When a grant has approvers, the weekly summary goes to the private
+  chat of each approver, with only that person's grants; without, it
+  goes to `notice_chat_id` as before.
+- **Alerts and notices.** Alerts about the whole broker, such as a
+  stolen bot token, a polling conflict or a torn line in the audit log,
+  go to every approver privately, as before. No alert is about one
+  client now; one that is will go to the approvers of all rows of that
+  client. Notices do not change: they go to `notice_chat_id`.
+- **Reload.** `approvers` is part of the row (section 8). A reload that
+  changes a row's approvers ends the grants of that row, and denies its
+  requests that wait in the queue or for a tap (cause `config_changed`).
+  So a person who was just removed cannot approve a request that was
+  already waiting. For a logins row, such a reload is refused: it needs
+  a restart, as any change of a logins row.
+- `approvers` with `[ntfy]` is an error: ntfy has one topic for
+  everyone.
+
+### A group chat for a block
+
+A shared machine: several people use it, and any of them may approve
+its requests. One message in a group chat of these people is easier to
+follow than one private message each. An `[access.NAME]` block may name
+a Telegram supergroup: `request_chat_id = -1001234567890`. Then the
+part of a request for this block goes as **one message to that group**,
+not to private chats.
+
+- **A part** is made by (approvers, `request_chat_id`). Two blocks with
+  the same approvers but another chat, or one with a chat and one
+  without, are two parts, each with its own message and its own tap.
+- **Who sees it.** Every member of the group sees the request: its
+  machine, its secrets and the claimed lines. Members who join later see
+  the new messages, and the older ones too unless the group hides its
+  history from new members. So a request group holds only the block's
+  people and bots, and nobody else. The lines that name approvers show
+  the names of `[telegram] names`, or else the user IDs: set `names`, so
+  that the group does not read the approvers' user IDs.
+- **The gate: only the block's approvers' taps count**, checked by user
+  ID: the block's `approvers`, or every approver of the broker when the
+  block has none. This changes one check of "How an answer is bound to
+  one request": for such a part, the tap must come in that supergroup,
+  on the message that the broker sent there, not in a private chat. The
+  other checks stay. A tap that does not count changes nothing and is
+  written as a `foreign_tap` entry with its `user_id` and `chat_id`:
+  - a group member who is no approver of the broker: cause
+    `other_user`, and no popup;
+  - another approver of the broker, who is not an approver of the block:
+    cause `not_approver`;
+  - the same message number in another chat, or a chat that is not a
+    supergroup: `other_chat`; a tap in a private chat on the number of
+    the group message: `wrong_message`;
+  - a forwarded copy: `forwarded_message`; a bot: `bot`, and no popup;
+  - an edited message, or other buttons: `edited_message`, with the
+    alert of a changed message, as in a private chat. A Deny still
+    counts there.
+- **The first valid tap decides**, under the one lock of the core. When
+  the request ends, the message says who decided, by name, such as
+  "👍 approved once by Cem at 12:00:00", never "by you": everyone in the
+  group reads it. It loses its buttons. A late tap is a normal late
+  tap; the second tap of the person who decided gets the popup "Your tap
+  already counted." The message is never edited while the request waits.
+- **The message names whose taps count:** the line `✅ approvers: Bea or
+  Cem; only their taps count` (or "any approver"). In a request in parts,
+  the line of a part in a group says so: `✅ part 2: github-token (access
+  team): Bea or Cem, in a group chat`.
+- **Grants.** Revoke on the message of a scheduled grant in the group
+  counts only from an approver of the grant's rows, as in "Approvers of
+  a block": the block's approvers, and in a request in parts also the
+  approvers of the other parts, whose private messages have no Revoke
+  button. A Revoke only takes a right away. A tap of any other member
+  does not count. The `grant_ended` entry of a Revoke in the group names
+  the chat. The warning before the end of a standing grant, with its Renew
+  button, goes privately to the approvers of its rows, as before.
+  `/grants` stays in private chats only: the bot does not answer it in a
+  group.
+- **Notices and alerts do not change.** Notices go to `notice_chat_id`.
+  Alerts go privately to every approver.
+- **The check of the chat.** At start and at reload, the broker asks
+  Telegram for each `request_chat_id` (`getChat`). The call must succeed
+  and return a supergroup with the same ID. If not, the broker refuses
+  the config, and the error names the block and the key, such as
+  `[access.team] request_chat_id: Telegram cannot open the chat
+  -1001234567890 (...); add the bot to the group, check the ID, and try
+  again`. `nodkey doctor broker` checks the form of the ID with the
+  config (it never calls Telegram, section 15); a broker that does not
+  start because of the chat shows the error in its `service` check.
+- **The bot in the group.** The bot needs only the right to post in the
+  group. Telegram sends button taps to the bot also with privacy mode on.
+  So keep privacy mode on, and do not make the bot an admin: with
+  privacy mode off, every message of the group comes to the bot, and a
+  busy or hostile member could slow down the taps. A member can still
+  tap the buttons many times; each such tap costs the bot one short
+  answer, and its report counts in the budget of other users. With privacy mode on,
+  the bot still gets commands such as `/grants@bot`; it ignores them in
+  a group.
+- **Audit.** The `decision` entry of an answer in a group has `chat_id`,
+  the group, next to `user_id` (section 9). A `foreign_tap` entry always
+  has both.
+- **Reload.** `request_chat_id` is part of the row (section 8), as
+  `approvers` is. A reload that changes a row's `request_chat_id` (new,
+  changed or removed) ends the grants of that row, and denies its
+  requests that wait in the queue or for a tap (cause `config_changed`).
+  For a logins row, such a reload is refused: it needs a restart.
+  `nodkey broker config-diff` marks a new or changed request chat with
+  ⚠, because more people see the requests.
+- **Errors.** `request_chat_id` must be the ID of a supergroup: it starts
+  with `-100`, such as `-1001234567890`. Any other number is an error
+  that names the block and the key. `request_chat_id` with `[ntfy]` is an
+  error: ntfy cannot tell who tapped.
+
+### N of M approvals
+
+One tap approves a request. So one approver's Telegram account, if it
+is stolen or misused, is enough to get any secret that this approver
+may approve. For a strong secret, such as a production deploy key, an
+`[access.NAME]` block may ask for taps by more than one person:
+`required_approvals = 2`. Then the block's part of a request (see
+"Approvers of a block") passes only after taps by **2 different
+approvers** of the block.
+
+- **A part** is made by (approvers, `request_chat_id`,
+  `required_approvals`). Two blocks with the same approvers but another
+  N are two parts. Without the key, N is 1, and nothing changes.
+- **Limits.** N is at least 1, and at most the number of the block's
+  approvers: its `approvers`, or every approver of the broker when it
+  has none. A larger N, or 0, is a config error that names the block
+  and the key. `required_approvals` with `[ntfy]` is an error: ntfy
+  cannot tell who tapped.
+- **Different people.** Taps count by user ID. The same person tapping
+  twice counts once: the first approval stays, and the second one
+  changes nothing, also with another button. It gets the popup "Your
+  tap already counted." and a `foreign_tap` entry with cause
+  `not_allowed`. Once the part has its N approvals, a further Approve is
+  a late tap for that part, as in "Approvers of a block".
+- **One Deny denies**, from any approver of the part, at any time
+  before the request ends, also from an approver who approved before.
+  A Deny says that something looks wrong, and a deny is always safe. It
+  denies the whole request, with the 60-second pause.
+- **Not enough people reached.** A part whose message reached fewer than
+  N of its approvers (a private message that could not be sent, or ran
+  out of time) can never pass. The request is denied at once, as a part
+  that reached nobody is: cause `error`, code `approver_failed`, with an
+  `error` entry for each approver that the message did not reach. A
+  message in a group chat reaches every approver of the part.
+- **One deadline.** All N taps must come before the deadline of the
+  request. With fewer taps, the request expires and is denied.
+- **The grant ends at the earliest end of the N taps:** each tap's time
+  plus the N minutes that it chose ("Approve 15 min"). When one of them
+  taps "Approve once", there is no window. So a later tap never makes a
+  grant longer than an earlier one chose. A Deny of the same secret by
+  another request after the first tap stops the grant, as for a request
+  in parts.
+- **The messages.** A message is never edited while its request waits
+  (section 7). So the buttons stay on every message of the part until
+  the request ends, and the message says from the start what is needed:
+  `✅ needs: 2 approvals, each by another of Ana, Bea, Cem; one Deny
+  denies`. A tap that counts gets the popup "Approved 1 of 2. Waits for
+  1 more." When the request ends, every message shows who approved,
+  such as `👍 approved once by Ana and you at 12:00:05`, and for a
+  window when it ends, `..., until 12:15:00`. A request that did not
+  pass shows the approvals that it had: `approvals: Ana, 1 of 2`.
+- **Private chats and group chats.** Both work. In a group chat (see "A
+  group chat for a block"), the N approvers tap on the one message in
+  the group.
+- **Scheduled and standing grants** need N taps too, on their request.
+  The grant keeps N: its **Renew** needs taps by N different approvers
+  who may renew it (an approver of every one of its rows). Each Renew
+  tap that counts gets its popup ("Renew counted 1 of 2. Waits for 1
+  more.") and its `approval` entry before it counts. The renewal's
+  length counts from the first Renew tap that counted, not the last. The
+  messages of the grant keep naming every approver who approved it. The
+  Renew taps wait on the warning until the grant ends; a reload that changes N ends the
+  grant. A grant whose rows have different approvers needs N people who
+  are approvers of every row; when fewer people are, it cannot be
+  renewed, and a new grant is made instead. **Any one approver can
+  Revoke:** ending a grant is always safe.
+- **A time that starts at the tap**, such as the one minute of a login
+  pre-approval (section 21.7), starts at the first approval of the part,
+  so a later tap never makes it longer.
+- **A "never" block** asks the person outside its `hours` and over its
+  `max_per_day` (section 12). Those asks need N taps too.
+- **Audit.** Each approval that counts has an `approval` entry: who
+  tapped, the button, its number and N (section 9). The `decision` entry
+  of the part, or of the request, names in `approved_by` the user ID of
+  every approver who approved, and `required_approvals`; its `user_id`
+  is the last of them, and its answer and window are what all of them
+  give.
+- **Reload.** `required_approvals` is part of the row (section 8), as
+  `approvers` and `request_chat_id` are. A reload that changes N, up or
+  down, ends the grants of that row, and denies its requests that wait
+  in the queue or for a tap (cause `config_changed`). For a logins row,
+  such a reload is refused: it needs a restart. A reload whose
+  `[telegram] user_ids` or `approvers` leave fewer approvers than N is
+  refused, as any config error is. `nodkey broker config-diff` marks a
+  lower N with ⚠: one account can then do more.
+
 ### ntfy details
 
 [ntfy](https://ntfy.sh) is an open-source push service that can be
@@ -1556,6 +1916,80 @@ Any other `ask` value, also an empty one, denies the request. So does a
 name exactly one client. The config check refuses all of these (section
 14); the approval core denies them again.
 
+### Access blocks
+
+*(built: `internal/config/access.go`, issue #264)*
+
+A rule lives in an `[access.NAME]` block: a set of clients and one rule
+(the keys `ask`, `window`, `hours`, `max_per_day`, `notify`,
+`preapprove`, `standing`). Each `[secret.*]`, `[key.*]`, `[project.*]`
+and `[logins.*]` section, and each logins item, lists the blocks it
+allows with `access = [...]`. So one person with two machines can have
+one secret that the desktop gets with no tap at night and the laptop
+asks for each time, under one name:
+
+```toml
+[access.laptop]
+clients = ["laptop"]
+ask = "always"
+
+[access.desktop-nightly]
+clients = ["desktop"]          # "never": exactly one client
+ask = "never"
+hours = "03:00-03:20"
+max_per_day = 1
+
+[secret.crm-read]
+store = "vault"
+id = "11111111-1111-1111-1111-111111111111"
+access = ["laptop", "desktop-nightly"]
+```
+
+- **One table.** Each (client, section) pair, and each (client, logins
+  item) pair of an item with its own `access`, is one row: the client,
+  the section, the block and its rule. The broker builds the rows at the
+  start and at each reload, from the config that passed the check. The
+  approval core finds the row of the client for the section of each
+  request, decides with its rule, and checks the rule again (a valid
+  `ask`, a `window` in range, a `never` rule with exactly one client,
+  the row's own). A section with both forms, a client in two of its
+  blocks, or a block without a name gives no row: the request is denied.
+- **One block per client per section.** A client may be in only one of
+  the blocks that a section (or a logins item) lists. Nothing is merged
+  between blocks.
+- **What wins stays.** A logins item's `access` replaces the section's
+  for that item (21.2). A `[secret.*]` entry with the ID of a project
+  secret replaces the project's rows for that ID (section 14,
+  "Projects").
+- **One edit of a block can change many secrets.** Every section that
+  lists the block gets the change. `nodkey broker config-diff` compares
+  the rows, so it lists each row that changes (section 15).
+- `hours` and `max_per_day` count per (client, section): two secrets
+  that share a block do not share their uses. Grants stay per (client,
+  secret), as above. A reload keeps a grant only while the new config
+  has its row with the same block and the same rule (section 14,
+  "Reload").
+- `hosts` stays on the `[key.*]` section.
+- The message and the audit entry name the block of each row from a
+  block: a secret as `crm-read (access laptop)`, a project secret as
+  `ci/GITHUB_TOKEN (project ci, access laptop, ID …1a2b3c4d)` or
+  `ci/GITHUB_TOKEN (rule of secret NAME, access laptop, ID …1a2b3c4d)`,
+  and a key or a login on a verified line `access: NAME`. The audit
+  subject gets `access`: a list of `{"name", "access"}`, one for each
+  secret, key or logins section whose row came from a block. A row of
+  the old form is shown and logged exactly as before.
+- **The old form is deprecated.** `clients` and the rule keys directly
+  on a section still work, as one block without a name. The broker logs a
+  warning for each such section at the start and at each reload, and
+  `nodkey doctor broker` shows it, with the section's name. A section has
+  either the old form or `access`, never both. `nodkey broker
+  config-migrate` prints the config with blocks (section 15). A later
+  release removes the old form (issue #267).
+- A block may name its approvers (#263, section 7, "Approvers of a
+  block"); `approvers` is part of the row. Later steps add a group chat
+  (#265) and N of M approvals (#266). The row carries its block, so they
+  reach the approval core with it.
+
 - A grant covers (client, secret) for secrets, and (client, key, host key,
   remote user) for SSH keys, until it ends. The host is matched by its host
   key, not by its name. A host can have several host keys, one of each key
@@ -1610,6 +2044,13 @@ name exactly one client. The config check refuses all of these (section
   are denied too, because their messages would come during the pause.
   Messages that are already shown stay. A request that expired starts no
   pause.
+- With more than one approver (section 7), these limits count requests,
+  not messages: one request is one message, whatever the number of
+  approvers. A request in parts (section 7, "Approvers of a block")
+  counts each part: a request in 3 parts is 3 messages waiting, and 3
+  new ones. All its parts go out together, only when both limits allow
+  all of them. A request with more than 5 parts could never go out: it
+  is denied at once (cause `limit`).
 - Requests covered by a grant or a "never ask" rule do not count, and no
   limit or pause applies to them. A request that is covered only in part
   needs a message, so it counts.
@@ -2075,12 +2516,21 @@ long grants.
   - The token of a standing grant is the same. The log holds the hash of
     the first token (`token_hash` on the `decision`) and each
     `new_token_hash` of a use. The broker never holds a token.
+  - A request in parts (section 7, "Approvers of a block") makes a grant
+    only with the `decision` of every part. The grant covers the secrets
+    of all the parts.
+  - The approvals must be enough for the config of now: each secret or
+    key needs taps by as many approvers of its row as the row asks for
+    now. The taps are those of `user_id` or `approved_by`; a person who is
+    no approver of the row any more does not count. A grant that was
+    approved on ntfy opens only on ntfy, and one from Telegram only on
+    Telegram. (A reload is stricter: any change of the row ends the grant.)
   - The rebuild reads only the fields it needs, with a strict decoder.
     Claimed text in an entry never changes what is rebuilt.
 - **Drop checks.** A grant is dropped, with a reason, when: its end passed
   while the broker was stopped; its secret, key or login item is gone from
-  the config, or its rule no longer allows that kind of grant; its client
-  is gone; the log does not verify or does not match the head file; the
+  the config, or its rule no longer allows that kind of grant; its
+  approvals are not enough for the approvers of now; its client is gone; the log does not verify or does not match the head file; the
   wall clock is earlier than the time of the last entry; or an entry does
   not decode (a format change). The last four drop every grant, the
   broker sends an alarm, and it writes `grants_reset` so the next start
@@ -2109,7 +2559,7 @@ long grants.
   **Revoke all** button on the answer to `/grants` (Telegram) does the
   same from the phone, with the checks of section 7. Both end every
   grant, of every kind, each with a `grant_ended` entry of cause
-  `revoked`. See T55 in THREAT-MODEL.md.
+  `revoked`. See T59 in THREAT-MODEL.md.
 
 **The honest limit.** The token finds a theft; it does not stop it. The
 same user on the client can read and rewrite the token file, so a thief
@@ -2138,7 +2588,7 @@ and the alarm comes. Run the job as its own system user (see
   written and without its newline, in hex. The first entry has 64 zeros.
 - A line is at most 64 KiB. The broker refuses a longer entry, so the
   request is denied.
-- Events: `broker_started`, `config_reloaded`, `request`, `decision`, `grant_used`,
+- Events: `broker_started`, `config_reloaded`, `request`, `approval`, `decision`, `grant_used`,
   `grant_ended`, `grant_alarm`, `secret_sent`, `signed`, `denied`, `foreign_tap`, `error`,
   `log_recovered`, `grants_reset`, `broker_stopped`. Each event about a request holds the
   request ID, the client, the names, the verified host if any, and the
@@ -2211,14 +2661,15 @@ The fields of each event, after `seq`, `time`, `event` and `prev`:
 | `grants_reset` | `cause`: why the broker refused to rebuild grants (`chain`, `head`, `clock` or `format`). Entries before it never make a grant again |
 | `config_reloaded` | `config_sha256`: the SHA-256 of the new config file, in hex; `grants_ended`: how many grants the reload ended, of every kind (section 14, "Reload") |
 | `request` | the request fields; `message`: the exact text the approver saw, if a message was sent |
-| `decision` | the request fields; `user_id`: the Telegram user that answered, or 0 with ntfy; `message_id`: the message of the request, so the Revoke button of an old message still works after a restart. It is text, as the approver names the message (for Telegram the chat and the message number, `CHAT:NUMBER`), not the number of `foreign_tap`; `channel`: only with ntfy, `ntfy:` and the answer topic, such as `ntfy:nodkey-answers`; `answer`: `approve_once`, `approve_window`, `deny` or `renew`; `window_minutes` for `approve_window`; `token_hash`: for an approved standing request (`approve_once`), the hash of its first token; a `renew` has none, because the new grant keeps the token of the grant in `renew_of`; for `renew`, the fields of the new standing grant (a new `request_id` and `grant_id`, `not_before` the time of the tap) and `renew_of`, the ID of the grant it renews |
+| `decision` | the request fields; `user_id`: the Telegram user that answered, or 0 with ntfy; `message_id`: the message of the request (for a request in parts, only in the entry of part 1). A rebuilt grant does not use it yet: after a restart, the Revoke button of the old message is refused, and Revoke all ends the grant (issue 246). It is text, as the approver names the message (for Telegram the chat and the message number, `CHAT:NUMBER`), not the number of `foreign_tap`; `channel`: only with ntfy, `ntfy:` and the answer topic, such as `ntfy:nodkey-answers`; `answer`: `approve_once`, `approve_window`, `deny` or `renew`; `window_minutes` for `approve_window`; `chat_id`: only for an answer in a group chat of a block (section 7, "A group chat for a block"), the ID of that supergroup; `token_hash`: for an approved standing request (`approve_once`), the hash of its first token (in the entry of each part, for a request in parts); a `renew` has none, because the new grant keeps the token of the grant in `renew_of`; for `renew`, the fields of the new standing grant (a new `request_id` and `grant_id`, `not_before` the time of the tap) and `renew_of`, the ID of the grant it renews. For a request in parts (section 7, "Approvers of a block"): one entry for each part that was approved, and one for the Deny that decided it, each with `part` (from 1) and `parts` (the number of parts), and the secrets and `access` of its part only; the approvals of the parts are written also when the request then expired or ended in another way. For an approval of a request or a part that needs more than one approval (section 7, "N of M approvals"): `required_approvals`, the N, and `approved_by`, the user ID of every approver who approved, in order; `user_id` is the last of them, and `answer` and `window_minutes` are what all of them give |
+| `approval` | Telegram only. One approval that counted on a request, or a part of one, that needs taps by more than one approver (section 7, "N of M approvals"), or one Renew tap of a standing grant that needs them: the request fields (for a Renew, those of the grant), `user_id`, `chat_id` for a group chat, `answer` (`approve_once`, `approve_window` or `renew`), `window_minutes`, `renew_of` for a Renew, `approval`: the number of this approval, from 1, `required_approvals`: N, and `part` and `parts` for a request in parts. The entries of a request come after its `request` entry and before its `decision`, also when it then expired or was denied. A Renew tap counts only once its entry is on disk |
 | `grant_used` | the request fields; `via`: `grant`, `never_rule`, `scheduled` or `standing` (then `grant_id` is in the request fields); for `standing` also `new_token_hash` |
-| `grant_ended` | the request fields of the `preapprove` request that made the grant, with its `grant_id`; `cause`: `used_up`, `ended`, `cancelled`, `denied`, `revoked`, `stopped`, `alarm`, `renewed` or `config_changed`; `uses_left` |
+| `grant_ended` | the request fields of the `preapprove` request that made the grant, with its `grant_id`; `cause`: `used_up`, `ended`, `cancelled`, `denied`, `revoked`, `stopped`, `alarm`, `renewed` or `config_changed`; `uses_left`; for `revoked` on Telegram, `user_id`: the approver who tapped Revoke, and `chat_id` when the tap was in a group chat of a block (section 7, "A group chat for a block") |
 | `grant_alarm` | the request fields; `grant_id` (none for an unknown token); `cause`: `old_token`, `over_uses`, `outside_window`, `unknown_token` or `missed_window` |
 | `secret_sent`, `signed` | the request fields |
-| `denied` | the request fields; `cause`: `approver`, `expired`, `cancelled`, `not_allowed`, `limit`, `error`, or `no_tap` (a website login with the no-tap header that nothing covered, section 21.10) |
-| `foreign_tap` | Telegram only. `user_id`, `chat_id`, `message_id`, `data`: the button data, at most 64 bytes, and `cause`: why it did not count (section 7). An entry with cause `edited_message` can belong to a Deny that counted: its `data` is `d:` and the request ID, and that request has a `decision` entry with `deny` |
-| `error` | the request fields, if the failure is about one request; `code`: `store_failed`, `sign_failed`, `approver_failed` or `poll_conflict` |
+| `denied` | the request fields; `cause`: `approver`, `expired`, `cancelled`, `not_allowed`, `limit`, `error`, `no_tap` (a website login with the no-tap header that nothing covered, section 21.10), or `config_changed` (a reload changed the approvers of a row of the request while it waited, section 14 "Reload") |
+| `foreign_tap` | Telegram only. `user_id`, `chat_id`, `message_id`, `data`: the button data, at most 64 bytes, and `cause`: why it did not count (section 7). Causes `bot` and `forwarded_message`: a tap from a bot, or on a forwarded message (section 7, "A group chat for a block"). For a tap that the core refused on one part of a request (cause `not_approver`: an approver of the broker but not of the part's rows; or `not_allowed`: a second Approve on a part that is approved): `client`, `access` (the blocks of the part, joined with `,`) and `part` (from 1, or none for a request in one part). An entry with cause `edited_message` can belong to a Deny that counted: its `data` is `d:` and the request ID, and that request has a `decision` entry with `deny` |
+| `error` | the request fields, if the failure is about one request; `code`: `store_failed`, `sign_failed`, `approver_failed` or `poll_conflict`; `user_id` with `approver_failed` when the message of the request did not reach one approver of `user_ids`, while it reached another (section 7, "More than one approver") |
 | `log_recovered` | `torn_length` and `torn_sha256`: the length and the SHA-256 of the torn line |
 
 The request fields are `request_id`, `client`, `kind` (`secrets`,
@@ -2242,7 +2693,8 @@ stop in order. A crash, a kill or a power cut leaves no
 `broker_stopped`. A start that fails writes neither.
 
 For each request, the broker writes its entries in this order. First
-`request`. Then one of these: `decision` (and `denied` with cause
+`request`. Then the `approval` entries of a request that needs more
+than one approval, if any. Then one of these: `decision` (and `denied` with cause
 `approver` after a Deny); `grant_used`; or `denied` (with an `error` entry
 before it when the cause is `error`). After an approval, `secret_sent` or
 `signed` follows: the broker writes it just before the answer with the
@@ -2898,8 +3350,16 @@ client opens no hole on the agent machine.
 **B. A "never ask" rule for one client and one secret or key.**
 The hole: anything on that client can get that one secret (or log in to the
 listed hosts with that key) without a tap. To keep it small:
-- The rule names exactly one client.
-- For SSH keys, it must list the hosts (`hosts = [...]`).
+- The rule names exactly one client. In an `[access.*]` block (section
+  8, "Access blocks"), a `"never"` block has exactly one client, so it
+  still opens only one client. Each section that lists it is one row,
+  and one store item may have one `"never"` row in all sections. A
+  project, a logins section and a logins item cannot list a `"never"`
+  block. A `totp = true` secret takes only blocks with `ask = "always"`
+  and no `standing`. Each check runs on every row, at the start and at
+  each reload, and the approval core checks the row's rule again.
+- For SSH keys, it must list the hosts (`hosts = [...]`), also when the
+  `"never"` rule comes from a block.
 - It can be limited to a time of day (`hours = "03:00-03:20"`, broker
   local time: the time zone of the broker process). The end is not part of
   the hours: `03:20:00` is outside. Outside those hours, the broker asks as
@@ -3080,7 +3540,10 @@ known_hosts = "/etc/nodkey/known_hosts"
 [telegram]
 token_file = "${CREDENTIALS_DIRECTORY}/telegram-token"
 user_id = 123456789                 # the approver
-notice_chat_id = 123456789          # optional; default: the approver's chat
+# Or more than one approver (section 7, "More than one approver"):
+# user_ids = [123456789, 223456789] # at most 10; never with user_id
+# names = ["Ana", "Bea"]            # optional; in the order of user_ids
+notice_chat_id = 123456789          # optional; default: the approver's chat; required with user_ids of two or more
 timeout = "120s"                    # secrets
 ssh_timeout = "90s"                 # SSH signatures
 
@@ -3139,21 +3602,40 @@ server = "https://app.infisical.com" # https; the EU cloud or your own server
 client_id = "00000000-0000-0000-0000-000000000000" # of the machine identity
 client_secret_file = "${CREDENTIALS_DIRECTORY}/infisical-secret"
 
-[secret.github-token]
-store = "main"
-id = "00000000-0000-0000-0000-000000000000"
+[access.laptop]                     # a block: clients and one rule (section 8, "Access blocks")
+clients = ["laptop"]
+ask = "always"
+approvers = ["Ana"]                 # optional, [telegram] only: names from names, or user IDs from user_ids;
+                                    # only they get the block's requests and their taps count (section 7,
+                                    # "Approvers of a block"); default: every approver
+request_chat_id = -1001234567890    # optional, [telegram] only: a supergroup; the block's requests go there as
+                                    # one message, in place of private chats (section 7, "A group chat for a
+                                    # block"); default: private chats
+required_approvals = 1              # optional, [telegram] only: taps by this many different approvers of the
+                                    # block (section 7, "N of M approvals"); default 1
+
+[access.laptop-window]
 clients = ["laptop"]
 ask = "window"
 window = "15m"
 preapprove = true                   # optional; default false: `nodkey preapprove` may ask for it
 standing = true                     # optional; default false: standing grants (only `always`, `window`)
 
+[access.laptop-otp]
+clients = ["laptop"]
+ask = "always"                      # needed with totp = true
+preapprove = true
+
+[secret.github-token]
+store = "main"
+id = "00000000-0000-0000-0000-000000000000"
+access = ["laptop-window"]          # the blocks that may ask for it
+
 [secret.deploy-token]
 store = "op"
 id = "abcdefghijklmnopqrstuvwxyz"   # the ID of the item, never its name
 field = "password"                  # optional; a field's ID or title; default "password"
-clients = ["laptop"]
-ask = "always"
+access = ["laptop"]
 
 [secret.ci-token]
 store = "inf"
@@ -3161,24 +3643,18 @@ project = "00000000-0000-0000-0000-000000000000" # the ID of the project
 environment = "prod"                # the slug of the environment
 path = "/"                          # the folder; required, no default
 name = "CI_TOKEN"                   # the name of the secret
-clients = ["laptop"]
-ask = "always"
+access = ["laptop"]
 
 [secret.npm-otp]                    # the TOTP code of a bw login item (section 5, "TOTP codes")
 store = "vault"
 id = "11111111-1111-1111-1111-111111111111"
 totp = true                         # optional; default false; only for a store of type bw
-clients = ["laptop"]
-ask = "always"                      # needed with totp = true
-preapprove = true
+access = ["laptop-otp"]             # only blocks with ask = "always" and no standing
 
 [key.deploy]
 file = "${CREDENTIALS_DIRECTORY}/ssh-deploy"
-clients = ["laptop"]
-ask = "window"
-window = "15m"
-hosts = ["web-1", "web-2"]          # optional; empty means any known host
-standing = false                    # optional; as for [secret.*], for SSH logins (section 8)
+access = ["laptop-window"]          # standing grants as for [secret.*], for SSH logins (section 8)
+hosts = ["web-1", "web-2"]          # optional; empty means any known host; stays on the key
 ```
 
 The broker's `known_hosts` uses the OpenSSH format with stricter rules: one
@@ -3197,6 +3673,45 @@ broker = "192.0.2.10:7743"
 broker_pin = "sha256:Q2b9...base64..."
 tls_key = "~/.config/nodkey/client.key"
 ```
+
+**The choice of the client config.** One machine can be a client of two
+brokers, each with its own client config and its own `tls_key`. The
+client commands `run`, `ssh-grant`, `ssh-agent`, `preapprove` and
+`doctor` take `--config FILE`; without it, they read the file in the
+environment variable `NODKEY_CONFIG`; without it (or when it is empty),
+`~/.config/nodkey/client.toml`. The flag wins over the variable. A file
+from the flag or the variable must be an absolute path: a relative path
+would depend on the working directory, which the agent chooses. An error
+says the reason first and names the path, for example `the client config
+must be an absolute path, not "team.toml" (from NODKEY_CONFIG); ...`. The
+file gets the same checks as the default file (owner and modes, strict
+keys). An error of a file from the flag or the variable says the reason
+first, and names the path and what chose it, for example `the client
+config does not exist: "/home/agent/team.toml" (from --config); ...` or
+`the client config "/home/agent/team.toml" (from NODKEY_CONFIG) cannot
+be used: ...`.
+
+- `nodkey agent-browser-plugin` takes `--config FILE` in the `args` of
+  its plugin entry, and never reads `NODKEY_CONFIG`: agent-browser may run
+  it with the environment of its daemon, not of the agent's shell.
+  `nodkey preapprove --login` must use the same config, because a tap on
+  one broker allows nothing on the other.
+- The broker commands never read `NODKEY_CONFIG`: `nodkey broker`,
+  `broker check`, `broker reload`, `doctor broker` (its `--config` is the
+  broker config) and `nodkey try` and `nodkey try run` (they use the
+  config of the trial, and `nodkey try run` refuses `--config`).
+- When `--config` or `NODKEY_CONFIG` chose the config, `nodkey run` sets
+  `NODKEY_CONFIG` to its path in the environment of the command, so a
+  `nodkey` call inside the command asks the same broker. With the default
+  file, the environment of the command does not change.
+- `NODKEY_*` is a refused `--secret` and `--totp` VAR (section 5), so a
+  secret value never goes into `NODKEY_CONFIG` or `NODKEY_REASON`.
+- `nodkey doctor` says what chose the config, in the detail of its
+  `config` check: `(chosen by --config)` or `(chosen by NODKEY_CONFIG)`.
+  For the default file, the detail is only the path, as before.
+- The agent can choose either broker for each command. It gains nothing:
+  it could already choose with another `HOME`, and each broker trusts
+  only the pins of its own config (THREAT-MODEL.md T55).
 
 Config files are strict: an unknown key is an error, so a typo cannot turn
 a rule off. Keys must be written exactly as above, in lower case: `ASK`
@@ -3266,6 +3781,14 @@ More rules:
   `environment`, `path` and `name` are errors in any other store.
 - The config has exactly one approval channel: `[telegram]` or `[ntfy]`.
   Both at once is an error.
+- `[telegram]` has `user_id` or `user_ids`, never both. `user_ids` has 1
+  to 10 user IDs, each more than 0, none twice. With two or more,
+  `notice_chat_id` is required. `names` is optional, only with
+  `user_ids`: one name for each user ID, in the same order; a name is 1
+  to 16 letters, digits, spaces, `.`, `_` or `-`, has at least one
+  letter, starts and ends with a letter or digit, is not "you", and no
+  two are the same (case does not count). So the result line still fits
+  the room that a message keeps for it.
 - In `[ntfy]`, `server`, `request_topic`, `answer_topic` and `token_file`
   are required. `server` starts with `https://` and has a host and an
   optional path, but no user name, query or fragment. A topic is 1 to 64
@@ -3401,16 +3924,13 @@ the "allow" step, with no config edit and no reload.
 [project.ci]
 store = "main"                                  # a store of type "bws"
 project = "00000000-0000-0000-0000-000000000000"
-clients = ["laptop"]
-ask = "window"                                  # "always" or "window"
-window = "15m"
-# preapprove and standing as for [secret.*]
+access = ["laptop-window"]                      # blocks with "always" or "window"
 ```
 
 - `store` must name a store of type `bws`. `project` is the project's
   UUID; the broker keeps it in lower case.
-- `ask = "never"` is an error. It would make every secret of the project
-  tap-free, also secrets added later, and the "one `never` per `id`" check
+- `ask = "never"` is an error, also in a block that the project lists. It
+  would make every secret of the project tap-free, also secrets added later, and the "one `never` per `id`" check
   cannot run for secrets the broker has not seen.
 - One project may be in one `[project.*]` section only, in one store or
   in two. Project UUIDs are compared in lower case. A second section is an
@@ -3485,10 +4005,10 @@ rename between the two runs, the request is denied.
 entry with that ID in any store of type `bws`. Two stores can use the
 same machine account, so the store is not part of the match.
 
-- One entry: **the entry wins, completely.** Its `clients`, `ask`,
-  `window`, `preapprove` and `standing` apply, and the project's rule is
-  not used. Nothing is merged. A client in the project's `clients` but not
-  in the entry's is refused. The entry may be looser than the project
+- One entry: **the entry wins, completely.** Its rows (its blocks, or its
+  `clients` and rule in the old form) apply, and the project's rows are
+  not used for that ID. Nothing is merged. A client with a row in the
+  project but not in the entry is refused. The entry may be looser than the project
   (`window` when the project says `always`): the owner wrote it for that
   one secret. The entry's own grants are used, as for its own name.
 - Two or more entries: denied. There is no clear winner.
@@ -3532,11 +4052,15 @@ the grants that the new config takes away.
 
 1. The broker loads the config file, `known_hosts` and the SSH keys with
    the same code and the same checks as a start (`config.LoadBroker`, then
-   the keys). A config that fails any check is refused.
-2. A reload may change only `[client.*]`, `[secret.*]`, `[key.*]`,
-   `[project.*]`, the `known_hosts` path and its hosts. It runs the checks
-   of `[project.*]` again: `ask = "never"` and one project in two
-   sections refuse the reload. Every other part must be equal, also
+   the keys). A config that fails any check is refused. It also checks
+   each `request_chat_id` with Telegram (`getChat`), as a start does
+   (section 7, "A group chat for a block").
+2. A reload may change only `[client.*]`, `[access.*]`, `[secret.*]`,
+   `[key.*]`, `[project.*]`, the `known_hosts` path and its hosts. It runs
+   the checks of `[project.*]` again: `ask = "never"` and one project in
+   two sections refuse the reload. A change of `[access.*]` that changes a
+   row of a `[logins.*]` section or item is a change of `[logins.*]`: it
+   needs a restart. Every other part must be equal, also
    a part that a later version adds, until it is decided otherwise. A change of `listen`, `tls_key`,
    `audit_log`, `[telegram]`, `[ntfy]`, `[updates]`, `[preapprove]`,
    `[standing]` or any `[store.*]` is refused with "needs a restart".
@@ -3551,15 +4075,21 @@ the grants that the new config takes away.
    that has a new pin, gets `403` at its next request and is closed.
 5. Each grant stays only when the new config allows it in the same way:
    - its client is still there, with the same pin;
-   - each of its secrets is still there, still lists the client, and has
-     the same store, item and rule (other clients in the list may change);
+   - each of its secrets is still there, still has a row for the client
+     with the same block, the same rule, the same `approvers`, the
+     same `request_chat_id` and the same `required_approvals`, and
+     has the same store and item (other clients of the section or of the
+     block may change). A
+     row that moves to another block, also from the old form to a block
+     with the same rule, ends the grant;
    - a grant of a project secret: the section is still there, with the
-     same store and project, and the same rule applies to the secret ID,
-     with the client in its `clients`. A project grant for a secret that
-     now has its own `[secret.*]` entry ends;
-   - its key is still there, still lists the client, has the same file,
-     the same public key in it and the same rule, and each host of the
-     grant is still in `known_hosts` and still allowed by `hosts`.
+     same store and project, and the same row (block and rule) applies to
+     the secret ID for the client. A project grant for a secret that now
+     has its own `[secret.*]` entry ends;
+   - its key is still there, still has a row for the client with the same
+     block and rule, has the same file and the same public key in it, and
+     each host of the grant is still in `known_hosts` and still allowed by
+     `hosts`.
 
    A grant that stays keeps its uses left and its end. Every other grant
    ends at once. A scheduled or standing grant that ends gets a
@@ -3574,7 +4104,13 @@ the grants that the new config takes away.
    the host must be the same (rule 5) from the config of the start of the
    request, and from the config that the core decided with, to the config
    of now. If not, the request is denied (cause `not_allowed`, `403`),
-   after its `decision` entry, and a fetched value is cleared.
+   after its `decision` entry, and a fetched value is cleared. But a
+   request for which the new config has other approvers (section 7,
+   "Approvers of a block"), another `request_chat_id` (section 7, "A
+   group chat for a block") or another `required_approvals` (section 7,
+   "N of M approvals") is denied at once by the reload, in the queue
+   or while it waits for a tap (cause `config_changed`, `403`): a person
+   who was just removed must not decide it.
 7. Then the broker writes `config_reloaded`, with the SHA-256 of the new
    config file and the number of grants that ended (section 9).
 8. The broker writes the result to `reload-status.json`, in the directory
@@ -3595,25 +4131,34 @@ nodkey broker reload [--config FILE] [--timeout DURATION]
 nodkey broker check [--config FILE] [--files DIR] [--credentials DIR]
 nodkey broker config-diff [--short] [--max-chars N] OLD NEW
 nodkey revoke --all [--config FILE] [--timeout DURATION]
-nodkey run [--secret VAR=NAME]... [--totp VAR=NAME] [--grant-token FILE] [--reason TEXT] [--mask | --no-mask] -- COMMAND [ARGS...]
-nodkey ssh-agent [--socket PATH] [--grant-token FILE]
-nodkey ssh-grant --key NAME --user USER --host NAME... --for DURATION [--reason TEXT]
+nodkey broker config-migrate [--config FILE]
+nodkey broker age-keygen --with-key KEY [--identity FILE]
+nodkey broker age-recipient [--identity FILE]
+nodkey broker age-check FILE...
+nodkey broker age-to-cred --name NAME --with-key KEY [--identity FILE] FILE OUT
+nodkey run [--secret VAR=NAME]... [--totp VAR=NAME] [--grant-token FILE] [--reason TEXT] [--mask | --no-mask] [--config FILE] -- COMMAND [ARGS...]
+nodkey ssh-agent [--socket PATH] [--grant-token FILE] [--config FILE]
+nodkey ssh-grant --key NAME --user USER --host NAME... --for DURATION [--reason TEXT] [--config FILE]
 nodkey preapprove (--secret NAME... | --key NAME --user USER --host NAME...) --until TIME --uses N [--from TIME] [--reason TEXT]
 nodkey preapprove (--secret NAME... | --key NAME --user USER --host NAME...) (--daily HH:MM-HH:MM | --weekly DAYS HH:MM-HH:MM) --until TIME [--from TIME] [--uses N] --grant-token FILE [--reason TEXT]
 nodkey preapprove --cancel ID
 nodkey preapprove --login ITEM --url URL [--reason TEXT]
-nodkey agent-browser-plugin
+nodkey agent-browser-plugin [--config FILE]
 nodkey try
 nodkey try run [--secret VAR=NAME]... [--reason TEXT] -- COMMAND [ARGS...]
 nodkey keygen --out FILE
 nodkey audit verify FILE [--anchor SEQ:HASH]... [--anchors FILE|-]
 nodkey update [--version X.Y.Z] [--gh PATH] [--reinstall]
-nodkey doctor [--offline] [--json]
+nodkey doctor [--config FILE] [--offline] [--json]
 nodkey doctor broker [--config FILE] [--json]
 nodkey version [--offline]
 nodkey --version [--offline]
 nodkey help [COMMAND]
 ```
+
+Each form of `nodkey preapprove` also takes `--config FILE`. On the
+client commands, `--config FILE` and `NODKEY_CONFIG` choose the client
+config (section 14, "The choice of the client config").
 
 `nodkey --version` and `nodkey -version` do the same as `nodkey version`.
 `nodkey help` prints the list of commands on stdout. `nodkey help
@@ -3670,7 +4215,11 @@ it started before.
    that connects waits. So an address that is not there yet, such as at
    boot before the private network is up, stops the start here: before
    any entry, any call to Telegram and any alert. systemd starts the
-   broker again later, and no alert goes out each time.
+   broker again later, and no alert goes out each time. Then it checks
+   each `request_chat_id` of the `[access.*]` blocks with Telegram
+   (`getChat`, at most 30 seconds; section 7, "A group chat for a
+   block"). A chat that is not a supergroup that the bot can open stops
+   the start, and the error names the block and the key.
 8. It writes the `broker_started` entry. No later step of the start can
    fail.
 9. It starts to poll Telegram, or the subscription to the ntfy answer
@@ -3797,6 +4346,34 @@ not compare by name is still compared (`unknown` in
 config-diff does not know". A test fails when a field is in neither
 list. Text from a config is quoted and each line cleaned with
 `claim.Line`.
+
+**Rows.** When a section lists `[access.*]` blocks in OLD or in NEW
+(section 8, "Access blocks"), config-diff compares the rows of the
+section, not its text: one line for each (client, section) row that is
+added, removed or changed, and for each (client, logins item) row. One
+change of a block can change many rows; each gets its line. A new row,
+a looser `ask`, a longer `window`, `preapprove` or `standing` turned on,
+wider `hours`, a higher or no `max_per_day`, `notify` turned off, other
+`approvers`, a new or other request chat, and a lower
+`required_approvals` are marked with `⚠`. A row that goes to `never` gets its own line, such as
+`⚠ secret "crm-read": client "desktop" gets it with NO tap (access
+"desktop-nightly")`, followed for a new row by `notify`, `max_per_day`
+and `hours`; a row that changes to `never` also gets the line of the
+rule change, and a row that leaves `never` gets a line too. A row that
+moves to another block with the same rule is a plain line (`now through
+access ...`). A block that no section lists gives no row.
+
+`nodkey broker config-migrate [--config FILE]` prints the broker config
+with `[access.*]` blocks (issue #264): each section in the old form gets
+`access = [...]` in place of its `clients` and rule keys, and one block
+is made for each (clients, rule) pair that is the same in several
+sections, named from the clients and the ask, such as `laptop-always`.
+It reads the config with the parser of the start first, so a config that
+does not pass is refused (exit 1) and nothing is printed. It changes no
+file, keeps no comment, reads no credential and needs no root. Its
+output gives the same (client, section, rule) rows as its input, so
+`config-diff` of the two shows no line with `⚠`. It does not merge two
+sections for one item: that changes a name that a client asks for.
 
 Each line about a new, changed or moved store reference names it (issue
 #196): a new `[secret.*]` names its item (and the field for 1password,
@@ -4210,13 +4787,15 @@ Unix socket until `SIGINT` or `SIGTERM` (section 6). It holds no SSH key.
   TLS key cannot be read (as `nodkey run`), and with 1 when it cannot make
   its socket.
 
-`nodkey doctor [--offline] [--json]` checks the setup of a client, as the
+`nodkey doctor [--config FILE] [--offline] [--json]` checks the setup of a client, as the
 user of the agent. It is read only: it changes nothing, and it reads no
 secret value. It runs these checks, in this order:
 
 1. `version`: the version of this nodkey, and a newer release. With
    `--offline` it does not ask GitHub.
-2. `config`: the client config and the TLS key load.
+2. `config`: the client config and the TLS key load. The detail is the
+   path, and what chose it: `(chosen by --config)` or `(chosen by
+   NODKEY_CONFIG)`. For the default file, it is only the path, as before.
 3. `broker`: the call to the broker, which is the key list of `nodkey
    ssh-agent`. It needs no tap on the phone.
 4. `broker version`: the version of the broker, from that call.
@@ -4230,7 +4809,10 @@ Its checks, in this order:
 
 1. `config`: the broker config loads, as `nodkey broker` loads it. The
    config file and `known_hosts` are checked for root, who runs the
-   check, not for the user of the unit.
+   check, not for the user of the unit. The warnings of the config (each
+   section in the old form, each block that no section lists; section 8,
+   "Access blocks") follow the path on the line, after `warning:`. They do
+   not fail the check.
 2. `unit`: `systemctl cat` shows the unit `nodkey.service`, with its user
    and its encrypted credentials. Only the files of the credentials must
    exist; nothing is decrypted.
@@ -4883,10 +5465,13 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
   request adds a section to `docs/updating.md`. A change to an existing
   file under `test/contract/` (not a new test, not its README) is
   always `yes`. `tools/prgate` checks this in the PR
-  title workflow, run from `main` with `pull_request_target`; it reads
-  only the title, the description, the author, the branch name and the
-  changed files (names, status, and the added lines of `docs/updating.md`), and
-  never runs code of the pull request. See docs/releasing.md.
+  title workflow, a `pull_request` workflow (a pull request from a fork
+  gets a token that can only read; see THREAT-MODEL.md). It runs `tools/prgate` from the base commit of the pull request;
+  the steps of the workflow come from the pull request, so a change to
+  `pr-title.yml` needs a careful read. It reads only the title, the
+  description, the author, the branch name and the changed files
+  (names, status, and the added lines of `docs/updating.md`). See
+  docs/releasing.md.
 - Pull request titles may use the type `security` (also `security(deps)`)
   for a real security fix. It puts a `### Security` section first in
   CHANGELOG.md and in the release notes; a line may name advisory IDs
@@ -4940,6 +5525,69 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
   tests (`contrib_pullgate_linux_test.go`) run the scripts with `/bin/sh`
   against a fake `systemctl` and a fake `nodkey broker reload`, with the
   real `nodkey` for the check and the diff. CI runs shellcheck on them.
+- **Credentials from the config repo** (issue #257, THREAT-MODEL.md
+  T56). The broker config instance may take broker credentials from
+  `credentials/NAME.age` next to `broker.toml`: one file per credential,
+  in age armor, encrypted to the host's age identity, at most 16 KiB.
+  `NAME` is the name of a `LoadCredentialEncrypted=NAME:` line of the
+  unit (or a drop-in) whose file is `/etc/nodkey/credentials/NAME.cred`
+  (`nkp_unit_creds` in `lib.sh`, the one place of this list), and never
+  `age-identity`. A tree with no `credentials/` folder, on a host with no
+  record, changes nothing: the scripts work as before.
+  - The identity: `setup.sh broker` runs `nodkey broker age-keygen` once.
+    It makes a post-quantum hybrid identity of age (ML-KEM-768 with
+    X25519, recipient `age1pq1...`), stores it as the systemd credential
+    `/etc/nodkey/credentials/age-identity.cred` (`--name=age-identity`,
+    with `credential_with_key`), and prints the recipient, which setup
+    also writes to `/etc/nodkey/age-recipient` (0644) for `check.sh`.
+    An identity that is there is kept. `nodkey broker age-recipient`
+    prints the recipient again. The library is `filippo.io/age` (the
+    reference implementation of age; it brings `filippo.io/hpke`).
+  - The host settings `/etc/pullgate-recipes/nodkey-broker/settings.toml`
+    (pullgate's rule: root, 0644, no secret; `setup.sh` writes the
+    defaults from `settings.default.toml`): `credential_signers`, a
+    list of public SSH keys, and `credential_with_key` (`host+tpm2`,
+    `host` or `tpm2`; setup writes `host+tpm2` when `systemd-creds
+    has-tpm2` passes). An unknown key is an error. The repo never sets
+    them.
+  - `check.sh` (check user, no key): only `NAME.age`, `NAME.age.sig`,
+    `recipient.txt` and `README.md`, as plain files; each name in the
+    unit list; `nodkey broker age-check` (armor, the header parses,
+    exactly one `mlkem768x25519` stanza; which recipient only the
+    identity can tell); `recipient.txt`, if there, is the host's
+    recipient; with `credential_signers`, `ssh-keygen -Y verify` of
+    `NAME.age.sig` with namespace `nodkey-credential:NAME` by one of the
+    keys.
+  - The record `/etc/nodkey/pullgate-credentials` (0644, no secret):
+    one line `NAME SHA256` per applied ciphertext, `NAME -` for a
+    removed one; the last line of a name is the one in use. `summary.sh`
+    compares the tree with it, by name only: `⚠ credential "NAME"
+    (ROLE): new in the repo (it replaces the value on the host, if there is
+    one)`, `changed`, `changed back to a value that was in use
+    before (...)` for a ciphertext that the record had before, and
+    `removed from the repo (the host keeps it)`. ROLE comes from the
+    live config: the approval bot, the ntfy approval channel, the TLS
+    key, the access of a store, an SSH key. A new value puts
+    `⚠ needs a broker restart` first. A failure of the list is a failed
+    summary, so no question with a gap.
+  - `apply.sh` (root) makes the checks of `check.sh` again (also in a
+    rollback), with `recipient.txt` against the identity itself. For each
+    name whose ciphertext is not the one in use, `nodkey broker
+    age-to-cred` decrypts it in memory (all of it, before any byte goes
+    on), drops one line break at the end, refuses an empty value, and
+    runs `systemd-creds encrypt --name=NAME --with-key=KEY - NEW` with the
+    value on stdin, into `credentials/pullgate-new/`. A file that the
+    host cannot decrypt stops the apply before any change. Then it keeps
+    a copy of each old `.cred` (a mark `NAME.none` for a new name) and of
+    the record in `credentials/pullgate-old/`, with a mark `pending`,
+    renames the new files into place, writes the record, syncs, and
+    restarts. A removed file changes only the record.
+  - `health.sh`: a pass removes `pullgate-old`; a failure puts back the
+    old files, removes the `.cred` of a new name, puts back the record,
+    and restarts. A failed restart in `apply.sh` does the same. A
+    restore removes `pending` first and puts the record back last, so a
+    copy that a failed restore left is never removed by a script: the
+    next apply and health stop until root looks.
 - The pullgate tarball is a **pullgate recipe** (issue #224): its
   manifest `pullgate-recipe.toml` (the build writes the version) names
   two instances with a config template each, so `pullgate bootstrap
@@ -4957,7 +5605,8 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
   update runs. `setup.sh broker|host` is the recipe's setup: it runs
   once at the bootstrap, as root, before pullgate writes a config, and
   checks what were steps by hand: the installed nodkey is the version of
-  the recipe; `broker.toml` and `known_hosts` are plain files, with the
+  the recipe (the host instance also takes an older one, from 0.8.0 on:
+  a takeover, below); `broker.toml` and `known_hosts` are plain files, with the
   `known_hosts` line and one `audit_log` line at the top; the check user
   (with no other group, as pullgate runs it) can read them, or run
   `nodkey`; for the host instance, the Ansible recipe of the installed
@@ -4977,9 +5626,20 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
   changes no other key. `host-summary.sh` (check user): the `⚠` lines
   first (a held commit: `⚠ the last apply failed part way: a broker
   restart may be due`; a new version, a new unit or a change of
-  `nodkey_ssh_keys` or `nodkey_ssh_key_with_key`: `⚠ broker restart: all
-  grants end`; a new SSH key name: `⚠ new SSH keys made on the broker`),
-  then the changed keys, old → new. `host-apply.sh` (root,
+  `nodkey_ssh_keys` or `nodkey_ssh_key_with_key`, `nodkey_credentials` or
+  `nodkey_memory_max`: `⚠ broker restart: short grants end`; a new SSH key
+  name: `⚠ new SSH keys made on the broker`; credentials that the broker
+  loads now and the new data drops; a size of a unit changed by hand that
+  goes back to `1G`), then the changed keys, old → new. `host-unit.py`
+  (run by `host-check.sh`, `host-summary.sh` and `setup.sh`) reads the
+  unit and its drop-ins in `/etc/systemd/system/nodkey.service.d` as files,
+  the way systemd treats these two settings; it prints only the names of
+  settings, credentials and drop-ins, and sizes, never another value of a
+  unit. `host-check.sh` fails a commit whose apply the role would stop, or
+  that would replace a unit changed by hand and lose a credential. The
+  setup of the host instance takes a unit that differs from the unit of
+  the release only in `LoadCredentialEncrypted=` and `MemoryMax=` lines,
+  and lists its credentials and size. `host-apply.sh` (root,
   `on_failure = "pause"`): checks the file again; for a new version it
   first gets the recipes of that release (`host-get-recipe.sh
   --with-pullgate`: the Ansible recipe into
@@ -4999,6 +5659,36 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
   pinned pullgate release on a test build, in a Debian container with
   systemd, a real broker, a fake release server, a fake gh and a fake
   Telegram, and applies the first commit of both data repos.
+- A **takeover** by the host instance: nodkey A is installed, older
+  than the recipe B, and not older than 0.8.0 (`NKH_OLDEST` in
+  `host-lib.sh`, the first release with an Ansible recipe). Never a newer
+  one: the role never goes back. `setup.sh host` says
+  `nodkey A is installed; the first Apply updates it to B (the broker
+  restarts, all grants end)`, gets the Ansible recipe of B, and takes a
+  stock unit of any release from 0.8.0 on (`nodkey_stock_unit_sha256s`
+  of B), or a unit changed by hand whose credentials and `MemoryMax` the data covers. Until the installed nodkey
+  is B, `host-check.sh` and `host-apply.sh` run `check-data` of B with
+  `--installed A`, and refuse any `nodkey_version` but B;
+  `host-apply.sh` does not move this instance (it runs B already), only
+  other instances of the recipe after the playbook. The first question
+  starts with `⚠ nodkey A → B: Apply updates nodkey and restarts the
+  broker; all grants end` (with `nodkey_restart: false`:
+  `⚠ nodkey A → B: Apply updates nodkey` and the line of the restart by
+  hand). `setup.sh broker` still needs the version of the recipe: the
+  host instance comes first.
+- **The broker runs the installed binary.** The role, as root, reads
+  `/proc/MAINPID/exe` of `nodkey.service`: when it ends in ` (deleted)`,
+  or its device and inode are not those of `/usr/local/bin/nodkey`, it
+  marks the restart as due (`restart-due.yml`), so the handler restarts
+  the broker, or says that it is due with `nodkey_restart: false`. A
+  broker that does not run, or that runs the file on disk, is not
+  restarted. `health.sh --binary` (only the host instance) fails, with
+  a fix, when the broker's process does not run the installed file,
+  unless `nodkey_restart` is `false` in the applied `host.yml` (then a
+  note). `host-summary.sh` runs as the check user, which cannot read
+  `/proc/PID/exe` of the broker: it compares `ExecMainStartTimestamp`
+  of the unit (`systemctl show`) with the time the file was last written (mtime), in
+  whole seconds, and shows the restart line and why.
 - The Ansible recipe (`contrib/ansible/`, issue #193) installs nodkey
   on the broker host or an agent machine (THREAT-MODEL.md T53). It is a
   plain role, `contrib/ansible/roles/nodkey`, not an Ansible collection:
@@ -5071,6 +5761,31 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
     the run that takes its line out. It prints each new public key and
     its fingerprint. In `--check` mode it makes nothing and says what it
     would make. It never writes `[key.NAME]` into `broker.toml`.
+  - Broker side, credentials and `MemoryMax` (issue #255):
+    `nodkey_credentials` (a list of names, `^[a-z0-9][a-z0-9-]{0,63}$`,
+    each once, at most 64, not `ssh-NAME` of a key of
+    `nodkey_ssh_keys`) and `nodkey_memory_max` (a size,
+    `^[1-9][0-9]{0,5}[KMGT]$`). With one of them set, the role writes
+    the drop-in `nodkey.service.d/credentials.conf`: an empty
+    `LoadCredentialEncrypted=` and a line `NAME:/etc/nodkey/credentials/NAME.cred`
+    for each name, only when `nodkey_credentials` is set, and
+    `MemoryMax=` only when `nodkey_memory_max` is set. Its name sorts
+    before `ssh-keys.conf`, so the lines of the SSH keys stay; one name
+    always loads the one file `NAME.cred`. With neither key, it removes
+    the drop-in. A changed drop-in writes the restart mark. Before any
+    change (before the install or the update), with a key set, the role
+    checks as root: each listed `.cred` is a plain file of root, not a
+    link (a missing one would stop the broker at its start); no other
+    drop-in in systemd's `DropInPaths` or in `nodkey.service.d` sets the
+    same setting (it would win over the data, or load a credential that
+    the data does not list); and a unit that is not a stock unit (its
+    SHA-256 is not in `stock-units.txt` or the unit of the tag) differs
+    from the unit of the role only in these two settings, comments and
+    empty lines, and every credential that systemd loads for it
+    (`busctl`, after a `daemon-reload`) is in the data. The error names
+    the setting or the credential, never a value of the unit. A
+    `MemoryMax=` of such a unit that the data does not keep gets a
+    warning. Without both keys, the role works as before.
   - Agent side, with `nodkey_ssh_agent_user`: the user unit
     `/etc/systemd/user/nodkey-ssh-agent.service` with `ConditionUser=`,
     enabled for all accounts by a link in
@@ -5089,7 +5804,9 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
     nodkey). A text value may hold only the characters of a path or an
     account name, so no value is an Ansible template, and a config path
     must be in `/etc/nodkey/`. An SSH key name must match
-    `^[a-z0-9][a-z0-9-]{0,31}$`, and its type is one of the four above. It prints no value of the file, and a key
+    `^[a-z0-9][a-z0-9-]{0,31}$`, and its type is one of the four above.
+    A credential name and a size have the patterns above, so neither can
+    add a line to the drop-in. It prints no value of the file, and a key
     name only if it is plain. The role needs ansible-core 2.19 or newer.
   - Its tests: `contrib_ansible_linux_test.go` tests `check-data` and
     `build.sh`; `contrib/ansible/test/ci.sh`, in the CI job `ansible`,
@@ -5252,25 +5969,32 @@ no restart.
 [logins.web]                          # any name
 store = "vault"                       # a store of type bw
 collection = "00000000-0000-0000-0000-000000000000"
+access = ["web-window"]               # blocks with always or window (section 8, "Access blocks")
+
+[[logins.web.items]]                  # optional; the rule of one item
+id = "11111111-1111-1111-1111-111111111111"
+access = ["web-always"]               # this item's access replaces the collection's
+
+[access.web-window]
 clients = ["laptop"]
 ask = "window"                        # always or window
 window = "15m"
 preapprove = true                     # optional; `nodkey preapprove --login` may ask for it
 standing = false                      # optional; standing grants of one item
 
-[[logins.web.items]]                  # optional; the rule of one item
-id = "11111111-1111-1111-1111-111111111111"
-clients = ["laptop"]                  # this item's rule replaces the collection's rule
+[access.web-always]
+clients = ["laptop"]
 ask = "always"
 ```
 
 - `store` must be a `bw` store. `collection` and `id` are UUIDs, in
   upper or lower case.
-- `ask = "never"` is refused, for the collection and for an item: a
-  website login always needs a tap, or a grant that came from a tap.
-- **The item's rule wins, completely** (owner, 2026-11-11). Its
-  `clients`, `ask`, `window`, `preapprove` and `standing` replace the
-  collection's rule. Nothing is merged. A client that is in the
+- `ask = "never"` is refused, for the collection and for an item, also
+  in a block that they list: a website login always needs a tap, or a
+  grant that came from a tap.
+- **The item's rule wins, completely** (owner, 2026-11-11). Its rows (its
+  blocks, or its `clients` and rule in the old form) replace the
+  collection's rows. Nothing is merged. A client that is in the
   collection's `clients` but not in the item's `clients` is refused. The
   item's rule may be looser than the collection's: the owner wrote it for
   that one item. Two rules for one item, in one section or in two, are
@@ -5282,7 +6006,9 @@ ask = "always"
 - An item that leaves the collection is no longer served, even if it has
   its own rule.
 - For now, a change of `[logins.*]` needs a restart: a reload refuses
-  it and names `[logins.*]` (section 14, "Reload"). This ends when the
+  it and names `[logins.*]` (section 14, "Reload"). So does a change of
+  an `[access.*]` block that changes a row of a `[logins.*]` section or
+  item. This ends when the
   broker keeps login grants per item (21.7).
 - `nodkey broker config-diff` lists the changes of `[logins.*]`. A new
   or a removed item rule is marked as one that widens: either rule can

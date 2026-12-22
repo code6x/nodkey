@@ -408,7 +408,7 @@ func checkKeys(cfg *config.Broker, keys map[string]sshauth.Key) (map[string]api.
 	for client := range cfg.Clients {
 		ans := api.KeysAnswer{Keys: []api.Key{}}
 		for _, name := range slices.Sorted(maps.Keys(cfg.Keys)) {
-			if slices.Contains(cfg.Keys[name].Clients, client) {
+			if _, ok := cfg.Keys[name].Row(client); ok {
 				ans.Keys = append(ans.Keys, api.Key{Name: name, PublicKey: keys[name].PublicKey().Marshal()})
 			}
 		}
@@ -471,6 +471,15 @@ func (s *Service) Run(ctx context.Context, core *approval.Core, alert AlertFunc,
 	core.OnRenewed(func(ev audit.Decision) error {
 		if _, err := s.append(ev); err != nil {
 			s.log.Warn("broker: cannot write the decision entry of a Renew; the Renew does not count")
+			return err
+		}
+		return nil
+	})
+	// A Renew tap of a grant that needs more than one counts only when
+	// its approval entry is on disk.
+	core.OnApproval(func(ev audit.Approval) error {
+		if _, err := s.append(ev); err != nil {
+			s.log.Warn("broker: cannot write the approval entry of a Renew tap; the tap does not count")
 			return err
 		}
 		return nil

@@ -447,6 +447,267 @@ of your own. Only your taps count.
    group, send `/setjoingroups` to BotFather and choose **Disable**.
    Then nobody can add the bot to a group.
 
+### More than one approver
+
+A broker that a small team shares can ask each person: list up to 10
+Telegram user IDs in `user_ids`, in place of `user_id`. Each request
+then goes to the private chat of each person, one message each. The
+first valid tap decides. The other messages then say who decided, such
+as "👍 approved for 15 min by Bea at 12:00:00", and lose their buttons.
+Your own message says "by you".
+
+**Any person in the list can approve any request of this broker**,
+unless an `[access.*]` block names its own approvers (see
+[Approvers of a block](#approvers-of-a-block)). So the weakest Telegram
+account in the list decides how safe the broker is. List only people
+who must approve, and check each account as in
+[The approver's Telegram account](#the-approvers-telegram-account).
+
+1. **Each person sends `/start` to the bot.** Each person opens the bot
+   in Telegram and taps **Start**. A bot cannot write to a person who did
+   not. Then find each user ID with the `getUpdates` command of step 4
+   above: one `"from":{"id":...` for each person.
+2. **Make a chat for notices.** With two or more people, `notice_chat_id`
+   is required, so that each notice is one message. Make a group with
+   only these people in it, add the bot, and find its ID as in step 5.
+3. **Write the list.** In `[telegram]`:
+
+   ```toml
+   user_ids = [123456789, 223456789]
+   names = ["Ana", "Bea"]
+   notice_chat_id = -1001234567890
+   ```
+
+   `names` is optional: one name for each user ID, in the same order.
+   A name is 1 to 16 letters, digits, spaces, `.`, `_` or `-`, with at
+   least one letter, starts and ends with a letter or digit, and is not
+   "you".
+   A message shows this name for the person who decided; without it, it
+   shows the user ID. It never shows the name that the person set in
+   Telegram, because each person chooses that name. Never set both
+   `user_id` and `user_ids`.
+
+A change of the list needs a restart of the broker. Before it, run
+`nodkey broker config-diff` ([section 7](#see-what-a-config-change-means)):
+it marks an added person with ⚠. Alerts, such as a stolen bot token, go
+to each person. If a message cannot reach one person (for example, that
+person did not send `/start`, or blocked the bot), the request still
+goes to the others, and the audit log gets an `error` entry with that
+user ID. If it reaches nobody, the request is denied.
+
+### Approvers of a block
+
+Who should approve often depends on the machine and on the secret. A
+personal machine: only its owner. A shared machine: the team approves
+the team's secrets, but a secret of one person only that person. Put
+`approvers` on an `[access.*]` block
+([Move to access blocks](#move-to-access-blocks)). It lists names from
+`[telegram] names`, or user IDs from `user_ids`:
+
+```toml
+[telegram]
+token_file = "${CREDENTIALS_DIRECTORY}/telegram-token"
+user_ids = [111111111, 222222222]
+names = ["Ana", "Bea"]
+notice_chat_id = -1001111111111
+
+[access.ana-laptop]
+clients = ["ana-laptop"]
+approvers = ["Ana"]
+ask = "always"
+
+[access.server-team]
+clients = ["server"]
+approvers = ["Ana", "Bea"]
+ask = "window"
+window = "15m"
+
+[access.server-ana]
+clients = ["server"]
+approvers = ["Ana"]
+ask = "always"
+
+[secret.team-token]
+access = ["ana-laptop", "server-team"]
+
+[secret.ana-token]
+access = ["server-ana"]
+```
+
+(The `store` and `id` of each secret are left out here.)
+
+- The requests of a block go only to its approvers, each in a private
+  chat, and only their taps count. A tap by another person is written
+  to the audit log as `foreign_tap` with cause `not_approver`.
+- A block without `approvers` has every approver, as before.
+- When one request asks for secrets with different approvers, such as
+  `team-token` and `ana-token` from `server`, it is split in **parts**:
+  one message for each set of approvers. Ana gets two messages here, one
+  for each part, and taps each. Each message shows the whole request,
+  and who must approve the other part, such as
+  `✅ part 2: ana-token (access server-ana): Ana`. The request passes
+  only when every part is approved. Any Deny denies all of it. A tap
+  that approves a part shows "Approved. The request waits for its other
+  parts." At the end every message shows who approved each part.
+- "Approve N min" is per part: only when every secret of the part has
+  `window`. A grant ends at its own tap time plus N.
+- A request has at most 5 parts; one with more is denied at once.
+- Revoke, Renew, `/grants`, the warning before the end of a standing
+  grant and the weekly summary follow the approvers of the grant. When a
+  grant has approvers, each person gets the weekly summary in the
+  private chat, with only their grants.
+- `approvers` does not work with ntfy: ntfy has one topic for everyone.
+
+A change of `approvers` can be loaded with `nodkey broker reload`. It
+ends the grants of the rows it changes, and denies their waiting
+requests, so a person you remove cannot approve a request that already
+waits. Before it, run `nodkey broker config-diff`: it marks each row
+whose approvers change with ⚠.
+
+### A group chat for a block
+
+A shared machine: several people use it, and any of them may approve
+its requests. One message in a group chat of these people can be
+easier to follow than one private message each. Put `request_chat_id`
+on the block:
+
+```toml
+[access.server-team]
+clients = ["server"]
+approvers = ["Ana", "Bea"]
+request_chat_id = -1001234567890
+ask = "window"
+window = "15m"
+```
+
+- The block's part of a request goes as **one message to that group**,
+  not to private chats. The message has the line `✅ approvers: Ana or
+  Bea; only their taps count`.
+- **Only the block's approvers' taps count** (every approver of the
+  broker when the block has no `approvers`), checked by user ID. A tap
+  of anyone else in the group, a tap on a forwarded copy, in another
+  chat, on an edited message, or by a bot changes nothing. The audit log
+  gets a `foreign_tap` entry with the `user_id` and the `chat_id`.
+- The first valid tap decides. When the request ends, the message says
+  who decided, such as "👍 approved for 15 min by Bea at 12:00:00", and
+  loses its buttons. A second tap of the same person shows "Your tap
+  already counted."
+- Revoke on the message of a scheduled grant in the group counts only
+  from an approver of the grant: the block's approvers, and, for a
+  request in parts, also the approvers of its other parts (their own
+  messages have no Revoke button). A Revoke only takes access away. The warning before the end of a standing
+  grant, with its Renew button, goes privately to them, as before.
+  `/grants` works only in your private chat with the bot. Notices still
+  go to `notice_chat_id`, and alerts to each approver privately.
+- A request with secrets of a block with a group and of another block
+  is split in parts: one message to the group, and private messages for
+  the other part.
+
+**Who sees a request.** Every member of the group sees each request:
+the machine, the secret names and the lines that the agent wrote (never
+a value). Members who join later see the new requests, and the older
+ones unless the group hides its history. The messages name the
+approvers by `[telegram] names`, or else by their user IDs, so set
+`names`. So:
+
+- **Keep a request group to the block's people and bots.** Invite
+  nobody else. Turn off invite links. When a person leaves the team,
+  remove them from the group and from `approvers` at once.
+- **Keep the bot's privacy mode on**, and do not make the bot an admin.
+  The bot needs only the right to post in the group. Telegram sends
+  button taps to the bot also with privacy mode on. With privacy mode
+  off, every message of the group comes to the bot, and a busy or
+  hostile member could slow down the taps.
+
+**Set it up:**
+
+1. Make a Telegram group with the block's approvers, and add the bot.
+2. Make it a supergroup. Telegram does this when you change some
+   settings of the group, such as "Chat history for new members". The
+   ID of a supergroup starts with `-100`. Then set "Chat history for new
+   members" to **Hidden**, so that a person who joins later does not see
+   the older requests.
+3. Find the ID as for the notice chat (step 5 of
+   [The Telegram bot](#4-the-telegram-bot)): stop the broker, send a
+   message in the group, run the `getUpdates` command, and read
+   `"chat":{"id":-100...`. With privacy mode on, the bot sees only
+   commands, so send `/start@` and the name of your bot.
+4. Put the ID into `request_chat_id`, and run `nodkey broker
+   config-diff`: it marks a new or changed request chat with ⚠.
+5. Start or reload the broker. It asks Telegram for each
+   `request_chat_id` (`getChat`). If the chat is not a supergroup that
+   the bot can open, the broker refuses the config, and the error names
+   the block and the key, such as `[access.server-team]
+   request_chat_id: Telegram cannot open the chat -1001234567890 (...);
+   add the bot to the group, check the ID, and try again`. `nodkey
+   doctor broker` checks the form of the ID, but never calls Telegram.
+
+A reload that changes a row's `request_chat_id` (new, changed or
+removed) ends the grants of that row and denies its waiting requests.
+For a block of a `[logins.*]` section, such a change needs a restart.
+`request_chat_id` does not work with ntfy: ntfy cannot tell who tapped.
+
+### N of M approvals
+
+One tap approves a request. So one approver's Telegram account, if it
+is stolen or misused, is enough. For a strong secret, such as a
+production deploy key, ask for taps by more than one person. Put
+`required_approvals` on the block:
+
+```toml
+[access.prod-deploy]
+clients = ["deploy-box"]
+approvers = ["Ana", "Bea", "Cem"]
+required_approvals = 2
+ask = "always"
+```
+
+- The block's part of a request passes only after taps by **2
+  different approvers** of the block. Without the key, one tap is
+  enough, as before.
+- The message says it from the start: `✅ needs: 2 approvals, each by
+  another of Ana, Bea, Cem; one Deny denies`. A tap that counts shows
+  "Approved 1 of 2. Waits for 1 more." The message does not change
+  while the request waits, so its buttons stay for the others.
+- **The same person counts once.** A second tap of the same person
+  changes nothing, also with another button, and shows "Your tap already
+  counted."
+- **One Deny denies**, from any approver of the block, also from one
+  who approved before.
+- All the taps must come before the request expires. A request whose
+  message did not reach enough approvers (for example, one of them
+  never started the bot) is denied at once.
+- **The grant ends at the earliest end of the taps.** If Ana taps
+  "Approve 15 min" at 12:00 and Bea taps it at 12:02, the grant ends at
+  12:15. If one of them taps "Approve once", there is no grant.
+- When the request ends, every message says who approved, such as
+  "👍 approved once by Ana and Bea at 12:02:10", or, if it did not pass,
+  `approvals: Ana, 1 of 2`.
+- It works in private chats and in a group chat (`request_chat_id`).
+- Scheduled and standing grants need the same taps, and so does
+  **Renew**: each of the 2 approvers taps Renew on their warning. Only
+  a person who approves every block of the grant may renew it; if fewer
+  than 2 people do, make a new grant instead. Any one approver can
+  **Revoke** a grant.
+- A `never` block asks outside its `hours` and over its `max_per_day`;
+  those asks need the same taps.
+- `required_approvals` is at least 1, and at most the number of the
+  block's approvers (all approvers in `[telegram] user_ids` when the
+  block has no `approvers`). A larger number is an error that names the
+  block and the key. A reload that would leave fewer approvers than
+  `required_approvals`, such as one that removes a person from
+  `user_ids`, is refused.
+- A reload that changes `required_approvals`, up or down, ends the
+  grants of the block's rows and denies their waiting requests. For a
+  block of a `[logins.*]` section, such a change needs a restart.
+  `nodkey broker config-diff` marks a lower number with ⚠.
+- Each tap that counts has an `approval` entry in the audit log, and the
+  `decision` entry lists every approver who approved (`approved_by`).
+- Choose N so that the block still works when one person is away:
+  with 2 of 3, two people can approve while the third is on holiday.
+- `required_approvals` does not work with ntfy: ntfy cannot tell who
+  tapped.
+
 ### ntfy in place of the Telegram bot
 
 The broker can send its requests through an [ntfy](https://ntfy.sh)
@@ -746,16 +1007,19 @@ web app of Secrets Manager:
 In the config:
 
 ```toml
-[project.ci]
-store = "main"
-project = "00000000-0000-0000-0000-000000000000"
+[access.laptop-window]
 clients = ["laptop"]
 ask = "window"
 window = "15m"
+
+[project.ci]
+store = "main"
+project = "00000000-0000-0000-0000-000000000000"
+access = ["laptop-window"]
 ```
 
 - `store` must be a store of type `bws`.
-- `ask = "never"` is not allowed here. For a job without a tap, use a
+- A block with `ask = "never"` is not allowed here. For a job without a tap, use a
   `[secret.*]` section for that one secret.
 - One project may be in one `[project.*]` section only.
 
@@ -1122,25 +1386,31 @@ account.
 7. **Add the collection to `broker.toml`** (DESIGN.md section 21.2):
 
    ```toml
-   [logins.web]
-   store = "vault"
-   collection = "00000000-0000-0000-0000-000000000000"
+   [access.web-window]
    clients = ["laptop"]
    ask = "window"
    window = "15m"
    preapprove = true
 
-   [[logins.web.items]]
-   id = "11111111-1111-1111-1111-111111111111"
+   [access.web-always]
    clients = ["laptop"]
    ask = "always"
    preapprove = true
+
+   [logins.web]
+   store = "vault"
+   collection = "00000000-0000-0000-0000-000000000000"
+   access = ["web-window"]
+
+   [[logins.web.items]]
+   id = "11111111-1111-1111-1111-111111111111"
+   access = ["web-always"]
    ```
 
-   `store` is a store of type `bw`. `ask = "never"` is refused for
-   logins. An item's own rule replaces the rule of the collection
-   completely. A change of `[logins.*]` needs a restart of the broker:
-   a reload refuses it. Putting an item into the collection needs no
+   `store` is a store of type `bw`. A block with `ask = "never"` is
+   refused for logins. An item's own `access` replaces the one of the
+   collection completely. A change of `[logins.*]`, also of a block that
+   it lists, needs a restart of the broker: a reload refuses it. Putting an item into the collection needs no
    change of the config.
 
 8. **One login after one tap, for a browser that waits only a short
@@ -1319,8 +1589,8 @@ known_hosts = "/etc/nodkey/known_hosts"
 
 [telegram]
 token_file = "${CREDENTIALS_DIRECTORY}/telegram-token"
-user_id = 123456789                 # the approver
-notice_chat_id = 123456789          # optional; default: the approver's chat
+user_id = 123456789                 # the approver; or user_ids = [...] (section 4, "More than one approver")
+notice_chat_id = 123456789          # optional; default: the approver's chat; required with two or more approvers
 timeout = "120s"                    # secrets
 ssh_timeout = "90s"                 # SSH signatures
 
@@ -1366,20 +1636,26 @@ server = "https://app.infisical.com"
 client_id = "00000000-0000-0000-0000-000000000000" # of the machine identity
 client_secret_file = "${CREDENTIALS_DIRECTORY}/infisical-secret"
 
-[secret.github-token]
-store = "main"
-id = "00000000-0000-0000-0000-000000000000"
+[access.laptop]                     # a block: these machines, this rule
+clients = ["laptop"]
+ask = "always"
+
+[access.laptop-window]
 clients = ["laptop"]
 ask = "window"
 window = "15m"
-preapprove = true                   # new in 0.3.0; optional; default false: allows `nodkey preapprove`
+preapprove = true                   # optional; default false: allows `nodkey preapprove`
+
+[secret.github-token]
+store = "main"
+id = "00000000-0000-0000-0000-000000000000"
+access = ["laptop-window"]          # the blocks that may ask for it
 
 [secret.deploy-token]
 store = "op"
 id = "abcdefghijklmnopqrstuvwxyz"   # the ID of the item, never its name
 field = "password"                  # optional; a field's ID or title; default "password"
-clients = ["laptop"]
-ask = "always"
+access = ["laptop"]
 
 [secret.ci-token]
 store = "inf"
@@ -1387,14 +1663,11 @@ project = "00000000-0000-0000-0000-000000000000" # the ID of the project
 environment = "prod"                # the slug
 path = "/"                          # required; no default
 name = "CI_TOKEN"
-clients = ["laptop"]
-ask = "always"
+access = ["laptop"]
 
 [key.deploy]
 file = "${CREDENTIALS_DIRECTORY}/ssh-deploy"
-clients = ["laptop"]
-ask = "window"
-window = "15m"
+access = ["laptop-window"]
 hosts = ["web-1", "web-2"]          # optional; empty means any known host
 ```
 
@@ -1407,7 +1680,9 @@ from [section 3](#the-tls-key-of-the-broker). The home directories of
 the stores are in `stores`, next to `audit_log`.
 
 **`[telegram]`.** `token_file` and `user_id` come from
-[section 4](#4-the-telegram-bot). `notice_chat_id` is optional. For
+[section 4](#4-the-telegram-bot). `notice_chat_id` is optional, except
+with two or more approvers in `user_ids`
+([section 4](#more-than-one-approver)). For
 ntfy, use `[ntfy]` in its place
 ([section 4](#ntfy-in-place-of-the-telegram-bot)).
 `timeout` is how long a request for secrets waits for your tap: 15
@@ -1462,15 +1737,32 @@ each message as `machine:`.
 message shows. `store` names a store section, and `id` is the UUID of
 the item in that store (for `1password`, the 26-character ID of the
 item, and `field` may name the field; for `infisical`, no `id`, but
-`project`, `environment`, `path` and `name`). `clients` lists the clients that
-may ask for it.
+`project`, `environment`, `path` and `name`). `access` lists the
+`[access.*]` blocks that may ask for it.
 
-**`[key.NAME]`.** `file` is the credential with the SSH key. `clients`
-lists the clients that may use it. `hosts` lists the names in the
+**`[key.NAME]`.** `file` is the credential with the SSH key. `access`
+lists the blocks that may use it. `hosts` lists the names in the
 broker's `known_hosts` that it may log in to; without `hosts`, it may
-log in to every host there.
+log in to every host there. `hosts` stays on the key, not on a block.
 
-**The rule of each secret and key, `ask`**
+**`[access.NAME]`.** A block: a set of clients and one rule
+([DESIGN.md section 8](../DESIGN.md#access-blocks)). Each
+`[secret.*]`, `[key.*]`, `[project.*]` and `[logins.*]` section, and each
+logins item, lists the blocks it allows with `access = [...]`. A client
+may be in only one of the blocks that a section lists; nothing is
+merged between blocks. Each (client, section) pair is one row, with the
+rule of its block. One edit of a block changes the rows of every section
+that lists it: check the change with `nodkey broker config-diff`
+([below](#see-what-a-config-change-means)), which lists each row. A
+block that no section lists is a warning, not an error.
+
+The old form, `clients` and the rule keys directly on a section, still
+works, but it is deprecated: the broker logs a warning for each such
+section at the start and at each reload, and `nodkey doctor broker`
+shows it. A section has either `access` or the old form, never both.
+See [Move to access blocks](#move-to-access-blocks).
+
+**The rule of each block, `ask`**
 ([DESIGN.md section 8](../DESIGN.md#8-rules-and-grants)):
 
 - `"always"`: ask for each request. The buttons are **Approve once** and
@@ -1480,31 +1772,47 @@ log in to every host there.
   same secret, or the same key, host and remote user, for N minutes.
 - `"never"`: do not ask. This is an open door for that one secret or key
   ([DESIGN.md section 12](../DESIGN.md#12-decision-3-unattended-runs)).
-  It needs exactly one client, and a key needs `hosts`. It can have
-  `hours`, `max_per_day` and `notify`.
+  A `"never"` block needs exactly one client, and a key with a `"never"`
+  row needs `hosts`. One store item may have one `"never"` row, in all
+  sections. A project, a logins section and a logins item cannot list a
+  `"never"` block. It can have `hours`, `max_per_day` and `notify`.
+  `hours` and `max_per_day` count per (client, section): two secrets
+  that share a block do not share their uses.
 
-Two more examples. A secret in the `bw` store, and a nightly job on a
-machine of its own (`backup-1`) that gets its secret without a tap:
+Two more examples. A secret in the `bw` store, and one person with two
+machines who wants one script on both: the desktop runs a nightly job
+that gets the secret without a tap, and the laptop asks each time. Both
+ask for `crm-read`, and each gets the rule of its own block:
 
 ```toml
 [secret.npm-token]
 store = "vault"
 id = "11111111-1111-1111-1111-111111111111"   # a login item; nodkey hands out its password
-clients = ["laptop"]
-ask = "always"
+access = ["laptop"]
 
-[client.backup-1]
+[client.desktop]
 pin = "sha256:...base64..."
 
-[secret.backup-token]
-store = "backup-job"
-id = "22222222-2222-2222-2222-222222222222"
-clients = ["backup-1"]
+[access.desktop-nightly]
+clients = ["desktop"]     # "never": exactly one client
 ask = "never"
 hours = "03:00-03:20"     # local time of the broker; outside these hours, it asks
 max_per_day = 1           # more uses in a day ask again
 notify = true             # the default: a silent notice for each use
+
+[secret.crm-read]
+store = "backup-job"
+id = "22222222-2222-2222-2222-222222222222"
+access = ["laptop", "desktop-nightly"]
 ```
+
+A second laptop that should also ask each time is one change: add it to
+`clients` of `[access.laptop]`. No secret changes. But the new laptop
+then gets a row in every section that lists `[access.laptop]`, here also
+`deploy-token`, `ci-token` and `npm-token`. Check the rows with `nodkey
+broker config-diff` before the reload
+([below](#see-what-a-config-change-means)).
+
 
 The broker is strict, so that a typo never turns a rule off. An unknown
 key, a key in upper case, or a key that is not below the header of its
@@ -1598,6 +1906,23 @@ change. An example:
   SSH key "deploy": host "web-2" removed
 ```
 
+When a section lists `[access.*]` blocks, in the old or the new config,
+config-diff compares its rows: one line for each (client, section) row
+that is added, removed or changed. One change of a block can change many
+rows, and each of them gets its line. A row that goes to `"never"` gets
+its own line with NO tap:
+
+```text
+⚠ secret "crm-read": client "laptop" may now ask for it (access "laptop"), ask = "always"
+⚠ secret "crm-read": client "desktop" may now ask for it (access "desktop-nightly"), ask = "never"
+⚠ secret "crm-read": client "desktop" gets it with NO tap (access "desktop-nightly"), with notify true, max_per_day 1, hours "03:00-03:20"
+⚠ secret "crm-write" client "desktop": notify changed from true to false
+  secret "npm-token" client "laptop": now through access "laptop" (was the old form)
+```
+
+A row that changes to `"never"` gets the NO tap line and the line of the
+rule change (`new rule: never ask ...`).
+
 A line about a new or changed secret, `[project.*]` or `[logins.*]`
 names what it reads in the store: the item ID (or the project ID or
 collection ID), shortened to its last 8 characters, such as `…3f9a1c2e`.
@@ -1617,6 +1942,76 @@ and 2 when a config cannot be read or is not valid. It reads no
 credential, needs no root, and uses no network. Like `nodkey broker
 check --files`, it needs the files to be owned by the user that runs it,
 or by root.
+
+### Move to access blocks
+
+A config in the old form, with `clients` and the rule keys directly on
+each section, still works. But the broker warns about each such section
+at the start, at each reload, and in `nodkey doctor broker`, and a later
+release removes the old form. `nodkey broker config-migrate` prints the
+whole config with `[access.*]` blocks: one block for each set of clients
+and rule that is the same in several sections. It changes no file, and
+it does not keep the comments of the old file.
+
+For example, before: one secret for two machines needed two sections,
+with two names, so each machine had to ask for its own name:
+
+```toml
+[secret.crm-read]
+store = "vault"
+id = "11111111-1111-1111-1111-111111111111"
+clients = ["desktop"]
+ask = "never"
+hours = "03:00-03:20"
+max_per_day = 1
+
+[secret.crm-read-laptop]
+store = "vault"
+id = "11111111-1111-1111-1111-111111111111"
+clients = ["laptop"]
+ask = "always"
+```
+
+After: one section, and both machines ask for `crm-read`:
+
+```toml
+[access.laptop]
+clients = ["laptop"]
+ask = "always"
+
+[access.desktop-nightly]
+clients = ["desktop"]
+ask = "never"
+hours = "03:00-03:20"
+max_per_day = 1
+
+[secret.crm-read]
+store = "vault"
+id = "11111111-1111-1111-1111-111111111111"
+access = ["laptop", "desktop-nightly"]
+```
+
+`config-migrate` makes the blocks but does not merge sections: merge
+them by hand, as above, and change the name in the scripts of the
+laptop. The steps, as root on the broker host:
+
+```sh
+mkdir -m 700 /etc/nodkey/new
+cp /etc/nodkey/known_hosts /etc/nodkey/new/
+runuser -u nodkey -- nodkey broker config-migrate --config /etc/nodkey/broker.toml > /etc/nodkey/new/broker.toml
+nodkey broker config-diff /etc/nodkey /etc/nodkey/new
+nodkey broker check --files /etc/nodkey/new --credentials /etc/nodkey/credentials
+```
+
+config-diff must show no line with `⚠`: the rows stay the same, and
+only their block changes (`now through access ...`). Then copy the new
+`broker.toml` to `/etc/nodkey/` and reload the broker
+([section 10](#change-the-config-without-a-restart)). Every row moves
+to a block, so every grant ends at this reload, standing and scheduled
+grants too: the next request asks again. Ask for the standing grants of
+nightly jobs again (`nodkey preapprove`, section 11) before their next
+run. A
+change of a `[logins.*]` section needs a restart.
 
 ## 8. The systemd unit
 
@@ -1712,6 +2107,9 @@ Anyone who can use your Telegram account can approve
   phone.
 - Turn on two-step verification (**Settings → Privacy and Security**),
   and a passcode for the app.
+- With more than one approver (`user_ids`), each person in the list must
+  do all of this: each account can approve every request alone, or with
+  `approvers` on the blocks, every request of that person's blocks.
 
 ### The ntfy request topic
 
@@ -1960,7 +2358,8 @@ It asks the broker to end every grant (with `SIGUSR1`), and waits for
 the result. Each grant gets a `grant_ended` entry with the cause
 `revoked`, and you get one alert. After it, each request needs your tap
 again. With Telegram, the **Revoke all** button under the answer to
-`/grants` does the same from your phone. A broker older than this
+`/grants` does the same from your phone. With more than one approver, only
+the first of `user_ids` gets this button. A broker older than this
 command refuses: update it first
 ([section 13](#a-new-version-of-nodkey)). Until then, `systemctl stop
 nodkey` ends every grant of the old broker.
@@ -1989,8 +2388,9 @@ To check a config before you use it, run `nodkey broker check`
   The command prints why, and exits with 1. The journal says why too. Fix
   the config, and run the command again.
 
-A reload can change `[client.*]`, `[secret.*]`, `[key.*]`, `[project.*]` and
-`known_hosts`. A change of `listen`, `tls_key`, `audit_log`,
+A reload can change `[client.*]`, `[access.*]`, `[secret.*]`, `[key.*]`,
+`[project.*]` and `known_hosts`. A change of a block that a `[logins.*]`
+section or item lists is a change of `[logins.*]`: it needs a restart. A change of `listen`, `tls_key`, `audit_log`,
 `[telegram]`, `[ntfy]`, `[updates]`, `[preapprove]`, `[standing]` or a
 `[store.*]` section needs a restart: the reload refuses it, and says so.
 A new key file in `${CREDENTIALS_DIRECTORY}` also needs a restart, because
@@ -2055,7 +2455,11 @@ One `pullgate bootstrap --recipe` command sets up one or both
 - `setup.sh` runs once, as root, when `pullgate bootstrap --recipe`
   sets up an instance, before it writes the instance config. It checks
   what were steps by hand: the installed nodkey is the version of the
-  recipe; `/etc/nodkey/broker.toml` and `known_hosts` are plain files,
+  recipe (the host instance also takes an older one, from 0.8.0 on:
+  [Take over a host with an older nodkey](#take-over-a-host-with-an-older-nodkey));
+  for the host instance, the unit is the unit of the release, or
+  differs from it only in `LoadCredentialEncrypted=` and `MemoryMax=`
+  lines ("The host instance" below); `/etc/nodkey/broker.toml` and `known_hosts` are plain files,
   with the `known_hosts` line and one `audit_log` line at the top; the
   check user can read them; `health.sh` passes. Each problem is a line
   `PROBLEM:` with its fix. Then bootstrap writes no config and enables
@@ -2077,9 +2481,10 @@ approve its own requests.
 - `[telegram]` and `[ntfy]`: the approver, the bot, the server, the
   topics, the token file and the timeouts;
 - a new or changed `[store.*]` (a removed store is allowed);
-- a new credential, such as a new SSH key file
+- a new credential name, such as a new SSH key file
   ([Encrypted credentials](#encrypted-credentials)), and a change of
-  the unit;
+  the unit. A new **value** for a name that the unit loads can come
+  from the repo ([Credentials from the config repo](#credentials-from-the-config-repo));
 - a new version of nodkey or of the recipe, unless the host instance
   runs ([The host instance](#the-host-instance)).
 
@@ -2160,7 +2565,9 @@ NAME` shows the recipe and its version in the line `recipe:`.
 
 **Updates.** With the host instance, a new `nodkey_version` in
 `host.yml` updates nodkey and moves both instances to the recipe of the
-new version ([The host instance](#the-host-instance)). Without it, after
+new version ([The host instance](#the-host-instance)). A host with an
+older nodkey (from 0.8.0 on) can start with the host instance of a newer
+recipe: [Take over a host with an older nodkey](#take-over-a-host-with-an-older-nodkey). Without it, after
 you update nodkey (section 13), move the instance to the recipe of the
 same version, as root:
 
@@ -2180,8 +2587,9 @@ The question shows the commit, and then the change list of
 tap **Apply**:
 
 - `⚠ needs a broker restart: short grants end`: the change needs a
-  restart, so every open grant ends, and requests that wait for a tap
-  are denied.
+  restart, so the grants of an "Approve N min" tap and the login
+  pre-approvals end, and requests that wait for a tap are denied.
+  Standing and scheduled grants come back.
 - A line about a secret names its item by the last 8 characters of its
   ID, such as `item …3f9a1c2e`. Check that it is the item you made
   ([See what a config change means](#see-what-a-config-change-means)).
@@ -2197,12 +2605,156 @@ tap **Apply**:
   can add a line to a change that you expect. Each `⚠` line widens
   access, or is a change that nodkey does not know.
 
+- `⚠ credential "NAME": ...`: a value from `credentials/` of the repo
+  ([Credentials from the config repo](#credentials-from-the-config-repo)).
+  Read it as any other `⚠` line.
+
 pullgate reports each apply, rollback and failure on its bot. After a
 failed rollback, the instance is paused: the broker host needs root.
 The way back by hand: `pullgate status nodkey-broker --pause` first, so
 that pullgate does not undo the edit; then edit `/etc/nodkey` and run
 `nodkey broker reload` or `systemctl restart nodkey`; then commit the
 same files to the repo, and run `pullgate status nodkey-broker --resume`.
+
+### Credentials from the config repo
+
+The broker config instance can also install the **values** of the
+broker credentials from the config repo: the bot token, the ntfy token,
+the TLS key, the store tokens and the SSH keys. Each value is in
+`credentials/NAME.age`, next to `broker.toml`, encrypted with
+[age](https://age-encryption.org) to a key that only the broker host
+has. The ciphertext is of no use to anyone else, so git, a pull request
+and pullgate's question can carry it. You rotate a token with a commit
+and a tap, with no shell on the broker host.
+
+A repo with no `credentials/` folder works as before.
+
+**What you need:** age 1.3.0 or newer on the device where you encrypt
+(a laptop, or a phone with a shell app, such as Termux on Android). The
+host key is of age's post-quantum type (`age1pq1...`): a ciphertext stays
+in the git history for good. Older age versions do not know it.
+
+#### Set it up once
+
+1. `setup.sh` of `pullgate bootstrap --recipe` makes the age identity of
+   the host once, as the systemd credential
+   `/etc/nodkey/credentials/age-identity.cred`, and prints its
+   recipient (the public key, a long line that starts with `age1pq1`).
+   It keeps an identity that is there. On a host that has the recipe
+   already, run the same `pullgate bootstrap` again
+   ([Install](#install)): `setup.sh` also writes the host settings and
+   `/etc/nodkey/age-recipient`, which `check.sh` needs. To print the
+   recipient again, as root:
+
+   ```sh
+   nodkey broker age-recipient
+   ```
+
+2. Put the recipient into `credentials/recipient.txt` of the config
+   repo, and commit it. `check.sh` refuses a `recipient.txt` that is not
+   the recipient of the host: else a writer of the repo could swap it for
+   a key of their own, and read the next value that you encrypt.
+
+3. Check the host settings, as root:
+   `/etc/pullgate-recipes/nodkey-broker/settings.toml`. `setup.sh`
+   wrote it with the defaults. `credential_with_key` is the
+   `--with-key` of each new `.cred` (`host+tpm2` or `host`, see
+   [Encrypted credentials](#encrypted-credentials)). `credential_signers`
+   is below. The repo can never change this file.
+
+The names are the names of the `LoadCredentialEncrypted=NAME:` lines of
+the unit (or a drop-in) whose file is `/etc/nodkey/credentials/NAME.cred`,
+such as `telegram-token` or `bws-token`. A new name is still a step on
+the host: add the line to the unit first.
+
+#### Rotate a credential
+
+1. Make the new value at its service (such as `/revoke` in BotFather,
+   [A new bot token](#a-new-bot-token)).
+2. On your own device, in a clone of the config repo, encrypt it. age
+   reads the value from what you type (or paste); end with Enter and
+   Ctrl-D. The value never goes to a file, a command line or the shell
+   history:
+
+   ```sh
+   age -a -R credentials/recipient.txt -o credentials/telegram-token.age
+   ```
+
+   nodkey drops one line break at the end of the value. For a key file,
+   give the file: `age -a -R credentials/recipient.txt -o
+   credentials/ssh-deploy.age deploy.key`, then remove the plain file.
+3. Commit the file and push it (or open a pull request, and merge it).
+   Never commit the plain value: `check.sh` refuses any file in
+   `credentials/` but `NAME.age`, `NAME.age.sig`, `recipient.txt` and
+   `README.md`.
+4. pullgate asks you. The question shows one line per change, by name
+   only, and `⚠ needs a broker restart` first:
+
+   ```text
+   ⚠ needs a broker restart: short grants end
+   ⚠ credential "telegram-token" (the approval bot): changed
+   ```
+
+   Tap **Apply** only when you made this change. `apply.sh` decrypts the
+   file in memory, makes `/etc/nodkey/credentials/NAME.cred` with
+   `systemd-creds encrypt`, and restarts the broker. When the broker
+   does not start with the new value, `health.sh` puts the old `.cred`
+   files back and restarts again, and pullgate rolls back.
+5. Revoke the old value at its service.
+
+The other lines: `new in the repo` (no value from the repo before; it
+replaces a value that you placed by hand), `removed from
+the repo (the host keeps it)` (to remove the credential, remove the file
+on the host, as root), and `changed back to a value that was in use
+before`. That last one is an older ciphertext, for example from a
+revert: it holds an older value, which may be revoked, or known to
+someone who could read it then. Tap **Skip** when you did not ask for
+it.
+
+#### Who may change a credential
+
+The recipient is public: anyone who can write the repo can encrypt a
+value of their own, such as their own bot token, which would send the
+approval questions to their bot. Your tap is the guard. When other
+people or tools can write the repo, also set signers: list the public
+SSH keys that may sign, as root, in the host settings:
+
+```toml
+credential_signers = ["ssh-ed25519 AAAAC3Nza... owner-laptop"]
+```
+
+Then each `NAME.age` needs `NAME.age.sig`, signed for its name:
+
+```sh
+ssh-keygen -Y sign -f ~/.ssh/id_ed25519 -n nodkey-credential:telegram-token credentials/telegram-token.age
+```
+
+`check.sh`, and `apply.sh` again as root, refuse a file with no
+signature, with a signature by another key, or for another name. A
+signature does not stop an old ciphertext with its old signature: read
+the `changed back` line.
+
+#### Rebuild a broker host
+
+A new host has a new identity: values encrypted to the old one cannot be
+decrypted there.
+
+1. Set up the broker host by hand first (sections 3 to 10): the broker
+   must start before the bootstrap, so place at least the credentials
+   that the live config names (the TLS key, the bot or ntfy token, the
+   store tokens) with `systemd-creds encrypt`, as root. Then set up the
+   recipe as above. `setup.sh` prints the new recipient.
+2. Put it into `credentials/recipient.txt`, and encrypt each value
+   again to it (step 2 of "Rotate a credential"). If the old host was
+   lost or stolen, make new values first: whoever has its disk and the
+   git history may have the old ones.
+3. Commit, and tap **Apply**. Every credential is `new in the repo` on
+   the first apply: it replaces the value that you placed by hand.
+
+The host keeps two things for this, both without a secret: its
+recipient in `/etc/nodkey/age-recipient`, and the SHA-256 of each
+applied file in `/etc/nodkey/pullgate-credentials`. Back up neither the
+identity nor the `.cred` files with the git history in the same place.
 
 ### The host instance
 
@@ -2245,21 +2797,76 @@ nodkey_restart: true
 A CI check in the data repo can run `check-data` of the Ansible recipe
 on `host.yml`. It is only a help: the gate is your tap.
 
+The credentials and the memory limit of the broker are data too
+(contrib/ansible/README.md, "Credentials and MemoryMax"):
+
+```yaml
+nodkey_credentials: [broker-tls-key, telegram-token, ssh-deploy]
+nodkey_memory_max: "2G"
+```
+
+- `nodkey_credentials` loads only these credentials, each NAME from
+  `/etc/nodkey/credentials/NAME.cred`. It replaces all lines of the
+  unit, also `ssh-deploy`: list `ssh-deploy` here, or `deploy` in
+  `nodkey_ssh_keys`. Leave it out to keep the lines of the unit.
+- `nodkey_memory_max` sets `MemoryMax=`. Leave it out to keep `1G`.
+- A change of either key restarts the broker. You still put each
+  `.cred` file on the host as root (section 5): a missing file stops the
+  apply before any change.
+- Set them in the data, not in a drop-in of your own: an apply stops
+  when another drop-in sets the same setting.
+
+**A unit that was changed by hand.** If `/etc/systemd/system/nodkey.service`
+differs from the unit of the release only in `LoadCredentialEncrypted=`
+and `MemoryMax=` lines, setup takes it, and lists its credentials and
+its size. Put them into `host.yml` before the first apply:
+`nodkey_credentials` with every credential that it loads (an SSH key
+`ssh-NAME` may be `NAME` in `nodkey_ssh_keys`), and `nodkey_memory_max`
+for its size. The first apply then replaces the unit with the unit of
+the release. If a credential is missing from the list, the check fails,
+and you get no question; the role would stop before any change too. A
+size that you leave out goes back to `1G`, and the question says so with
+a `⚠` line. Any other change of the unit, such as `Environment=`, fails
+the setup: keep it in a drop-in, such as `local.conf`.
+
 #### What the host instance does
 
 - `host-check.sh` (check user): the files of the layout above, `check-data`
-  of the installed nodkey's Ansible recipe, and the rules above.
+  of the installed nodkey's Ansible recipe (on a takeover: of the
+  recipe's version, with `--installed` of the installed nodkey), and the
+  rules above. It also
+  fails when the apply would stop before any change (another drop-in that
+  sets a setting of the data, a unit changed by hand in another setting),
+  or would replace a unit changed by hand and lose a credential.
 - `host-summary.sh` (check user): the change list. The `⚠` lines come
   first:
   - `⚠ the last apply failed part way: a broker restart may be due`: a
     commit failed, and is held. The next apply finishes the work.
+  - `⚠ nodkey A → B: Apply updates nodkey and restarts the broker; all
+    grants end`: the first question of a takeover. With
+    `nodkey_restart: false`, the line says only `Apply updates nodkey`,
+    and the next line says that the restart is due, and you do it by hand.
   - `⚠ broker restart: short grants end`: a new version, a new unit, or a
-    change of `nodkey_ssh_keys` or `nodkey_ssh_key_with_key`. Every open
-    grant ends, and requests that wait for a tap are denied. With
+    change of `nodkey_ssh_keys` or `nodkey_ssh_key_with_key`. The grants
+    of an "Approve N min" tap and the login pre-approvals end, and
+    requests that wait for a tap are denied. With
     `nodkey_restart: false` the line says that the restart is due, and
-    you do it by hand.
+    you do it by hand. The line also comes when the broker started
+    before `/usr/local/bin/nodkey` last changed (such as after
+    `nodkey update` by hand, with no restart): it may run an older
+    binary. The question says so in a line of its own. When the check
+    cannot ask systemd (such as in pullgate's check sandbox), the
+    question says that it cannot tell, with no `⚠`; the Apply still
+    restarts a broker that runs an older binary.
   - `⚠ new SSH keys made on the broker: NAMES`: the role makes a new SSH
     key on the broker for each new name.
+  - `⚠ credentials that the broker loses at the restart: NAMES`: the
+    broker loads them now, and `nodkey_credentials` does not list them.
+  - `⚠ MemoryMax goes back to 1G of the unit`: a unit changed by hand
+    has another size, and `nodkey_memory_max` is not set.
+  - The broker restart line also comes for a change of
+    `nodkey_credentials` or `nodkey_memory_max`, and the question says
+    what the drop-in `credentials.conf` does.
   - Then the changed keys, old → new. On the first apply, all values.
 - `host-apply.sh` (root): for a new version, it first gets the recipes
   of that release and checks them: the Ansible recipe into
@@ -2272,8 +2879,53 @@ on `host.yml`. It is only a help: the gate is your tap.
   version never runs with an older nodkey. When the playbook fails, both
   instances stay on the recipe they had, and the instance pauses at that
   commit (`on_failure = "pause"`): fix it with a new commit.
-- `health.sh` of the broker config instance checks that the broker runs
-  `/etc/nodkey/broker.toml` after the apply.
+- `health.sh --binary` checks that the broker runs
+  `/etc/nodkey/broker.toml` after the apply, and that its process runs
+  the installed `/usr/local/bin/nodkey`, not a file that was replaced
+  since it started. It fails with a fix, and the instance pauses.
+  With `nodkey_restart: false` in `host.yml` it passes, with a note:
+  you restart the broker by hand.
+- The role, as root, compares the broker's process with
+  `/usr/local/bin/nodkey` (`/proc/PID/exe`). When it runs an older file
+  (`nodkey update` or `install.sh` by hand, with no restart), the role
+  restarts the broker at the end of the play, or says that the restart
+  is due with `nodkey_restart: false`. With no change, it never
+  restarts the broker.
+
+#### Take over a host with an older nodkey
+
+A broker host that was set up by hand, on an older nodkey, moves to the
+host instance with no root shell after the setup. The host instance
+takes an installed nodkey A that is older than the recipe B, from 0.8.0
+on (the first release with an Ansible recipe). Never a newer one: the
+role never goes back. The broker config instance still needs the
+recipe of the installed version.
+
+The order:
+
+1. The host instance first. Run `pullgate bootstrap --recipe` with the
+   recipe of B, the version that you want, and only the line
+   `--instance nodkey-host`. Its setup says
+   `ok: nodkey A is installed; the first Apply updates it to B (the
+   broker restarts, all grants end)`, and gets the Ansible recipe of B.
+   It takes the stock unit of any release from 0.8.0 on, and says that
+   the first Apply replaces it with the unit of B. A unit changed by hand
+   follows the rules of
+   [The data repo of the host instance](#the-data-repo-of-the-host-instance):
+   put its credentials and `MemoryMax` in `host.yml` first.
+2. The first commit of the data repo: `nodkey_version` must be B. A
+   newer version comes in a later commit. The question starts with
+   `⚠ nodkey A → B: Apply updates nodkey and restarts the broker; all
+   grants end`. Tap **Apply**: the playbook of B runs
+   `nodkey update --version B` with the installed nodkey A, installs the
+   unit of B, and restarts the broker. `health.sh --binary` checks that
+   the broker runs the new file.
+3. Then the broker config instance: run `pullgate bootstrap --recipe`
+   with the recipe of B and only the line `--instance nodkey-broker`.
+
+If the broker runs an older binary than the file on disk (you ran
+`nodkey update` or `install.sh` by hand, with no restart), the next
+Apply of the host instance restarts it.
 
 Read the question as in [Read the question](#read-the-question): tap
 **Skip** on a `⚠` line or a version that you did not ask for. When an
@@ -2562,12 +3214,15 @@ never leaves the broker: the command gets only the code.
    store = "vault"                     # a store of type bw
    id = "11111111-1111-1111-1111-111111111111"   # the ID of the login item
    totp = true
+   access = ["laptop-otp"]
+
+   [access.laptop-otp]
    clients = ["laptop"]
    ask = "always"                      # needed: one tap per code
    preapprove = true                   # optional: a batch with one tap
    ```
 
-   `totp = true` works only with a `bw` store, and needs
+   `totp = true` works only with a `bw` store, and takes only blocks with
    `ask = "always"` and no `standing = true`. Name the section after what
    the code is for: the message shows the name.
 3. **Use it**, on the agent machine:
@@ -2681,18 +3336,21 @@ you approve it once: this client may use these secrets in these daily or
 weekly windows, N times in each window, until a date. It works for an
 SSH key too: see "An SSH key in a nightly job" below.
 
-Turn it on for the secret, in `broker.toml`. It is off by default, and
-it is a separate flag from `preapprove`. The rule must have `ask =
-"always"` or `ask = "window"`. The `[standing]` section must be there,
+Turn it on in the block of the secret, in `broker.toml`. It is off by
+default, and it is a separate flag from `preapprove`. The rule must have
+`ask = "always"` or `ask = "window"`. The `[standing]` section must be there,
 also when it is empty: without it, no standing grant is allowed. These
 are its keys and their defaults:
 
 ```toml
-[secret.backup-token]
-# ...
+[access.backup-standing]
 clients = ["backup"]
 ask = "always"
 standing = true
+
+[secret.backup-token]
+# ...
+access = ["backup-standing"]
 
 [standing]
 max_days = 90                       # from now to the end date; at most 366
@@ -2793,10 +3451,8 @@ for the key, in `broker.toml`:
 ```toml
 [key.deploy]
 # ...
-clients = ["backup"]
-ask = "always"
+access = ["backup-standing"]        # the block above, with standing = true
 hosts = ["web-1"]
-standing = true
 ```
 
 Ask for the grant as the job user, with `--key`, `--user` and `--host`:
@@ -2875,9 +3531,96 @@ Things to know:
   standing grant, with the machine, the secrets, the windows, the last
   use and the end. Once a week, at `summary`, the same list comes as a
   silent message. The list never shows a token.
-- A broker restart drops all standing grants, as it drops scheduled
-  grants. The stop notice lists them. Then make new grants. Keeping
-  them over a restart is issue #111.
+- A standing grant survives a broker restart, as a scheduled grant does:
+  the same token, uses and end. It is dropped when the approvals that it
+  got are not enough for the approvers in the config of now. To end every
+  grant at once, use `nodkey revoke --all`.
+
+### One machine, two brokers
+
+One machine can be a client of two brokers: for example your own
+broker, and a broker that a small team shares. Each broker has its own
+client config, and each config has its own `tls_key`. Make the second
+key and config as in
+[The key and the config of the client](#the-key-and-the-config-of-the-client),
+with other file names, and ask the owner of the second broker to add
+the pin of the new key:
+
+```sh
+nodkey keygen --out ~/.config/nodkey/team.key
+```
+
+`~/.config/nodkey/team.toml`, mode `0600`:
+
+```toml
+broker = "192.0.2.20:7743"
+broker_pin = "sha256:H7k1...base64..."
+tls_key = "~/.config/nodkey/team.key"
+```
+
+Choose the config of a command with `--config FILE` or the variable
+`NODKEY_CONFIG=FILE`. The path must be absolute. The flag wins over the
+variable, and the variable wins over `~/.config/nodkey/client.toml`. The
+client commands `run`, `ssh-grant`, `ssh-agent`, `preapprove` and
+`doctor` take both:
+
+```sh
+nodkey run --config ~/.config/nodkey/team.toml --secret GH_TOKEN=github-token -- gh repo list
+NODKEY_CONFIG=~/.config/nodkey/team.toml nodkey doctor
+```
+
+The shell expands `~` in these two forms. In a quoted path, or in a
+file such as the systemd unit, write the full path.
+
+When `--config` or `NODKEY_CONFIG` chose the config, `nodkey run` gives
+the command the variable `NODKEY_CONFIG` with the path. So a `nodkey`
+call inside the command asks the same broker. With the default file,
+the command gets no `NODKEY_CONFIG`. `nodkey doctor` says which config
+it checks and what chose it, for example
+`ok   config: /home/agent/.config/nodkey/team.toml (chosen by NODKEY_CONFIG)`.
+With the default file, it shows only the path.
+
+For SSH, run one `nodkey ssh-agent` per broker, each with its own
+socket. A second user service,
+`~/.config/systemd/user/nodkey-ssh-agent-team.service`:
+
+```ini
+[Unit]
+Description=nodkey ssh-agent for the team broker
+
+[Service]
+ExecStart=/usr/local/bin/nodkey ssh-agent --config %h/.config/nodkey/team.toml --socket %t/nodkey/team.sock
+
+[Install]
+WantedBy=default.target
+```
+
+Then run `systemctl --user enable --now nodkey-ssh-agent-team`. Its
+short codes are in `journalctl --user -u nodkey-ssh-agent-team -f`.
+`nodkey ssh-agent` also reads `NODKEY_CONFIG` from its own environment.
+So do not set `NODKEY_CONFIG` for all user services (in
+`environment.d`), and give each agent unit its own `--config` when you
+use two.
+
+Then tell ssh which agent to use for each host, with `IdentityAgent` in
+`~/.ssh/config`. A host without it uses `SSH_AUTH_SOCK`:
+
+```text
+Host db-1 db-2
+    IdentityAgent ${XDG_RUNTIME_DIR}/nodkey/team.sock
+```
+
+A grant is for the broker that approved it. Use the same config for
+`nodkey preapprove` and for the command that uses the grant; for a
+website login, see docs/agent-browser.md, "A second broker".
+
+The broker commands (`nodkey broker`, `broker check`, `broker reload`,
+`doctor broker`) and `nodkey try run` never read `NODKEY_CONFIG`.
+
+The agent can choose either broker for each command. It gains nothing
+by it: it could already do this with another `HOME`, and each broker
+trusts only the pins in its own config, and asks you for each request
+as before (THREAT-MODEL.md T55).
 
 ## 12. Check the audit log
 
@@ -3046,7 +3789,16 @@ With the Ansible role ([section 2](#the-ansible-role)), get the role of
 the new release, and run it instead of steps 2 to 5. It runs
 `nodkey update`, installs the unit of the new tag, and restarts the
 broker and `nodkey ssh-agent`, unless you set `nodkey_restart: false`. Keep your changes to the unit in a
-drop-in, as its README says.
+drop-in, as its README says. The role also restarts a broker that runs
+an older file than `/usr/local/bin/nodkey` (after an update by hand,
+with no restart).
+
+With the host instance of the pullgate recipe, change `nodkey_version`
+in `host.yml` instead ([The host instance](#the-host-instance)). A host
+that runs nodkey 0.8.0 or newer, set up by hand, moves to the host
+instance with a takeover: the host instance first, its first Apply
+updates nodkey, then the broker config instance
+([Take over a host with an older nodkey](#take-over-a-host-with-an-older-nodkey)).
 
 A restart ends the grants of an "Approve N min" tap and the login
 pre-approvals; standing and scheduled grants come back
@@ -3146,7 +3898,9 @@ Make a new token with `/revoke` in BotFather. If BotFather says the bot
 is invalid, send its user name with the `@`, for example
 `@my_nodkey_bot`, or use `/mybots`, choose the bot, then **API Token**,
 then **Revoke current token**. Then make the credential again as in
-[section 4](#4-the-telegram-bot), and restart the broker. Do this
+[section 4](#4-the-telegram-bot), and restart the broker. With the
+pullgate recipe, you can do this with a commit instead
+([Credentials from the config repo](#credentials-from-the-config-repo)). Do this
 at once when the token may have leaked. When Telegram no longer takes
 the old token, the broker stops with exit code 77, and systemd does not
 start it again until you do.

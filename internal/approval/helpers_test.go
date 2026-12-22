@@ -322,6 +322,8 @@ func eventNames(r *approval.Result) []string {
 			names = append(names, "request")
 		case audit.Decision:
 			names = append(names, "decision:"+string(ev.Answer))
+		case audit.Approval:
+			names = append(names, "approval:"+string(ev.Answer))
 		case audit.GrantUsed:
 			names = append(names, "grant_used:"+string(ev.Via))
 		case audit.Denied:

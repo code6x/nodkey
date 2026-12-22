@@ -57,13 +57,20 @@ func warningText(w approval.Warning) (*text, error) {
 	t.write("\n✅ windows: " + strings.Join(w.Windows, ", ") + ", " + strconv.Itoa(w.Uses) + " use(s) in each")
 	t.write("\n✅ grant: " + w.GrantID)
 	t.write("\n✅ ends: " + w.End.Format(dateTimeFormat))
-	t.write("\nRenew makes a new grant of the same length from now. The next use of the job's token gets a token of the new grant.")
+	if w.Need > 1 {
+		// N of M approvals (issue #266).
+		t.write("\nRenew needs taps by " + strconv.Itoa(w.Need) + " different approvers. It makes a new grant of the " +
+			"same length from the first Renew tap. The next use of the job's token gets a token of the new grant.")
+	} else {
+		t.write("\nRenew makes a new grant of the same length from now. The next use of the job's token gets a token of the new grant.")
+	}
 	return t, nil
 }
 
 // Warn sends the warning before the end of a standing grant to the
-// approver's private chat, with a sound and one Renew button, and returns
-// its message. A Renew counts only on this message, as Ask sent it.
+// private chat of each approver, with a sound and one Renew button, and returns
+// the message that the core knows (see sendToAll). A Renew counts only on
+// these messages, as Warn sent them.
 func (a *Approver) Warn(ctx context.Context, w approval.Warning) (approval.MessageID, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
@@ -73,21 +80,22 @@ func (a *Approver) Warn(ctx context.Context, w approval.Warning) (approval.Messa
 		return "", err
 	}
 	kb := renewKeyboard(w.RequestID)
-	var sent message
-	err = a.api.call(ctx, "sendMessage", sendMessageParams{
-		ChatID:             a.userID,
-		Text:               t.html.String(),
-		ParseMode:          "HTML",
-		LinkPreviewOptions: noPreview,
-		ReplyMarkup:        &kb,
-	}, &sent)
+	to, err := a.recipients(w.Approvers)
 	if err != nil {
 		return "", err
 	}
-	if sent.MessageID <= 0 || sent.Chat.ID != a.userID {
-		return "", errors.New("telegram: sendMessage: the answer names another chat, or no message")
+	m, _, err := a.sendToAll(ctx, to, t.html.String(), kb)
+	if err != nil {
+		return "", err
 	}
-	m := messageID(sent.Chat.ID, sent.MessageID)
-	a.remember(m, kb.InlineKeyboard)
 	return m, nil
+}
+
+// WarnedEach returns the message of the warning m to each approver, by
+// user ID, with more than one approver; else nil (approval.EachWarner).
+func (a *Approver) WarnedEach(m approval.MessageID) map[int64]approval.MessageID {
+	if len(a.approvers) < 2 {
+		return nil
+	}
+	return a.eachOf(a.membersOf(m))
 }

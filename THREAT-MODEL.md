@@ -29,8 +29,8 @@ access to another machine and asks a person before each use.
 
 | actor | trust |
 |---|---|
-| the approver (the person) | Trusted. Their judgment is the security check. |
-| the approver's phone and Telegram account | Trusted. Anyone who can use this account can approve. So the account must not be logged in on any agent machine (see T7). |
+| the approver (the person) | Trusted. Their judgment is the security check. With `[telegram] user_ids`, each listed person is an approver, and each is trusted alike: any of them can approve any request of the broker. |
+| the approver's phone and Telegram account | Trusted. Anyone who can use this account can approve. So the account must not be logged in on any agent machine (see T7). With more than one approver, this holds for each account, and the weakest of them decides how safe the broker is (see T5). |
 | Telegram's servers | Trusted to deliver messages and to say truthfully who pressed a button. They see the message text, never a secret value that nodkey fetched. |
 | the ntfy server and its operator (only with `[ntfy]`) | Trusted to deliver messages and answers, and not to change them. Whoever runs the server can forge an answer, as Telegram could, and sees the message text, never a secret value that nodkey fetched. Use a server that you run yourself (see T40). |
 | everyone who can read the ntfy request topic (only with `[ntfy]`) | Trusted as the approver. ntfy does not say who pressed a button, so anyone who can read the request topic can approve. So it must be read only on the approver's phone, never on an agent machine (see T40). |
@@ -49,7 +49,9 @@ access to another machine and asks a person before each use.
 
 1. **No use without a yes.** The agent cannot get a secret or an SSH
    signature unless the approver tapped Approve for that request, or a grant
-   or a "never ask" rule allows it.
+   or a "never ask" rule allows it. With more than one approver
+   (`[telegram] user_ids`), one Approve of any listed approver is enough:
+   the first valid tap decides.
 2. **The SSH key stays on the broker.** The agent gets signatures, never the
    key.
 3. **A signature works for one session only.** It is bound to one SSH
@@ -207,19 +209,73 @@ its text.
 Risk that remains: none known.
 
 **T5. Someone else presses the button.**
-The broker accepts only the configured Telegram user ID, in the private
-chat with that user.
+The broker accepts only the configured Telegram user IDs (`user_id`, or
+the list `user_ids`), each in the private chat with that user, on the
+message that the broker sent to that user. A tap on the message of
+another approver, or in another chat, does not count. With more than one
+approver, each request goes to each approver's private chat, not to a
+group: a group can get new members, and every member reads every
+request. Only a block with `request_chat_id` sends its part of a request
+to a group; see T58.
 The bot also reads text messages, for the command `/grants` only
 (DESIGN.md section 8). It answers only the text `/grants` (or `/grants@`
-and a name) from the approver, in the private chat with the
-approver, at most 3 times in any 60 seconds, and only in that chat. The
-answer lists the standing grants: the machine, the secrets, the windows,
+and a name) from an approver, in the private chat with that
+approver, at most 3 times in any 60 seconds for each approver, and only
+in that chat. The
+answer lists the standing grants that approver may act on: the machine, the secrets, the windows,
 the last use and the end. It never has a token or a hash. Any other text,
 and any text from another user or chat, is ignored without an answer, so
 nobody else learns of the grants, and nobody can make the bot send many
 messages. A command can approve, renew or end nothing.
 Risk that remains: see T7. Someone who can use the approver's account
-can read the list.
+can read the list. With more than one approver and no `approvers` on
+the `[access.*]` blocks, **any listed approver can approve any request**
+of the broker, so the weakest Telegram account among them decides: one
+account that is taken over, or logged in on an agent machine, can
+approve everything. With `approvers` on a block (DESIGN.md section 7,
+"Approvers of a block"), **an approver's account decides only for that
+approver's rows**: the block's requests go only to its approvers, and
+the core checks the user ID of each tap against the approvers of the
+part it is on, after all the checks above. A tap by another approver of
+the broker changes nothing and is written as `foreign_tap` with cause
+`not_approver`. A request whose secrets have different approvers is
+split in parts, and needs the approval of every part, so a taken-over
+account can approve only its own part; a Deny by any approver denies all
+of it. Revoke, Renew, `/grants`, the warning of a standing grant and the
+weekly summary follow the approvers of the grant's rows; Renew needs an
+approver of every part. A reload that changes a row's approvers denies
+its waiting requests, so a person who was just removed cannot decide
+one. The list of all approvers is still the list of who may decide for
+a block without `approvers`. List only people who need to approve,
+check each account as in T7, and read `nodkey broker config-diff`: it
+marks an added approver, and every change of a row's approvers, with
+⚠. The audit log names who tapped (`user_id` in
+`decision`, `foreign_tap`, and `grant_ended` with cause `revoked`), so a
+tap of the wrong person can be found later. The message shows the name
+of who decided from the config, never Telegram's display name, which the
+user chooses.
+**With `required_approvals = N` of 2 or more on a block** (DESIGN.md
+section 7, "N of M approvals"), **one account is not enough**: the
+block's part of a request passes only after taps by N different
+approvers of the block, counted by user ID, each after all the checks
+above. A taken-over account counts once, however often it taps; its
+second tap changes nothing and is written as `foreign_tap`. Each
+approval has its own `approval` entry, and the `decision` entry lists
+every approver who approved (`approved_by`). The grant ends at the
+earliest end that one of the taps chose, so the taken-over account
+cannot make it longer, and one Deny by any approver of the part denies
+the request. Scheduled and standing grants and their Renew need N taps
+too; Revoke needs one, as ending a grant is always safe. N cannot be
+more than the block's approvers, and a reload that lowers N ends the
+row's grants, denies its waiting requests, and is marked with ⚠ by
+`nodkey broker config-diff`. Risk that remains: N accounts that are
+taken over together, or one person who holds two of the approvers'
+accounts, still approve. A Renew tap counts until the grant ends, so
+the N taps of a Renew may come days apart. With N equal to the number
+of approvers, one approver who is away, or one message that cannot be
+sent, blocks every request of the block: it is denied at once when its
+message reached fewer than N approvers. ntfy cannot tell who tapped,
+so it cannot have N of M.
 
 **T6. The bot token is stolen.**
 With the token, an attacker can read updates before the broker does, send
@@ -286,8 +342,14 @@ What to do:
   need.
 - Better: use a Telegram account that is logged in only on the phone.
 - Turn on Telegram's two-step verification and a passcode on the app.
+- With more than one approver (`user_ids`), all of this holds for every
+  listed account: each one can approve every request alone.
+- A request group (`request_chat_id`, T58) is read by every member:
+  each member's account and devices then see the requests, though only
+  the block's approvers can tap.
 
 Risk that remains: real. nodkey cannot see which device pressed a button.
+Each added approver is one more account that can be taken over.
 A passkey page is a possible later step.
 
 **T8. Approval fatigue.** The person taps Approve without reading.
@@ -310,7 +372,9 @@ Risk that remains: the person may still tap without reading.
 
 **T9. The agent floods the phone.**
 Per client: at most 5 waiting messages and 6 new messages in any 60
-seconds; a queue of at most 10; after a Deny, requests for the same secret
+seconds (with more than one approver, these count requests: a request
+to three approvers counts once, and each approver gets at most as many
+messages as one approver would); a queue of at most 10; after a Deny, requests for the same secret
 or key are denied without a message for 60 seconds, also those that
 already wait in the queue. A request leaves the queue only with at least
 30 seconds left, so no message comes that cannot be answered in time. A
@@ -330,6 +394,13 @@ one try an hour after a failure. So do the notices about a security
 release (T34): the one for the broker, which comes once a day and makes a
 sound, and the silent one for a client, which comes at most once for each
 client in each round of a daily check.
+With more than one approver, notices go to `notice_chat_id`, which is then
+required, so a notice is one message, and the notice limits stay as they
+are. A part in a request group (T58) is one message in the group, and
+counts as one waiting message, as a part in private chats does. The taps
+of group members who are no approvers count in the budget of other users,
+so they cannot hide an approver's. The budget of refused taps that the audit log gets is kept for each
+approver, so one approver's taps cannot hide another's.
 Risk that remains: low. Telegram counts all the messages of the notice
 chat. With up to 3 notices about versions in a minute, such as right
 after a start, about 18 notices of "never ask" uses already pass the
@@ -488,7 +559,7 @@ found. `audit verify` checks every open line and reports each one that
 fails. An anchor line from an earlier version has no log ID; it takes the
 log ID of the first open line with a non-zero log ID after it, so old
 anchors of earlier logs do not fail the check of a newer log. Since issue 111 the log is also an input: the broker reads it at start to
-rebuild standing and scheduled grants (T55). A torn line from a power cut is not part of the chain, but
+rebuild standing and scheduled grants (T59). A torn line from a power cut is not part of the chain, but
 its `log_recovered` entry holds the torn line's length and hash, so a
 change to it or its removal is found too. The broker locks the log, so a
 second broker cannot write to it. `nodkey audit verify` never prints the
@@ -661,6 +732,18 @@ before they install anything (DESIGN.md section 18). What they trust:
   are separate steps. The checklist and `release-ready` are records for
   the owner, not access checks: anyone who can edit the PR can tick a
   box. The merge permission and the `verify` gate protect a release.
+  The Release checklist workflow starts only from `workflow_run`, never
+  from an event of a pull request.
+- The PR title workflow (the title check and the behavior-change gate,
+  a required check of `main`) is a `pull_request` workflow: its steps
+  come from the pull request. A pull request from a fork gets a token
+  that can only read and no secrets; a pull request from a branch here
+  needs write access, which can already change workflows. It runs
+  `tools/prgate` from the base commit. A pull request
+  that changes `pr-title.yml` can change its own check, so the owner
+  reads such a change before trusting its check (docs/releasing.md).
+  The gate is a record for the reader of the release notes, not an
+  access check.
 - The release is published only after the `verify` job has checked the
   files of the draft, with read access only: their names, `SHA256SUMS`,
   the attestation with the production identity, the version in each
@@ -814,7 +897,9 @@ one client. A `window` shorter than one minute is an error, so it cannot
 quietly act like `always`. The approval core checks the rules again: it
 denies an `ask` value it does not know (also an empty one), a `window`
 outside 1 minute to 8 hours, a "never ask" rule that does not name
-exactly one client, and a "never ask" rule for a key without hosts. Two
+exactly one client, and a "never ask" rule for a key without hosts. With
+`[access.*]` blocks, these checks run on each (client, section) row, and
+the approval core checks the rule of the row again (T57). Two
 "never ask" secrets cannot use one store item, and two `[key.*]` sections
 cannot use one key file. A copy of a key in a second file passes that file
 check, so when the broker loads the keys, it also refuses two `[key.*]`
@@ -1214,12 +1299,12 @@ rule (DESIGN.md section 12, decision 3 B) again, but smaller.
   back cannot make a grant last longer, and cannot give more uses.
 - Grants live in memory. A broker restart drops the grants of an "Approve
   N min" tap and the login pre-approvals; scheduled grants are rebuilt
-  from the audit log (T55). A grant that ends with uses left sends a
+  from the audit log (T59). A grant that ends with uses left sends a
   silent "not used" notice, and a stop sends one notice that lists the
   dropped grants, so the person learns that a job will ask for a tap. These notices are the broker's own text, with names
   from the config and checked IDs; the "not used" notice also shows the
   claimed reason below the claimed line, cleaned and masked as in every
-  message; for a grant rebuilt after a restart it shows no reason (T55).
+  message; for a grant rebuilt after a restart it shows no reason (T59).
   If they cannot be sent, they are
   logged; the audit log has every end.
 - A grant must not outlive the client that asked for it. If the client
@@ -1838,6 +1923,11 @@ What nodkey does:
   rollback. Else a commit could point the channel at its own server, or
   a token file at another credential that the broker holds, and approve
   its own requests. These changes stay a step on the host, as root.
+  One exception, by design: a commit may bring a new **value** for a
+  credential that the unit loads, such as the bot token or the TLS key,
+  as `credentials/NAME.age` (T56). That is a `⚠` line that names the
+  role, such as `(the approval bot)`, and `credential_signers` can limit
+  it to the owner's keys.
 - **The scripts are installed on the host, never run from the repo
   tree.** They come from the release asset
   `nodkey_VERSION_pullgate.tar.gz`, which is in `SHA256SUMS` and
@@ -1859,9 +1949,11 @@ What nodkey does:
   failed reload or restart, the old files go back, and pullgate rolls
   back to the last good commit; if that fails too, it pauses and says
   so.
-- The repo holds no secret value: the config names secrets only by
-  credential paths and item IDs. A new credential is still a step on the
-  host, as root.
+- The repo holds no plain secret value: the config names secrets only by
+  credential paths and item IDs. A credential value may be in the repo
+  only encrypted to the host (`credentials/NAME.age`, T56). A new
+  credential name (a new `LoadCredentialEncrypted=` line of the unit) is
+  still a step on the host, as root.
 - **The recipe is checked like an install.** `pullgate bootstrap
   --recipe` and `pullgate recipe fetch` take it only from a GitHub
   release of `code6x/nodkey`, after the SHA-256 in `SHA256SUMS` and `gh
@@ -1884,7 +1976,18 @@ What nodkey does:
   checks the Ansible recipe (SHA-256 and attestation, with a gh pinned
   by SHA-256) and the pullgate recipe before any change, and moves both
   instances to the new recipe only after the playbook passed: a script
-  of a new version never runs with an older nodkey. The playbook runs
+  of a new version never runs with an older nodkey. One exception, the
+  **takeover** of a host with an older nodkey (from 0.8.0 on, never a
+  newer one): the scripts of the host instance of B run with nodkey A
+  until the first Apply. They run nodkey only for `nodkey version
+  --offline`; the playbook of B runs `nodkey update --version B` with A,
+  as any update does, and checks the config with the new binary before a
+  restart. Until then `nodkey_version` must be B, and the first question
+  says `⚠ nodkey A → B: Apply updates nodkey and restarts the broker;
+  all grants end`. A broker that runs an older binary than the file on
+  disk (an update by hand with no restart) is restarted by the role,
+  and fails `health.sh --binary`; the role never restarts a broker that
+  runs the file on disk with no other change. The playbook runs
   outside the tree, with its own `ansible.cfg`. Both applies take one
   lock, so they never restart the broker at the same time.
 What nodkey does not do:
@@ -1894,7 +1997,7 @@ What nodkey does not do:
   cuts a long message from the end. A writer of the repo can push many
   commits with long subjects, so that the summary, with its `⚠` lines,
   is cut off. The recipe keeps the summary short (1200 characters) and
-  the repo small (`max_files = 20`), and the guide says: tap Skip when
+  the repo small (`max_files = 64`), and the guide says: tap Skip when
   the question has no complete summary, and read the full list on the
   host.
 - Who can read the repo learns the names of the clients, secrets, keys,
@@ -1970,9 +2073,25 @@ What nodkey does:
   one. It also refuses to make a key whose credential name the unit
   already loads from another file. The credential is written last, by a
   link that fails if a file is there, and one run at a time makes keys
-  (a lock), so a run that stops leaves no half key. The only drop-in
-  that the role writes is `ssh-keys.conf`, with one line per listed key
-  in a fixed form.
+  (a lock), so a run that stops leaves no half key. The drop-ins that
+  the role writes are `ssh-keys.conf`, with one line per listed key in a
+  fixed form, and `credentials.conf` (below).
+- **Credentials and `MemoryMax` as data.** With `nodkey_credentials`,
+  the drop-in `credentials.conf` loads only the listed credentials, each
+  `NAME` from `/etc/nodkey/credentials/NAME.cred`: a fixed directory and
+  a name of `[a-z0-9-]`, so the data cannot point a credential at
+  another file, and one name loads one file. The size of
+  `nodkey_memory_max` is a number and a unit letter. So no value adds a
+  line to the unit. The role writes no credential: the files stay a
+  step as root, encrypted with `systemd-creds`, and no value is in the
+  data, a log or the summary. Before any change, the role checks that
+  each listed file is a plain file of root (else the broker would not
+  start), that no other drop-in sets the same setting (it would win over
+  the data, or load a credential that the data does not show), and that
+  a unit that was changed by hand differs only in these two settings and
+  loads no credential that the data does not list (systemd's own view).
+  An error names a setting or a credential, never a value of the unit,
+  which may hold a secret.
 - On an agent machine, the role writes no file in the home directory of
   the account, which the agent controls: a link there would turn a
   write as root into a write anywhere.
@@ -1991,7 +2110,12 @@ What nodkey does not do:
   restart off). A new key is no use until the owner adds `[key.NAME]`
   to the config and its public key to the target hosts; a key that
   leaves the drop-in makes the broker fail to start if the config still
-  names it, which fails closed. Who
+  names it, which fails closed. Approved host data can also choose
+  which of the credential files in `/etc/nodkey/credentials/` the broker
+  loads, and its memory limit: a credential that leaves the list, or a
+  size that is too small, makes the broker fail to start or stop, which
+  fails closed (no request is approved). The summary shows each
+  credential that goes with a `⚠` line. Who
   installs a newer recipe on the host chooses the release. A restart
   ends the short grants. Nobody can choose an older release or a file that is
   not checked through the data file.
@@ -2037,7 +2161,188 @@ What nodkey does not do:
 Risk that remains: medium for one approved code (any write of that
 account for about 30 s), and the number of uses for a scheduled grant.
 
-**T55. A changed, cut or old log brings a grant back. A restart no longer
+**T55. The agent chooses another broker, or a secret goes into
+`NODKEY_CONFIG`.**
+A client machine can be a client of two brokers: `--config FILE` or
+`NODKEY_CONFIG` chooses the client config (DESIGN.md section 14). The
+agent can choose either broker for each command.
+What nodkey does:
+- **No gain from the choice.** The agent could already choose with
+  another `HOME`. Each broker trusts only the pins in its own config,
+  checks each request as before, and asks its own approver. The message
+  shows which client asks, so a request to the wrong broker is a request
+  that its approver denies.
+- **An absolute path only.** A relative path from the flag or the
+  variable is an error, so the working directory cannot change the
+  config. The file gets the checks of the default file: owner and modes,
+  and strict keys.
+- **The plugin does not read the variable.** agent-browser may start
+  `nodkey agent-browser-plugin` with the environment of its daemon; only
+  `--config` in its plugin entry chooses its config.
+- **The broker commands never read it.** `nodkey broker`, `broker check`,
+  `broker reload`, `doctor broker` and `nodkey try` use only their own
+  config, so a variable in root's shell cannot change them.
+- **No secret in a `NODKEY_` variable.** `NODKEY_*` is a refused VAR, on
+  the client and in `api.DeniedVar`. Else `--secret NODKEY_CONFIG=NAME`
+  would put a value where a nested `nodkey` call prints it in an error,
+  and `NODKEY_REASON` would put it into the approval message.
+Risk that remains: none beyond T11. A person who taps for the wrong
+broker still reads the client and the command in the message.
+
+**T56. A credential from the config repo is changed, read or replayed.**
+With the pullgate recipe, a broker credential (such as the bot token, the
+TLS key, a store token or an SSH key) may come from the config repo as
+`credentials/NAME.age`: the value encrypted with age to the identity of
+the broker host (docs/setup.md, "Credentials from the config repo").
+`apply.sh` decrypts it as root and makes `NAME.cred` with `systemd-creds`
+(DESIGN.md section 18). The new parties: everyone who can write the repo
+or get a commit applied, everyone who can read the repo or its history,
+and the age identity on the host.
+What nodkey does:
+- **The value is never plain outside memory and the `.cred` store.** It
+  is encrypted on the owner's own device. `nodkey broker age-to-cred`
+  decrypts it in memory, checks all of it (age checks each chunk and the
+  end), and gives it to `systemd-creds encrypt` on a pipe. It is never
+  in a file, an argument, the environment, a log line, the report or the
+  question; a test runs the scripts with `sh -x` and looks for a test
+  value in every output, argument, environment and file. A plain file in
+  `credentials/` is refused.
+- **Only the host can decrypt.** The identity is itself a systemd
+  credential (`age-identity.cred`, with the `--with-key` of the other
+  credentials, so bound to the TPM2 chip when there is one), and it is
+  never printed. A copy of the git history is of no use without it. It
+  is of age's post-quantum type (ML-KEM-768 with X25519), because a
+  ciphertext stays in the git history for good. `credentials/recipient.txt`
+  must be the host's recipient: else a writer could swap it for a key of
+  their own, and the next value that someone encrypts would be readable
+  by them.
+- **Who can change a credential: anyone who can get a commit applied.**
+  Encryption hides a value, but it does not say who made it: the
+  recipient is public, so every writer of the repo can encrypt a value
+  of their own, such as their own bot token. That would send the
+  approval questions to their bot. The guard is the tap: each change is
+  a `⚠` line by name, never by value (`⚠ credential "telegram-token"
+  (the approval bot): changed`), and a new value needs a restart, which
+  the question says first. The name must be one that the unit already
+  loads from `/etc/nodkey/credentials/NAME.cred`, so a commit cannot add
+  a credential, write another file, or replace the identity.
+- **The signers option.** With `credential_signers` in the host
+  settings of root (never in the repo), each `NAME.age` needs a
+  `NAME.age.sig` from `ssh-keygen -Y sign` by one of these keys, in the
+  namespace `nodkey-credential:NAME`. `check.sh`, and `apply.sh` again
+  as root (also in a rollback), refuse an unsigned file, a signature by
+  another key, of another file, or for another name. Then a writer of
+  the repo without a signing key cannot change a credential, even with
+  a tap by mistake.
+- **Replay of an old ciphertext.** A revert, or a copy from the git
+  history, brings back an older ciphertext, which decrypts to an older
+  value (likely revoked, or one that a former writer knew). A signature
+  does not stop it: the old signature is still good. What limits it:
+  the host keeps the SHA-256 of every ciphertext that it applied, and
+  the question then says `changed back to a value that was in use
+  before`, not just `changed`; the guide says to read it as any other
+  `⚠` line, and to Skip when you did not ask for it. Revoke an old token
+  at its service when you rotate it: then a replayed value does not work.
+- **A failed start goes back.** `apply.sh` keeps the old `.cred` files
+  (and marks a name that was new) until `health.sh` passes. A failed
+  restart or a failed health check puts them back, removes the `.cred`
+  of a new name, and restarts. A copy that could not be put back is
+  never removed by a script: the next apply stops until root looks.
+What nodkey does not do:
+- It cannot tell who wrote a value without the signers option, and it
+  cannot stop a replay of a value that was once good: only the tap and
+  the revoke at the service can.
+- A removed `NAME.age` does not remove the credential on the host: that
+  is a step by hand.
+- Who has the identity and the git history has every value that was
+  ever committed. Rebuilding a host makes a new identity; encrypt every
+  value again to it, and rotate the values if the old host was lost.
+Risk that remains: a careless tap on a credential line, with no
+signers, gives the writer of the repo that credential (for the bot
+token: the approval questions). Set `credential_signers` when others can
+write the repo.
+
+**T57. One edit of an `[access.*]` block gives more than the owner
+meant.** A block holds clients and one rule, and many secrets, keys,
+projects and logins can list it (DESIGN.md section 8, "Access blocks").
+So one edit of a block, such as a new client or a looser `ask`, changes
+the access of every section that lists it, also sections that the person
+who edits does not look at. A client in two blocks of one section could
+get the looser rule of the two.
+Answer:
+- Each (client, section) pair is one row, and the checks of the config
+  run on each row: a `"never"` block has exactly one client, so it still
+  opens only one client; one store item may have one `"never"` row in all
+  sections; a project, a logins section and a logins item cannot list a
+  `"never"` block; a key with a `"never"` row needs `hosts`; a `totp =
+  true` secret takes only blocks with `ask = "always"` and no `standing`.
+  A client in two blocks of one section is an error: nothing is merged.
+  A section with the old form and `access` is an error.
+- The approval core finds the row of the client and checks its rule
+  again. A hand-made config with a client in two blocks of a section, a
+  section with both forms, or a block without a name gives no row, and
+  the request is denied.
+- `nodkey broker config-diff` compares the rows, not the text: it lists
+  each row that a block change adds, removes or loosens, marked with `⚠`,
+  and a row that goes to `"never"` gets its own NO tap line. Read it
+  before a reload, or tap it with pullgate (T52).
+- `hours` and `max_per_day` count per (client, section), so a shared
+  block does not share uses. A grant stays at a reload only while its row
+  has the same block and the same rule. A change of a block that a
+  `[logins.*]` section or item lists needs a restart, as any change of
+  `[logins.*]` does.
+- The message and the audit entry name the block of each row from a
+  block, so the person sees which block allowed a request.
+Risk that remains: a person who approves a block change without reading
+each row of config-diff can open more secrets than meant. Keep blocks
+small and named after the machines and the rule.
+
+**T58. A member of a request group sees or taps a request that is not
+theirs.** An `[access.*]` block with `request_chat_id` sends its part of
+each request as one message to a Telegram supergroup (DESIGN.md section
+7, "A group chat for a block"). Every member of the group reads it, also
+members who join later and read the history, and any member can tap its
+buttons. A hostile member, or the bot token's thief (T6), could also try
+a forwarded copy, another chat, an edit, or a bot.
+Answer:
+- Only the block's approvers' taps count, checked by user ID: the core
+  checks the user ID of each tap against the approvers of the part (or
+  every approver of the broker for a block without `approvers`), after
+  all the checks of T4 and T5. The tap must be in that supergroup, on the
+  message that the broker sent there. A tap of anyone else, in another
+  chat, on a forwarded message, on an edited message, or from a bot,
+  changes nothing, and is written as `foreign_tap` with its `user_id`,
+  `chat_id` and cause. A member who is no approver of the broker gets no
+  popup.
+- The first valid tap decides, under one lock; the message is never
+  edited while the request waits, so an edit is still the sign of a
+  stolen token (T6). When the request ends, the message names who
+  decided, from the config, never "you" and never a display name.
+- The `decision` entry names the group (`chat_id`) and the approver
+  (`user_id`).
+- At start and at reload, the broker checks each `request_chat_id` with
+  Telegram (`getChat`): it must be a supergroup that the bot can open. A
+  config with a wrong ID is refused, so requests never go to an
+  unexpected chat. `nodkey broker config-diff` marks a new or changed
+  request chat with `⚠`, and a reload that changes it denies the waiting
+  requests of the row and ends its grants.
+- The bot keeps privacy mode on and is no admin: it needs only the right
+  to post. Button taps reach it anyway; other messages of the group do
+  not, so a busy or hostile member cannot flood the bot with group
+  messages. `/grants` is never answered in a group. Notices and alerts
+  do not change.
+Risk that remains: every member of the group, now and later, reads each
+request: the machine, the secret names and the claimed lines (never a
+value), and the approvers' names, or their user IDs without `[telegram]
+names`. Keep a request group to the block's people and bots: invite
+nobody else, turn off invite links, hide the history from new members,
+and remove a person who leaves the team from the group and from
+`approvers` at once. A member who taps the buttons again and again
+changes nothing, but each tap costs the bot a short answer, so the taps
+of the approvers can come a little later. Each approver's account still
+decides for the block (T5, T7).
+
+**T59. A changed, cut or old log brings a grant back. A restart no longer
 ends all grants.**
 The broker rebuilds standing and scheduled grants from the audit log at
 start (DESIGN.md section 8, "Grants after a restart"). So the log makes
@@ -2060,13 +2365,18 @@ would be open again.
   a clock set back does not make a grant last longer.
 - **A use needs its proof.** A use counts only with a `secret_sent` or
   `signed` entry after it, so a crash gives no extra use.
+- **The approvers of now.** A person who left `user_ids` or the
+  `approvers` of a block, or a higher `required_approvals`, while the
+  broker was stopped: a grant opens only when the approvals in the log
+  are still enough for the config of now. A grant of a request in parts
+  opens only when every part was approved.
 - **Strict decoder.** An entry that does not decode drops every grant.
   Claimed text never changes what is rebuilt.
 - **Emergency stop.** A restart no longer ends all grants. `nodkey revoke
   --all` and the **Revoke all** button end every grant, each with a
   `grant_ended` entry of cause `revoked`. The person must use it when
   they doubt the host, because a restart does not do it any more. The
-  button counts only from the approver, in the private chat, on the
+  button counts only from the first approver, in the private chat, on the
   newest answer to `/grants`, with the random value of that answer, and
   only once. A forged or copied press is refused and reported. The worst
   a stolen bot token can do with it is end every grant, which is safe:
@@ -2115,7 +2425,8 @@ another machine.
 - No Bitwarden account that can read the secrets of the stores is logged
   in on any agent machine, and no agent machine can read its master
   password.
-- The approver reads the verified lines before tapping.
+- The approver reads the verified lines before tapping, and the `⚠`
+  lines of a pullgate question before Apply.
 - The `ssh` program on the agent machine is OpenSSH 8.9 or newer, so it
   sends session-bind. It uses a key exchange with SHA-2, as it does by
   default.

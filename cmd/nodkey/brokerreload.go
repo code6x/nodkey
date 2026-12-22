@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -123,10 +124,10 @@ func writeFileAtomic(path string, data []byte) error {
 // broker, after the checks of a start and ReloadFixed. On any error it
 // changes nothing, logs why, and the broker goes on with the config it
 // has. It writes the result to the status file.
-func (b *brokerParts) reload(path string) {
+func (b *brokerParts) reload(ctx context.Context, path string) {
 	b.reloads++
 	b.log.Info("nodkey broker: reloading the config, as SIGHUP asked", slog.String("config", path))
-	cfg, ended, err := b.loadNew(path)
+	cfg, ended, err := b.loadNew(ctx, path)
 	if err != nil {
 		b.log.Error("nodkey broker: refused the new config; the broker goes on with the config it has",
 			slog.String("error", err.Error()))
@@ -137,6 +138,7 @@ func (b *brokerParts) reload(path string) {
 	b.cfg = cfg
 	b.log.Info("nodkey broker: the new config is loaded; the grants that it still allows stay",
 		slog.String("config_sha256", cfg.Sum), slog.Int("grants_ended", ended))
+	logConfigWarnings(b.log, cfg)
 	b.writeReloadStatus(reloadStatus{Reloads: b.reloads, Result: reloadLoaded, ConfigSHA256: cfg.Sum,
 		GrantsEnded: ended})
 }
@@ -144,7 +146,7 @@ func (b *brokerParts) reload(path string) {
 // loadNew loads the config at path and the SSH keys that it names, as a
 // start does, and hands them to the server and the service. It returns the
 // new config and how many grants ended.
-func (b *brokerParts) loadNew(path string) (*config.Broker, int, error) {
+func (b *brokerParts) loadNew(ctx context.Context, path string) (*config.Broker, int, error) {
 	if b.svc == nil || b.srv == nil {
 		return nil, 0, errors.New("the broker has not started")
 	}
@@ -154,6 +156,12 @@ func (b *brokerParts) loadNew(path string) (*config.Broker, int, error) {
 	}
 	if err := b.cfg.ReloadFixed(cfg); err != nil {
 		return nil, 0, fmt.Errorf("config %s: %w", path, err)
+	}
+	if b.ch != nil {
+		// A stop (ctx) ends the check at once: the reload is then refused.
+		if err := b.ch.checkRequestChats(ctx, cfg); err != nil {
+			return nil, 0, fmt.Errorf("config %s: %w", path, err)
+		}
 	}
 	keys, err := loadSSHKeys(cfg, config.ReadPrivateFile)
 	if err != nil {
@@ -172,6 +180,9 @@ func (b *brokerParts) loadNew(path string) (*config.Broker, int, error) {
 			b.log.Error("nodkey broker: cannot give the server its old clients back", slog.String("error", rerr.Error()))
 		}
 		return nil, 0, err
+	}
+	if b.ch != nil {
+		b.ch.useChats(cfg)
 	}
 	if err != nil {
 		b.log.Error("nodkey broker: the new config is in use, but its audit entry is missing",

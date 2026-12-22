@@ -72,15 +72,61 @@ type Broker struct {
 	// Projects are the [project.*] sections, by name (DESIGN.md section
 	// 14, "Projects").
 	Projects map[string]Project
+	// Access are the [access.*] blocks, by name (DESIGN.md section 8,
+	// "Access blocks"). Each section that lists a block has its own copy
+	// of it, so a section holds all of its rows.
+	Access map[string]Access
 }
 
 // Telegram is the [telegram] section.
 type Telegram struct {
-	TokenFile    string        // the file that holds the bot token
-	UserID       int64         // the approver; only this user's taps count
-	NoticeChatID int64         // where notices about "never" uses go; the default is UserID
-	Timeout      time.Duration // how long a request for secrets waits; default 120s
-	SSHTimeout   time.Duration // how long an SSH request waits; default 90s
+	TokenFile    string // the file that holds the bot token
+	UserID       int64  // the approver, or with user_ids the first of them; only the approvers' taps count
+	NoticeChatID int64  // where notices about "never" uses go; the default is UserID
+	// List is the approvers of user_ids, and their names. It is nil when
+	// the file has user_id: then UserID is the one approver.
+	// A pointer keeps Telegram comparable; nothing may change the list.
+	// Use Approvers and ApproverName, which cover both forms.
+	List       *ApproverList
+	Timeout    time.Duration // how long a request for secrets waits; default 120s
+	SSHTimeout time.Duration // how long an SSH request waits; default 90s
+}
+
+// ApproverList is the approvers of [telegram] user_ids, and their names.
+type ApproverList struct {
+	// UserIDs are the approvers, in the order of the file; UserIDs[0] is
+	// Telegram.UserID.
+	UserIDs []int64
+	// Names are the names that a message shows for the approvers
+	// ("approved by NAME"), by user ID: [telegram] names, a list in the
+	// order of user_ids. An approver without a name is
+	// shown by the user ID. Never Telegram's own display name: the user
+	// chooses that.
+	Names map[int64]string
+}
+
+// MaxApprovers is the most user IDs in [telegram] user_ids.
+const MaxApprovers = 10
+
+// Approvers returns the user IDs of the approvers: user_ids, or the one
+// user_id. Only their taps count, each in the private chat with that user.
+func (t Telegram) Approvers() []int64 {
+	if t.List != nil && len(t.List.UserIDs) > 0 {
+		return slices.Clone(t.List.UserIDs)
+	}
+	if t.UserID > 0 {
+		return []int64{t.UserID}
+	}
+	return nil
+}
+
+// ApproverName returns the name that a message shows for the approver id:
+// the name from [telegram] names, or the user ID.
+func (t Telegram) ApproverName(id int64) string {
+	if t.List != nil && t.List.Names[id] != "" {
+		return t.List.Names[id]
+	}
+	return strconv.FormatInt(id, 10)
 }
 
 // Ntfy is the [ntfy] section: the approval channel through an ntfy server
@@ -260,12 +306,16 @@ type Secret struct {
 	// item's password (key "totp"; DESIGN.md section 5, "TOTP codes").
 	TOTP bool
 	// The secret in Infisical: infisical only. ID is empty then.
-	Project     string   // the project's ID
-	Environment string   // the environment's slug, such as "prod"
-	Path        string   // the folder, such as "/" or "/ci"
-	SecretName  string   // the secret's name (its key in Infisical), from the key "name"
-	Clients     []string // the names in Broker.Clients that may ask for it
-	Rule        Rule
+	Project     string // the project's ID
+	Environment string // the environment's slug, such as "prod"
+	Path        string // the folder, such as "/" or "/ci"
+	SecretName  string // the secret's name (its key in Infisical), from the key "name"
+	// Clients and Rule are the old form (deprecated): clients and the rule
+	// keys on the section. Access is the new form: the blocks of access =
+	// [...]. A section has one of them; use Row, never the fields alone.
+	Clients []string // the names in Broker.Clients that may ask for it
+	Rule    Rule
+	Access  []Access
 }
 
 // Key is a [key.NAME] section: an SSH key the broker signs with.
@@ -278,6 +328,9 @@ type Key struct {
 	// code that uses a "never" rule must deny when it is empty (see Rule).
 	Hosts []string
 	Rule  Rule
+	// Access are the blocks of access = [...], in place of Clients and
+	// Rule (see Secret). Use Row.
+	Access []Access
 }
 
 // The broker config as it is written. A nil pointer means the key is not
@@ -299,13 +352,16 @@ type (
 		Key        map[string]keySection     `toml:"key"`
 		Logins     map[string]loginsSection  `toml:"logins"`
 		Project    map[string]projectSection `toml:"project"`
+		Access     map[string]accessSection  `toml:"access"`
 	}
 	telegramSection struct {
-		TokenFile    string  `toml:"token_file"`
-		UserID       *int64  `toml:"user_id"`
-		NoticeChatID *int64  `toml:"notice_chat_id"`
-		Timeout      *string `toml:"timeout"`
-		SSHTimeout   *string `toml:"ssh_timeout"`
+		TokenFile    string    `toml:"token_file"`
+		UserID       *int64    `toml:"user_id"`
+		UserIDs      *[]int64  `toml:"user_ids"`
+		Names        *[]string `toml:"names"`
+		NoticeChatID *int64    `toml:"notice_chat_id"`
+		Timeout      *string   `toml:"timeout"`
+		SSHTimeout   *string   `toml:"ssh_timeout"`
 	}
 	ntfySection struct {
 		Server       string  `toml:"server"`
@@ -351,17 +407,19 @@ type (
 		Field *string `toml:"field"`
 		TOTP  *bool   `toml:"totp"`
 		// The keys of a secret of an infisical store.
-		Project     *string  `toml:"project"`
-		Environment *string  `toml:"environment"`
-		Path        *string  `toml:"path"`
-		SecretName  *string  `toml:"name"`
-		Clients     []string `toml:"clients"`
+		Project     *string   `toml:"project"`
+		Environment *string   `toml:"environment"`
+		Path        *string   `toml:"path"`
+		SecretName  *string   `toml:"name"`
+		Clients     []string  `toml:"clients"`
+		Access      *[]string `toml:"access"`
 		ruleKeys
 	}
 	keySection struct {
-		File    string   `toml:"file"`
-		Clients []string `toml:"clients"`
-		Hosts   []string `toml:"hosts"`
+		File    string    `toml:"file"`
+		Clients []string  `toml:"clients"`
+		Access  *[]string `toml:"access"`
+		Hosts   []string  `toml:"hosts"`
 		ruleKeys
 	}
 )
@@ -430,7 +488,7 @@ func loadBroker(path, filesDir string) (*Broker, error) {
 		return nil, fmt.Errorf("config %s: %w", path, err)
 	}
 	var f brokerFile
-	if err := decode(data, &f, "client", "store", "secret", "key", "logins", "project"); err != nil {
+	if err := decode(data, &f, "client", "store", "secret", "key", "logins", "project", "access"); err != nil {
 		return nil, fmt.Errorf("config %s: %w", path, err)
 	}
 	b, err := newBroker(&f, filesDir)
@@ -451,6 +509,7 @@ func newBroker(f *brokerFile, filesDir string) (*Broker, error) {
 		Logins:   make(map[string]Logins),
 		Projects: make(map[string]Project),
 		Keys:     make(map[string]Key),
+		Access:   make(map[string]Access),
 	}
 	var err error
 	if b.Listen, err = parseListen(f.Listen); err != nil {
@@ -497,6 +556,9 @@ func newBroker(f *brokerFile, filesDir string) (*Broker, error) {
 		return nil, errors.New("[standing] and [ntfy]: standing grants need the [telegram] channel; remove [standing]")
 	}
 	if err := b.addClients(f.Client); err != nil {
+		return nil, err
+	}
+	if err := b.addAccess(f.Access); err != nil {
 		return nil, err
 	}
 	if err := b.addStores(f.Store); err != nil {
@@ -595,24 +657,115 @@ func parseTelegram(s *telegramSection) (Telegram, error) {
 	if t.TokenFile, err = parsePath(sec, "token_file", s.TokenFile); err != nil {
 		return Telegram{}, err
 	}
-	if s.UserID == nil {
-		return Telegram{}, fmt.Errorf("%s: is missing; it is the approver's Telegram user ID", place(sec, "user_id"))
+	if err = parseApprovers(&t, s); err != nil {
+		return Telegram{}, err
 	}
-	if *s.UserID <= 0 {
-		return Telegram{}, fmt.Errorf("%s: must be more than 0", place(sec, "user_id"))
-	}
-	t.UserID = *s.UserID
 	t.NoticeChatID = t.UserID
-	if s.NoticeChatID != nil {
-		if *s.NoticeChatID == 0 {
-			return Telegram{}, fmt.Errorf("%s: must not be 0", place(sec, "notice_chat_id"))
-		}
+	switch {
+	case s.NoticeChatID != nil && *s.NoticeChatID == 0:
+		return Telegram{}, fmt.Errorf("%s: must not be 0", place(sec, "notice_chat_id"))
+	case s.NoticeChatID != nil:
 		t.NoticeChatID = *s.NoticeChatID
+	case len(t.Approvers()) > 1:
+		// With one notice chat, a notice is one message, and the
+		// approvers see the same notices.
+		return Telegram{}, fmt.Errorf("%s: is missing; with two or more approvers in user_ids, set it to the chat ID "+
+			"of a group or channel that the approvers read, so that each notice is one message (docs/setup.md, "+
+			"\"More than one approver\")", place(sec, "notice_chat_id"))
 	}
 	if t.Timeout, t.SSHTimeout, err = parseTimeouts(sec, s.Timeout, s.SSHTimeout); err != nil {
 		return Telegram{}, err
 	}
 	return t, nil
+}
+
+// approverNamePattern is the rule for a name in [telegram] names: letters,
+// digits, spaces, ".", "_" and "-", at most 16, starting and ending with
+// a letter or digit. A message shows it. validApproverName adds the rest.
+var approverNamePattern = regexp.MustCompile(`^[\p{L}\p{N}]([\p{L}\p{N} ._-]{0,14}[\p{L}\p{N}])?$`)
+
+// validApproverName reports whether name may be the name of an approver:
+// approverNamePattern, at least one letter, so that it cannot look like
+// another approver's user ID, each character in one UTF-16 unit, so that
+// it fits the room of the last line of a message, and not "you".
+func validApproverName(name string) bool {
+	if !approverNamePattern.MatchString(name) || strings.EqualFold(name, "you") {
+		return false
+	}
+	letter := false
+	for _, r := range name {
+		if r > 0xFFFF {
+			return false
+		}
+		letter = letter || unicode.IsLetter(r)
+	}
+	return letter
+}
+
+// parseApprovers parses user_id or user_ids, and names, into t.
+func parseApprovers(t *Telegram, s *telegramSection) error {
+	const sec = "[telegram]"
+	switch {
+	case s.UserID != nil && s.UserIDs != nil:
+		return fmt.Errorf("%s: is set, and so is user_id; set only one of them: user_id for one approver, "+
+			"user_ids for a list", place(sec, "user_ids"))
+	case s.UserIDs == nil && s.UserID == nil:
+		return fmt.Errorf("%s: is missing; it is the approver's Telegram user ID (or list the approvers in user_ids)",
+			place(sec, "user_id"))
+	case s.UserID != nil:
+		if *s.UserID <= 0 {
+			return fmt.Errorf("%s: must be more than 0", place(sec, "user_id"))
+		}
+		t.UserID = *s.UserID
+	default:
+		ids := *s.UserIDs
+		switch {
+		case len(ids) == 0:
+			return fmt.Errorf("%s: is empty; list the Telegram user ID of each approver, or use user_id for one",
+				place(sec, "user_ids"))
+		case len(ids) > MaxApprovers:
+			return fmt.Errorf("%s: has %d user IDs; at most %d are allowed", place(sec, "user_ids"), len(ids), MaxApprovers)
+		}
+		for i, id := range ids {
+			if id <= 0 {
+				return fmt.Errorf("%s: item %d must be more than 0; it is a Telegram user ID", place(sec, "user_ids"), i+1)
+			}
+			if slices.Index(ids, id) != i {
+				return fmt.Errorf("%s: user ID %d is listed twice; remove one", place(sec, "user_ids"), id)
+			}
+		}
+		t.List = &ApproverList{UserIDs: slices.Clone(ids)}
+		t.UserID = ids[0]
+	}
+	if s.Names == nil {
+		return nil
+	}
+	names := *s.Names
+	if t.List == nil {
+		return fmt.Errorf("%s: needs user_ids; with one approver in user_id, every message says \"by you\", "+
+			"so remove names, or write the approver as user_ids = [ID]", place(sec, "names"))
+	}
+	if len(names) != len(t.List.UserIDs) {
+		return fmt.Errorf("%s: has %d names, and user_ids has %d user IDs; give one name for each user ID in "+
+			"user_ids, in the same order, or remove names", place(sec, "names"), len(names), len(t.Approvers()))
+	}
+	t.List.Names = make(map[int64]string, len(names))
+	for i, name := range names {
+		id := t.List.UserIDs[i]
+		if !validApproverName(name) {
+			return fmt.Errorf("%s: item %d (the name of user ID %d) must be 1 to 16 letters, digits, spaces, \".\", "+
+				"\"_\" or \"-\", with at least one letter, starting and ending with a letter or digit, and not "+
+				"\"you\"", place(sec, "names"), i+1, id)
+		}
+		for j := range i {
+			if strings.EqualFold(names[j], name) {
+				return fmt.Errorf("%s: items %d and %d are the same name; give each approver a name of its own",
+					place(sec, "names"), j+1, i+1)
+			}
+		}
+		t.List.Names[id] = name
+	}
+	return nil
 }
 
 // parseTimeouts parses the timeout and ssh_timeout keys that [telegram]
@@ -1140,40 +1293,61 @@ func (b *Broker) addSecrets(m map[string]secretSection) error {
 // adds secret to b.Secrets with them. item names the item in the store,
 // for the check of "never" rules.
 func (b *Broker) addSecret(name, sec string, s secretSection, secret Secret, never map[string]string, item string) error {
-	clients, err := b.clientList(sec, s.Clients)
+	clients, rule, blocks, err := b.sectionRows(sec, s.Clients, s.ruleKeys, s.Access)
 	if err != nil {
 		return err
 	}
-	rule, err := parseRule(sec, s.ruleKeys)
-	if err != nil {
-		return err
-	}
-	if secret.TOTP && (rule.Ask != AskAlways || rule.Standing) {
+	if secret.TOTP {
 		// One tap per code: a code works for any write of its account
 		// (DESIGN.md section 5, "TOTP codes"). A scheduled grant is a tap
 		// with a number of uses, so preapprove = true is allowed.
-		key := "ask"
-		if rule.Standing {
-			key = "standing"
+		for _, r := range rowsOf(clients, rule, blocks) {
+			if r.Rule.Ask == AskAlways && !r.Rule.Standing {
+				continue
+			}
+			key, has := "ask", fmt.Sprintf("ask = %q", r.Rule.Ask)
+			if r.Rule.Standing {
+				key, has = "standing", "standing = true"
+			}
+			if r.FromBlock() {
+				return fmt.Errorf(`%s: %s has %s; a secret with totp = true takes only blocks with ask = "always" `+
+					`and no standing grants; use "nodkey preapprove" for a batch (DESIGN.md section 5, "TOTP codes")`,
+					place(sec, "access"), sectionName("access", r.Access), has)
+			}
+			return fmt.Errorf(`%s: a secret with totp = true needs ask = "always" and no standing grants; `+
+				`use "nodkey preapprove" for a batch (DESIGN.md section 5, "TOTP codes")`, place(sec, key))
 		}
-		return fmt.Errorf(`%s: a secret with totp = true needs ask = "always" and no standing grants; `+
-			`use "nodkey preapprove" for a batch (DESIGN.md section 5, "TOTP codes")`, place(sec, key))
 	}
-	if rule.Ask == AskNever {
-		if len(clients) != 1 {
-			return fmt.Errorf(`%s: ask = "never" needs exactly one client`, place(sec, "clients"))
+	if rule.Ask == AskNever && len(clients) != 1 {
+		return fmt.Errorf(`%s: ask = "never" needs exactly one client`, place(sec, "clients"))
+	}
+	// Decision 3 on the rows: one "never" row for one item, in all
+	// sections (DESIGN.md section 12).
+	nevers := 0
+	for _, r := range rowsOf(clients, rule, blocks) {
+		if r.Rule.Ask == AskNever {
+			nevers++
+		}
+	}
+	if nevers > 0 {
+		key, what := "id", "item ID"
+		if secret.ID == "" {
+			key, what = "name", "secret in Infisical"
 		}
 		if other, ok := never[item]; ok {
-			key, what := "id", "item ID"
-			if secret.ID == "" {
-				key, what = "name", "secret in Infisical"
+			if len(blocks) > 0 {
+				key = "access"
 			}
 			return fmt.Errorf(`%s: %s also has ask = "never" for this %s; `+
 				`one item may have one "never" rule, for one client`, place(sec, key), sectionName("secret", other), what)
 		}
+		if nevers > 1 {
+			return fmt.Errorf(`%s: two blocks with ask = "never"; one item may have one "never" rule, for one client`,
+				place(sec, "access"))
+		}
 		never[item] = name
 	}
-	secret.Name, secret.Store, secret.Clients, secret.Rule = name, s.Store, clients, rule
+	secret.Name, secret.Store, secret.Clients, secret.Rule, secret.Access = name, s.Store, clients, rule, blocks
 	b.Secrets[name] = secret
 	return nil
 }
@@ -1245,16 +1419,18 @@ func (b *Broker) addKeys(m map[string]keySection) error {
 				sectionName("key", other))
 		}
 		files[filepath.Clean(file)] = name
-		clients, err := b.clientList(sec, k.Clients)
-		if err != nil {
-			return err
+		if k.Access == nil {
+			// The old form checks clients, then hosts, then the rule, as before.
+			if _, err := b.clientList(sec, k.Clients); err != nil {
+				return err
+			}
 		}
 		if err := checkList(sec, "hosts", k.Hosts, "is not a host in known_hosts", func(h string) bool {
 			return len(b.KnownHosts.KeysFor(h)) > 0
 		}); err != nil {
 			return err
 		}
-		rule, err := parseRule(sec, k.ruleKeys)
+		clients, rule, blocks, err := b.sectionRows(sec, k.Clients, k.ruleKeys, k.Access)
 		if err != nil {
 			return err
 		}
@@ -1266,7 +1442,24 @@ func (b *Broker) addKeys(m map[string]keySection) error {
 				return fmt.Errorf(`%s: is missing; ask = "never" needs a list of hosts`, place(sec, "hosts"))
 			}
 		}
-		b.Keys[name] = Key{Name: name, File: file, Clients: clients, Hosts: slices.Clone(k.Hosts), Rule: rule}
+		if a, ok := neverBlock(blocks); ok && len(k.Hosts) == 0 {
+			return fmt.Errorf(`%s: is missing; %s has ask = "never", which needs a list of hosts`,
+				place(sec, "hosts"), sectionName("access", a.Name))
+		}
+		// Decision 3 on the rows: a key has at most one "never" row, as in
+		// the old form, where "never" names exactly one client.
+		nevers := 0
+		for _, a := range blocks {
+			if a.Rule.Ask == AskNever {
+				nevers++
+			}
+		}
+		if nevers > 1 {
+			return fmt.Errorf(`%s: two blocks with ask = "never"; a key may have one "never" rule, for one client`,
+				place(sec, "access"))
+		}
+		b.Keys[name] = Key{Name: name, File: file, Clients: clients, Hosts: slices.Clone(k.Hosts), Rule: rule,
+			Access: blocks}
 	}
 	return nil
 }

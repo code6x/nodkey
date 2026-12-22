@@ -90,6 +90,9 @@ const (
 	CauseNotAllowed Cause = "not_allowed" // a check failed: an unknown name, a name this client may not use, bad input
 	CauseLimit      Cause = "limit"       // a limit per client, the queue, the pause after a Deny, or a limit of the approver itself (DESIGN.md section 8)
 	CauseError      Cause = "error"       // a failure; an error entry says which
+	// CauseConfigChanged: a reload changed the approvers of a row of the
+	// request while it waited (DESIGN.md section 14, "Reload").
+	CauseConfigChanged Cause = "config_changed"
 	// CauseNoTap: the client asked for no tap (api.NoTapHeader), and no
 	// grant or pre-approval covered the request (DESIGN.md section 21.10).
 	CauseNoTap Cause = "no_tap"
@@ -130,6 +133,14 @@ const (
 	TapWrongMessage   TapCause = "wrong_message"   // not on the message of its request, such as a copy
 	TapNotAllowed     TapCause = "not_allowed"     // its request does not offer this button
 	TapRefused        TapCause = "refused"         // the approval core refused it for another reason
+	// TapNotApprover: from an approver of the broker, but not one of the
+	// approvers of the rows of the request ([access.*] approvers).
+	TapNotApprover TapCause = "not_approver"
+	// TapForwarded: on a forwarded copy of a message. The broker never
+	// forwards its messages.
+	TapForwarded TapCause = "forwarded_message"
+	// TapBot: from a bot. A bot never approves.
+	TapBot TapCause = "bot"
 )
 
 // Code says what failed. It is a fixed code, never an error message,
@@ -158,6 +169,15 @@ const (
 type ProjectSecret struct {
 	Name string `json:"name"` // SECTION/KEY
 	ID   string `json:"id"`   // the secret's ID, in lower case
+}
+
+// AccessUse names the [access.*] block that gave the row of one name of
+// a subject: a secret of Secrets, the key, or the logins section (DESIGN.md
+// section 8, "Access blocks"). A name from a section in the old form has
+// none.
+type AccessUse struct {
+	Name   string `json:"name"`   // a name of Secrets, the Key, or the Logins section
+	Access string `json:"access"` // the name of the [access.*] block
 }
 
 type Subject struct {
@@ -217,6 +237,9 @@ type Subject struct {
 	// (THREAT-MODEL.md T43). It holds no path, no user name and no
 	// password.
 	Origin string `json:"origin,omitempty"`
+	// Access names the [access.*] block of each name above whose row came
+	// from a block, in the order of the names.
+	Access []AccessUse `json:"access,omitempty"`
 }
 
 // IsPreapprove reports whether k is a request for a grant that nodkey
@@ -289,6 +312,9 @@ type Decision struct {
 	// Channel is "ntfy:" and the answer topic, for an answer through ntfy.
 	// It is empty for Telegram.
 	Channel string `json:"channel,omitempty"`
+	// ChatID is the Telegram group chat ([access.*] request_chat_id) of
+	// the message that the answer was on. It is 0 for a private chat.
+	ChatID int64 `json:"chat_id,omitempty"`
 	// Answer is the button that was pressed.
 	Answer Answer `json:"answer"`
 	// WindowMinutes is the length of the grant, for AnswerApproveWindow
@@ -299,14 +325,55 @@ type Decision struct {
 	RenewOf string `json:"renew_of,omitempty"`
 	// MessageID names the message that was answered, as the approver
 	// named it: for Telegram the chat and the message number, for ntfy
-	// the message ID. With it the Revoke button of that message still
-	// works after a restart (DESIGN.md section 8, "Grants after a
-	// restart").
+	// the message ID. For a request in parts, only the entry of part 1
+	// has it. A rebuilt grant does not use it yet (issue 246).
 	MessageID string `json:"message_id,omitempty"`
 	// TokenHash is the SHA-256 hash of the first token of a standing
 	// grant, in hex, for an approved KindStanding request only. Never the
 	// token itself.
 	TokenHash string `json:"token_hash,omitempty"`
+	// Part and Parts are set for a request in parts (DESIGN.md section 7,
+	// "Approvers of a block"): the part that the answer was on, from 1,
+	// and the number of parts. The secrets are those of the part. Both
+	// are 0 for a request in one part.
+	Part  int `json:"part,omitempty"`
+	Parts int `json:"parts,omitempty"`
+	// RequiredApprovals and ApprovedBy are set on the approval of a
+	// request, or of a part, that needs taps by more than one approver
+	// ([access.*] required_approvals, DESIGN.md section 7, "N of M
+	// approvals"): the number of approvals it needs, and the user ID of
+	// every approver who approved, in order. UserID is then the last of
+	// them, and Answer and WindowMinutes are what all the approvals give.
+	// Each approval also has its own approval entry.
+	RequiredApprovals int     `json:"required_approvals,omitempty"`
+	ApprovedBy        []int64 `json:"approved_by,omitempty"`
+}
+
+// Approval records one approval that counted on a request, or a part of
+// one, that needs taps by more than one approver (DESIGN.md section 7,
+// "N of M approvals"), or one Renew tap on a standing grant that needs
+// them. The broker writes these entries before the decision entry of the
+// request; a Renew tap counts only when its entry is on disk.
+type Approval struct {
+	Subject
+	// UserID is the Telegram user ID that tapped.
+	UserID int64 `json:"user_id"`
+	// ChatID is the Telegram group chat of the message, or 0 for a
+	// private chat.
+	ChatID int64 `json:"chat_id,omitempty"`
+	// Answer is the button: approve_once, approve_window or renew.
+	Answer Answer `json:"answer"`
+	// WindowMinutes is the N of an approve_window tap.
+	WindowMinutes int `json:"window_minutes,omitempty"`
+	// RenewOf is the ID of the standing grant of a Renew tap.
+	RenewOf string `json:"renew_of,omitempty"`
+	// Count is the number of this approval, from 1, and
+	// RequiredApprovals the number that the request or the part needs.
+	Count             int `json:"approval"`
+	RequiredApprovals int `json:"required_approvals"`
+	// Part and Parts are as in Decision.
+	Part  int `json:"part,omitempty"`
+	Parts int `json:"parts,omitempty"`
 }
 
 // GrantUsed records a request that a grant or a "never ask" rule allowed
@@ -351,6 +418,14 @@ type GrantEnded struct {
 	Cause EndCause `json:"cause"`
 	// UsesLeft is how many uses were left.
 	UsesLeft int `json:"uses_left"`
+	// UserID is the Telegram user ID of the approver who tapped Revoke,
+	// for cause revoked on [telegram]. It is 0 for every other cause, and
+	// on ntfy, where a tap does not say who tapped.
+	UserID int64 `json:"user_id,omitempty"`
+	// ChatID is the Telegram group chat ([access.*] request_chat_id) of
+	// the message where Revoke was tapped, for cause revoked; 0 for a
+	// private chat.
+	ChatID int64 `json:"chat_id,omitempty"`
 }
 
 // SecretSent records that the broker sent the values of the secrets
@@ -392,6 +467,15 @@ type ForeignTap struct {
 	// that someone else changed its message. It is empty only for an
 	// approver that does not say why.
 	Cause TapCause `json:"cause,omitempty"`
+	// Client, Access and Part name the request of a press that the core
+	// refused on one part of it ([access.*] approvers, issue #263): its
+	// client, the [access.*] blocks of the part joined with ",", and the
+	// part, from 1 (0 for a request in one part). They are empty for any
+	// other press. Access is one string, so that the entry stays
+	// comparable.
+	Client string `json:"client,omitempty"`
+	Access string `json:"access,omitempty"`
+	Part   int    `json:"part,omitempty"`
 }
 
 // Failure is an "error" entry: something failed. Subject is empty when the
@@ -400,6 +484,10 @@ type Failure struct {
 	Subject
 	// Code says what failed.
 	Code Code `json:"code"`
+	// UserID is set when the message of the request could not be sent to
+	// one approver of [telegram] user_ids (code approver_failed), while it
+	// went out to another: the Telegram user ID of that approver.
+	UserID int64 `json:"user_id,omitempty"`
 }
 
 // LoginList records a list of website logins for a page (DESIGN.md
@@ -471,6 +559,7 @@ const (
 	eventConfigReload  = "config_reloaded"
 	eventRequest       = "request"
 	eventDecision      = "decision"
+	eventApproval      = "approval"
 	eventGrantUsed     = "grant_used"
 	eventGrantEnded    = "grant_ended"
 	eventGrantAlarm    = "grant_alarm"
@@ -492,6 +581,7 @@ func (GrantsReset) eventName() string    { return eventGrantsReset }
 func (ConfigReloaded) eventName() string { return eventConfigReload }
 func (Request) eventName() string        { return eventRequest }
 func (Decision) eventName() string       { return eventDecision }
+func (Approval) eventName() string       { return eventApproval }
 func (GrantUsed) eventName() string      { return eventGrantUsed }
 func (GrantEnded) eventName() string     { return eventGrantEnded }
 func (GrantAlarm) eventName() string     { return eventGrantAlarm }
@@ -637,6 +727,12 @@ func (s *Subject) validate(needRequest bool) error {
 	if s.Key != "" && !namePattern.MatchString(s.Key) {
 		return errors.New("key must be a name from the config")
 	}
+	for _, a := range s.Access {
+		named := slices.Contains(s.Secrets, a.Name) || (a.Name != "" && (a.Name == s.Key || a.Name == s.Logins))
+		if !namePattern.MatchString(a.Access) || !named {
+			return errors.New("access must name a block from the config, for a name of secrets, key or logins")
+		}
+	}
 	for _, name := range s.Hosts {
 		if !namePattern.MatchString(name) {
 			return errors.New("hosts must be names from the broker's known_hosts file")
@@ -767,6 +863,9 @@ func (e Decision) validate() error {
 	if e.TokenHash != "" && (e.Kind != KindStanding || e.Answer != AnswerApproveOnce || !isHex64(e.TokenHash)) {
 		return errors.New("token_hash is for an approved standing request only, as 64 hex digits")
 	}
+	if e.ChatID > 0 || (e.ChatID != 0 && e.Channel != "") {
+		return errors.New("chat_id must be the ID of a Telegram group chat (below 0), and only for Telegram")
+	}
 	if (e.Answer == AnswerRenew) != (e.RenewOf != "") {
 		return errors.New("renew_of is for a renew answer, and a renew answer needs it")
 	}
@@ -786,6 +885,58 @@ func (e Decision) validate() error {
 		}
 	default:
 		return errors.New("answer is not known")
+	}
+	if e.RequiredApprovals == 0 && e.ApprovedBy == nil {
+		return nil
+	}
+	if e.Answer == AnswerDeny || e.Channel != "" || e.RequiredApprovals < 2 || e.RequiredApprovals > maxApprovals ||
+		len(e.ApprovedBy) != e.RequiredApprovals || e.ApprovedBy[len(e.ApprovedBy)-1] != e.UserID {
+		return errors.New("required_approvals is 2 to 10, on an approval through Telegram, and approved_by lists " +
+			"that many user IDs, the last one the user_id")
+	}
+	for i, id := range e.ApprovedBy {
+		if id <= 0 || slices.Index(e.ApprovedBy, id) != i {
+			return errors.New("approved_by lists Telegram user IDs, each once")
+		}
+	}
+	return nil
+}
+
+// maxApprovals is the most approvals of one request or part: the most
+// approvers of a broker.
+const maxApprovals = 10
+
+func (e Approval) validate() error {
+	if err := e.Subject.validate(true); err != nil {
+		return err
+	}
+	switch {
+	case e.UserID <= 0:
+		return errors.New("user_id must be a Telegram user ID")
+	case e.ChatID > 0:
+		return errors.New("chat_id must be the ID of a Telegram group chat (below 0)")
+	case e.RequiredApprovals < 2 || e.RequiredApprovals > maxApprovals || e.Count < 1 || e.Count > e.RequiredApprovals:
+		return errors.New("required_approvals is 2 to 10, and approval is 1 to required_approvals")
+	case e.Part < 0 || e.Part > 32 || e.Parts < 0 || e.Parts > 32 || (e.Part == 0) != (e.Parts == 0) || e.Part > e.Parts:
+		return errors.New("part is 1 to parts, or both are 0")
+	case (e.Answer == AnswerRenew) != (e.RenewOf != ""):
+		return errors.New("renew_of is for a renew answer, and a renew answer needs it")
+	}
+	switch e.Answer {
+	case AnswerRenew:
+		if e.Kind != KindStanding || e.WindowMinutes != 0 || !requestIDPattern.MatchString(e.RenewOf) {
+			return errors.New("a renew answer needs a standing request and the renew_of grant")
+		}
+	case AnswerApproveOnce:
+		if e.WindowMinutes != 0 {
+			return errors.New("window_minutes is only for approve_window")
+		}
+	case AnswerApproveWindow:
+		if e.WindowMinutes < 1 || e.WindowMinutes > maxWindowMinutes {
+			return fmt.Errorf("window_minutes must be 1 to %d", maxWindowMinutes)
+		}
+	default:
+		return errors.New("answer is not one that counts toward approvals")
 	}
 	return nil
 }
@@ -835,6 +986,12 @@ func (e GrantEnded) validate() error {
 	if !e.Kind.IsPreapprove() || e.GrantID == "" || e.UsesLeft < 0 {
 		return errors.New("it needs a preapprove request, a grant_id and a number of uses left")
 	}
+	if e.ChatID > 0 || (e.ChatID != 0 && (e.Cause != EndRevoked || e.UserID == 0)) {
+		return errors.New("only cause revoked with a user_id may have a chat_id, and it must be below 0")
+	}
+	if e.UserID < 0 || (e.UserID != 0 && e.Cause != EndRevoked) {
+		return errors.New("only cause revoked may have a user_id, and it must be more than 0")
+	}
 	switch e.Cause {
 	case EndUsedUp, EndEnded, EndCancelled, EndDenied, EndStopped, EndRevoked, EndAlarm, EndRenewed, EndConfig:
 		return nil
@@ -847,7 +1004,8 @@ func (e Denied) validate() error {
 		return err
 	}
 	switch e.Cause {
-	case CauseApprover, CauseExpired, CauseCancelled, CauseNotAllowed, CauseLimit, CauseError, CauseNoTap:
+	case CauseApprover, CauseExpired, CauseCancelled, CauseNotAllowed, CauseLimit, CauseError, CauseNoTap,
+		CauseConfigChanged:
 		return nil
 	}
 	return errors.New("cause is not known")
@@ -862,9 +1020,20 @@ func (e ForeignTap) validate() error {
 	if len(e.Data) > maxTapData {
 		return fmt.Errorf("data is longer than %d bytes", maxTapData)
 	}
+	if (e.Client != "" && !namePattern.MatchString(e.Client)) || e.Part < 0 || e.Part > 32 ||
+		(e.Client == "" && (e.Access != "" || e.Part != 0)) || len(e.Access) > 32*65 {
+		return errors.New("the client, access or part of a refused press is not valid")
+	}
+	if e.Access != "" {
+		for _, a := range strings.Split(e.Access, ",") {
+			if !namePattern.MatchString(a) {
+				return errors.New("an access block of a refused press is not valid")
+			}
+		}
+	}
 	switch e.Cause {
 	case "", TapOtherUser, TapOtherChat, TapInlineMessage, TapNoMessage, TapBadData, TapEditedMessage,
-		TapUnknownRequest, TapExpired, TapWrongMessage, TapNotAllowed, TapRefused:
+		TapUnknownRequest, TapExpired, TapWrongMessage, TapNotAllowed, TapRefused, TapNotApprover:
 		return nil
 	}
 	return errors.New("cause is not known")
@@ -873,6 +1042,9 @@ func (e ForeignTap) validate() error {
 func (e Failure) validate() error {
 	if err := e.Subject.validate(false); err != nil {
 		return err
+	}
+	if e.UserID < 0 || (e.UserID != 0 && e.Code != CodeApproverFailed) {
+		return errors.New("only code approver_failed may have a user_id, and it must be more than 0")
 	}
 	switch e.Code {
 	case CodeStoreFailed, CodeSignFailed, CodeApproverFailed, CodePollConflict:
@@ -897,7 +1069,7 @@ func encodeEvent(ev Event) (string, []byte, error) {
 	// pointer has the methods as well, and a nil pointer would panic in
 	// them.
 	switch ev.(type) {
-	case BrokerStarted, BrokerStopped, GrantsReset, ConfigReloaded, Request, Decision, GrantUsed, GrantEnded, GrantAlarm, SecretSent, Signed, Denied, ForeignTap, Failure,
+	case BrokerStarted, BrokerStopped, GrantsReset, ConfigReloaded, Request, Decision, Approval, GrantUsed, GrantEnded, GrantAlarm, SecretSent, Signed, Denied, ForeignTap, Failure,
 		logRecovered, LoginList, LoginTOTP:
 	default:
 		return "", nil, errors.New("not an event of the audit package; pass an event such as audit.Signed{...} as a value")
@@ -927,6 +1099,7 @@ var decoders = map[string]func([]byte) (Event, error){
 	eventConfigReload:  decodeAs[ConfigReloaded],
 	eventRequest:       decodeAs[Request],
 	eventDecision:      decodeAs[Decision],
+	eventApproval:      decodeAs[Approval],
 	eventGrantUsed:     decodeAs[GrantUsed],
 	eventGrantEnded:    decodeAs[GrantEnded],
 	eventGrantAlarm:    decodeAs[GrantAlarm],

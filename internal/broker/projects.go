@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"slices"
 	"strings"
 
 	"github.com/code6x/nodkey/internal/approval"
@@ -28,17 +27,21 @@ func secretAllowed(cfg *config.Broker, client, name string) bool {
 		return false
 	case !isProject:
 		sec, known := cfg.Secrets[name]
-		return known && slices.Contains(sec.Clients, client)
+		if !known {
+			return false
+		}
+		_, ok := sec.Row(client)
+		return ok
 	}
 	p, known := cfg.Projects[pn.Section]
 	if !known {
 		return false
 	}
-	if slices.Contains(p.Clients, client) {
+	if _, ok := p.Row(client); ok {
 		return true
 	}
 	for _, s := range cfg.Secrets {
-		if cfg.Stores[s.Store].Type == config.StoreBWS && slices.Contains(s.Clients, client) {
+		if _, ok := s.Row(client); ok && cfg.Stores[s.Store].Type == config.StoreBWS {
 			return true
 		}
 	}
@@ -103,7 +106,7 @@ func (rq *request) resolveProjects(ctx context.Context, names []string) bool {
 			ps.Shown = found[0].Key // asked by its ID; the message shows the key
 		}
 		rule, ok := cfg.RuleFor(pn.Section, ps.ID)
-		if !ok || !slices.Contains(rule.Clients, rq.client) {
+		if _, has := rule.Row(rq.client); !ok || !has {
 			rq.refuseProject("the secret has no clear rule, or its rule does not list this client", "")
 			return false
 		}

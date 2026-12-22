@@ -20,7 +20,8 @@ const (
 	// no use left.
 	DropEnded DropReason = "ended"
 	// DropConfig: its secret, key or host is gone from the config, or its
-	// rule no longer allows that kind of grant, or the client has too many
+	// rule no longer allows that kind of grant, or its approvals are not
+	// enough for the approvers of now, or the client has too many
 	// grants under the limits of now.
 	DropConfig DropReason = "config"
 	// DropClient: its client is gone from the config.
@@ -41,11 +42,14 @@ type RestoredGrant struct {
 
 // logGrant is what Restore read from the log about one grant.
 type logGrant struct {
-	subject  audit.Subject
-	approved time.Time
-	standing bool
-	uses     int // a scheduled grant: the uses left
-	ended    bool
+	subject audit.Subject
+	// approvals are the decision entries that made the grant: one, or one
+	// for each part of a request in parts.
+	approvals []audit.Decision
+	approved  time.Time
+	standing  bool
+	uses      int // a scheduled grant: the uses left
+	ended     bool
 	// reason, if set, drops the grant with it.
 	reason DropReason
 	// using are the uses whose grant_used came, and whose secret_sent or
@@ -89,6 +93,11 @@ const (
 //     with a grant_id and an end, or of a standing request with a
 //     token_hash, or from a renew decision, at or before head. A login
 //     pre-approval has no end and is not opened again.
+//   - A request in parts makes a grant only with the decision of every
+//     part, in order. The grant covers the secrets of all of them.
+//   - The approvals of a grant must be enough for the config of now: each
+//     secret or key needs as many approvals, by approvers of now, as its
+//     row asks for (approvedNow).
 //   - A denied entry of the same request after it means that the tap made
 //     no grant, and a grant_ended entry of the grant ends it.
 //   - A grant_used entry of the grant counts as a use only when a
@@ -118,7 +127,8 @@ func (c *Core) Restore(recs []audit.Record, head uint64) (open, dropped []Restor
 	}
 	grants := make(map[string]*logGrant)
 	var order []string
-	byRequest := make(map[string]string) // the request ID of a decision, to its grant ID
+	byRequest := make(map[string]string)       // the request ID of a decision, to its grant ID
+	parts := make(map[string][]audit.Decision) // by request ID, of a request in parts
 	add := func(r audit.Record, g *logGrant) {
 		g.approved, g.using = r.Time, make(map[string]logUse)
 		grants[g.subject.GrantID] = g
@@ -139,18 +149,30 @@ func (c *Core) Restore(recs []audit.Record, head uint64) (open, dropped []Restor
 			if r.Seq > head {
 				reason = DropHead
 			}
+			approvals := []audit.Decision{e}
+			if e.Parts > 1 {
+				approvals = append(parts[s.RequestID], e)
+				if e.Part != len(approvals) || e.GrantID != approvals[0].GrantID || e.Answer != audit.AnswerApproveOnce {
+					continue // not all parts are approved
+				}
+				parts[s.RequestID] = approvals
+				if e.Part < e.Parts {
+					continue
+				}
+				s = wholeSubject(approvals)
+			}
 			switch {
 			case e.Answer == audit.AnswerApproveOnce && s.Kind == audit.KindPreapprove:
-				add(r, &logGrant{subject: s, uses: s.Uses, reason: reason})
+				add(r, &logGrant{subject: s, approvals: approvals, uses: s.Uses, reason: reason})
 			case e.Answer == audit.AnswerApproveOnce && s.Kind == audit.KindStanding:
-				g := &logGrant{subject: s, standing: true, reason: reason}
+				g := &logGrant{subject: s, approvals: approvals, standing: true, reason: reason}
 				if !decodeHash(&g.token, e.TokenHash) {
 					continue
 				}
 				add(r, g)
 			case e.Answer == audit.AnswerRenew && s.Kind == audit.KindStanding:
 				if o := grants[e.RenewOf]; o != nil && o.standing && !o.ended {
-					add(r, &logGrant{subject: s, standing: true, renewOf: e.RenewOf, reason: reason})
+					add(r, &logGrant{subject: s, approvals: approvals, standing: true, renewOf: e.RenewOf, reason: reason})
 				}
 			}
 		case audit.Denied:
@@ -288,8 +310,6 @@ func (c *Core) queueNotUsed(lg *logGrant, reason DropReason) {
 	c.msgQueue = append(c.msgQueue, msgUpdate{prompt: p, ending: Ending{UsesLeft: lg.uses}, notice: true, grantID: s.GrantID})
 }
 
-// handOverLog gives the renewal n the token, the old tokens and the uses
-// of o, and ends o, as handOver does.
 // waitingRenewal returns the renewal of the grant id that has not taken
 // its token yet, or nil.
 func waitingRenewal(grants map[string]*logGrant, id string) *logGrant {
@@ -301,9 +321,71 @@ func waitingRenewal(grants map[string]*logGrant, id string) *logGrant {
 	return nil
 }
 
+// handOverLog gives the renewal n the token, the old tokens and the uses
+// of o, and ends o, as handOver does.
 func handOverLog(o, n *logGrant) {
 	n.token, n.old, n.useTimes = o.token, o.old, o.useTimes
 	n.handed, o.ended = true, true
+}
+
+// wholeSubject returns the subject of a request in parts from the
+// decisions of all its parts: each names only the secrets of its part.
+func wholeSubject(parts []audit.Decision) audit.Subject {
+	s := parts[0].Subject
+	s.Secrets, s.ProjectSecrets, s.Access = slices.Clone(s.Secrets), slices.Clone(s.ProjectSecrets), slices.Clone(s.Access)
+	for _, d := range parts[1:] {
+		s.Secrets = append(s.Secrets, d.Secrets...)
+		s.ProjectSecrets = append(s.ProjectSecrets, d.ProjectSecrets...)
+		s.Access = append(s.Access, d.Access...)
+	}
+	return s
+}
+
+// approvedNow reports whether the approvals of lg are enough for the
+// secrets or the key of p, which the config of now checked: each needs
+// taps by as many different approvers of its row as the row asks for. An
+// approver who left the config or the row does not count, so a change of
+// the approvers while the broker was stopped never leaves a grant open
+// that the approvers of now did not give.
+func (c *Core) approvedNow(p *pending, lg *logGrant) bool {
+	for i, it := range p.items {
+		name := p.subject.Key
+		if !it.ref.key {
+			name = p.subject.Secrets[i]
+		}
+		j := slices.IndexFunc(lg.approvals, func(d audit.Decision) bool {
+			return len(lg.approvals) == 1 || slices.Contains(d.Secrets, name)
+		})
+		if j < 0 {
+			return false
+		}
+		d := lg.approvals[j]
+		if d.Channel != "" || c.channel() != "" {
+			// ntfy has one approver, with no user ID.
+			if d.Channel == "" || c.channel() == "" || it.approvers != nil || it.need > 1 {
+				return false
+			}
+			continue
+		}
+		allowed := it.approvers
+		if allowed == nil {
+			allowed = p.cfg.Telegram.Approvers()
+		}
+		taps := d.ApprovedBy
+		if len(taps) == 0 {
+			taps = []int64{d.UserID}
+		}
+		n := 0
+		for _, id := range allowed {
+			if slices.Contains(taps, id) {
+				n++
+			}
+		}
+		if n < max(it.need, 1) {
+			return false
+		}
+	}
+	return true
 }
 
 // endOf returns the end of the grant lg, or the zero time if it does not
@@ -437,11 +519,18 @@ func (c *Core) rebuildRenewal(lg *logGrant, o *grant, now moment) *grant {
 // for missed windows from since on. Core.mu must be held.
 func (c *Core) checkAgain(r *Request, lg *logGrant, now moment, since time.Time) (*grant, bool) {
 	p := &pending{start: moment{wall: lg.approved, mono: now.mono}}
-	if !c.check(r, p) || p.plan == nil || p.plan.standing() != lg.standing {
+	if !c.check(r, p) || p.plan == nil || p.plan.standing() != lg.standing || !c.approvedNow(p, lg) {
 		return nil, false
 	}
+	p.makeParts()
+	p.planParts()
 	s := lg.subject
 	g := p.plan
+	last := lg.approvals[len(lg.approvals)-1]
+	g.approvedBy = last.UserID
+	if len(lg.approvals) == 1 {
+		g.approvedAll = slices.Clone(last.ApprovedBy)
+	}
 	g.id, g.reqID, g.origin, g.approved = s.GrantID, s.RequestID, s, lg.approved
 	// The log has no short code: the grant gets a new one, for its alarms
 	// and notices. Without one, the approver refuses them; that is logged.

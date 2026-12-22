@@ -14,8 +14,8 @@ import (
 
 // fakeDoctorEnv is a ClientEnv whose config is missing, so that no check
 // reaches a network or a file. It records offline.
-func fakeDoctorEnv(gotOffline *bool) func(bool) doctor.ClientEnv {
-	return func(offline bool) doctor.ClientEnv {
+func fakeDoctorEnv(gotOffline *bool) func(bool, string) doctor.ClientEnv {
+	return func(offline bool, _ string) doctor.ClientEnv {
 		*gotOffline = offline
 		return doctor.ClientEnv{
 			Version:    "dev",

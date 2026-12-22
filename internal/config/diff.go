@@ -49,7 +49,7 @@ var groups = []string{"broker", "client", "store", "secret", "logins", "project"
 // Diff returns the changes from old to next, by group and then by name,
 // in a fixed order. No change means the two configs mean the same.
 func Diff(old, next *Broker) []Change {
-	d := &differ{}
+	d := &differ{oldTG: old.Telegram, newTG: next.Telegram}
 	d.top(old, next)
 	d.clients(old, next)
 	d.stores(old, next)
@@ -75,7 +75,24 @@ func Diff(old, next *Broker) []Change {
 	return d.out
 }
 
-type differ struct{ out []Change }
+type differ struct {
+	out []Change
+	// oldTG and newTG name the approvers of a row in each config.
+	oldTG, newTG Telegram
+}
+
+// approverText is the approvers of a row, by name: "every approver"
+// for nil.
+func approverText(t Telegram, ids []int64) string {
+	if ids == nil {
+		return "every approver"
+	}
+	names := make([]string, 0, len(ids))
+	for _, id := range ids {
+		names = append(names, q(t.ApproverName(id)))
+	}
+	return strings.Join(names, ", ")
+}
 
 func (d *differ) add(group, name string, widens bool, format string, args ...any) {
 	d.out = append(d.out, Change{Group: group, Name: name, Text: fmt.Sprintf(format, args...), Widens: widens})
@@ -160,7 +177,8 @@ func (d *differ) channel(old, next *Broker) {
 		d.add("broker", "", true, "the approval channel: changed from [telegram] to [ntfy] (server %s)", q(next.Ntfy.Server))
 		return
 	case old.Ntfy != nil && next.Ntfy == nil:
-		d.add("broker", "", true, "the approval channel: changed from [ntfy] to [telegram] (user_id %d)", next.Telegram.UserID)
+		d.add("broker", "", true, "the approval channel: changed from [ntfy] to [telegram] (approvers %s)",
+			strings.Trim(fmt.Sprint(next.Telegram.Approvers()), "[]"))
 		return
 	}
 	timeouts := func(sec string, ot, os, nt, ns time.Duration) {
@@ -190,13 +208,53 @@ func (d *differ) channel(old, next *Broker) {
 	if o.TokenFile != n.TokenFile {
 		d.add("broker", "", true, "[telegram] token_file: changed from %s to %s", q(o.TokenFile), q(n.TokenFile))
 	}
-	if o.UserID != n.UserID {
-		d.add("broker", "", true, "[telegram] user_id: the approver changed from %d to %d", o.UserID, n.UserID)
-	}
+	d.approvers(o, n)
 	if o.NoticeChatID != n.NoticeChatID {
 		d.add("broker", "", true, "[telegram] notice_chat_id: the notices go to %d, not %d", n.NoticeChatID, o.NoticeChatID)
 	}
 	timeouts("[telegram]", o.Timeout, o.SSHTimeout, n.Timeout, n.SSHTimeout)
+}
+
+// approvers compares the approvers of [telegram]. With one approver in
+// both configs, it is the user_id line as before. An added approver
+// widens: that person can approve every request of the broker. A removed
+// one narrows. A new name changes only what a message shows.
+func (d *differ) approvers(o, n Telegram) {
+	oa, na := o.Approvers(), n.Approvers()
+	if len(oa) == 1 && len(na) == 1 {
+		key := "user_id"
+		if o.List != nil || n.List != nil {
+			key = "user_ids"
+		}
+		switch {
+		case oa[0] != na[0]:
+			d.add("broker", "", true, "[telegram] %s: the approver changed from %d to %d", key, oa[0], na[0])
+		case (o.List == nil) != (n.List == nil):
+			d.add("broker", "", false, "[telegram] user_ids: the same approver, written as user_id or user_ids")
+		}
+	} else {
+		for _, id := range na {
+			if !slices.Contains(oa, id) {
+				d.add("broker", "", true, "[telegram] user_ids: approver %d added; this person can approve every request", id)
+			}
+		}
+		for _, id := range oa {
+			if !slices.Contains(na, id) {
+				d.add("broker", "", false, "[telegram] user_ids: approver %d removed", id)
+			}
+		}
+		if len(oa) == len(na) && !slices.Equal(oa, na) && !slices.ContainsFunc(na, func(id int64) bool {
+			return !slices.Contains(oa, id)
+		}) {
+			d.add("broker", "", false, "[telegram] user_ids: the same approvers in a new order")
+		}
+	}
+	for _, id := range na {
+		if o.ApproverName(id) != n.ApproverName(id) && slices.Contains(oa, id) {
+			d.add("broker", "", false, "[telegram] names: approver %d is shown as %s, not %s", id,
+				q(n.ApproverName(id)), q(o.ApproverName(id)))
+		}
+	}
 }
 
 func (d *differ) clients(old, next *Broker) {
@@ -251,6 +309,11 @@ func (d *differ) secrets(old, next *Broker) {
 		what := "secret " + q(name)
 		switch {
 		case !inOld:
+			if len(n.Access) > 0 {
+				d.add("secret", name, true, "%s: new secret in store %s, %s", what, q(n.Store), secretRef(n))
+				d.rows("secret", name, what, "ask for it", nil, n.Rows())
+				continue
+			}
 			d.add("secret", name, true, "%s: new secret in store %s, %s, %s", what, q(n.Store), secretRef(n), ruleText(n.Rule))
 			for _, c := range n.Clients {
 				d.add("secret", name, true, "%s: client %s may now ask for it", what, q(c))
@@ -287,6 +350,10 @@ func (d *differ) secrets(old, next *Broker) {
 			d.add("secret", name, true, "%s: now another value: totp changed from %t to %t, %s", what,
 				o.TOTP, n.TOTP, secretRef(n))
 		}
+		if len(o.Access) > 0 || len(n.Access) > 0 {
+			d.rows("secret", name, what, "ask for it", o.Rows(), n.Rows())
+			continue
+		}
 		d.clientList("secret", name, what, "ask for it", o.Clients, n.Clients)
 		d.rule("secret", name, what, o.Rule, n.Rule)
 	}
@@ -302,6 +369,12 @@ func (d *differ) projects(old, next *Broker) {
 		what := "project " + q(name)
 		switch {
 		case !inOld:
+			if len(n.Access) > 0 {
+				d.add("project", name, true, "%s: new: every secret of project %s in store %s",
+					what, idText(n.Project), q(n.Store))
+				d.rows("project", name, what, "ask for its secrets", nil, n.Rows())
+				continue
+			}
 			d.add("project", name, true, "%s: new: every secret of project %s in store %s, %s",
 				what, idText(n.Project), q(n.Store), ruleText(n.Rule))
 			for _, c := range n.Clients {
@@ -320,6 +393,10 @@ func (d *differ) projects(old, next *Broker) {
 			a, b := idPair(o.Project, n.Project)
 			d.add("project", name, true, "%s: now other secrets: project changed from %s to %s", what, a, b)
 		}
+		if len(o.Access) > 0 || len(n.Access) > 0 {
+			d.rows("project", name, what, "ask for its secrets", o.Rows(), n.Rows())
+			continue
+		}
 		d.clientList("project", name, what, "ask for its secrets", o.Clients, n.Clients)
 		d.rule("project", name, what, o.Rule, n.Rule)
 	}
@@ -335,12 +412,21 @@ func (d *differ) logins(old, next *Broker) {
 		what := "logins " + q(name)
 		switch {
 		case !inOld:
+			items := slices.Sorted(maps.Keys(n.Items))
+			if len(n.Access) > 0 || n.anyItemAccess() {
+				d.add("logins", name, true, "%s: new website logins of collection %s in store %s",
+					what, idText(n.Collection), q(n.Store))
+				d.rows("logins", name, what, "ask for a login", nil, n.Rows())
+				for _, id := range items {
+					d.rows("logins", name, what+" item "+itemText(id, items), "ask for it", nil, n.Items[id].Rows())
+				}
+				continue
+			}
 			d.add("logins", name, true, "%s: new website logins of collection %s in store %s, %s",
 				what, idText(n.Collection), q(n.Store), ruleText(n.Rule))
 			for _, c := range n.Clients {
 				d.add("logins", name, true, "%s: client %s may now ask for a login", what, q(c))
 			}
-			items := slices.Sorted(maps.Keys(n.Items))
 			for _, id := range items {
 				d.add("logins", name, true, "%s: item %s has its own rule: %s", what, itemText(id, items), ruleText(n.Items[id].Rule))
 			}
@@ -357,9 +443,24 @@ func (d *differ) logins(old, next *Broker) {
 			a, b := idPair(o.Collection, n.Collection)
 			d.add("logins", name, true, "%s: now other logins: collection changed from %s to %s", what, a, b)
 		}
+		items := sortedUnion(o.Items, n.Items)
+		if len(o.Access) > 0 || len(n.Access) > 0 || o.anyItemAccess() || n.anyItemAccess() {
+			d.rows("logins", name, what, "ask for a login", o.Rows(), n.Rows())
+			for _, id := range items {
+				// An item without its own rule has the rows of the section.
+				orows, nrows := o.Rows(), n.Rows()
+				if it, ok := o.Items[id]; ok {
+					orows = it.Rows()
+				}
+				if it, ok := n.Items[id]; ok {
+					nrows = it.Rows()
+				}
+				d.rows("logins", name, what+" item "+itemText(id, items), "ask for it", orows, nrows)
+			}
+			continue
+		}
 		d.clientList("logins", name, what, "ask for a login", o.Clients, n.Clients)
 		d.rule("logins", name, what, o.Rule, n.Rule)
-		items := sortedUnion(o.Items, n.Items)
 		for _, id := range items {
 			oi, inO := o.Items[id]
 			ni, inN := n.Items[id]
@@ -388,6 +489,11 @@ func (d *differ) keys(old, next *Broker) {
 		what := "SSH key " + q(name)
 		switch {
 		case !inOld:
+			if len(n.Access) > 0 {
+				d.add("key", name, true, "%s: new key, %s", what, hostsText(n.Hosts))
+				d.rows("key", name, what, "use it", nil, n.Rows())
+				continue
+			}
 			d.add("key", name, true, "%s: new key, %s, %s", what, hostsText(n.Hosts), ruleText(n.Rule))
 			for _, c := range n.Clients {
 				d.add("key", name, true, "%s: client %s may now use it", what, q(c))
@@ -400,7 +506,10 @@ func (d *differ) keys(old, next *Broker) {
 		if o.File != n.File {
 			d.add("key", name, true, "%s: file changed from %s to %s", what, q(o.File), q(n.File))
 		}
-		d.clientList("key", name, what, "use it", o.Clients, n.Clients)
+		blocks := len(o.Access) > 0 || len(n.Access) > 0
+		if !blocks {
+			d.clientList("key", name, what, "use it", o.Clients, n.Clients)
+		}
 		switch {
 		case len(o.Hosts) > 0 && len(n.Hosts) == 0:
 			d.add("key", name, true, "%s: may now log in to every host in known_hosts", what)
@@ -418,7 +527,98 @@ func (d *differ) keys(old, next *Broker) {
 				}
 			}
 		}
+		if blocks {
+			d.rows("key", name, what, "use it", o.Rows(), n.Rows())
+			continue
+		}
 		d.rule("key", name, what, o.Rule, n.Rule)
+	}
+}
+
+// anyItemAccess reports whether an item of l has access = [...].
+func (l Logins) anyItemAccess() bool {
+	for _, it := range l.Items {
+		if len(it.Access) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// chatText names the request chat of a row: the group chat ID, or the
+// private chats.
+func chatText(id int64) string {
+	if id == 0 {
+		return "private chats"
+	}
+	return "group chat " + strconv.FormatInt(id, 10)
+}
+
+// blockText names the block of a row for config-diff: access "NAME", or
+// the old form.
+func blockText(r Row) string {
+	if r.Access == "" {
+		return "the old form"
+	}
+	return "access " + q(r.Access)
+}
+
+// rows compares the rows of one section, or of one logins item, by
+// client (DESIGN.md section 15, "config-diff"). It is used when one of
+// the two sides lists [access.*] blocks: one change of a block can change
+// many rows, and each is listed. A row that goes to "never" gets its own
+// line with NO tap.
+func (d *differ) rows(group, name, what, verb string, old, next map[string]Row) {
+	for _, c := range sortedUnion(old, next) {
+		o, inOld := old[c]
+		n, inNew := next[c]
+		switch {
+		case !inOld:
+			d.add(group, name, true, "%s: client %s may now %s (%s), %s", what, q(c), verb, blockText(n), ruleText(n.Rule))
+			if n.Rule.Ask == AskNever {
+				d.add(group, name, true, "%s: client %s gets it with NO tap (%s)%s", what, q(c), blockText(n),
+					neverText(n.Rule))
+			}
+			if n.RequestChatID != 0 {
+				d.add(group, name, true, "%s: client %s: requests go to the group chat %d; every member sees them (%s)",
+					what, q(c), n.RequestChatID, blockText(n))
+			}
+			continue
+		case !inNew:
+			d.add(group, name, false, "%s: client %s may no longer %s (was %s)", what, q(c), verb, blockText(o))
+			continue
+		}
+		cw := what + " client " + q(c)
+		if o.Access != n.Access {
+			d.add(group, name, false, "%s: now through %s (was %s)", cw, blockText(n), blockText(o))
+		}
+		if !slices.Equal(o.Approvers, n.Approvers) {
+			// Who decides changes: the grants of the row end, and its
+			// waiting requests are denied (DESIGN.md section 7).
+			d.add(group, name, true, "%s: approvers changed from %s to %s (%s)", cw,
+				approverText(d.oldTG, o.Approvers), approverText(d.newTG, n.Approvers), blockText(n))
+		}
+		if o.RequestChatID != n.RequestChatID {
+			// Who sees the requests changes: the grants of the row end,
+			// and its waiting requests are denied (DESIGN.md section 7).
+			// A new or other group is marked: its members see them.
+			d.add(group, name, n.RequestChatID != 0, "%s: request chat changed from %s to %s (%s)", cw,
+				chatText(o.RequestChatID), chatText(n.RequestChatID), blockText(n))
+		}
+		if o.Need() != n.Need() {
+			// How many taps a request needs changes: the grants of the
+			// row end, and its waiting requests are denied (DESIGN.md
+			// section 7). Fewer taps is marked: one account can do more.
+			d.add(group, name, n.Need() < o.Need(), "%s: required approvals changed from %d to %d (%s)", cw,
+				o.Need(), n.Need(), blockText(n))
+		}
+		if n.Rule.Ask == AskNever && o.Rule.Ask != AskNever {
+			d.add(group, name, true, "%s: client %s gets it with NO tap (%s)", what, q(c), blockText(n))
+		}
+		if o.Rule.Ask == AskNever && n.Rule.Ask != AskNever {
+			d.add(group, name, false, "%s: client %s no longer gets it without a tap (%s)", what, q(c), blockText(n))
+		}
+		d.rule(group, name, cw, o.Rule, n.Rule)
 	}
 }
 
@@ -706,8 +906,11 @@ func (d *differ) unknown(old, next *Broker) {
 // not part of the meaning (Path, Sum, Name). A field of these types that
 // is not here is compared by unknown.
 var compared = map[reflect.Type][]string{
-	reflect.TypeFor[Broker]():           {"Path", "Sum", "Listen", "TLSKey", "AuditLog", "KnownHostsFile", "KnownHosts"},
-	reflect.TypeFor[Telegram]():         {"TokenFile", "UserID", "NoticeChatID", "Timeout", "SSHTimeout"},
+	// Broker.Access: each section holds a copy of its blocks, compared
+	// by rows. A block that no section lists gives no access.
+	reflect.TypeFor[Broker](): {"Path", "Sum", "Listen", "TLSKey", "AuditLog", "KnownHostsFile", "KnownHosts",
+		"Access"},
+	reflect.TypeFor[Telegram]():         {"TokenFile", "UserID", "List", "NoticeChatID", "Timeout", "SSHTimeout"},
 	reflect.TypeFor[Ntfy]():             {"Server", "RequestTopic", "AnswerTopic", "TokenFile", "Timeout", "SSHTimeout"},
 	reflect.TypeFor[Updates]():          {"Check"},
 	reflect.TypeFor[PreapproveLimits](): {"MaxAhead", "MaxOpen", "MaxUses", "MaxGrants"},
@@ -717,11 +920,11 @@ var compared = map[reflect.Type][]string{
 	reflect.TypeFor[Store](): {"Name", "Type", "Program", "TokenFile", "PasswordFile", "Vault", "Server", "ClientID",
 		"ClientSecretFile"},
 	reflect.TypeFor[Secret](): {"Name", "Store", "ID", "Field", "TOTP", "Project", "Environment", "Path", "SecretName",
-		"Clients"},
-	reflect.TypeFor[Key]():           {"Name", "File", "Clients", "Hosts"},
-	reflect.TypeFor[Logins]():        {"Name", "Store", "Collection", "Clients"},
-	reflect.TypeFor[LoginItemRule](): {"ID", "Clients"},
-	reflect.TypeFor[Project]():       {"Name", "Store", "Project", "Clients"},
+		"Clients", "Access", "Rule"},
+	reflect.TypeFor[Key]():           {"Name", "File", "Clients", "Hosts", "Access", "Rule"},
+	reflect.TypeFor[Logins]():        {"Name", "Store", "Collection", "Clients", "Access", "Rule"},
+	reflect.TypeFor[LoginItemRule](): {"ID", "Clients", "Access", "Rule"},
+	reflect.TypeFor[Project]():       {"Name", "Store", "Project", "Clients", "Access", "Rule"},
 	reflect.TypeFor[Rule]():          {"Ask", "Window", "Preapprove", "Standing", "Notify", "MaxPerDay", "Hours"},
 }
 

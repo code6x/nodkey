@@ -14,8 +14,10 @@ import (
 
 // The Revoke all button of the answer to /grants (DESIGN.md section 8,
 // "Revoke all"). Its data is dataRevokeAll and a random value that only
-// the newest answer holds. A tap counts once, from the approver, in the
-// private chat, on that message, with that value. It then ends every
+// the newest answer holds. Only the first approver of [telegram] user_ids
+// gets it: another approver may not Revoke the grants of every block. A tap
+// counts once, from that approver, in the private chat, on that message,
+// with that value. It then ends every
 // grant through Options.RevokeAll.
 const (
 	dataRevokeAll   = "a:"
@@ -61,11 +63,32 @@ func (a *Approver) checkRevokeAll(q *callbackQuery) audit.TapCause {
 	return ""
 }
 
+// checkFrom checks that the press q is from the user userID, who is not a
+// bot, on a message in the private chat with that user that was not
+// forwarded. It returns why not, or "".
+func checkFrom(userID int64, q *callbackQuery) audit.TapCause {
+	switch {
+	case q.From.IsBot:
+		return audit.TapBot
+	case q.From.ID != userID:
+		return audit.TapOtherUser
+	case q.InlineMessageID != "":
+		return audit.TapInlineMessage
+	case q.Message == nil || q.Message.MessageID <= 0:
+		return audit.TapNoMessage
+	case forwarded(q.Message):
+		return audit.TapForwarded
+	case q.Message.Chat.Type != "private" || q.Message.Chat.ID != userID:
+		return audit.TapOtherChat
+	}
+	return ""
+}
+
 // revokeAllTap handles a press of a Revoke all button.
 func (a *Approver) revokeAllTap(ctx, tctx context.Context, q *callbackQuery) {
 	if cause := a.checkRevokeAll(q); cause != "" {
 		text := tapRefused
-		if q.From.ID != a.userID {
+		if !a.isApprover(q.From.ID) || q.From.IsBot {
 			text = "" // say nothing to other users
 		}
 		a.answerTap(tctx, q, text)

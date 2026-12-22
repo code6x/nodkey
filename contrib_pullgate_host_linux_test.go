@@ -71,6 +71,16 @@ echo "localhost : ok=9 changed=0 unreachable=0 failed=0"
 [ ! -e "$FAKE/pullgate-fails" ] || exit 1
 `)
 	pgScript(t, filepath.Join(e.bin, "gh"), "exit 9\n")
+	// The broker unit, for host-summary.sh: no broker runs, unless a test
+	// writes its MainPID and start time.
+	pgScript(t, filepath.Join(e.bin, "systemctl"), fake+`[ ! -e "$FAKE/systemctl-fails" ] || exit 1
+case "$1 $2 $3" in
+"show -P MainPID") cat "$FAKE/mainpid" 2>/dev/null || echo 0 ;;
+"show -P ExecMainStartTimestamp")
+	if [ "$4" = --timestamp=unix ]; then cat "$FAKE/started-unix" 2>/dev/null || exit 1; else cat "$FAKE/started" 2>/dev/null || echo; fi ;;
+*) echo "fake systemctl: $*" >&2; exit 2 ;;
+esac
+`)
 	pgWrite(t, filepath.Join(e.fake, "version"), hostOld+"\n")
 	for _, v := range []string{hostOld, hostNew} {
 		e.recipe(t, v)
@@ -164,6 +174,8 @@ func (e *hostEnv) changed(t *testing.T, tree string, names ...string) string {
 
 // hostRun is one run of a script.
 type hostRun struct {
+	// dir is the folder of the scripts; "" is contrib/pullgate.
+	dir                        string
 	tree, old, changed, failed string
 	args                       []string
 	env                        []string
@@ -171,7 +183,11 @@ type hostRun struct {
 
 func (e *hostEnv) run(t *testing.T, script string, r hostRun) (int, string) {
 	t.Helper()
-	path, err := filepath.Abs(filepath.Join("contrib", "pullgate", script))
+	base := filepath.Join("contrib", "pullgate")
+	if r.dir != "" {
+		base = r.dir
+	}
+	path, err := filepath.Abs(filepath.Join(base, script))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -715,6 +731,9 @@ func TestPullgateSetup(t *testing.T) {
 			"PATH=" + pg.bin + ":" + e.bin + ":/usr/local/bin:/usr/bin:/bin",
 			"PULLGATE_INSTANCE=nodkey-" + role,
 			"NKP_ETC=" + pg.etc, "NKP_UNIT=nodkey.service", "NKP_HEALTH_TIMEOUT=2",
+			// The credentials and the host settings of the broker config
+			// instance (setup.sh makes the age identity and the settings).
+			"NKP_CREDENTIALS=" + pg.creds, "NKP_SETTINGS=" + pg.settings, "NKP_ROOT_UID=" + strconv.Itoa(os.Getuid()),
 		}})
 		return code, out
 	}
@@ -776,7 +795,262 @@ func TestPullgateSetup(t *testing.T) {
 			}
 		})
 	}
+	// A unit that differs only in the lines of the data: taken, with
+	// what the first Apply checks. Any other difference: refused, with
+	// the name of the setting and never its value.
+	pgWrite(t, filepath.Join(e.fake, "version"), "0.0.0\n")
+	pgWrite(t, filepath.Join(e.pgetc, "nodkey-host.toml"), "[commands]\ncheck_user = \""+user+"\"\n")
+	pgWrite(t, filepath.Join(e.dir, "nodkey.service"), e.unitWith(t, "0.0.0", "LoadCredentialEncrypted=ssh-example:/etc/nodkey/credentials/ssh-example.cred\n", "2G"))
+	if code, out := run(t, "host"); code != 0 ||
+		!strings.Contains(out, "differs from the unit of nodkey 0.0.0 only in LoadCredentialEncrypted= and MemoryMax= lines") ||
+		!strings.Contains(out, "ssh-deploy ssh-example; MemoryMax: 2G.") || !strings.Contains(out, "nodkey_credentials") {
+		t.Errorf("a unit with data lines only: exit %d, output:\n%s", code, out)
+	}
+	pgWrite(t, filepath.Join(e.dir, "nodkey.service"), e.unitWith(t, "0.0.0", "Environment=EXAMPLE_TOKEN=do-not-show\n", "2G"))
+	if code, out := run(t, "host"); code != 1 || !strings.Contains(out, "it differs in other lines than LoadCredentialEncrypted= and MemoryMax= (Environment)") ||
+		strings.Contains(out, "do-not-show") {
+		t.Errorf("a unit with another setting: exit %d, output:\n%s", code, out)
+	}
+	pgWrite(t, filepath.Join(e.dir, "nodkey.service"), string(unit))
+
+	e.dropIn(t, "local.conf", "[Service]\nLoadCredentialEncrypted=example-local:/etc/nodkey/credentials/example-local.cred\n")
+	pgWrite(t, filepath.Join(e.dir, "nodkey.service"), strings.Replace(string(unit), "MemoryMax=1G", "MemoryMax=2G", 1))
+	if code, out := run(t, "host"); code != 0 || !strings.Contains(out, "ssh-deploy example-local; MemoryMax: 2G.") {
+		t.Errorf("a unit with a drop-in: exit %d, output:\n%s", code, out)
+	}
+	e.dropIn(t, "local.conf", "")
+	pgWrite(t, filepath.Join(e.dir, "nodkey.service"), string(unit))
+
 	if code, out := run(t, "other"); code != 64 {
 		t.Errorf("an unknown role: exit %d, output:\n%s", code, out)
+	}
+}
+
+// unitWith is the stock unit of the recipe of v with the lines of the
+// unit's LoadCredentialEncrypted= and MemoryMax= changed: extra lines go
+// after the stock credential lines, and mem replaces MemoryMax=1G.
+func (e *hostEnv) unitWith(t *testing.T, v, extra, mem string) string {
+	t.Helper()
+	unit := string(readFile(t, filepath.Join(e.recipes[v], "roles", "nodkey", "files", "nodkey.service")))
+	stockLine := "LoadCredentialEncrypted=ssh-deploy:/etc/nodkey/credentials/ssh-deploy.cred\n"
+	if !strings.Contains(unit, stockLine) || !strings.Contains(unit, "\nMemoryMax=1G\n") {
+		t.Fatal("the stock unit has no ssh-deploy line or no MemoryMax=1G")
+	}
+	unit = strings.Replace(unit, stockLine, stockLine+extra, 1)
+	if mem != "" {
+		unit = strings.Replace(unit, "\nMemoryMax=1G\n", "\nMemoryMax="+mem+"\n", 1)
+	}
+	return unit
+}
+
+// dropIn writes a drop-in of the live unit of the test host; empty text
+// removes it.
+func (e *hostEnv) dropIn(t *testing.T, name, text string) {
+	t.Helper()
+	p := filepath.Join(e.dir, "nodkey.service.d", name)
+	if text == "" {
+		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil { //nolint:gosec // G301: as on a host.
+		t.Fatal(err)
+	}
+	pgWrite(t, p, text)
+}
+
+// stockCreds is the YAML list of the credential names of the stock unit.
+const stockCreds = "[broker-tls-key, telegram-token, ntfy-token, bws-token, bws-token-backup, bw-master-password, op-token, infisical-secret, ssh-deploy]" //nolint:gosec // G101: names of credentials, no secret.
+
+// TestPullgateHostUnitData: nodkey_credentials and nodkey_memory_max in
+// the summary and in the check: the restart line first, the credentials
+// that come and go, a drop-in of the host or a unit changed by hand that
+// would stop the Apply, and a second commit with no change.
+// TestPullgateHostUnitDataNewVersion: a commit with a new version, before
+// its recipe is here, still checks the unit against the recipe of the
+// installed version.
+func TestPullgateHostUnitDataNewVersion(t *testing.T) {
+	e := newHostEnv(t)
+	if err := os.RemoveAll(e.recipes[hostNew]); err != nil {
+		t.Fatal(err)
+	}
+	pgWrite(t, filepath.Join(e.dir, "nodkey.service"), e.unitWith(t, hostOld, "LoadCredentialEncrypted=example-extra:/etc/nodkey/credentials/example-extra.cred\n", ""))
+	old := e.tree(t, hostYML(hostOld))
+	tree := e.tree(t, hostYML(hostNew))
+	code, out := e.check(t, tree, old)
+	if code != 1 || !strings.Contains(out, "which nodkey_credentials does not list") {
+		t.Fatalf("check: exit %d, want 1; output:\n%s", code, out)
+	}
+}
+
+func TestPullgateHostUnitData(t *testing.T) {
+	e := newHostEnv(t)
+	unitFile := filepath.Join(e.dir, "nodkey.service")
+	stock := e.unitWith(t, hostOld, "", "")
+	two := "nodkey_credentials: [broker-tls-key, telegram-token]\n"
+	three := "nodkey_credentials: [broker-tls-key, telegram-token, bws-token]\n"
+	// An old stock unit: its SHA-256 is in the list of the role, as
+	// build.sh writes it from stock-units.txt.
+	oldStock := "# an old stock unit\n[Service]\nExecStart=/usr/local/bin/nodkey broker\n"
+	sum := sha256.Sum256([]byte(oldStock))
+	vars := filepath.Join(e.recipes[hostOld], "roles", "nodkey", "vars", "main.yml")
+	pgWrite(t, vars, string(readFile(t, vars))+"  - \""+hex.EncodeToString(sum[:])+"\"\n")
+	roleDropIn := "[Service]\nLoadCredentialEncrypted=\nLoadCredentialEncrypted=broker-tls-key:/etc/nodkey/credentials/broker-tls-key.cred\n" +
+		"LoadCredentialEncrypted=telegram-token:/etc/nodkey/credentials/telegram-token.cred\n" +
+		"LoadCredentialEncrypted=bws-token:/etc/nodkey/credentials/bws-token.cred\n"
+	for _, c := range []struct {
+		name          string
+		unit, dropins string // the live unit ("" is stock); a drop-in credentials.conf, local.conf
+		sshKeys       string // the drop-in ssh-keys.conf
+		local         string
+		tree, old     string // host.yml lines; old "-" means the first apply
+		first         []string
+		has, hasNot   []string
+		checkFails    string // what the check says when it fails
+	}{
+		{name: "the first apply with credentials", tree: two, old: "-",
+			first: []string{"⚠ broker restart: short grants end",
+				"⚠ credentials that the broker loses at the restart: ntfy-token bws-token bws-token-backup bw-master-password op-token infisical-secret ssh-deploy"},
+			has: []string{"Apply writes the drop-in credentials.conf: it loads only the credentials broker-tls-key telegram-token.",
+				"  nodkey_credentials: broker-tls-key telegram-token"}},
+		{name: "a changed list", dropins: roleDropIn, tree: "nodkey_credentials: [broker-tls-key, telegram-token, op-token]\n", old: three,
+			first: []string{"⚠ broker restart: short grants end", "⚠ credentials that the broker loses at the restart: bws-token"},
+			has:   []string{"  nodkey_credentials: added op-token; removed bws-token"}},
+		{name: "a second commit with no change", dropins: roleDropIn, tree: three + "nodkey_restart: false\n", old: three,
+			first: []string{"  nodkey_restart: (not set) → false"}, hasNot: []string{"⚠", "credentials.conf"}},
+		{name: "only MemoryMax", tree: "nodkey_memory_max: \"2G\"\n", old: "",
+			first: []string{"⚠ broker restart: short grants end", "Apply writes the drop-in credentials.conf: it sets MemoryMax=2G."},
+			has:   []string{"  nodkey_memory_max: (not set) → 2G"}, hasNot: []string{"loses"}},
+		{name: "the keys removed", dropins: roleDropIn, tree: "", old: three,
+			first: []string{"⚠ broker restart: short grants end", "Apply removes the drop-in credentials.conf: the lines of the unit count again."},
+			has:   []string{"  nodkey_credentials: added none; removed broker-tls-key telegram-token bws-token"}, hasNot: []string{"loses"}},
+		{name: "SSH keys are listed", tree: "nodkey_credentials: [broker-tls-key]\nnodkey_ssh_keys:\n  - name: deploy\n", old: "-",
+			has: []string{"⚠ credentials that the broker loses at the restart: telegram-token ntfy-token"}, hasNot: []string{"ssh-deploy"}},
+		{name: "a drop-in of the host sets MemoryMax", local: "[Service]\nMemoryMax=3G\n", tree: "nodkey_memory_max: \"2G\"\n", old: "",
+			checkFails: "⚠ the drop-in local.conf sets MemoryMax=: Apply stops before any change."},
+		{name: "a drop-in of the host loads a credential", local: "[Service]\nLoadCredentialEncrypted=x:/etc/nodkey/credentials/x.cred\n", tree: two, old: "",
+			checkFails: "⚠ the drop-in local.conf loads credentials: Apply stops before any change."},
+		{name: "a drop-in of the host loads a plain credential", local: "[Service]\nLoadCredential=telegram-token:/etc/example/token\n", tree: two, old: "",
+			checkFails: "⚠ the drop-in local.conf loads credentials: Apply stops before any change."},
+		{name: "a drop-in of the host without these settings", local: "[Service]\nEnvironment=SSL_CERT_FILE=/etc/nodkey/ca.pem\n", tree: "nodkey_memory_max: \"2G\"\n", old: "",
+			has: []string{"⚠ broker restart: short grants end"}, hasNot: []string{"local.conf"}},
+		{name: "a hand-edited unit, listed in full",
+			unit: e.unitWith(t, hostOld, "LoadCredentialEncrypted=ssh-example:/etc/nodkey/credentials/ssh-example.cred\n", "2G"),
+			tree: "nodkey_credentials: " + strings.TrimSuffix(stockCreds, "]") + ", ssh-example]\n", old: "-",
+			has:    []string{"⚠ MemoryMax goes back to 1G of the unit: the live unit has 2G. Set nodkey_memory_max to keep it", "is not the unit of nodkey " + hostOld + ": Apply installs it."},
+			hasNot: []string{"loses", "Apply stops"}},
+		{name: "a hand-edited unit, with its size",
+			unit: e.unitWith(t, hostOld, "LoadCredentialEncrypted=ssh-example:/etc/nodkey/credentials/ssh-example.cred\n", "2G"),
+			tree: "nodkey_memory_max: \"2G\"\nnodkey_credentials: " + strings.TrimSuffix(stockCreds, "]") + ", ssh-example]\n", old: "-",
+			hasNot: []string{"MemoryMax goes back", "loses", "Apply stops"}},
+		{name: "a hand-edited unit, a credential not listed",
+			unit: e.unitWith(t, hostOld, "LoadCredentialEncrypted=ssh-example:/etc/nodkey/credentials/ssh-example.cred\n", ""),
+			tree: "nodkey_credentials: " + stockCreds + "\n", old: "-",
+			checkFails: "was changed by hand and loads ssh-example, which nodkey_credentials does not list"},
+		{name: "a hand-edited unit, no keys",
+			unit: e.unitWith(t, hostOld, "LoadCredentialEncrypted=ssh-example:/etc/nodkey/credentials/ssh-example.cred\n", ""),
+			tree: "", old: "-",
+			checkFails: "infisical-secret ssh-deploy ssh-example, which nodkey_credentials does not list"},
+		{name: "a hand-edited unit with fewer lines, no keys",
+			unit: strings.Replace(stock, "LoadCredentialEncrypted=op-token:/etc/nodkey/credentials/op-token.cred\n", "", 1),
+			tree: "", old: "-",
+			checkFails: "was changed by hand and loads broker-tls-key telegram-token"},
+		{name: "a hand-edited unit with fewer lines, only MemoryMax",
+			unit: strings.Replace(stock, "LoadCredentialEncrypted=op-token:/etc/nodkey/credentials/op-token.cred\n", "", 1),
+			tree: "nodkey_memory_max: \"2G\"\n", old: "-",
+			checkFails: "which nodkey_credentials does not list"},
+		{name: "a hand-edited unit with fewer lines, listed",
+			unit: strings.Replace(stock, "LoadCredentialEncrypted=op-token:/etc/nodkey/credentials/op-token.cred\n", "", 1),
+			tree: "nodkey_credentials: [broker-tls-key, telegram-token, ntfy-token, bws-token, bws-token-backup, bw-master-password, infisical-secret, ssh-deploy]\n", old: "-",
+			hasNot: []string{"Apply stops", "loses", "does not list"}},
+		{name: "a hand-edited unit, another setting, no keys",
+			unit: e.unitWith(t, hostOld, "Environment=EXAMPLE_TOKEN=do-not-show\n", ""), tree: "", old: "-",
+			checkFails: "was changed by hand in Environment: Apply stops before any change."},
+		{name: "a hand-edited unit, another name in ssh-keys.conf",
+			unit:    e.unitWith(t, hostOld, "LoadCredentialEncrypted=ssh-example:/etc/nodkey/credentials/ssh-example.cred\n", ""),
+			sshKeys: "[Service]\nLoadCredentialEncrypted=example-other:/etc/nodkey/credentials/example-other.cred\n",
+			tree:    "nodkey_credentials: " + strings.TrimSuffix(stockCreds, "]") + ", ssh-example]\n", old: "-",
+			checkFails: "loads example-other, which nodkey_credentials does not list"},
+		{name: "a hand-edited unit, an SSH key of the data",
+			unit: e.unitWith(t, hostOld, "LoadCredentialEncrypted=ssh-example:/etc/nodkey/credentials/ssh-example.cred\n", ""),
+			tree: "nodkey_credentials: " + stockCreds + "\nnodkey_ssh_keys:\n  - name: example\n", old: "-",
+			hasNot: []string{"loses", "Apply stops"}},
+		{name: "a hand-edited unit, a value that goes on in the next line",
+			unit: e.unitWith(t, hostOld, "Environment=EXAMPLE=do-not-show \\\n  c2VjcmV0dG9rZW52YWx1ZTEyMzQ1Njc4OTA=\n", ""),
+			tree: "nodkey_credentials: " + stockCreds + "\n", old: "-",
+			checkFails: "was changed by hand in Environment: Apply stops"},
+		{name: "a hand-edited unit, a credential setting that goes on from a value",
+			unit: e.unitWith(t, hostOld, "Environment=A=1 \\\nLoadCredentialEncrypted=hunter2SECRET\n", ""),
+			tree: "nodkey_credentials: " + stockCreds + "\n", old: "-",
+			checkFails: "was changed by hand in Environment: Apply stops"},
+		{name: "a hand-edited unit, a size that goes on from a value",
+			unit: e.unitWith(t, hostOld, "LoadCredentialEncrypted=ssh-example:/etc/nodkey/credentials/ssh-example.cred \\\nMemoryMax=topsecret42\n", ""),
+			tree: "nodkey_credentials: " + strings.TrimSuffix(stockCreds, "]") + ", ssh-example]\n", old: "-",
+			hasNot: []string{"topsecret42", "MemoryMax goes back"}},
+		{name: "the drop-in of the role is there already, the same", dropins: roleDropIn, tree: three, old: "-",
+			hasNot: []string{"⚠", "Apply writes"}},
+		{name: "the drop-in of the role is there, no keys", dropins: roleDropIn, tree: "", old: "",
+			first: []string{"⚠ broker restart: short grants end"}, has: []string{"Apply removes the drop-in credentials.conf"}},
+		{name: "the drop-in of the role was changed by hand",
+			dropins: strings.Replace(roleDropIn, "/etc/nodkey/credentials/bws-token.cred", "/tmp/example.cred", 1), tree: three, old: three,
+			first: []string{"⚠ broker restart: short grants end"}, has: []string{"Apply writes the drop-in credentials.conf"}},
+		{name: "an old stock unit of the list",
+			unit: oldStock,
+			tree: "nodkey_credentials: [broker-tls-key]\n", old: "-",
+			has: []string{"Apply writes the drop-in credentials.conf"}, hasNot: []string{"Apply stops", "changed by hand"}},
+		{name: "a hand-edited unit, another setting",
+			unit: e.unitWith(t, hostOld, "Environment=EXAMPLE_TOKEN=do-not-show\n", ""),
+			tree: "nodkey_credentials: " + stockCreds + "\n", old: "-",
+			checkFails: "was changed by hand in Environment: Apply stops before any change."},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			unit := c.unit
+			if unit == "" {
+				unit = stock
+			}
+			pgWrite(t, unitFile, unit)
+			e.dropIn(t, "credentials.conf", c.dropins)
+			e.dropIn(t, "local.conf", c.local)
+			e.dropIn(t, "ssh-keys.conf", c.sshKeys)
+			tree := e.tree(t, hostYML(hostOld, c.tree))
+			old := ""
+			if c.old != "-" {
+				old = e.tree(t, hostYML(hostOld, c.old))
+			}
+			code, out := e.check(t, tree, old)
+			if strings.Contains(out, "do-not-show") || strings.Contains(out, "c2VjcmV0") || strings.Contains(out, "hunter2") {
+				t.Fatalf("the check shows a value of the unit:\n%s", out)
+			}
+			if c.checkFails != "" {
+				if code != 1 || !strings.Contains(out, c.checkFails) || !strings.Contains(out, "Fix ") {
+					t.Fatalf("check: exit %d, want 1 and %q; output:\n%s", code, c.checkFails, out)
+				}
+				return
+			}
+			if code != 0 {
+				t.Fatalf("check: exit %d, output:\n%s", code, out)
+			}
+			code, out = e.run(t, "host-summary.sh", hostRun{tree: tree, old: old})
+			lines := strings.Split(out, "\n")
+			if code != 0 || len(lines) < len(c.first) {
+				t.Fatalf("exit %d, output:\n%s", code, out)
+			}
+			for i, want := range c.first {
+				if lines[i] != want {
+					t.Errorf("line %d is %q, want %q; output:\n%s", i+1, lines[i], want, out)
+				}
+			}
+			for _, want := range c.has {
+				if !strings.Contains(out, want) {
+					t.Errorf("no %q in:\n%s", want, out)
+				}
+			}
+			for _, not := range c.hasNot {
+				if strings.Contains(out, not) {
+					t.Errorf("%q in:\n%s", not, out)
+				}
+			}
+		})
 	}
 }

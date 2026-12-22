@@ -50,8 +50,10 @@ var (
 	// section; or SECTION/KEY of a [project.*] section, perhaps with its
 	// rule and the end of its ID; or a project section with its rule and
 	// the end of an ID, in a list of grants (DESIGN.md section 14,
-	// "Projects").
-	secretPattern     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}(/[A-Za-z0-9][A-Za-z0-9._-]{0,63})?( \((project rule|rule of secret [A-Za-z0-9][A-Za-z0-9._-]{0,63}), ID …[0-9a-f]{8}\))?$`)
+	// "Projects"). A row from an [access.*] block names its block:
+	// "NAME (access BLOCK)", "SECTION/KEY (project SECTION, access BLOCK,
+	// ID …)" or "(rule of secret NAME, access BLOCK, ID …)".
+	secretPattern     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}(/[A-Za-z0-9][A-Za-z0-9._-]{0,63})?( \(access [A-Za-z0-9][A-Za-z0-9._-]{0,63}\)| \((project rule|project [A-Za-z0-9][A-Za-z0-9._-]{0,63}, access [A-Za-z0-9][A-Za-z0-9._-]{0,63}|rule of secret [A-Za-z0-9][A-Za-z0-9._-]{0,63}(, access [A-Za-z0-9][A-Za-z0-9._-]{0,63})?), ID …[0-9a-f]{8}\))?$`)
 	remoteUserPattern = regexp.MustCompile(`^[A-Za-z0-9._][A-Za-z0-9._-]{0,31}$`)
 	hostKeyPattern    = regexp.MustCompile(`^SHA256:[A-Za-z0-9+/]{43}$`)
 	shortCodePattern  = regexp.MustCompile(`^[2-9a-hjkmnp-z]{4}$`)
@@ -93,6 +95,8 @@ func checkPrompt(p approval.Prompt, notice bool) error {
 		return bad("a name")
 	case p.Key != "" && !namePattern.MatchString(p.Key):
 		return bad("the key")
+	case p.Access != "" && (!namePattern.MatchString(p.Access) || (p.Key == "" && p.Login == nil)):
+		return bad("the access block")
 	case p.RemoteUser != "" && !remoteUserPattern.MatchString(p.RemoteUser):
 		return bad("the remote user")
 	case p.HostKey != "" && !hostKeyPattern.MatchString(p.HostKey):
@@ -249,6 +253,9 @@ func body(p approval.Prompt, notice bool, c caps) string {
 	}
 	verified := func(label, value string) { line("✅ " + label + ": " + value) }
 	verified("machine", p.Client)
+	if p.Access != "" {
+		verified("access", p.Access)
+	}
 	if len(p.Secrets) > 0 {
 		verified("secrets", strings.Join(p.Secrets, ", "))
 	}

@@ -119,14 +119,15 @@ Planned. Each v1 issue adds its part.
   (`ok-*`) or refuses (`bad-*`). The Release check loads them with the
   candidate (docs/releasing.md).
 - `tools/prgate/` - the behavior-change gate that the PR title workflow
-  runs from `main` (docs/releasing.md, "Changes in behavior for
-  callers"). `.github/pull_request_template.md` has its line.
+  runs from the base commit of the pull request (docs/releasing.md,
+  "Changes in behavior for callers"). `.github/pull_request_template.md` has its line.
 - `test/contract/` - the contract tests (DESIGN.md section 17): what a
   caller of `nodkey run` sees. A change to one of them is a change in
   behavior for callers; see `test/contract/README.md`. Only that README
   and `*_test.go` files go in this folder.
 - `.claude/agents/security-reviewer.md` - the security review every change
-  gets.
+  gets. `.agents/skills/security-reviewer/SKILL.md` is its Codex form: a
+  thin skill that only points to the agent file.
 - `CONTRIBUTING.md` - the guide for contributors. It points to this file,
   `SECURITY.md` and `docs/releasing.md`; it does not copy them.
 - `CODE_OF_CONDUCT.md` - the Contributor Covenant 2.1, with the contact
@@ -169,14 +170,20 @@ that it makes.
 - **Every change gets a security review** by the agent in
   `.claude/agents/security-reviewer.md` before it is committed. Fix what it
   finds. If you do not fix a finding, say why in the pull request.
+  Claude Code: run it as the `security-reviewer` subagent. Codex: use the
+  `security-reviewer` skill (it reads and applies the same file). The agent
+  file is the one source: when you add or rename an agent, or change its
+  `description`, change its skill in `.agents/skills/` the same way.
 - **If a change alters** what a message shows, what the broker checks, or
   where a value goes, update DESIGN.md and THREAT-MODEL.md in the same pull
   request. If it changes the config, the example unit, a command, or a
   line that `docs/setup.md` or a `docs/manual-*-test.md` guide shows,
   update these guides too.
 - **Dependencies:** the standard library, `golang.org/x/crypto`,
-  `golang.org/x/net` (only `publicsuffix`, for website logins) and
-  `github.com/BurntSushi/toml`. Anything else needs a reason in the pull
+  `golang.org/x/net` (only `publicsuffix`, for website logins),
+  `github.com/BurntSushi/toml` and `filippo.io/age` (for the
+  credentials from the config repo of the pullgate recipe, DESIGN.md
+  section 18). Anything else needs a reason in the pull
   request. The `1password` and `infisical` stores also link the official
   1Password and Infisical Go SDKs (DESIGN.md section 4).
 - **Git:** one feature branch and one pull request per issue. Pull request

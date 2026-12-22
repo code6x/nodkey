@@ -73,8 +73,10 @@ var (
 	// section; or SECTION/KEY of a [project.*] section, perhaps with its
 	// rule and the end of its ID; or a project section with its rule and
 	// the end of an ID, in a list of grants (DESIGN.md section 14,
-	// "Projects").
-	secretPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}(/[A-Za-z0-9][A-Za-z0-9._-]{0,63})?( \((project rule|rule of secret [A-Za-z0-9][A-Za-z0-9._-]{0,63}), ID …[0-9a-f]{8}\))?$`)
+	// "Projects"). A row from an [access.*] block names its block:
+	// "NAME (access BLOCK)", "SECTION/KEY (project SECTION, access BLOCK,
+	// ID …)" or "(rule of secret NAME, access BLOCK, ID …)".
+	secretPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}(/[A-Za-z0-9][A-Za-z0-9._-]{0,63})?( \(access [A-Za-z0-9][A-Za-z0-9._-]{0,63}\)| \((project rule|project [A-Za-z0-9][A-Za-z0-9._-]{0,63}, access [A-Za-z0-9][A-Za-z0-9._-]{0,63}|rule of secret [A-Za-z0-9][A-Za-z0-9._-]{0,63}(, access [A-Za-z0-9][A-Za-z0-9._-]{0,63})?), ID …[0-9a-f]{8}\))?$`)
 	// windowPattern is the form of a window of a standing grant, as
 	// the core shows it: "daily 03:00-05:00" or "mon,thu 03:00-05:00".
 	windowPattern     = regexp.MustCompile(`^(daily|(mon|tue|wed|thu|fri|sat|sun)(,(mon|tue|wed|thu|fri|sat|sun)){0,6}) ([01][0-9]|2[0-3]):[0-5][0-9]-([01][0-9]|2[0-3]):[0-5][0-9]$`)
@@ -265,6 +267,9 @@ func checkPrompt(p approval.Prompt, notice bool) error {
 	if p.Kind != audit.KindStanding && len(p.Windows) != 0 {
 		return bad("windows outside a standing grant")
 	}
+	if p.Access != "" && (!namePattern.MatchString(p.Access) || (p.Key == "" && p.Login == nil)) {
+		return bad("the access block")
+	}
 	switch {
 	case notice && p.Via != "" && p.Via != audit.ViaScheduled && p.Via != audit.ViaStanding, !notice && p.Via != "":
 		return bad("the via")
@@ -273,6 +278,12 @@ func checkPrompt(p approval.Prompt, notice bool) error {
 		return bad("a standing use outside a secrets or SSH login request")
 	}
 	if err := checkLoginPrompt(p, notice); err != nil {
+		return err
+	}
+	if err := checkParts(p, notice); err != nil {
+		return err
+	}
+	if err := checkChat(p, notice); err != nil {
 		return err
 	}
 	switch p.Kind {
@@ -493,6 +504,41 @@ func body(p approval.Prompt, notice bool, cv claimedValues, c caps) *text {
 		t.code(value)
 	}
 	verified("machine", p.Client)
+	if p.Access != "" {
+		verified("access", p.Access)
+	}
+	if p.Part > 0 {
+		// A request in parts: this message is for one part. The other
+		// parts need their own taps, by the approvers named.
+		verified("part", strconv.Itoa(p.Part)+" of "+strconv.Itoa(len(p.Parts))+"; the request passes only "+
+			"when every part is approved")
+		for i, pi := range p.Parts {
+			if i+1 != p.Part {
+				where := ""
+				if pi.Need > 1 {
+					where = ", " + strconv.Itoa(pi.Need) + " of them"
+				}
+				if pi.Chat != 0 {
+					where += ", in a group chat"
+				}
+				verified("part "+strconv.Itoa(i+1), strings.Join(pi.Secrets, ", ")+": "+approversText(pi)+where)
+			}
+		}
+	}
+	if p.Chat != 0 {
+		// A message in a group chat: every member sees it, but only these
+		// approvers' taps count (DESIGN.md section 7).
+		verified("approvers", approversText(approval.PartInfo{Names: p.ApproverNames})+"; only their taps count")
+	}
+	if p.Need > 1 {
+		// N of M approvals (issue #266): each approver sees that one tap
+		// is not enough, and who else must tap.
+		who := "each by another approver"
+		if len(p.ApproverNames) > 0 {
+			who = "each by another of " + strings.Join(p.ApproverNames, ", ")
+		}
+		verified("needs", strconv.Itoa(p.Need)+" approvals, "+who+"; one Deny denies")
+	}
 	switch p.Kind {
 	case audit.KindSecrets:
 		verified("secrets", strings.Join(p.Secrets, ", "))
@@ -567,6 +613,106 @@ func body(p approval.Prompt, notice bool, cv claimedValues, c caps) *text {
 	return t
 }
 
+// checkParts checks the parts of a prompt: none, or a part number in
+// 2 to approval.MaxParts parts of a secrets request, outside a notice,
+// each part with valid secret texts and approver names.
+func checkParts(p approval.Prompt, notice bool) error {
+	bad := errors.New("telegram: the prompt is not valid: the parts")
+	if p.Part == 0 {
+		if len(p.Parts) != 0 {
+			return bad
+		}
+		return nil
+	}
+	if notice || p.Part < 1 || p.Part > len(p.Parts) || len(p.Parts) < 2 || len(p.Parts) > approval.MaxParts ||
+		(p.Kind != audit.KindSecrets && !p.Kind.IsPreapprove()) {
+		return bad
+	}
+	for _, pi := range p.Parts {
+		if len(pi.Secrets) == 0 || !allSecrets(pi.Secrets) || len(pi.Names) != len(pi.Approvers) {
+			return bad
+		}
+		for _, n := range pi.Names {
+			if !partNamePattern.MatchString(n) {
+				return bad
+			}
+		}
+	}
+	return nil
+}
+
+// checkChat checks the request chat of a prompt: a supergroup ID, never
+// on a notice, and a name for each approver.
+func checkChat(p approval.Prompt, notice bool) error {
+	bad := errors.New("telegram: the prompt is not valid: the request chat")
+	if p.Need < 0 || p.Need > config.MaxApprovers || (p.Need > 1 && (notice || (p.Approvers != nil && p.Need > len(p.Approvers)))) {
+		return errors.New("telegram: the prompt is not valid: the number of approvals")
+	}
+	if p.Chat == 0 && p.Need < 2 {
+		if len(p.ApproverNames) != 0 {
+			return bad
+		}
+		return nil
+	}
+	if notice || (p.Chat != 0 && !config.IsSupergroupID(p.Chat)) || len(p.ApproverNames) != len(p.Approvers) {
+		return bad
+	}
+	for _, n := range p.ApproverNames {
+		if !partNamePattern.MatchString(n) {
+			return bad
+		}
+	}
+	return nil
+}
+
+// partNamePattern is the name of an approver in a part: a name of
+// [telegram] names, or a user ID.
+var partNamePattern = regexp.MustCompile(`^[\p{L}\p{N}]([\p{L}\p{N} ._-]{0,14}[\p{L}\p{N}])?$`)
+
+// approversText names the approvers of a part: "Ana or Bea", or "any
+// approver" for a part of every approver.
+func approversText(pi approval.PartInfo) string {
+	if len(pi.Names) == 0 {
+		return "any approver"
+	}
+	return strings.Join(pi.Names, " or ")
+}
+
+// partLines are the lines of the end of a request in parts: who decided
+// each part. byName names the user who approved a part, for the viewer.
+func partLines(p approval.Prompt, e approval.Ending, byName func(int64) string) string {
+	if e.Parts == nil || p.Part == 0 {
+		return ""
+	}
+	var lines []string
+	for i, pi := range *e.Parts {
+		line := "part " + strconv.Itoa(i+1) + " (" + strings.Join(pi.Secrets, ", ") + "): "
+		by := byName(pi.By)
+		if pi.Need > 1 {
+			by = joinNames(pi.ApprovedBy, byName)
+		}
+		switch pi.Answer {
+		case audit.AnswerApproveOnce:
+			line += "approved once by " + by
+		case audit.AnswerApproveWindow:
+			line += "approved for " + strconv.Itoa(pi.WindowMinutes) + " min by " + by
+		default:
+			line += "not approved"
+			if pi.Need > 1 && len(pi.ApprovedBy) > 0 {
+				line += " (" + approvedCount(pi.ApprovedBy, pi.Need, byName) + ")"
+			}
+		}
+		lines = append(lines, line)
+	}
+	return "\n" + strings.Join(lines, "\n")
+}
+
+// approvedCount says who approved a part that needs more than one
+// approval and did not get them all: "Ana, 1 of 2".
+func approvedCount(ids []int64, need int, byName func(int64) string) string {
+	return joinNames(ids, byName) + ", " + strconv.Itoa(len(ids)) + " of " + strconv.Itoa(need)
+}
+
 // fitBody returns the body of p that is at most limit UTF-16 code units
 // long. It cuts the claimed fields shorter as needed, never the verified
 // ones: the person must see every name they approve.
@@ -636,11 +782,22 @@ func expiryLine(p approval.Prompt) string {
 // p. The last lines need room: one, or for a scheduled grant two, because
 // its message ends with the line of its approval and the line of its end.
 func bodyLimit(p approval.Prompt) int {
+	limit := maxTextUnits - lastLineRoom
 	if p.Kind.IsPreapprove() {
-		return maxTextUnits - 2*lastLineRoom
+		limit -= lastLineRoom
 	}
-	return maxTextUnits - lastLineRoom
+	if p.Need > 1 {
+		// The end names every approver who approved (issue #266).
+		limit -= approvalsRoom
+	}
+	return limit
 }
+
+// approvalsRoom is the room that a message of a part that needs more
+// than one approval keeps for the names of who approved, at its end:
+// up to config.MaxApprovers names of up to 16 characters, and the time
+// until a window ends.
+const approvalsRoom = 300
 
 // promptMessage returns the message that Ask sends for p: its text and
 // its buttons.
@@ -664,6 +821,12 @@ func promptMessage(p approval.Prompt) (*text, inlineKeyboard, error) {
 // endingText returns the text of the message of p after its request
 // ended: the lines of the message, with the result instead of the expiry.
 func endingText(p approval.Prompt, e approval.Ending) *text {
+	return endingTextBy(p, e, "you", "you")
+}
+
+// endingTextBy is endingText with who answered (by) and who revoked
+// (endedBy): "you", or the name of another approver.
+func endingTextBy(p approval.Prompt, e approval.Ending, by, endedBy string) *text {
 	var t *text
 	if checkPrompt(p, false) == nil {
 		t, _ = fitBody(p, false, bodyLimit(p))
@@ -673,38 +836,50 @@ func endingText(p approval.Prompt, e approval.Ending) *text {
 		t = &text{}
 		t.write("This request has ended.")
 	}
-	t.write("\n" + resultLine(p, e))
+	t.write("\n" + resultLineBy(p, e, by, endedBy))
 	return t
 }
 
 // resultLine says how the request of p ended (DESIGN.md section 7).
 func resultLine(p approval.Prompt, e approval.Ending) string {
+	return resultLineBy(p, e, "you", "you")
+}
+
+// resultLineBy is resultLine with who answered (by) and who revoked
+// (endedBy): "you", or the name of another approver.
+func resultLineBy(p approval.Prompt, e approval.Ending, by, endedBy string) string {
 	at := e.At.Format(clockFormat)
 	if e.GrantEnd != "" {
-		return grantEndLines(p, e)
+		return grantEndLines(p, e, by, endedBy)
 	}
 	switch e.Answer {
 	case audit.AnswerApproveOnce:
 		if p.Kind == audit.KindStanding {
-			return "👍 approved by you at " + at + ", for " + strconv.Itoa(p.Uses) + " use(s) in each window until " +
+			return "👍 approved by " + by + " at " + at + ", for " + strconv.Itoa(p.Uses) + " use(s) in each window until " +
 				p.Until.Format(dateTimeFormat)
 		}
 		if p.Kind == audit.KindPreapprove && p.Login != nil {
-			return "👍 approved by you at " + at + ": one login in the next " +
+			return "👍 approved by " + by + " at " + at + ": one login in the next " +
 				strconv.Itoa(int(p.Login.For/time.Second)) + " s"
 		}
 		if p.Kind == audit.KindPreapprove {
-			return "👍 approved by you at " + at + ", for " + strconv.Itoa(p.Uses) + " use(s) until " +
+			return "👍 approved by " + by + " at " + at + ", for " + strconv.Itoa(p.Uses) + " use(s) until " +
 				p.Until.Format(dateTimeFormat)
 		}
-		return "👍 approved once by you at " + at
+		return "👍 approved once by " + by + " at " + at
 	case audit.AnswerApproveWindow:
 		if p.Kind == audit.KindSSHGrant {
-			return "👍 approved by you at " + at + ", until " + p.GrantEnds.Format(clockFormat)
+			return "👍 approved by " + by + " at " + at + ", until " + p.GrantEnds.Format(clockFormat)
 		}
-		return "👍 approved for " + strconv.Itoa(e.WindowMinutes) + " min by you at " + at
+		if !e.GrantUntil.IsZero() {
+			// N of M approvals: the grants end at the earliest end that
+			// one of the taps chose (issue #266).
+			return "👍 approved for " + strconv.Itoa(e.WindowMinutes) + " min by " + by + " at " + at + ", until " +
+				e.GrantUntil.Format(clockFormat)
+		}
+		return "👍 approved for " + strconv.Itoa(e.WindowMinutes) + " min by " + by + " at " + at
 	case audit.AnswerDeny:
-		return "⛔ denied by you at " + at
+		return "⛔ denied by " + by + " at " + at
 	}
 	switch e.Cause {
 	case audit.CauseExpired:
@@ -719,12 +894,12 @@ func resultLine(p approval.Prompt, e approval.Ending) string {
 
 // grantEndLines says how and when the scheduled grant of p ended: the
 // line of its approval, then the line of its end.
-func grantEndLines(p approval.Prompt, e approval.Ending) string {
-	approved := resultLine(p, approval.Ending{Answer: e.Answer, At: e.Approved})
+func grantEndLines(p approval.Prompt, e approval.Ending, by, endedBy string) string {
+	approved := resultLineBy(p, approval.Ending{Answer: e.Answer, At: e.Approved}, by, endedBy)
 	at := e.At.Format(dateTimeFormat)
 	var end string
 	if p.Kind == audit.KindStanding {
-		return approved + "\n" + standingEndLine(e.GrantEnd, at)
+		return approved + "\n" + standingEndLine(e.GrantEnd, at, endedBy)
 	}
 	switch e.GrantEnd {
 	case audit.EndUsedUp:
@@ -736,7 +911,7 @@ func grantEndLines(p approval.Prompt, e approval.Ending) string {
 	case audit.EndDenied:
 		end = "⛔ ended by a later Deny at " + at + ", with " + strconv.Itoa(e.UsesLeft) + " use(s) left"
 	case audit.EndRevoked:
-		end = "⛔ revoked by you at " + at + ", with " + strconv.Itoa(e.UsesLeft) + " use(s) left"
+		end = "⛔ revoked by " + endedBy + " at " + at + ", with " + strconv.Itoa(e.UsesLeft) + " use(s) left"
 	case audit.EndConfig:
 		end = "⛔ ended by a config change at " + at + ", with " + strconv.Itoa(e.UsesLeft) + " use(s) left"
 	default: // audit.EndStopped
@@ -755,12 +930,12 @@ func noticeText(p approval.Prompt) (*text, error) {
 
 // standingEndLine says how and when a standing grant ended. It has no
 // uses left to show: it counts its uses in each window.
-func standingEndLine(cause audit.EndCause, at string) string {
+func standingEndLine(cause audit.EndCause, at, endedBy string) string {
 	switch cause {
 	case audit.EndEnded:
 		return "⌛ ended at " + at
 	case audit.EndRevoked:
-		return "⛔ revoked by you at " + at
+		return "⛔ revoked by " + endedBy + " at " + at
 	case audit.EndAlarm:
 		return "🚨 ended by an alarm at " + at
 	case audit.EndRenewed:

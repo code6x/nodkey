@@ -29,6 +29,8 @@ func allEvents() []Event {
 		Decision{Subject: standing, Channel: "ntfy:ans-1", Answer: AnswerApproveOnce, MessageID: "Ab12Cd34Ef56"},
 		Decision{Subject: standing, UserID: 1, Answer: AnswerApproveOnce, MessageID: "-1001234567890:42", TokenHash: strings.Repeat("01", 32)},
 		Decision{Subject: standing, UserID: 1, Answer: AnswerRenew, RenewOf: testRequestID(9)},
+		Decision{Subject: standing, UserID: 2, ChatID: -1001234567890, Answer: AnswerApproveOnce, Part: 1, Parts: 2, RequiredApprovals: 2, ApprovedBy: []int64{1, 2}},
+		Approval{Subject: standing, UserID: 1, ChatID: -1001234567890, Answer: AnswerApproveOnce, Count: 1, RequiredApprovals: 2, Part: 1, Parts: 2},
 		GrantUsed{Subject: standing, Via: ViaStanding, NewTokenHash: strings.Repeat("cd", 32)},
 		GrantUsed{Subject: preapproveSubject(), Via: ViaScheduled},
 		GrantEnded{Subject: preapproveSubject(), Cause: EndUsedUp},

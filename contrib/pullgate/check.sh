@@ -38,3 +38,13 @@ if ! nkp_host_parts "$NKP_ETC" "$new"; then
 	exit 1
 fi
 echo "The config passed nodkey broker check."
+
+# The credentials of credentials/ (lib.sh, nkp_creds_check): checked as
+# data. Nothing is decrypted here: the check user has no key.
+if [ -e "$new/credentials" ] || [ -L "$new/credentials" ]; then
+	if ! nkp_creds_check "$new"; then
+		echo "Refused: credentials/ fails the checks above (docs/setup.md, \"Credentials from the config repo\")."
+		exit 1
+	fi
+	echo "The credentials in credentials/ passed the checks."
+fi

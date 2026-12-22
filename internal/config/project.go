@@ -3,7 +3,6 @@ package config
 import (
 	"fmt"
 	"maps"
-	"reflect"
 	"slices"
 	"strings"
 )
@@ -17,12 +16,14 @@ type Project struct {
 	Project string   // the project's ID, a UUID in lower case
 	Clients []string // the names in Broker.Clients that may ask for its secrets
 	Rule    Rule     // never "never"
+	Access  []Access // the blocks of access = [...], in place of Clients and Rule; never "never"
 }
 
 type projectSection struct {
-	Store   string   `toml:"store"`
-	Project string   `toml:"project"`
-	Clients []string `toml:"clients"`
+	Store   string    `toml:"store"`
+	Project string    `toml:"project"`
+	Clients []string  `toml:"clients"`
+	Access  *[]string `toml:"access"`
 	ruleKeys
 }
 
@@ -95,20 +96,26 @@ func (b *Broker) addProjects(m map[string]projectSection) error {
 				"else its secrets would have two rules", place(sec, "project"), sectionName("project", other))
 		}
 		projects[id] = name
-		clients, err := b.clientList(sec, s.Clients)
-		if err != nil {
-			return err
+		if s.Access == nil {
+			if _, err := b.clientList(sec, s.Clients); err != nil {
+				return err
+			}
 		}
-		if s.Ask == string(AskNever) {
+		if s.Ask == string(AskNever) && s.Access == nil {
 			return fmt.Errorf(`%s: "never" is not allowed for a project: it would give every secret of the project `+
 				`without a tap, also secrets added later; use "always" or "window", or a [secret.*] section for one secret`,
 				place(sec, "ask"))
 		}
-		rule, err := parseRule(sec, s.ruleKeys)
+		clients, rule, blocks, err := b.sectionRows(sec, s.Clients, s.ruleKeys, s.Access)
 		if err != nil {
 			return err
 		}
-		b.Projects[name] = Project{Name: name, Store: s.Store, Project: id, Clients: clients, Rule: rule}
+		if a, ok := neverBlock(blocks); ok {
+			return fmt.Errorf(`%s: %s has ask = "never", which is not allowed for a project: it would give every `+
+				`secret of the project without a tap, also secrets added later; list a block with "always" or `+
+				`"window", or use a [secret.*] section for one secret`, place(sec, "access"), sectionName("access", a.Name))
+		}
+		b.Projects[name] = Project{Name: name, Store: s.Store, Project: id, Clients: clients, Rule: rule, Access: blocks}
 	}
 	return nil
 }
@@ -121,6 +128,7 @@ type ProjectRule struct {
 	Entry   string
 	Clients []string
 	Rule    Rule
+	Access  []Access // the blocks, in place of Clients and Rule; use Row
 }
 
 // RuleFor returns the rule for the secret id of the project section:
@@ -143,10 +151,10 @@ func (b *Broker) RuleFor(section, id string) (r ProjectRule, ok bool) {
 	}
 	switch len(entries) {
 	case 0:
-		return ProjectRule{Clients: p.Clients, Rule: p.Rule}, true
+		return ProjectRule{Clients: p.Clients, Rule: p.Rule, Access: p.Access}, true
 	case 1:
 		s := b.Secrets[entries[0]]
-		return ProjectRule{Entry: s.Name, Clients: s.Clients, Rule: s.Rule}, true
+		return ProjectRule{Entry: s.Name, Clients: s.Clients, Rule: s.Rule, Access: s.Access}, true
 	}
 	return ProjectRule{}, false
 }
@@ -154,8 +162,9 @@ func (b *Broker) RuleFor(section, id string) (r ProjectRule, ok bool) {
 // SameProjectSecret reports whether client may still get the secret id
 // through the project section in next as it could in b: the client is
 // the same, the section has the same store and project, and the same
-// rule applies to the secret, with client in its clients. A rule that
-// moves from the project to a [secret.*] entry, or back, is not the same.
+// row applies to the secret: the same block and the same rule. A rule
+// that moves from the project to a [secret.*] entry, or back, is not the
+// same.
 func (b *Broker) SameProjectSecret(next *Broker, section, id, client string) bool {
 	op, ok1 := b.Projects[section]
 	np, ok2 := next.Projects[section]
@@ -164,12 +173,16 @@ func (b *Broker) SameProjectSecret(next *Broker, section, id, client string) boo
 	}
 	or, ok1 := b.RuleFor(section, id)
 	nr, ok2 := next.RuleFor(section, id)
-	if !ok1 || !ok2 || or.Entry != nr.Entry || !slices.Contains(or.Clients, client) ||
-		!slices.Contains(nr.Clients, client) {
+	if !ok1 || !ok2 || or.Entry != nr.Entry {
+		return false
+	}
+	orow, ok1 := or.Row(client)
+	nrow, ok2 := nr.Row(client)
+	if !ok1 || !ok2 {
 		return false
 	}
 	if or.Entry != "" {
 		return b.SameSecret(next, or.Entry, client)
 	}
-	return reflect.DeepEqual(or.Rule, nr.Rule)
+	return SameRow(orow, nrow)
 }

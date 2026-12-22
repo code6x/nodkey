@@ -18,12 +18,20 @@ NKH_WORK=${NKH_WORK:-/var/lib/nodkey-host}
 NKH_PYTHON=${NKH_PYTHON:-/usr/bin/python3}
 NKH_ANSIBLE_PLAYBOOK=${NKH_ANSIBLE_PLAYBOOK:-ansible-playbook}
 NKH_UNIT_FILE=${NKH_UNIT_FILE:-/etc/systemd/system/nodkey.service}
+NKH_UNIT=${NKH_UNIT:-nodkey.service}
 # Every file of the code must be owned by root. Only the tests, which do
 # not run as root, set NKH_ROOT_UID: then their own user counts as root.
 NKH_ROOT_UID=${NKH_ROOT_UID:-0}
 # The releases of nodkey. The tests set a local server.
 NKH_RELEASES=${NKH_RELEASES:-https://github.com/code6x/nodkey/releases/download}
 NKH_VERSION_RE='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+
+# The oldest installed nodkey that the host instance takes over: the
+# first release with an Ansible recipe (contrib/ansible/README.md). A
+# takeover runs the recipe of a newer release B with nodkey A installed,
+# until its first Apply updates nodkey to B (docs/setup.md, "Take over a
+# host with an older nodkey").
+NKH_OLDEST=0.8.0
 
 # The only broker config of the host. The role checks it with nodkey
 # broker check of the new binary before a restart.
@@ -87,6 +95,66 @@ nkh_installed() {
 		return 1
 	fi
 	printf '%s\n' "$v"
+}
+
+# nkh_older A B: version A is older than version B (both X.Y.Z).
+nkh_older() {
+	[ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -t . -k 1,1n -k 2,2n -k 3,3n | head -n 1)" = "$1" ]
+}
+
+# nkh_recipe_version prints the version of this pullgate recipe, from its
+# manifest next to the script (pullgate checked that it is the version of
+# the release).
+nkh_recipe_version() {
+	rv=$(sed -n 's/^version = "\([0-9.]*\)"$/\1/p' "${0%/*}/pullgate-recipe.toml" 2>/dev/null | head -n 1)
+	printf '%s\n' "$rv" | grep -Eq "$NKH_VERSION_RE" || {
+		echo "${0%/*}/pullgate-recipe.toml names no version X.Y.Z; get the recipe again with pullgate bootstrap --recipe"
+		return 1
+	}
+	printf '%s\n' "$rv"
+}
+
+# nkh_takeover INSTALLED prints the version B of this recipe when a
+# takeover is going on: the installed nodkey is older than B, and not
+# older than NKH_OLDEST. Else it prints nothing and fails. Then the
+# scripts run the Ansible recipe of B, and the first Apply updates
+# nodkey to B.
+nkh_takeover() {
+	tb=$(nkh_recipe_version) || return 1
+	nkh_older "$1" "$tb" && ! nkh_older "$1" "$NKH_OLDEST" && printf '%s\n' "$tb"
+}
+
+# nkh_started_before_binary: the broker runs, and it started before the
+# installed nodkey file was last written (its mtime: nodkey update and
+# install.sh write a new file; a chmod or chown does not count): it may
+# run an older binary. The check user cannot read /proc/PID/exe of the
+# broker, so this is the view of host-summary.sh; the role and health.sh
+# --binary check the process itself, as root. In whole seconds, so a
+# write in the second of the start does not count: else a broker that
+# was installed and started in one second would show a restart line on
+# each question. Exit 0: it started before; 1: no, or no broker runs;
+# 2: it cannot tell: systemd cannot be asked (such as in pullgate's check
+# sandbox), or the start time cannot be read.
+nkh_started_before_binary() {
+	sp=$(systemctl show -P MainPID "$NKH_UNIT" 2>/dev/null) || return 2
+	case $sp in *[!0-9]*) return 2 ;; esac
+	if [ -z "$sp" ] || [ "$sp" = 0 ]; then
+		return 1
+	fi
+	# Seconds since 1970 (systemd 251 and newer); else the date in UTC.
+	st=$(TZ=UTC0 systemctl show -P ExecMainStartTimestamp --timestamp=unix "$NKH_UNIT" 2>/dev/null) || st=
+	case $st in
+	@[0-9]*) st=${st#@} ;;
+	*)
+		st=$(TZ=UTC0 systemctl show -P ExecMainStartTimestamp "$NKH_UNIT" 2>/dev/null) || return 2
+		[ -n "$st" ] || return 2
+		st=$(TZ=UTC0 date -d "$st" +%s 2>/dev/null) || return 2
+		;;
+	esac
+	st=${st%%.*}
+	case $st in "" | *[!0-9]*) return 2 ;; esac
+	bt=$(stat -L -c %Y "$NKH_NODKEY" 2>/dev/null) || return 2
+	[ "$bt" -gt "$st" ] || return 1
 }
 
 # nkh_recipe VERSION prints the directory of the checked Ansible recipe of

@@ -1,0 +1,153 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io/fs"
+	"strings"
+	"testing"
+
+	"github.com/code6x/nodkey/internal/client"
+	"github.com/code6x/nodkey/internal/doctor"
+)
+
+// TestDoctorConfigChoice: nodkey doctor chooses the client config as the
+// other client commands do, and its config check says where the choice
+// came from: --config, NODKEY_CONFIG or the default file.
+func TestDoctorConfigChoice(t *testing.T) {
+	const def = "/home/agent/.config/nodkey/client.toml"
+	defaultPath := func() (string, error) { return def, nil }
+	cases := []struct {
+		name, flag, env string
+		wantPath        string
+		wantDetail      string // in the config check's line
+	}{
+		{"default", "", "", def, ""},
+		{"variable", "", "/etc/team/client.toml", "/etc/team/client.toml", "(chosen by NODKEY_CONFIG)"},
+		{"flag", "/srv/a.toml", "", "/srv/a.toml", "(chosen by --config)"},
+		{"the flag wins over the variable", "/srv/a.toml", "/etc/team/client.toml", "/srv/a.toml", "(chosen by --config)"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			env := okDoctorEnv()
+			getenv := func(name string) string {
+				if name == client.ConfigVar {
+					return c.env
+				}
+				return ""
+			}
+			chooseDoctorConfig(&env, c.flag, getenv, defaultPath)
+			var loaded string
+			env.Load = func(path string) (doctor.Prober, error) { loaded = path; return nil, fs.ErrNotExist }
+			if env.ConfigPath != c.wantPath || env.ConfigErr != nil {
+				t.Fatalf("path %q, error %v; want %q", env.ConfigPath, env.ConfigErr, c.wantPath)
+			}
+			var out bytes.Buffer
+			_ = doctor.Run(doctor.ClientChecks(context.Background(), env)).WriteText(&out)
+			if loaded != c.wantPath {
+				t.Errorf("loaded %q, want %q", loaded, c.wantPath)
+			}
+			if c.wantDetail == "" && strings.Contains(out.String(), "chosen by") {
+				t.Errorf("the default file says what chose it:\n%s", out.String())
+			}
+			if !strings.Contains(out.String(), c.wantDetail) {
+				t.Errorf("the output does not say %q:\n%s", c.wantDetail, out.String())
+			}
+		})
+	}
+	t.Run("a relative path", func(t *testing.T) {
+		for _, flag := range []string{"team.toml", ""} {
+			env := okDoctorEnv()
+			getenv := func(name string) string {
+				if name == client.ConfigVar {
+					return "team.toml"
+				}
+				return ""
+			}
+			chooseDoctorConfig(&env, flag, getenv, defaultPath)
+			if env.ConfigErr == nil || env.ConfigPath != "" {
+				t.Fatalf("flag %q: path %q, error %v; want an error", flag, env.ConfigPath, env.ConfigErr)
+			}
+			env.Load = func(string) (doctor.Prober, error) {
+				t.Fatal("a relative path was loaded")
+				return nil, nil
+			}
+			var out bytes.Buffer
+			_ = doctor.Run(doctor.ClientChecks(context.Background(), env)).WriteText(&out)
+			if !strings.Contains(out.String(), "FAIL config: the client config must be an absolute path") ||
+				!strings.Contains(out.String(), `"team.toml"`) {
+				t.Errorf("flag %q: output:\n%s", flag, out.String())
+			}
+		}
+	})
+	t.Run("no home directory", func(t *testing.T) {
+		env := okDoctorEnv()
+		chooseDoctorConfig(&env, "", func(string) string { return "" },
+			func() (string, error) { return "", errors.New("no home") })
+		if env.ConfigErr != nil || env.ConfigPath != "" {
+			t.Fatalf("path %q, error %v", env.ConfigPath, env.ConfigErr)
+		}
+	})
+}
+
+// TestDoctorConfigFlag: runDoctor passes --config to the client checks,
+// refuses an empty one, and nodkey doctor broker never reads
+// NODKEY_CONFIG: its --config is the broker config.
+func TestDoctorConfigFlag(t *testing.T) {
+	var gotFlag string
+	env := func(_ bool, flag string) doctor.ClientEnv {
+		gotFlag = flag
+		return okDoctorEnv()
+	}
+	var stdout, stderr bytes.Buffer
+	_ = runDoctor([]string{"--config", "/srv/a.toml", "--offline"}, &stdout, &stderr, env, fakeBrokerDoctorEnv)
+	if gotFlag != "/srv/a.toml" {
+		t.Errorf("the client checks got --config %q", gotFlag)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := runDoctor([]string{"--config="}, &stdout, &stderr, env, fakeBrokerDoctorEnv); code != exitUsage ||
+		!strings.Contains(stderr.String(), "--config needs the path") || strings.Count(stderr.String(), "\n") != 1 {
+		t.Errorf("--config=: exit %d, stderr %q", code, stderr.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := runDoctor([]string{"--config", "/a.toml", "--config", "/b.toml"}, &stdout, &stderr, env,
+		fakeBrokerDoctorEnv); code != exitUsage || !strings.Contains(stderr.String(), "--config is given twice") ||
+		strings.Count(stderr.String(), "\n") != 1 {
+		t.Errorf("--config twice: exit %d, stderr %q", code, stderr.String())
+	}
+
+	t.Setenv(client.ConfigVar, "/etc/team/client.toml")
+	var brokerPath string
+	brokerEnv := func(path string) doctor.BrokerEnv { brokerPath = path; return fakeBrokerDoctorEnv(path) }
+	_ = runDoctor([]string{"broker"}, &stdout, &stderr, env, brokerEnv)
+	if brokerPath != defaultBrokerConfig {
+		t.Errorf("nodkey doctor broker checks %q, want %q", brokerPath, defaultBrokerConfig)
+	}
+	_ = runDoctor([]string{"broker", "--config", "/etc/x.toml"}, &stdout, &stderr, env, brokerEnv)
+	if brokerPath != "/etc/x.toml" {
+		t.Errorf("nodkey doctor broker --config /etc/x.toml checks %q", brokerPath)
+	}
+}
+
+// okDoctorEnv is a ClientEnv with no config yet, for chooseDoctorConfig.
+func okDoctorEnv() doctor.ClientEnv {
+	return doctor.ClientEnv{
+		Version:    "dev",
+		SSHVersion: func() (string, error) { return "OpenSSH_9.6p1", nil },
+		Getenv:     func(string) string { return "" },
+		Lstat:      func(string) (fs.FileInfo, error) { return nil, errors.New("no") },
+	}
+}
+
+// TestDoctorHelpNamesTheConfigChoice: nodkey doctor --help lists
+// --config FILE and NODKEY_CONFIG for the client checks.
+func TestDoctorHelpNamesTheConfigChoice(t *testing.T) {
+	if !strings.Contains(doctorUsage, "Usage: nodkey doctor [--config FILE]") ||
+		!strings.Contains(doctorUsage, client.ConfigVar) {
+		t.Errorf("nodkey doctor --help does not list --config FILE and %s", client.ConfigVar)
+	}
+}

@@ -50,6 +50,48 @@ Give the full path of `nodkey` (`command -v nodkey` shows it). Put
 agent-browser plugin show nodkey
 ```
 
+### A second broker
+
+The plugin uses the client config `~/.config/nodkey/client.toml`. For a
+second broker, for example one that a team shares, add a second entry
+with its own name and `--config` with the absolute path of the other
+client config:
+
+```json
+{
+  "plugins": [
+    {
+      "name": "nodkey",
+      "command": "/usr/local/bin/nodkey",
+      "args": ["agent-browser-plugin"],
+      "capabilities": ["credential.read", "command.run"]
+    },
+    {
+      "name": "nodkey-team",
+      "command": "/usr/local/bin/nodkey",
+      "args": ["agent-browser-plugin", "--config", "/home/agent/.config/nodkey/team.toml"],
+      "capabilities": ["credential.read", "command.run"]
+    }
+  ]
+}
+```
+
+The plugin does not read the variable `NODKEY_CONFIG`: agent-browser may
+run it with the environment of its daemon, not of your shell. Only
+`--config` in `args` chooses its config.
+
+A login with the second entry uses `--credential-provider nodkey-team`
+and `agent-browser plugin run nodkey-team ...`. `nodkey preapprove`
+must use the same config as the plugin entry, with `--config` or
+`NODKEY_CONFIG`. A tap on one broker allows nothing on the other:
+
+```sh
+nodkey preapprove --config /home/agent/.config/nodkey/team.toml --login 11111111-1111-1111-1111-111111111111 --url https://example.com/sign-in
+agent-browser auth login example --credential-provider nodkey-team --item 11111111-1111-1111-1111-111111111111 --url https://example.com/sign-in
+```
+
+See also docs/setup.md, "One machine, two brokers".
+
 ## 2. Log in
 
 Each login takes three steps. Use the page of the login form for

@@ -20,7 +20,7 @@ import (
 )
 
 // grantUsage is the help of nodkey ssh-grant.
-const grantUsage = `Usage: nodkey ssh-grant --key NAME --user USER --host NAME... --for DURATION [--reason TEXT]
+const grantUsage = `Usage: nodkey ssh-grant --key NAME --user USER --host NAME... --for DURATION [--reason TEXT] [--config FILE]
 
 Ask the broker once for SSH logins as USER with the key NAME to a list of
 hosts, for DURATION, and wait until a person approves the request on the
@@ -38,8 +38,11 @@ keys still ask.
                   broker refuses it with no prompt
   --reason TEXT   why the logins are needed. Without it, the reason is the
                   environment variable NODKEY_REASON.
+  --config FILE   the client config, an absolute path. Without it, the
+                  config is the file in the environment variable
+                  NODKEY_CONFIG, or else ~/.config/nodkey/client.toml.
 
-The client config is ~/.config/nodkey/client.toml. nodkey ssh-grant exits
+nodkey ssh-grant exits
 with 0 when the person approved, or with 64 (wrong usage), 69 (the broker
 cannot be reached) or 77 (denied: by the person, by a timeout, or by a
 rule of the broker before any prompt). SIGINT or SIGTERM while it waits
@@ -128,11 +131,12 @@ func (g granter) run(ctx context.Context, args []string, w io.Writer) int {
 	if err != nil {
 		return fail(stderr, exitUsage, err.Error())
 	}
-	configPath, err := g.configPath()
+	choice, err := ChooseConfig(o.config, func(name string) string { return lookupEnv(g.environ(), name) },
+		g.configPath)
 	if err != nil {
 		return fail(stderr, exitUnavailable, err.Error())
 	}
-	b, err := g.load(configPath)
+	b, err := loadChosen(g.load, choice)
 	if err != nil {
 		return fail(stderr, exitUnavailable, err.Error())
 	}
@@ -217,6 +221,7 @@ type grantOptions struct {
 	duration  time.Duration // --for: whole minutes, from 1 minute to config.MaxWindow
 	reason    string
 	reasonSet bool
+	config    string // --config: the client config; "" when it is not given
 }
 
 // parseGrantArgs reads the arguments of nodkey ssh-grant. They are only
@@ -240,7 +245,7 @@ func parseGrantArgs(args []string) (*grantOptions, error) {
 		rest = rest[1:]
 		name, value, hasValue := splitOption(arg)
 		switch name {
-		case "key", "user", "host", "for", "reason":
+		case "key", "user", "host", "for", "reason", "config":
 		case "h", "help":
 			// With other arguments, help would exit with 0 and ask
 			// nothing, which looks like a request that was approved.
@@ -256,6 +261,13 @@ func parseGrantArgs(args []string) (*grantOptions, error) {
 				return nil, fmt.Errorf("--%s needs a value", name)
 			}
 			value, rest = rest[0], rest[1:]
+		}
+		if name == "config" {
+			if err := configValue(value, given[name]); err != nil {
+				return nil, err
+			}
+			given[name], o.config = true, value
+			continue
 		}
 		if name != "host" {
 			if given[name] {

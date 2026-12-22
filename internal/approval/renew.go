@@ -30,6 +30,12 @@ type Warning struct {
 	GrantID string
 	// End is when the grant ends, in the broker's local time.
 	End time.Time
+	// Approvers are who gets the warning: the approvers of the rows of
+	// the grant, or nil for every approver.
+	Approvers []int64
+	// Need is the number of Renew taps, each by another approver, that
+	// the renewal needs (issue #266); 0 or 1 means one.
+	Need int
 }
 
 // Warner is an Approver that can send the warning before the end of a
@@ -38,6 +44,14 @@ type Warning struct {
 // warning only to an approver that has this method.
 type Warner interface {
 	Warn(ctx context.Context, w Warning) (MessageID, error)
+}
+
+// EachWarner is a Warner that sends the warning to more than one
+// approver. WarnedEach returns the message of each approver for the
+// warning m that Warn returned, by user ID, or nil with one approver. A
+// Renew, and later a Revoke, then count only on the tapper's own message.
+type EachWarner interface {
+	WarnedEach(m MessageID) map[int64]MessageID
 }
 
 // warnItem is a queued warning and its grant.
@@ -54,6 +68,17 @@ func (c *Core) OnRenewed(f func(audit.Decision) error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.onRenewed = f
+}
+
+// OnApproval sets the function that writes the approval entry of a
+// Renew tap on a standing grant that needs taps by more than one approver
+// (issue #266). The tap counts only after f returned nil; with no f, or
+// when f fails, it does not count. f is called as the function of
+// OnRenewed. Call it before Run.
+func (c *Core) OnApproval(f func(audit.Approval) error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.onApproval = f
 }
 
 // warnTime returns when the warning of the standing grant g comes, if g
@@ -84,7 +109,10 @@ func (c *Core) scanWarnings(now moment) {
 		g.warned = true
 		loc := c.clock.Wall().Location()
 		w := Warning{RequestID: g.reqID, ShortCode: g.code, Client: g.client, Uses: g.perWindow,
-			GrantID: g.id, End: g.end.wall.In(loc)}
+			GrantID: g.id, End: g.end.wall.In(loc), Approvers: g.audience(c.conf().Telegram.Approvers())}
+		if g.need > 1 {
+			w.Need = g.need
+		}
 		for _, r := range g.refs {
 			if r.key {
 				w.Key, w.Hosts, w.RemoteUser = r.name, slices.Clone(g.origin.Hosts), g.user
@@ -119,9 +147,13 @@ func (c *Core) deliverWarnings() {
 				slog.String("grant_id", it.w.GrantID), slog.Any("error", err))
 			continue
 		}
+		var each map[int64]MessageID
+		if ew, ok := c.approver.(EachWarner); ok {
+			each = ew.WarnedEach(m)
+		}
 		c.mu.Lock()
 		if slices.Contains(c.grants, it.g) {
-			it.g.warnMsg = m
+			it.g.warnMsg, it.g.warnEach = m, each
 		}
 		c.mu.Unlock()
 	}
@@ -158,14 +190,28 @@ func (c *Core) renew(a Answer) error {
 	}
 	g := c.grants[i]
 	switch {
-	case g.next != nil || g.renewing:
+	case g.next != nil || (g.renewing && g.need < 2):
 		return ErrUnknownRequest // renewed already
 	case g.warned && g.warnMsg == "":
 		return ErrTooEarly
-	case g.warnMsg == "" || a.Message != g.warnMsg:
+	case !g.mayRenew(a.UserID):
+		return ErrNotRowApprover
+	case g.warnMsg == "" || a.Message != g.warnMsg || !ownMessage(g.warnEach, a):
 		return ErrWrongMessage
+	case g.renewing:
+		// The entry of another Renew tap is being written; the person
+		// may tap again. Never ErrUnknownRequest: the warning keeps its
+		// button.
+		return ErrTooEarly
 	case c.onRenewed == nil:
 		return ErrNotAllowed
+	}
+	if g.need > 1 {
+		// A Renew needs taps by g.need different approvers (issue #266).
+		if err := c.renewTap(g, a); err != nil {
+			return err
+		}
+		now = c.now() // the lock was let go while the entry was written
 	}
 	lim := c.conf().Standing
 	// The new grant takes the place of g: g is counted, n is not.
@@ -177,7 +223,22 @@ func (c *Core) renew(a Answer) error {
 		begin = g.approved
 	}
 	length := min(g.end.wall.Sub(begin), time.Duration(lim.MaxDays)*24*time.Hour)
-	end := now.wall.Add(length).Truncate(time.Second)
+	from := now.wall
+	if g.need > 1 && len(g.renewBy) > 0 {
+		// The length counts from the first Renew tap: a later tap never
+		// makes the renewal longer than an earlier one chose (issue #266).
+		from = g.renewAt.wall
+	}
+	end := from.Add(length).Truncate(time.Second)
+	if g.need > 1 && len(g.renewBy) > 0 {
+		// Also on the monotonic clock from the first tap: a wall clock
+		// that is set back between the taps cannot make it longer. The
+		// end on the wall is then the one that the monotonic clock gives.
+		if w := now.wall.Add(g.renewAt.mono.Add(length).Sub(now.mono)); w.Before(end) {
+			end = w.Truncate(time.Second)
+		}
+	}
+	endAt := moment{wall: end, mono: now.mono.Add(end.Sub(now.wall))}
 	if length <= 0 || !now.wall.Before(end) {
 		return ErrNotAllowed
 	}
@@ -192,9 +253,13 @@ func (c *Core) renew(a Answer) error {
 	n := &grant{
 		kind: kindStanding, id: id, client: g.client, refs: slices.Clone(g.refs),
 		hostKeys: slices.Clone(g.hostKeys), user: g.user,
-		end: moment{wall: end, mono: now.mono.Add(end.Sub(now.wall))}, uses: noLimit,
-		reqID: reqID, code: g.code, approved: now.wall,
+		end: endAt, uses: noLimit,
+		reqID: reqID, code: g.code, approved: now.wall, approvedBy: a.UserID,
 		windows: slices.Clone(g.windows), perWindow: g.perWindow, scanned: now.wall,
+		approverSets: slices.Clone(g.approverSets),
+	}
+	if g.need > 1 {
+		n.approvedAll = append(slices.Clone(g.renewBy), a.UserID)
 	}
 	n.warnAt = c.warnTime(n, now.wall)
 	n.origin = g.origin
@@ -214,6 +279,11 @@ func (c *Core) renew(a Answer) error {
 	ev.Secrets = slices.Clone(n.origin.Secrets)
 	ev.Hosts = slices.Clone(n.origin.Hosts)
 	ev.Windows = slices.Clone(n.origin.Windows)
+	if g.need > 1 {
+		// renewTap does not count the last tap: it counts once the
+		// renewal is made, so a renewal that fails leaves it out.
+		ev.RequiredApprovals, ev.ApprovedBy, n.need = g.need, append(slices.Clone(g.renewBy), a.UserID), g.need
+	}
 	f := c.onRenewed
 	g.renewing = true // a second tap waits for nothing: it is refused
 	c.mu.Unlock()
@@ -233,12 +303,57 @@ func (c *Core) renew(a Answer) error {
 	c.grants = append(c.grants, n)
 	// The warning becomes the message of the new grant, with its Revoke
 	// button.
-	n.msg = g.warnMsg
-	g.warnMsg = ""
+	n.msg, n.each = g.warnMsg, g.warnEach
+	g.warnMsg, g.warnEach = "", nil
 	c.msgQueue = append(c.msgQueue, msgUpdate{msg: n.msg, prompt: n.prompt,
-		ending: Ending{Answer: audit.AnswerApproveOnce, At: now.wall, Revoke: true}})
+		ending: n.allApprovers(Ending{Answer: audit.AnswerApproveOnce, At: now.wall, Revoke: true, By: c.shownIn(n.prompt.Chat, n.approvedBy)})})
 	c.wakeGrants()
 	return nil
+}
+
+// renewTap counts the Renew tap a on the standing grant g, which needs
+// taps by g.need different approvers. It returns nil when this tap is the
+// last one needed: then the renewal goes on, and the tap is not added to
+// g.renewBy (a renewal that fails leaves the tap out, so it may come
+// again). Otherwise it returns why the tap changed nothing, or a
+// *CountedError when it counted and more taps are needed. The approval entry of the tap is written first, without
+// the lock; c.mu must be held, and is held again on return.
+func (c *Core) renewTap(g *grant, a Answer) error {
+	if slices.Contains(g.renewBy, a.UserID) {
+		return ErrAlreadyCounted
+	}
+	f := c.onApproval
+	if f == nil {
+		return ErrNotAllowed
+	}
+	ev := audit.Approval{Subject: g.origin, UserID: a.UserID, Answer: audit.AnswerRenew, RenewOf: g.id,
+		Count: len(g.renewBy) + 1, RequiredApprovals: g.need}
+	ev.Secrets = slices.Clone(g.origin.Secrets)
+	ev.Hosts = slices.Clone(g.origin.Hosts)
+	ev.Windows = slices.Clone(g.origin.Windows)
+	ev.GrantID = g.id
+	at := c.now()     // the time of the tap, not of the end of the write
+	g.renewing = true // a tap at the same time waits for nothing: it is refused
+	c.mu.Unlock()
+	werr := f(ev)
+	c.mu.Lock()
+	g.renewing = false
+	switch {
+	case werr != nil:
+		return ErrNotAllowed
+	case !slices.Contains(c.grants, g) || g.next != nil:
+		return ErrUnknownRequest
+	case slices.Contains(g.renewBy, a.UserID):
+		return ErrAlreadyCounted
+	}
+	if len(g.renewBy)+1 >= g.need {
+		return nil
+	}
+	if len(g.renewBy) == 0 {
+		g.renewAt = at
+	}
+	g.renewBy = append(g.renewBy, a.UserID)
+	return &CountedError{Count: len(g.renewBy), Need: g.need}
 }
 
 // handOver ends the standing grant g, which has a renewal, with cause

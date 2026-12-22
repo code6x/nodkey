@@ -243,7 +243,7 @@ func (s *Service) checkPreapprove(client string, req *api.PreapproveRequest) (su
 		return sub, from, until, ok
 	}
 	k, known := s.view().cfg.Keys[req.Key]
-	if known && slices.Contains(k.Clients, client) {
+	if _, has := k.Row(client); known && has {
 		sub.Key = k.Name
 	} else {
 		known, ok = false, false

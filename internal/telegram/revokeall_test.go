@@ -95,6 +95,39 @@ func TestRevokeAllButton(t *testing.T) {
 	}
 }
 
+// TestRevokeAllButtonFirstApprover: with two approvers, only the first
+// gets the button, and a press by the other does not count.
+func TestRevokeAllButtonFirstApprover(t *testing.T) {
+	e := newEnvWithConfig(t, newFake(t), twoApprovers())
+	var calls atomic.Int32
+	e.a.revokeAll = func() (int, error) { calls.Add(1); return 1, nil }
+	e.a.SetGrantSource(testGrants)
+	stop := e.run(t, (&stubCore{}).answer)
+	defer func() { _ = stop() }()
+
+	msg, data := grantsWithButton(t, e, 1)
+	e.f.message(secondID, secondID, "private", "/grants")
+	if b := e.f.waitCalls("sendMessage", 2)[1].buttonData(); len(b) != 0 {
+		t.Errorf("the second approver got the buttons %q", b)
+	}
+	cb := e.f.tap(tapAs(secondID, msg, data))
+	if got := e.f.waitAnswer(cb).str("text"); got != tapRefused {
+		t.Errorf("the second approver's press: answer %q", got)
+	}
+	bot := goodTap(msg, data)
+	bot.bot = true
+	e.f.waitAnswer(e.f.tap(bot))
+	if calls.Load() != 0 {
+		t.Fatal("a refused press ended the grants")
+	}
+	cb = e.f.tap(goodTap(msg, data)) // the button of the first still counts
+	e.f.waitAnswer(cb)
+	e.f.waitHandled(cb)
+	if calls.Load() != 1 {
+		t.Errorf("RevokeAll ran %d times, want 1", calls.Load())
+	}
+}
+
 // TestRevokeAllButtonError: when the broker cannot end the grants, the
 // phone says so and how to end them on the broker host.
 func TestRevokeAllButtonError(t *testing.T) {

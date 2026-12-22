@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -131,7 +132,7 @@ func TestAnswerAfterTheDeadline(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := &pending{
-		id: "AAAAAAAAAAAAAAAAAAAAAA", client: "laptop", once: true, msg: "m",
+		id: "AAAAAAAAAAAAAAAAAAAAAA", client: "laptop", once: true, parts: []*part{{msg: "m", once: true, need: 1}},
 		deadline: c.now().add(time.Minute), state: stateWaiting,
 		ready: make(chan struct{}), poke: make(chan struct{}, 1), done: make(chan struct{}),
 	}
@@ -279,5 +280,44 @@ func TestUseDay(t *testing.T) {
 	// Across the end of a month.
 	if got := useDay(config.Rule{Ask: config.AskNever, Hours: &night}, time.Date(2026, 11, 1, 0, 10, 0, 0, time.UTC)); got != (day{2026, time.October, 31}) {
 		t.Errorf("useDay at November 1 00:10 = %v, want October 31", got)
+	}
+}
+
+// TestGrantApproverGates: who may see, Revoke and Renew a grant from a
+// request in parts (issue #263). A nil set is every approver.
+func TestGrantApproverGates(t *testing.T) {
+	all := []int64{1, 2, 3}
+	for _, tc := range []struct {
+		name        string
+		sets        [][]int64
+		end, renew  []int64
+		audienceNil bool
+	}{
+		{"no sets", nil, []int64{1, 2, 3}, []int64{1, 2, 3}, true},
+		{"one set", [][]int64{{2}}, []int64{2}, []int64{2}, false},
+		{"two sets", [][]int64{{1}, {1, 2}}, []int64{1, 2}, []int64{1}, false},
+		{"disjoint sets", [][]int64{{1}, {2}}, []int64{1, 2}, nil, false},
+		{"a nil set", [][]int64{nil, {2}}, []int64{1, 2, 3}, []int64{2}, true},
+	} {
+		g := &grant{approverSets: tc.sets}
+		var end, renew []int64
+		for _, id := range all {
+			if g.mayEnd(id) {
+				end = append(end, id)
+			}
+			if g.mayRenew(id) {
+				renew = append(renew, id)
+			}
+		}
+		if !slices.Equal(end, tc.end) || !slices.Equal(renew, tc.renew) {
+			t.Errorf("%s: may end %v, renew %v; want %v, %v", tc.name, end, renew, tc.end, tc.renew)
+		}
+		if a := g.audience(all); (a == nil) != tc.audienceNil {
+			t.Errorf("%s: audience %v", tc.name, a)
+		}
+	}
+	// Nobody of the config in any set: nobody, never everyone.
+	if a := (&grant{approverSets: [][]int64{{9}}}).audience(all); a == nil || len(a) != 0 {
+		t.Errorf("audience %v; want an empty list, not nil", a)
 	}
 }
