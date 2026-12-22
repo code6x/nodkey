@@ -3,6 +3,7 @@ package approval_test
 // Tests of Restore (DESIGN.md section 8, "Grants after a restart").
 
 import (
+	"encoding/hex"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -364,5 +365,40 @@ func TestRestoreRenewalHandedOver(t *testing.T) {
 		e2.pass(15 * time.Hour)
 		res := e2.use(tok)
 		checkAllowed(t, res)
+	})
+}
+
+// TestRestoreUseAcrossHandover: a use of the old grant is on its way when
+// the grant ends and hands its token to its renewal. Its secret_sent then
+// moves the token of the renewal.
+func TestRestoreUseAcrossHandover(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e, _, old, rec, _ := renewEnv(t)
+		log := &recordLog{clock: e.clock}
+		log.add(old.Events()...)
+		e.pass(23*day + time.Minute)
+		if err := e.renewTap(e.warning()); err != nil {
+			t.Fatalf("Renew: %v", err)
+		}
+		synctest.Wait()
+		e.stop()
+		renew, next := rec.all()[0], newToken(t)
+		log.add(renew)
+		hash := grantkey.Hash(next)
+		use := audit.Subject{RequestID: "UUUUUUUUUUUUUUUUUUUUUU", GrantID: renew.RenewOf, Client: "laptop",
+			Kind: audit.KindSecrets, Secrets: []string{"github-token"}}
+		log.add(audit.GrantUsed{Subject: use, Via: audit.ViaStanding, NewTokenHash: hex.EncodeToString(hash[:])})
+		head := log.add(audit.GrantEnded{Subject: audit.Subject{GrantID: renew.RenewOf}, Cause: audit.EndRenewed})
+		log.add(audit.SecretSent{Subject: use})
+
+		e2 := standEnv(t)
+		defer e2.stop()
+		e2.pass(31 * day)
+		if open, _, err := e2.core.Restore(log.recs, head); err != nil || len(open) != 1 {
+			t.Fatalf("Restore = %+v, %v; want the renewal", open, err)
+		}
+		if h, _, _, _ := e2.core.StandingGrants("laptop"); len(h) != 1 || h[0] != hash {
+			t.Error("the renewal does not hold the token of the last use")
+		}
 	})
 }

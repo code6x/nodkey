@@ -2370,6 +2370,10 @@ would be open again.
   broker was stopped: a grant opens only when the approvals in the log
   are still enough for the config of now. A grant of a request in parts
   opens only when every part was approved.
+- **A cut right after a use** (a gap, issue 246). `secret_sent` and
+  `signed` do not move the head, so a log that is cut right after the
+  `grant_used` of the last use matches it, and gives that one use back.
+  It needs write access to the log.
 - **A name that means something else now** (a gap, issue 246). The log
   holds names, not store items or key fingerprints. When `[secret.NAME]`,
   a key file or a host key changes while the broker is stopped, a grant

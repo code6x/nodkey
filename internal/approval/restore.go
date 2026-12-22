@@ -330,6 +330,11 @@ func waitingRenewal(grants map[string]*logGrant, id string) *logGrant {
 // of o, and ends o, as handOver does.
 func handOverLog(o, n *logGrant) {
 	n.token, n.old, n.useTimes = o.token, o.old, o.useTimes
+	// A use of o that has no secret_sent yet moves the token of n.
+	for id, u := range o.using {
+		n.using[id] = u
+	}
+	o.using = nil
 	n.handed, o.ended = true, true
 }
 
@@ -577,7 +582,9 @@ func (c *Core) checkAgain(r *Request, lg *logGrant, now moment, since time.Time)
 	if g.start.After(g.scanned) {
 		g.scanned = g.start
 	}
-	g.warnAt = c.warnTime(g, now.wall)
+	// Counted from the approval: when the warning is due already, it comes
+	// (again) at once, as the Renew button of an old one does not work.
+	g.warnAt = c.warnTime(g, lg.approved)
 	return g, true
 }
 

@@ -205,3 +205,23 @@ func TestRestoreWarningEnd(t *testing.T) {
 		t.Errorf("no update of the warning that names the grant: %+v", e.fake.Ended())
 	})
 }
+
+// TestRestoreWarnsAgain: a standing grant that is open again inside its
+// last warning days gets a warning, with a Renew button that works.
+func TestRestoreWarnsAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		log, _, _, _ := standingLog(t)
+		e := standEnv(t)
+		defer e.stop()
+		rec := &renewRec{}
+		e.core.OnRenewed(rec.add)
+		e.pass(25 * day)
+		if open, _, err := e.core.Restore(log.recs, log.recs[len(log.recs)-2].Seq); err != nil || len(open) != 1 {
+			t.Fatalf("Restore = %+v, %v; want the grant", open, err)
+		}
+		synctest.Wait()
+		if err := e.renewTap(e.warning()); err != nil {
+			t.Errorf("Renew after a restart: %v", err)
+		}
+	})
+}
