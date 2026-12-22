@@ -804,11 +804,6 @@ Risk that remains:
   immutable releases stop changes to a published release.
 
 **T21. Telegram, the network or the phone is down.**
-Telegram may restart update IDs after a quiet week. The broker drops
-the old offset before then so it can still receive taps, including
-Revoke. A lower ID can also start a new sequence. Every tap still goes
-through the same checks. A repeated approval cannot count twice.
-
 Requests expire and are denied. The agent waits, then fails. `nodkey run`
 waits at most 15 minutes for the broker's answer, then exits with 69, so
 a broker that hangs does not hold it for ever. A request whose message
@@ -820,6 +815,10 @@ notice that is still being sent stops. A "never ask" use whose notice
 cannot be sent is denied too, and it still counts for `max_per_day`,
 because the broker cannot tell if the notice went out. If the broker host
 sleeps, requests and grants still end on the wall clock.
+Telegram may restart update IDs after a quiet week. The broker drops
+the old offset before then so it can still receive taps, including
+Revoke. A lower ID can also start a new sequence. Every tap still goes
+through the same checks. A repeated approval cannot count twice.
 Risk that remains: the agent's work stops. That is the safe way to fail.
 
 **T22. A client uses a secret meant for another client.**
