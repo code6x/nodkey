@@ -420,6 +420,40 @@ func TestRestoreRenewalAfterItsGrantEnded(t *testing.T) {
 	})
 }
 
+// TestRestoreRenewedAfterRevoke: an entry with cause renewed after the
+// Revoke of the old grant does not give the token to the renewal.
+func TestRestoreRenewedAfterRevoke(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e, tok, old, rec, _ := renewEnv(t)
+		log := &recordLog{clock: e.clock}
+		log.add(old.Events()...)
+		e.pass(23*day + time.Minute)
+		if err := e.renewTap(e.warning()); err != nil {
+			t.Fatalf("Renew: %v", err)
+		}
+		synctest.Wait()
+		renew := rec.all()[0]
+		log.add(renew)
+		oldSubject := renew.Subject
+		oldSubject.GrantID, oldSubject.RequestID = renew.RenewOf, old.RequestID
+		head := log.add(audit.GrantEnded{Subject: oldSubject, Cause: audit.EndRevoked})
+		log.add(audit.GrantEnded{Subject: oldSubject, Cause: audit.EndRenewed})
+		e.stop()
+
+		e2 := standEnv(t)
+		defer e2.stop()
+		e2.pass(24 * day)
+		open, dropped, err := e2.core.Restore(log.recs, head)
+		if err != nil || len(open) != 0 || len(dropped) != 1 || dropped[0].Reason != approval.DropParent {
+			t.Fatalf("Restore = %+v, %+v, %v; want the renewal dropped", open, dropped, err)
+		}
+		e2.pass(14 * time.Hour)
+		if e2.use(tok).Allowed {
+			t.Error("the token of a revoked grant is allowed")
+		}
+	})
+}
+
 // TestRestoreRenewalHandedOver: a renewal that took the token at the end
 // of the grant it renews (grant_ended cause renewed) is open again after a
 // restart, with the same token.

@@ -192,9 +192,11 @@ func (c *Core) Restore(recs []audit.Record, head uint64) (open, dropped []Restor
 			}
 		case audit.GrantEnded:
 			if g := grants[e.GrantID]; g != nil {
+				wasEnded := g.ended
 				g.ended = true
-				if e.Cause == audit.EndRenewed {
-					// The grant handed its token to its renewal.
+				if e.Cause == audit.EndRenewed && !wasEnded {
+					// The grant handed its token to its renewal. A second
+					// end entry never undoes an end, such as a Revoke.
 					if n := waitingRenewal(grants, e.GrantID); n != nil {
 						handOverLog(g, n)
 					}
