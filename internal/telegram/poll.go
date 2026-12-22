@@ -22,6 +22,10 @@ const (
 	// getUpdates after an error.
 	pollFirstBackoff = time.Second
 	pollMaxBackoff   = 30 * time.Second
+	// pollQuiet is the time without a new update after which the broker
+	// polls with no offset: a day less than the week after which Telegram
+	// can restart the update IDs.
+	pollQuiet = 6 * 24 * time.Hour
 	// tapTimeout bounds the calls to Telegram for one button press: the
 	// answer to it, and an update of its message.
 	tapTimeout = 10 * time.Second
@@ -126,10 +130,16 @@ func (a *Approver) logPanic(ctx context.Context) {
 // poll is the loop of Run.
 func (a *Approver) poll(ctx context.Context, answer func(approval.Answer) error) error {
 	var offset int64
+	var lastUpdate time.Time
 	backoff := pollFirstBackoff
 	for {
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("telegram: polling stopped: %w", err)
+		}
+		// Telegram can restart IDs after a quiet week. Drop the offset
+		// a day early so a long poll cannot hide the first lower ID.
+		if offset != 0 && quietFor(a.pollTime(), lastUpdate, pollQuiet) {
+			offset = 0
 		}
 		updates, e := a.api.getUpdates(ctx, offset)
 		if e != nil {
@@ -154,8 +164,19 @@ func (a *Approver) poll(ctx context.Context, answer func(approval.Answer) error)
 			}
 			continue
 		}
-		backoff = pollFirstBackoff
 		a.endedReports(ctx)
+		previous := offset
+		// A batch entirely below the last ID starts a new sequence.
+		// A batch ending at the last ID is a repeat.
+		var next int64
+		for _, u := range updates {
+			if u.UpdateID >= 0 && u.UpdateID < math.MaxInt64 {
+				next = max(next, u.UpdateID+1)
+			}
+		}
+		if next > 0 && next < offset {
+			offset = 0
+		}
 		for _, u := range updates {
 			if u.UpdateID < offset || u.UpdateID < 0 || u.UpdateID == math.MaxInt64 {
 				continue // handled before, or not a valid ID
@@ -165,7 +186,31 @@ func (a *Approver) poll(ctx context.Context, answer func(approval.Answer) error)
 			offset = u.UpdateID + 1
 			a.handle(ctx, u, answer)
 		}
+		if offset != previous {
+			lastUpdate = a.pollTime()
+		} else if len(updates) > 0 {
+			if err := a.api.sleep(ctx, backoff); err != nil {
+				return fmt.Errorf("telegram: polling stopped: %w", err)
+			}
+			backoff = min(2*backoff, pollMaxBackoff)
+			continue
+		}
+		backoff = pollFirstBackoff
 	}
+}
+
+// quietFor reports whether at least d has passed from last to now, on the
+// monotonic clock or on the wall clock: the monotonic clock stops while
+// the host sleeps.
+func quietFor(now, last time.Time, d time.Duration) bool {
+	return now.Sub(last) >= d || now.Round(0).Sub(last.Round(0)) >= d
+}
+
+// pollTime returns the time now. The clock is read with a.mu held.
+func (a *Approver) pollTime() time.Time {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.now()
 }
 
 // conflict alerts after a polling conflict, and returns ErrPollConflict.

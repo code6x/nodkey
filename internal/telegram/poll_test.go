@@ -499,3 +499,49 @@ func TestRunOnce(t *testing.T) {
 		t.Errorf("Run: %v, want context.Canceled", err)
 	}
 }
+
+func TestPollingLowerSequence(t *testing.T) {
+	e := newEnv(t)
+	before := cbUpdate(t, 1000, "before", 70, dataDeny+testID(1))
+	after := cbUpdate(t, 12, "after", 71, dataDeny+testID(2))
+	for _, u := range []string{before, after, after, after} {
+		e.f.reply("getUpdates", 200, `{"ok":true,"result":[`+u+`]}`)
+	}
+	core := &stubCore{}
+	e.run(t, core.answer)
+	calls := e.f.waitCalls("getUpdates", 5)
+	for i, want := range []int64{0, 1001, 13, 13, 13} {
+		if got := calls[i].num("offset"); got != want {
+			t.Errorf("poll %d offset %d, want %d", i, got, want)
+		}
+	}
+	if n := len(core.all()); n != 2 {
+		t.Errorf("got %d answers, want one per tap", n)
+	}
+	if waits := e.sleeps.all(); len(waits) != 2 || waits[0] != pollFirstBackoff || waits[1] != 2*pollFirstBackoff {
+		t.Errorf("waits %v, want backoff after each repeat", waits)
+	}
+}
+
+func TestPollingQuietWeek(t *testing.T) {
+	e := newEnv(t)
+	clock := &fakeNow{t: time.Now()}
+	e.setNow(clock.now)
+	e.f.pollWait = 10 * time.Millisecond
+	e.f.reply("getUpdates", 200, `{"ok":true,"result":[{"update_id":9000}]}`)
+	core := &stubCore{}
+	e.run(t, core.answer)
+	if e.f.waitCalls("getUpdates", 2)[1].num("offset") != 9001 {
+		t.Fatal("first update was not confirmed")
+	}
+	clock.add(7 * 24 * time.Hour)
+	// The fake discards updates below the requested offset.
+	e.f.waitFor("poll without the old offset", func() bool {
+		calls := e.f.callsOfLocked("getUpdates")
+		return calls[len(calls)-1].num("offset") == 0
+	})
+	e.f.waitAnswer(e.f.tap(goodTap(71, dataDeny+testID(2))))
+	if n := len(core.all()); n != 1 {
+		t.Errorf("got %d answers after a quiet week, want one", n)
+	}
+}

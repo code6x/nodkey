@@ -1306,6 +1306,11 @@ Not masked, for example:
   internet. The next call confirms the updates of the call before, so
   Telegram forgets them. After a crash, Telegram sends the updates that
   were not confirmed again; their taps find no waiting request.
+  Telegram can restart update IDs after a quiet week. After six days
+  without a new update the broker clears the offset. If all valid IDs
+  in a reply are below the last ID, it starts again with those IDs.
+  A non-empty reply that leaves the offset unchanged gets the same
+  growing wait as a network error.
 - The broker asks only for `callback_query` and `message` updates. A
   `message` is read only for the command `/grants` (section 8): the text
   `/grants`, or `/grants@` and a name, with no space inside, from an
