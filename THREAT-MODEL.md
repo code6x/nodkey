@@ -2370,6 +2370,12 @@ would be open again.
   broker was stopped: a grant opens only when the approvals in the log
   are still enough for the config of now. A grant of a request in parts
   opens only when every part was approved.
+- **A name that means something else now** (a gap, issue 246). The log
+  holds names, not store items or key fingerprints. When `[secret.NAME]`,
+  a key file or a host key changes while the broker is stopped, a grant
+  from before opens for the new one; a reload ends it. Only who can write
+  the config of the broker host can do this. Run `nodkey revoke --all`
+  before such a restart.
 - **Strict decoder.** An entry that does not decode drops every grant.
   Claimed text never changes what is rebuilt.
 - **Emergency stop.** A restart no longer ends all grants. `nodkey revoke

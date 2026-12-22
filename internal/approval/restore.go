@@ -366,8 +366,9 @@ func (c *Core) approvedNow(p *pending, lg *logGrant) bool {
 		}
 		d := lg.approvals[j]
 		if d.Channel != "" || c.channel() != "" {
-			// ntfy has one approver, with no user ID.
-			if d.Channel == "" || c.channel() == "" || it.approvers != nil || it.need > 1 {
+			// ntfy has one approver, with no user ID: who can write to
+			// the answer topic. So another topic is another approver.
+			if d.Channel != c.channel() || it.approvers != nil || it.need > 1 {
 				return false
 			}
 			continue

@@ -2523,8 +2523,13 @@ long grants.
     key needs taps by as many approvers of its row as the row asks for
     now. The taps are those of `user_id` or `approved_by`; a person who is
     no approver of the row any more does not count. A grant that was
-    approved on ntfy opens only on ntfy, and one from Telegram only on
-    Telegram. (A reload is stricter: any change of the row ends the grant.)
+    approved on ntfy opens only with the same answer topic, and one from
+    Telegram only on Telegram.
+  - A reload is stricter: any change of the row ends the grant. The log
+    holds only names, so a restart does not see that a name now means
+    another store item, SSH key or host key: the grant follows the name.
+    Run `nodkey revoke --all` before a restart that changes what a name
+    means, or use a reload (issue 246).
   - The rebuild reads only the fields it needs, with a strict decoder.
     Claimed text in an entry never changes what is rebuilt.
 - **Drop checks.** A grant is dropped, with a reason, when: its end passed

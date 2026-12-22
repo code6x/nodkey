@@ -170,7 +170,7 @@ func TestRestoreApprovalsOfNow(t *testing.T) {
 }
 
 // TestRestoreChannelOfNow: a grant that was approved on ntfy opens again
-// on ntfy only, and one approved on Telegram not on ntfy.
+// on the same ntfy answer topic only, and one approved on Telegram not on ntfy.
 func TestRestoreChannelOfNow(t *testing.T) {
 	telegram := func(*config.Broker) {}
 	for _, tc := range []struct {
@@ -180,6 +180,7 @@ func TestRestoreChannelOfNow(t *testing.T) {
 		open     bool
 	}{
 		{"ntfy to ntfy", useNtfy, useNtfy, 0, true},
+		{"ntfy to another topic", useNtfy, func(c *config.Broker) { useNtfy(c); c.Ntfy.AnswerTopic = "new-topic" }, 0, false},
 		{"Telegram to ntfy", telegram, useNtfy, approverID, false},
 		{"ntfy to Telegram", useNtfy, telegram, 0, false},
 	} {
