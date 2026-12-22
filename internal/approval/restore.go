@@ -296,18 +296,23 @@ func (c *Core) queueNotUsed(lg *logGrant, reason DropReason) {
 	if reason != DropEnded || lg.standing || lg.uses < 1 || !ok || lg.uses > r.Uses {
 		return
 	}
-	s := lg.subject
 	code, err := newCode(c.random)
 	if err != nil {
 		return // the start notice lists the grant anyway
 	}
-	loc := c.clock.Wall().Location()
-	p := Prompt{
+	c.msgQueue = append(c.msgQueue, msgUpdate{prompt: c.promptOf(lg, r, code), ending: Ending{UsesLeft: lg.uses},
+		notice: true, grantID: lg.subject.GrantID})
+}
+
+// promptOf returns the prompt of the grant lg, whose request is r, for the
+// messages about its end. It holds no claimed text.
+func (c *Core) promptOf(lg *logGrant, r *Request, code string) Prompt {
+	s, loc := lg.subject, c.clock.Wall().Location()
+	return Prompt{
 		RequestID: s.RequestID, ShortCode: code, Kind: s.Kind, Client: s.Client,
 		Secrets: slices.Clone(s.Secrets), Key: s.Key, Hosts: slices.Clone(s.Hosts), RemoteUser: s.RemoteUser,
-		Uses: r.Uses, From: r.NotBefore.In(loc), Until: r.NotAfter.In(loc),
+		Uses: r.Uses, From: r.NotBefore.In(loc), Until: r.NotAfter.In(loc), Windows: slices.Clone(s.Windows),
 	}
-	c.msgQueue = append(c.msgQueue, msgUpdate{prompt: p, ending: Ending{UsesLeft: lg.uses}, notice: true, grantID: s.GrantID})
 }
 
 // waitingRenewal returns the renewal of the grant id that has not taken
@@ -508,7 +513,7 @@ func (c *Core) rebuildRenewal(lg *logGrant, o *grant, now moment) *grant {
 		return nil
 	}
 	n.tokenHash, n.oldHashes = [32]byte{}, nil
-	n.code, n.start = o.code, time.Time{}
+	n.code, n.prompt.ShortCode, n.start = o.code, o.code, time.Time{}
 	return n
 }
 
@@ -537,6 +542,7 @@ func (c *Core) checkAgain(r *Request, lg *logGrant, now moment, since time.Time)
 	if code, err := newCode(c.random); err == nil {
 		g.code = code
 	}
+	g.prompt = c.promptOf(lg, r, g.code)
 	g.end.mono = now.mono.Add(g.end.wall.Sub(now.wall))
 	if !g.standing() {
 		return g, true

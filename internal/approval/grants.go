@@ -318,9 +318,10 @@ func (c *Core) endWhere(cause func(*grant) audit.EndCause) []audit.GrantEnded {
 
 // queueMessage queues the update of the message of g, which ended with
 // cause why: no button, and how and when it ended. A grant that ended
-// by time with uses left also queues a notice. Core.mu must be held.
+// by time with uses left also queues a notice, also when its message is
+// not known: a scheduled grant from before a restart. Core.mu must be held.
 func (c *Core) queueMessage(g *grant, why audit.EndCause) {
-	if g.msg == "" {
+	if g.msg == "" && (g.prompt.RequestID == "" || why != audit.EndEnded || g.uses < 1) {
 		return
 	}
 	at := c.clock.Wall()

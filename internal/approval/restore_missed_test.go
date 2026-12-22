@@ -160,3 +160,48 @@ func TestRestoreNotUsed(t *testing.T) {
 		}
 	})
 }
+
+// TestRestoreNotUsedLater: a scheduled grant that is open again after a
+// restart, and then ends with uses left, gives the "not used" notice, as
+// one that was never restarted does.
+func TestRestoreNotUsedLater(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		log, id := restoreEnv(t)
+		e := preEnv(t)
+		defer e.stop()
+		if open, _, err := e.core.Restore(log.recs, log.seqOf(t, isDecision)); err != nil || len(open) != 1 {
+			t.Fatalf("Restore = %+v, %v; want the grant", open, err)
+		}
+		e.clock.Advance(2*time.Hour + time.Second)
+		synctest.Wait()
+		n := e.fake.Notices()
+		if len(n) != 1 || n[0].GrantID != id || n[0].UsesLeft != 2 || n[0].Client != "laptop" ||
+			len(n[0].Secrets) != 1 || n[0].Claim.Reason != "" {
+			t.Errorf("notices %+v; want one for the grant, with 2 uses left", n)
+		}
+	})
+}
+
+// TestRestoreWarningEnd: the warning of a rebuilt standing grant is
+// updated at its end with what the grant was, not an empty prompt.
+func TestRestoreWarningEnd(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		log, _, _, _ := standingLog(t)
+		e := standEnv(t)
+		defer e.stop()
+		e.pass(15*time.Hour + 45*time.Minute)
+		if open, _, err := e.core.Restore(log.recs, log.recs[len(log.recs)-2].Seq); err != nil || len(open) != 1 {
+			t.Fatalf("Restore = %+v, %v; want the grant", open, err)
+		}
+		e.pass(23 * day)
+		w := e.warning()
+		e.core.RevokeAll()
+		synctest.Wait()
+		for _, u := range e.fake.Ended() {
+			if u.Message == w.Message && u.Prompt.Client == "laptop" && u.Prompt.Kind == audit.KindStanding && len(u.Prompt.Windows) == 1 {
+				return
+			}
+		}
+		t.Errorf("no update of the warning that names the grant: %+v", e.fake.Ended())
+	})
+}

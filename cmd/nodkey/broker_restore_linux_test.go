@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"syscall"
@@ -176,5 +178,70 @@ func TestBrokerWindowGrantEndsAtRestart(t *testing.T) {
 	e.mustExit(exitOK)
 	if n := e.tg.alertCount(restoreNotice); n != 0 {
 		t.Errorf("%d notices about grants from before, want 0", n)
+	}
+}
+
+// TestBrokerRefusesBadLogAtStart: the log is changed, or cut to before the
+// end of the grant's use, while the broker is stopped. The start opens no
+// grant, sends one alarm and writes grants_reset.
+func TestBrokerRefusesBadLogAtStart(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, cause string
+		edit        func([]byte) []byte
+	}{
+		{"changed", "chain", func(b []byte) []byte {
+			return bytes.Replace(b, []byte("nightly-backup"), []byte("nightly-backuq"), 1)
+		}},
+		{"cut", "head", func(b []byte) []byte {
+			// As an older copy of the log: without the use and what follows.
+			i := bytes.Index(b, []byte(`"event":"grant_used"`))
+			return b[:bytes.LastIndexByte(b[:i], '\n')+1]
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e := startListening(t, brokerOptions{preapprove: true})
+			e.stderr.wait(t, lineListening)
+			c := e.httpClient()
+			mustStatus(t, e.approve(c, api.PathPreapprove, api.PreapproveRequest{
+				Secrets: []string{"github-token"}, Uses: 3, Reason: "job nightly-backup",
+				From:  time.Now().Add(-time.Minute).UTC().Format(time.RFC3339),
+				Until: time.Now().Add(time.Hour).UTC().Format(time.RFC3339),
+			}), http.StatusOK)
+			mustStatus(t, e.post(c, api.PathSecrets, githubSecrets), http.StatusOK)
+
+			e.signal(syscall.SIGTERM)
+			e.mustExit(exitOK)
+			log, err := os.ReadFile(e.auditPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			bad := tc.edit(bytes.Clone(log))
+			if bytes.Equal(bad, log) {
+				t.Fatal("the log did not change")
+			}
+			if err := os.WriteFile(e.auditPath, bad, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			e.start()
+			e.stderr.wait(t, lineListening)
+			e.mustAskAndDeny(e.httpClient()) // no grant is open
+
+			e.signal(syscall.SIGTERM) // the stop waits for the alerts of the start
+			e.mustExit(exitOK)
+			if n := e.tg.alertCount("did not open any grant"); n != 1 {
+				t.Errorf("%d alarms, want 1", n)
+			}
+			resets := 0
+			for _, m := range e.auditEntries() {
+				if m["event"] == "grants_reset" && m["cause"] == tc.cause {
+					resets++
+				}
+			}
+			if resets != 1 {
+				t.Errorf("%d grants_reset entries with cause %s, want 1", resets, tc.cause)
+			}
+		})
 	}
 }

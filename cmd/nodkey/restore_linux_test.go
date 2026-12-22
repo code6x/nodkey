@@ -82,6 +82,16 @@ func TestRestoredNotice(t *testing.T) {
 		!strings.Contains(msg, "dropped: its last use is not proven") || strings.Contains(msg, "claimed") {
 		t.Errorf("notice %q", msg)
 	}
+	for reason, want := range map[approval.DropReason]string{
+		approval.DropEnded:  "dropped: it ended while the broker was stopped",
+		approval.DropConfig: "dropped: the config no longer allows it",
+		approval.DropClient: "dropped: its client is gone from the config",
+		approval.DropHead:   "dropped: its last use is not proven by the audit log",
+	} {
+		if msg := (restored{dropped: []approval.RestoredGrant{droppedGrant(reason)}}).notice(); !strings.Contains(msg, want) {
+			t.Errorf("reason %s: notice %q", reason, msg)
+		}
+	}
 	for _, c := range []audit.ResetCause{audit.ResetChain, audit.ResetHead, audit.ResetClock, audit.ResetFormat} {
 		if msg := (restored{cause: c}).notice(); !strings.Contains(msg, "did not open any grant") || !strings.Contains(msg, "nodkey audit verify") {
 			t.Errorf("cause %s: notice %q", c, msg)

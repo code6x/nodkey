@@ -1366,8 +1366,8 @@ each use. The token is in a file on the client.
   cannot give a new token to anyone who does not hold the old one. The old
   tokens pass to the new grant, so a stolen old token is still an alarm,
   and an alarm or Revoke of the old grant also ends a renewal that waits.
-- Standing grants live in memory and are dropped at a broker stop. The
-  stop notice lists them (T35).
+- Standing grants survive a broker restart: the broker rebuilds them from
+  the audit log (T59).
 - **An SSH key.** A standing grant may cover one key, for one remote user
   and listed hosts. Each signature is one use and rotates the token, so
   each SSH login is counted and a stolen token is found as for secrets.
