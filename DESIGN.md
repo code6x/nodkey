@@ -5527,7 +5527,10 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
   restarts; on a failure it puts the old files back, reloads or restarts
   again, and fails. `health.sh` (root): waits until `reload-status.json`
   names the unit's main process, a result of `started` or `loaded`, and
-  the SHA-256 of the live `broker.toml`. The one rule for "reload or
+  the SHA-256 of the live `broker.toml`. On the first apply, the old
+  files stay in `pullgate-old` with a `pending` marker until health passes.
+  On timeout the config check restores both before restarting. The host
+  check with `--binary` leaves this copy alone. The one rule for "reload or
   restart" is in `lib.sh`: a reload only when every line of the full
   `config-diff` is about a client, secret, project, SSH key (not a new
   key or file: credentials load only at the start) or a host key of

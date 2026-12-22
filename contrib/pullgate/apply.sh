@@ -27,6 +27,12 @@ fail() {
 	exit 1
 }
 
+# Even an invalid retry must preserve an earlier backup.
+if [ -e "$keep" ]; then
+	moved=1
+	fail "$keep is left from an earlier apply; compare it with $NKP_ETC as root, put back what is right, run systemctl restart $NKP_UNIT, remove the copy, then run pullgate status \$PULLGATE_INSTANCE --resume"
+fi
+
 nkp_files_ok "$new" || fail "fix the config repo"
 nkp_files_ok "$NKP_ETC" || fail "set up $NKP_ETC by hand first (docs/setup.md section 7)"
 # known_hosts goes to $NKP_ETC/known_hosts. check.sh refuses a commit that
@@ -36,15 +42,6 @@ kh=$(nkp_top_key "$NKP_ETC/broker.toml" known_hosts) ||
 [ "$kh" = "$NKP_ETC/known_hosts" ] ||
 	fail "the live config has known_hosts = \"$kh\"; this recipe needs \"$NKP_ETC/known_hosts\""
 
-# Stage the new files with the owner and mode of the live ones, and keep
-# a copy of the live ones. A stage or a copy from an earlier run that was
-# cut off is removed first.
-# $keep is left only when an earlier apply could not put the old files
-# back. It may hold the only copy of a good config: never remove it here.
-[ ! -e "$keep" ] || {
-	moved=1
-	fail "$keep is left from an earlier apply; compare it with $NKP_ETC, put back what is right, remove it, then run pullgate status \$PULLGATE_INSTANCE --resume"
-}
 # The same for the old credentials: only health.sh, or root, removes them.
 [ ! -e "$NKP_CRED_OLD" ] || {
 	moved=1
@@ -111,7 +108,12 @@ if [ -n "$changed$removed" ] && ! nkp_creds_install "$new" "$changed" "$removed"
 fi
 
 if [ -n "$credok" ] && nkp_run "$action"; then
-	rm -rf "$keep"
+	# Only the first apply has no rollback commit.
+	if [ -z "${PULLGATE_OLD_SHA:-}" ] && [ -z "${PULLGATE_OLD_TREE:-}" ] && [ "${PULLGATE_ROLLBACK:-}" != 1 ]; then
+		touch "$keep/pending" || fail "cannot mark $keep; restore both files from it as root and run systemctl restart $NKP_UNIT"
+	else
+		rm -rf "$keep"
+	fi
 	# The names only, never a value.
 	for n in $changed; do
 		echo "nodkey apply: credential $n: the new value is in $NKP_CREDENTIALS/$n.cred"

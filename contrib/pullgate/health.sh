@@ -70,6 +70,13 @@ runs_installed() {
 	fi
 }
 
+keep=$NKP_ETC/pullgate-old
+pending=
+if [ -z "$binary" ] && [ -f "$keep/pending" ]; then
+	pending=1
+	trap 'if [ -f "$keep/pending" ]; then echo "nodkey health: as root, compare $keep with $NKP_ETC and restore the old files with cp -p $keep/broker.toml $keep/known_hosts $NKP_ETC/ before restarting $NKP_UNIT"; fi' EXIT
+fi
+
 audit=$(nkp_top_key "$NKP_ETC/broker.toml" audit_log) || {
 	echo "nodkey health: cannot read audit_log = \"...\" at the top of $NKP_ETC/broker.toml; write it as one plain line"
 	exit 1
@@ -135,17 +142,39 @@ while :; do
 			}
 			echo "nodkey health: the new credentials stay"
 		fi
+		if [ -n "$pending" ] && ! rm -rf "$keep"; then
+			echo "nodkey health: cannot remove $keep; remove it as root after checking the live files"
+			exit 1
+		fi
 		exit 0
 	fi
 	if [ "$(date +%s)" -ge "$end" ]; then
 		echo "nodkey health: no good answer in ${NKP_HEALTH_TIMEOUT}s: $why; read journalctl -u $NKP_UNIT"
+		restored=
+		if [ -n "$pending" ]; then
+			# Consume the marker before moving either file.
+			rm "$keep/pending" || exit 1
+			for f in $NKP_FILES; do
+				mv -f "$keep/$f" "$NKP_ETC/$f" || {
+					echo "nodkey health: restore the remaining files from $keep to $NKP_ETC as root, then run systemctl restart $NKP_UNIT"
+					exit 1
+				}
+			done
+			rmdir "$keep"
+			restored="the old config files"
+		fi
 		if [ -d "$NKP_CRED_OLD" ]; then
 			if ! nkp_creds_restore; then
 				echo "nodkey health: cannot put the old credentials back from $NKP_CRED_OLD; put them in $NKP_CREDENTIALS by hand, as root, then run systemctl restart $NKP_UNIT"
-			elif systemctl restart "$NKP_UNIT"; then
-				echo "nodkey health: the old credentials are back, and the broker restarted"
+				exit 1
+			fi
+			restored="the old credentials"
+		fi
+		if [ -n "$restored" ]; then
+			if systemctl restart "$NKP_UNIT"; then
+				echo "nodkey health: $restored are back, and the broker restarted"
 			else
-				echo "nodkey health: the old credentials are back, but the restart failed; read journalctl -u $NKP_UNIT"
+				echo "nodkey health: $restored are back, but the restart failed; read journalctl -u $NKP_UNIT"
 			fi
 		fi
 		exit 1

@@ -579,3 +579,24 @@ func TestPullgateHealth(t *testing.T) {
 		})
 	}
 }
+
+func TestPullgateFirstStartFails(t *testing.T) {
+	e := newPGEnv(t)
+	before := e.liveSum(t)
+	tree := e.pgTree(t, "first", e.pgConfig(t, pgRestartType))
+	pgWrite(t, filepath.Join(tree, "known_hosts"), "# changed\n")
+	if code, out := e.run(t, "apply.sh", tree, ""); code != 0 || e.liveSum(t) == before {
+		t.Fatalf("first apply: %d %s", code, out)
+	}
+	if code, out := e.run(t, "apply.sh", e.dir, ""); code != 1 || !strings.Contains(out, "compare it") {
+		t.Fatalf("retry: %d %s", code, out)
+	}
+	e.runFake(t, "status", "refused")
+	if code, out := e.run(t, "health.sh", tree, ""); code != 1 || !strings.Contains(out, "broker restarted") {
+		t.Fatalf("health: %d %s", code, out)
+	}
+	hosts, err := os.ReadFile(filepath.Join(e.etc, "known_hosts"))
+	if err != nil || len(hosts) != 0 || e.liveSum(t) != before {
+		t.Fatal("old files were not restored")
+	}
+}

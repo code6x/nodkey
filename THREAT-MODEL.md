@@ -1952,7 +1952,9 @@ What nodkey does:
   checks the config a third time when it loads it (fail closed). On a
   failed reload or restart, the old files go back, and pullgate rolls
   back to the last good commit; if that fails too, it pauses and says
-  so.
+  so. The first apply has no rollback commit. The config health check
+  restores the saved files on timeout and still reports failure. A retry
+  cannot discard the saved files.
 - The repo holds no plain secret value: the config names secrets only by
   credential paths and item IDs. A credential value may be in the repo
   only encrypted to the host (`credentials/NAME.age`, T56). A new
