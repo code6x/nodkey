@@ -116,9 +116,9 @@ if [ -n "$takeover" ]; then
 	fi
 elif [ "$want" != "$inst" ] || [ "$prev" != "$inst" ] || [ "$unit" = new ] || [ "$keys_changed" = changed ] || [ "$unitdata_changed" = changed ] || [ -n "$stale" ]; then
 	if [ "$restart" = false ]; then
-		echo "⚠ a broker restart is due, but nodkey_restart is false: the broker runs as before until you restart it by hand (all grants end then)"
+		echo "⚠ a broker restart is due, but nodkey_restart is false: the broker runs as before until you restart it by hand (short grants end then)"
 	else
-		echo "⚠ broker restart: all grants end"
+		echo "⚠ broker restart: short grants end"
 	fi
 fi
 printf '%s\n' "$unitdata" | sed -n '2,$p' | grep '^⚠' || :
@@ -136,9 +136,9 @@ if [ -n "$stale" ]; then
 	echo "The broker started before $NKH_NODKEY changed: it may run an older binary, so the restart is due."
 elif [ -n "$unsure" ]; then
 	if [ "$restart" = false ]; then
-		echo "This question cannot tell whether the broker runs $NKH_NODKEY: if it does not, a restart is due, but nodkey_restart is false: restart it by hand (all grants end then)."
+		echo "This question cannot tell whether the broker runs $NKH_NODKEY: if it does not, a restart is due, but nodkey_restart is false: restart it by hand (short grants end then)."
 	else
-		echo "This question cannot tell whether the broker runs $NKH_NODKEY: if it does not, Apply restarts it (all grants end)."
+		echo "This question cannot tell whether the broker runs $NKH_NODKEY: if it does not, Apply restarts it (short grants end)."
 	fi
 fi
 printf '%s\n' "$unitdata" | sed -n '2,$p' | grep -v '^⚠' || :

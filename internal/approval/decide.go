@@ -225,12 +225,7 @@ func (c *Core) Decide(ctx context.Context, r *Request) *Result {
 		return c.denied(p, audit.CauseNotAllowed)
 	}
 	p.makeParts()
-	if p.plan != nil {
-		p.plan.approverSets = p.setsOf()
-		for _, pt := range p.parts {
-			p.plan.need = max(p.plan.need, pt.need)
-		}
-	}
+	p.planParts()
 	p.noTap = r.NoTap
 	if p.kind == audit.KindSSHGrant {
 		// Its grants end at a fixed time. After it, an approval would
@@ -484,6 +479,7 @@ func (c *Core) ask(ctx context.Context, p *pending) *Result {
 		res = c.wait(ctx, p)
 	}
 	c.endAll(ctx, p, res)
+	res.asked = p.parts[0].msg
 	if first := p.parts[0]; first.msg != "" && res.plan != nil {
 		// The grant keeps the message of the first part, with a Revoke
 		// button, once it starts (startScheduled).
@@ -952,6 +948,10 @@ func (c *Core) approvePlan(p *pending, res *Result) {
 	g.origin.Hosts = slices.Clone(res.Subject.Hosts)
 	g.origin.Windows = slices.Clone(res.Subject.Windows)
 	res.plan = &g
+	if g.standing() {
+		// Kept apart: the hash in the grant changes with each use.
+		res.firstHash = g.tokenHash
+	}
 	res.GrantID = g.id
 	loc := c.clock.Wall().Location()
 	if g.loginOrigin != "" {

@@ -459,6 +459,18 @@ func (p *pending) setsOf() [][]int64 {
 	return sets
 }
 
+// planParts tells the grant that an approval of p makes, if any, who may
+// see, Revoke and Renew it. Call it after makeParts.
+func (p *pending) planParts() {
+	if p.plan == nil {
+		return
+	}
+	p.plan.approverSets = p.setsOf()
+	for _, pt := range p.parts {
+		p.plan.need = max(p.plan.need, pt.need)
+	}
+}
+
 // mayEnd reports whether the user id may Revoke g, or see it: an approver
 // of any of its rows.
 func (g *grant) mayEnd(id int64) bool {

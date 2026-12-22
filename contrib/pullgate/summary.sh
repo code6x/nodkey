@@ -28,7 +28,7 @@ if nkp_creds_used "$new"; then
 	[ -z "$changed" ] || credrestart=1
 fi
 if [ -n "$credrestart" ] || [ "$(nkp_action "$old" "$new")" = restart ]; then
-	echo "⚠ needs a broker restart: all grants end"
+	echo "⚠ needs a broker restart: short grants end"
 fi
 [ -z "$creds" ] || printf '%s\n' "$creds"
 if [ -n "$first" ]; then

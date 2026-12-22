@@ -1,6 +1,7 @@
 package approval
 
 import (
+	"encoding/hex"
 	"slices"
 	"time"
 
@@ -159,21 +160,23 @@ type Result struct {
 	// not go out, while it went out to another (Shown.Failed).
 	notSentTo []int64
 
-	core     *Core
-	cfg      *config.Broker      // the config that the checks used
-	reloaded bool                // StartGrants started nothing: a reload came after the checks
-	at       time.Time           // when the request was decided, on the wall clock
-	tap      moment              // when the request was decided, on both clocks
-	plan     *grant              // the scheduled grant of an approved KindPreapprove request
-	msg      MessageID           // with plan: the message of the request, and its prompt
-	each     map[int64]MessageID // with plan: the message of each approver (Shown.Each)
-	prompt   Prompt
-	su       *standingUse       // the use path of a standing grant
-	usedID   string             // the scheduled grant that allowed the request
-	ended    []audit.GrantEnded // entries of grants that this request ended
-	vias     []audit.Via        // what allowed each secret or key without a tap
-	windows  []windowGrant      // the grants of the approve_window answers, one per part
-	seq      uint64             // the number of the answer (see Core.decisions)
+	core      *Core
+	cfg       *config.Broker      // the config that the checks used
+	reloaded  bool                // StartGrants started nothing: a reload came after the checks
+	at        time.Time           // when the request was decided, on the wall clock
+	tap       moment              // when the request was decided, on both clocks
+	plan      *grant              // the scheduled grant of an approved KindPreapprove request
+	asked     MessageID           // the message of the first part, if one was sent; for the decision entry
+	firstHash [32]byte            // with a standing plan: the hash of the first token, for the decision entry
+	msg       MessageID           // with plan: the message of the request, and its prompt
+	each      map[int64]MessageID // with plan: the message of each approver (Shown.Each)
+	prompt    Prompt
+	su        *standingUse       // the use path of a standing grant
+	usedID    string             // the scheduled grant that allowed the request
+	ended     []audit.GrantEnded // entries of grants that this request ended
+	vias      []audit.Via        // what allowed each secret or key without a tap
+	windows   []windowGrant      // the grants of the approve_window answers, one per part
+	seq       uint64             // the number of the answer (see Core.decisions)
 	// part is the index of the part whose answer decided the request.
 	// parts and partSecrets are the parts of a request in parts (nil
 	// with one part): for the messages, and the names of the secrets of
@@ -249,7 +252,7 @@ func (r *Result) mainEvents() []audit.Event {
 	case r.Answer != "":
 		d := audit.Decision{
 			Subject: r.Subject, UserID: r.UserID, Channel: r.Channel, ChatID: r.ChatID, Answer: r.Answer,
-			WindowMinutes: r.WindowMinutes,
+			WindowMinutes: r.WindowMinutes, MessageID: string(r.asked), TokenHash: r.firstTokenHash(),
 		}
 		if r.Answer != audit.AnswerDeny && len(r.needs) == 1 && r.needs[0] > 1 {
 			d.RequiredApprovals, d.ApprovedBy = r.needs[0], tapUsers(r.counted[0])
@@ -438,6 +441,15 @@ func tapUsers(taps []partTap) []int64 {
 	return ids
 }
 
+// firstTokenHash returns the hash of the first token of an approved
+// standing request, in hex, for its decision entry; else "".
+func (r *Result) firstTokenHash() string {
+	if !r.Allowed || r.firstHash == [32]byte{} {
+		return ""
+	}
+	return hex.EncodeToString(r.firstHash[:])
+}
+
 // partDecisions returns the decision entries of a request in parts: one
 // for each approval that counted on a part, in the order of the parts,
 // and the Deny that decided it, if one did. A request that ended without
@@ -461,6 +473,12 @@ func (r *Result) partDecisions() []audit.Event {
 			Subject: subject(i), UserID: pt.By, Channel: r.Channel, ChatID: pt.Chat, Answer: pt.Answer,
 			WindowMinutes: pt.WindowMinutes,
 			Part:          i + 1, Parts: len(r.parts),
+		}
+		if pt.Answer == audit.AnswerApproveOnce {
+			d.TokenHash = r.firstTokenHash()
+		}
+		if i == 0 {
+			d.MessageID = string(r.asked)
 		}
 		if pt.Need > 1 {
 			d.RequiredApprovals, d.ApprovedBy = pt.Need, slices.Clone(pt.ApprovedBy)

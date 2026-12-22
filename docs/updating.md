@@ -15,6 +15,26 @@ From 2026-11-17 on, the release notes list such a change under
 ([docs/releasing.md](releasing.md#changes-in-behavior-for-callers)).
 Older releases listed it as a normal feature.
 
+## Updating from 0.13.0 or older
+
+**What changed (#111, #232).** A broker restart no longer ends scheduled
+and standing grants: the broker opens them again from the audit log. A
+restart still ends the grants of an "Approve N min" tap, the login
+pre-approvals and the requests that wait for a tap. `SIGUSR1` to the
+broker now ends every grant; before, it stopped the broker.
+
+**Who is affected.** Anyone who restarts the broker to end all grants.
+The update itself still ends every grant one last time, because the old
+broker ends them when it stops. Make those grants again.
+
+**What to do.** To end every grant, run this as root on the broker host,
+or send `/grants` to the bot and tap **Revoke all** (with more than one
+approver, only the first of `user_ids` has this button):
+
+```sh
+nodkey revoke --all
+```
+
 ## Updating from 0.10.0
 
 **What changed (#250, #251).** The client and the broker refuse a variable

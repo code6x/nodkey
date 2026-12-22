@@ -268,8 +268,8 @@ func TestCheckNotices(t *testing.T) {
 		t.Errorf("tries:\n%s\nwant:\n%s", strings.Join(tries, "\n"), strings.Join(want, "\n"))
 	}
 	if want := "A newer release is out: nodkey 0.3.0. The broker runs nodkey 0.2.0. To update the broker, run as " +
-		"root on the broker host: nodkey update. Then restart it: systemctl restart nodkey. The restart ends all " +
-		"grants. Update the agent machines too: run nodkey update as root. What is new: nodkey update --notes. " +
+		"root on the broker host: nodkey update. Then restart it: systemctl restart nodkey. The restart ends the " +
+		"grants of an Approve tap; standing and scheduled grants come back. Update the agent machines too: run nodkey update as root. What is new: nodkey update --notes. " +
 		"Release notes: " +
 		"https://github.com/code6x/nodkey/releases/tag/v0.3.0"; tries[0] != want {
 		t.Errorf("the notice:\n%s\nwant:\n%s", tries[0], want)
@@ -462,7 +462,7 @@ func TestCheckSecurity(t *testing.T) {
 	if want := "LOUD SECURITY UPDATE: nodkey 0.3.1 fixes a security problem. The broker runs nodkey 0.3.0. " +
 		"Advisories: " + id + ". This flag comes from GitHub's answer and is not checked: read the checked " +
 		"notes with nodkey update --notes. To update the broker, run as root on the broker host: nodkey update. " +
-		"Then restart it: systemctl restart nodkey. The restart ends all grants. Update the agent machines too: " +
+		"Then restart it: systemctl restart nodkey. The restart ends the grants of an Approve tap; standing and scheduled grants come back. Update the agent machines too: " +
 		"run nodkey update as root. This notice comes again each day until the broker runs nodkey 0.3.1 or " +
 		"newer. Release notes: https://github.com/code6x/nodkey/releases/tag/v0.3.1"; tries[0] != want {
 		t.Errorf("the notice:\n%s\nwant:\n%s", tries[0], want)

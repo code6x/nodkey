@@ -330,7 +330,7 @@ func TestPullgateCredsCheck(t *testing.T) {
 // the role of the approval bot and the TLS key, and the restart first.
 func TestPullgateCredsSummary(t *testing.T) {
 	e := newCredEnv(t)
-	const restart = "⚠ needs a broker restart: all grants end"
+	const restart = "⚠ needs a broker restart: short grants end"
 	tg := e.encrypt(t, pgValue)
 	tree := e.tree(t, "first", map[string]string{"telegram-token.age": tg, "broker-tls-key.age": e.encrypt(t, pgValue),
 		"bws-token.age": e.encrypt(t, pgValue)})

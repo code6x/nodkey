@@ -107,10 +107,10 @@ once() {
 	fi
 	if [ -n "$binary" ] && ! why=$(runs_installed "$pid"); then
 		if [ -z "$norestart" ]; then
-			echo "$why. Fix: as root, run systemctl restart $NKP_UNIT (all grants end), then pullgate status ${PULLGATE_INSTANCE:-nodkey-host} --resume"
+			echo "$why. Fix: as root, run systemctl restart $NKP_UNIT (short grants end), then pullgate status ${PULLGATE_INSTANCE:-nodkey-host} --resume"
 			return 1
 		fi
-		echo "the broker (process $pid) runs $NKP_ETC/broker.toml (sha256 $want). Note: $why, and nodkey_restart is false: restart it as root when it suits you, systemctl restart $NKP_UNIT (all grants end)"
+		echo "the broker (process $pid) runs $NKP_ETC/broker.toml (sha256 $want). Note: $why, and nodkey_restart is false: restart it as root when it suits you, systemctl restart $NKP_UNIT (short grants end)"
 		return 0
 	fi
 	echo "the broker (process $pid) runs $NKP_ETC/broker.toml (sha256 $want)"

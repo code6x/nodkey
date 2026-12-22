@@ -232,7 +232,7 @@ before=$(systemctl show -P MainPID nodkey)
 printf '\nA note.\n' >>/srv/src/host-data/README.md
 commit host-data "a note"
 apply_tip "the commit after the binary was replaced"
-grep -q -F "⚠ broker restart: all grants end" "$texts" || fail "the question has no restart line for the replaced binary"
+grep -q -F "⚠ broker restart: short grants end" "$texts" || fail "the question has no restart line for the replaced binary"
 grep -q -F "The broker started before /usr/local/bin/nodkey changed" "$texts" || fail "the question does not say why the restart is due"
 wait_for 30 broker_runs || fail "the broker does not run after the Apply"
 [ "$(systemctl show -P MainPID nodkey)" != "$before" ] || fail "the broker did not restart"

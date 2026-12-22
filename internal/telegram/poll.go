@@ -195,6 +195,10 @@ func (a *Approver) handle(ctx context.Context, u update, answer func(approval.An
 	}
 	tctx, cancel := context.WithTimeout(ctx, tapTimeout)
 	defer cancel()
+	if isRevokeAll(q.Data) {
+		a.revokeAllTap(ctx, tctx, q)
+		return
+	}
 
 	ans, cause, sending := a.check(q)
 	if cause != "" {

@@ -525,7 +525,7 @@ func TestInstall(t *testing.T) {
 	}
 	in.checkTmpGone()
 	for _, s := range []string{"Installing nodkey 0.2.0 as " + in.bin + "/nodkey.", "version says: nodkey 0.2.0",
-		"systemctl restart nodkey", "A restart ends all grants", "each nodkey ssh-agent"} {
+		"systemctl restart nodkey", "A restart ends the grants of an Approve tap", "each nodkey ssh-agent"} {
 		if !strings.Contains(r.stdout, s) {
 			t.Errorf("stdout does not say %q:\n%s", s, r.stdout)
 		}

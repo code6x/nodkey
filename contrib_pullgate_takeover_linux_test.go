@@ -307,11 +307,11 @@ func TestPullgateHostSummaryReplacedBinary(t *testing.T) {
 		name, started, more string
 		first               string // "" means no ⚠ line
 	}{
-		{"started before the change", "Thu 2026-01-01 00:00:00 UTC", "", "⚠ broker restart: all grants end"},
-		{"started before the change, in seconds", "@1767225600", "", "⚠ broker restart: all grants end"},
+		{"started before the change", "Thu 2026-01-01 00:00:00 UTC", "", "⚠ broker restart: short grants end"},
+		{"started before the change, in seconds", "@1767225600", "", "⚠ broker restart: short grants end"},
 		{"a start time that cannot be read", "not a date", "", ""},
 		{"started before the change, no restart", "Thu 2026-01-01 00:00:00 UTC", "nodkey_restart: false\n",
-			"⚠ a broker restart is due, but nodkey_restart is false: the broker runs as before until you restart it by hand (all grants end then)"},
+			"⚠ a broker restart is due, but nodkey_restart is false: the broker runs as before until you restart it by hand (short grants end then)"},
 		{"started after the change", time.Now().Add(time.Hour).UTC().Format("Mon 2006-01-02 15:04:05 MST"), "", ""},
 		// A chmod or chown changes the ctime, not the mtime: no restart line.
 		{"a chmod after the start", time.Now().Add(-time.Hour).UTC().Format("Mon 2006-01-02 15:04:05 MST"), "", ""},
@@ -348,9 +348,9 @@ func TestPullgateHostSummaryReplacedBinary(t *testing.T) {
 			if c.first == "" {
 				unsure := "This question cannot tell whether the broker runs " + filepath.Join(e.bin, "nodkey") + ": if it does not, "
 				if c.more == "" {
-					unsure += "Apply restarts it (all grants end)."
+					unsure += "Apply restarts it (short grants end)."
 				} else {
-					unsure += "a restart is due, but nodkey_restart is false: restart it by hand (all grants end then)."
+					unsure += "a restart is due, but nodkey_restart is false: restart it by hand (short grants end then)."
 				}
 				if strings.Contains(out, "⚠") || strings.Contains(out, note) || (c.started == "not a date" || strings.HasPrefix(c.name, "no systemd")) != strings.Contains(out, unsure) {
 					t.Errorf("output:\n%s", out)
@@ -429,7 +429,7 @@ func TestPullgateHealthBinary(t *testing.T) {
 		replace(t, start(t, e))
 		code, out := e.run(t, "health.sh", e.dir, "")
 		if code != 1 || !strings.Contains(out, "runs a nodkey file that was replaced or removed since it started") ||
-			!strings.Contains(out, "Fix: as root, run systemctl restart nodkey.service (all grants end), then pullgate status nodkey-broker --resume") {
+			!strings.Contains(out, "Fix: as root, run systemctl restart nodkey.service (short grants end), then pullgate status nodkey-broker --resume") {
 			t.Errorf("exit %d:\n%s", code, out)
 		}
 		// Without --binary, as for the broker config instance: it passes.
