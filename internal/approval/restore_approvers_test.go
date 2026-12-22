@@ -62,7 +62,7 @@ func TestRestoreParts(t *testing.T) {
 		{"last part after the head", func(l *recordLog) uint64 { return l.lastDecision() - 1 }, 0, 1},
 		{"last part missing", func(l *recordLog) uint64 {
 			n := l.lastDecision()
-			l.recs = slices.Delete(l.recs, int(n-1), int(n))
+			l.recs = l.recs[:n-1] // the decision is the last entry
 			return n - 1
 		}, 0, 0},
 	} {
