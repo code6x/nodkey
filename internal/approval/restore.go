@@ -19,6 +19,10 @@ const (
 	// DropEnded: its end passed while the broker was stopped, or it has
 	// no use left.
 	DropEnded DropReason = "ended"
+	// DropRenewed: the old grant handed its token to a waiting renewal.
+	DropRenewed DropReason = "renewed"
+	// DropParent: the old grant ended without a handover.
+	DropParent DropReason = "parent"
 	// DropConfig: its secret, key or host is gone from the config, or its
 	// rule no longer allows that kind of grant, or its approvals are not
 	// enough for the approvers of now, or the client has too many
@@ -42,7 +46,8 @@ type RestoredGrant struct {
 
 // logGrant is what Restore read from the log about one grant.
 type logGrant struct {
-	subject audit.Subject
+	expiredIndex int // position in dropped, plus one, or zero if not expired
+	subject      audit.Subject
 	// approvals are the decision entries that made the grant: one, or one
 	// for each part of a request in parts.
 	approvals []audit.Decision
@@ -239,8 +244,18 @@ func (c *Core) Restore(recs []audit.Record, head uint64) (open, dropped []Restor
 				continue // it is linked to o below
 			}
 			if o.reason != "" || o.ended {
+				reason := o.reason
+				if reason == "" {
+					reason = DropParent
+				}
+				dropped = append(dropped, RestoredGrant{Subject: lg.subject, UsesLeft: noLimit, Reason: reason})
 				lg.ended = true
 				continue
+			}
+			// The old grant was rebuilt first. Record the handover so
+			// the next start can replay it before the first use.
+			if o.expiredIndex != 0 {
+				dropped[o.expiredIndex-1].Reason = DropRenewed
 			}
 			handOverLog(o, lg)
 		}
@@ -253,6 +268,11 @@ func (c *Core) Restore(recs []audit.Record, head uint64) (open, dropped []Restor
 		}
 		g, reason := c.rebuild(lg, now, since)
 		if g == nil {
+			if reason == DropEnded {
+				lg.expiredIndex = len(dropped) + 1
+			} else {
+				lg.reason = reason
+			}
 			rg.Reason = reason
 			dropped = append(dropped, rg)
 			c.queueNotUsed(lg, reason)
