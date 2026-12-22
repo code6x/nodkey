@@ -67,10 +67,12 @@ else
 	nodkey broker check --files "$stage" || fail "nodkey broker check refused the new config"
 fi
 
+why=$(nkp_paths_plain "$stage") || fail "$why"
+
 # The same rule as check.sh, again as root: also a rollback, which runs no
 # check, must not change the gate.
 nkp_host_parts "$NKP_ETC" "$stage" ||
-	fail "refused: the commit changes a part that only root on the host may change (docs/setup.md, \"What stays a step on the host\")"
+	fail "refused: the commit changes a part that only root on the host may change, or has a change that this check does not know or that is too long to show (docs/setup.md, \"What stays a step on the host\")"
 
 # The credentials (lib.sh): the rules of check.sh again, as root, also in
 # a rollback, and credentials/recipient.txt against the identity itself.

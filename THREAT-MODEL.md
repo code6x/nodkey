@@ -1924,8 +1924,13 @@ What nodkey does:
   these lines come first in the summary. A line about a secret names its store item by
   the last 8 characters of its ID, so a commit cannot point a trusted
   name at another item unseen. A change that needs a restart says so
-  first, because it ends every grant. A live config that differs from
-  the applied commit (a change by hand) is a `⚠` line too. The guide
+  first, because it ends every grant. The list is from the live config,
+  which the apply replaces. A live config that differs from the applied
+  commit (a change by hand) is a `⚠` line too, and the list shows what
+  the commit takes back of it. A new section shows what decides about its
+  access, such as the pin of a client, the file of an SSH key, a host key
+  and the approvers, so a trusted name cannot stand for something else
+  unseen. The guide
   says: tap Skip on a `⚠` line that you did not ask for.
 - **A commit cannot change the gate.** The approval channel
   (`[telegram]`, `[ntfy]`), `listen`, `tls_key`, the paths of
@@ -1934,6 +1939,11 @@ What nodkey does:
   rollback. Else a commit could point the channel at its own server, or
   a token file at another credential that the broker holds, and approve
   its own requests. These changes stay a step on the host, as root.
+  The rule is a list of the changes that a commit may make, not of the
+  ones that it may not: a line of `config-diff` that the scripts do not
+  know is refused, with or without `⚠`, and so is a line that is too
+  long to show in full. The `server` of `[ntfy]` has at most 256
+  bytes.
   One exception, by design: a commit may bring a new **value** for a
   credential that the unit loads, such as the bot token or the TLS key,
   as `credentials/NAME.age` (T56). That is a `⚠` line that names the

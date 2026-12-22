@@ -792,6 +792,10 @@ func parseNtfy(s *ntfySection) (Ntfy, error) {
 	if s.Server == "" {
 		return Ntfy{}, fmt.Errorf("%s: is missing", place(sec, "server"))
 	}
+	if len(s.Server) > maxServerLen {
+		return Ntfy{}, fmt.Errorf("%s: has %d bytes; at most %d are allowed: write only the base URL of the "+
+			"server, such as \"https://ntfy.example.com\"", place(sec, "server"), len(s.Server), maxServerLen)
+	}
 	u, err := url.Parse(s.Server)
 	switch {
 	case err != nil:
@@ -1100,9 +1104,12 @@ func infisicalStore(sec string, s storeSection, st *Store) error {
 	return nil
 }
 
+// maxServerLen is the most characters of a server URL, of [ntfy] and of
+// an infisical store.
+const maxServerLen = 256
+
 // Limits of the keys of an infisical store and its secrets.
 const (
-	maxServerLen         = 256
 	maxInfisicalNameLen  = 256
 	maxInfisicalPathLen  = 256
 	maxInfisicalSlugLen  = 64

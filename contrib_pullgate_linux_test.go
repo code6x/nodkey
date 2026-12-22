@@ -436,10 +436,13 @@ func TestPullgateSummary(t *testing.T) {
 		t.Fatalf("the first apply: exit %d:\n%s", code, out)
 	}
 
-	// The live config is not the applied commit.
-	code, out = e.run(t, "summary.sh", e.pgTree(t, "safe2", e.pgConfig(t, pgReloadSafe)),
-		e.pgTree(t, "old2", e.pgConfig(t, [2]string{"ask = \"always\"", "ask = \"window\"\nwindow = \"5m\""})))
-	if code != 0 || !strings.Contains(out, "⚠ the live config") {
+	// The live config is not the applied commit: a change by hand. The list
+	// says what the commit takes back.
+	window := [2]string{"ask = \"always\"", "ask = \"window\"\nwindow = \"5m\""}
+	code, out = e.run(t, "summary.sh", e.pgTree(t, "safe2", e.pgConfig(t, window, pgReloadSafe)),
+		e.pgTree(t, "old2", e.pgConfig(t, window)))
+	if code != 0 || !strings.Contains(out, "⚠ the live config") || !strings.Contains(out, `"mail-password": new secret`) ||
+		!strings.Contains(out, `⚠ secret "github-token": ask changed from "always" to "window"`) {
 		t.Fatalf("a hand edit: exit %d:\n%s", code, out)
 	}
 }

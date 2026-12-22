@@ -43,7 +43,11 @@ func TestLoadBrokerNtfy(t *testing.T) {
 	if err := b.CheckFiles(); err != nil {
 		t.Errorf("CheckFiles: %v", err)
 	}
-	// A path in the server URL is fine.
+	// A path in the server URL is fine, also a URL of 256 characters.
+	if _, err := LoadBroker(e.write(t, edit{telegramSectionText, strings.Replace(ntfySectionText(""), "com\"",
+		"com/"+strings.Repeat("a", 231)+"\"", 1)})); err != nil {
+		t.Errorf("a server of 256 characters: %v", err)
+	}
 	if _, err := LoadBroker(e.write(t, edit{telegramSectionText,
 		strings.Replace(ntfySectionText(""), "ntfy.example.com", "example.com/ntfy", 1)})); err != nil {
 		t.Errorf("server with a path: %v", err)
@@ -91,6 +95,9 @@ func TestLoadBrokerNtfyErrors(t *testing.T) {
 		{"no server", func() []edit {
 			return []edit{{telegramSectionText, strings.Replace(ntfySectionText(""), "server = \"https://ntfy.example.com\"\n", "", 1)}}
 		}, "[ntfy] server: is missing"},
+		{"a long server", func() []edit {
+			return []edit{{telegramSectionText, strings.Replace(ntfySectionText(""), "com\"", "com/"+strings.Repeat("a", 233)+"\"", 1)}}
+		}, "[ntfy] server: has 258 bytes; at most 256 are allowed: write only the base URL"},
 		{"bad topic", func() []edit {
 			return []edit{{telegramSectionText, strings.Replace(ntfySectionText(""), "nodkey-req", "bad/topic", 1)}}
 		}, "[ntfy] request_topic: must be 1 to 64"},
