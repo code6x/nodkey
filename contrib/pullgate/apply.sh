@@ -9,7 +9,8 @@
 # On a failure it puts the old files back, reloads or restarts the broker
 # again, and exits with 1. Then pullgate rolls back, or pauses. The old
 # .cred files stay in $NKP_CRED_OLD until health.sh passes; a failed
-# health.sh puts them back.
+# health.sh puts them back. On the first apply the old config files stay
+# too, in $NKP_ETC/pullgate-old.
 set -u
 umask 077
 . "${0%/*}/lib.sh"

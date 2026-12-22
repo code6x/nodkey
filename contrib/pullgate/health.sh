@@ -20,6 +20,9 @@
 # When apply.sh installed new credentials, it kept the old .cred files in
 # $NKP_CRED_OLD. A pass removes that copy; a failure puts the old files
 # back (also no file for a name that was new) and restarts the broker.
+# After the first apply, which has no commit to roll back to, it does the
+# same with the old config files in $NKP_ETC/pullgate-old, but not when root
+# changed the live ones after the apply.
 set -u
 . "${0%/*}/lib.sh"
 
@@ -74,7 +77,7 @@ keep=$NKP_ETC/pullgate-old
 pending=
 if [ -z "$binary" ] && [ -f "$keep/pending" ]; then
 	pending=1
-	trap 'if [ -f "$keep/pending" ]; then echo "nodkey health: as root, compare $keep with $NKP_ETC and restore the old files with cp -p $keep/broker.toml $keep/known_hosts $NKP_ETC/ before restarting $NKP_UNIT"; fi' EXIT
+	trap 'if [ -f "$keep/pending" ]; then echo "nodkey health: as root, compare $keep with $NKP_ETC, put back only what is right, then run systemctl restart $NKP_UNIT"; fi' EXIT
 fi
 
 audit=$(nkp_top_key "$NKP_ETC/broker.toml" audit_log) || {

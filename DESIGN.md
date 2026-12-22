@@ -5521,7 +5521,7 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
   `⚠ needs a broker restart: short grants end` first when needed, and a
   `⚠` line when the live config is not the applied commit. `apply.sh`
   (root): checks the files again with the credential names, refuses to
-  run while a copy of the old files from an earlier failed restore is
+  run while a copy of the old files from an earlier apply is
   left (`/etc/nodkey/pullgate-old`), installs
   them with the owner and mode of the live files, then reloads or
   restarts; on a failure it puts the old files back, reloads or restarts
