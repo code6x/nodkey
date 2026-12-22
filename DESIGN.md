@@ -5521,13 +5521,18 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
   `⚠ needs a broker restart: short grants end` first when needed, and a
   `⚠` line when the live config is not the applied commit. `apply.sh`
   (root): checks the files again with the credential names, refuses to
-  run while a copy of the old files from an earlier failed restore is
+  run while a copy of the old files from an earlier apply is
   left (`/etc/nodkey/pullgate-old`), installs
   them with the owner and mode of the live files, then reloads or
   restarts; on a failure it puts the old files back, reloads or restarts
   again, and fails. `health.sh` (root): waits until `reload-status.json`
   names the unit's main process, a result of `started` or `loaded`, and
-  the SHA-256 of the live `broker.toml`. The one rule for "reload or
+  the SHA-256 of the live `broker.toml`. On the first apply, the old
+  files stay in `pullgate-old` until health passes, with a file `pending`
+  that holds the SHA-256 of both new files. On timeout the config check
+  restores both before restarting, but only when the live files still have
+  these sums: a change that root made after the apply stays. The host
+  check with `--binary` leaves this copy alone. The one rule for "reload or
   restart" is in `lib.sh`: a reload only when every line of the full
   `config-diff` is about a client, secret, project, SSH key (not a new
   key or file: credentials load only at the start) or a host key of

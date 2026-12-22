@@ -20,6 +20,9 @@
 # When apply.sh installed new credentials, it kept the old .cred files in
 # $NKP_CRED_OLD. A pass removes that copy; a failure puts the old files
 # back (also no file for a name that was new) and restarts the broker.
+# After the first apply, which has no commit to roll back to, it does the
+# same with the old config files in $NKP_ETC/pullgate-old, but not when root
+# changed the live ones after the apply.
 set -u
 . "${0%/*}/lib.sh"
 
@@ -69,6 +72,13 @@ runs_installed() {
 		return 1
 	fi
 }
+
+keep=$NKP_ETC/pullgate-old
+pending=
+if [ -z "$binary" ] && [ -f "$keep/pending" ]; then
+	pending=1
+	trap 'if [ -f "$keep/pending" ]; then echo "nodkey health: as root, compare $keep with $NKP_ETC, put back only what is right, then run systemctl restart $NKP_UNIT"; fi' EXIT
+fi
 
 audit=$(nkp_top_key "$NKP_ETC/broker.toml" audit_log) || {
 	echo "nodkey health: cannot read audit_log = \"...\" at the top of $NKP_ETC/broker.toml; write it as one plain line"
@@ -128,6 +138,12 @@ end=$(($(date +%s) + NKP_HEALTH_TIMEOUT))
 while :; do
 	if why=$(once); then
 		echo "nodkey health: $why"
+		# The new config runs: do not advise to restore the old one.
+		trap - EXIT
+		if [ -n "$pending" ] && ! rm -f "$keep/pending"; then
+			echo "nodkey health: cannot remove $keep/pending; remove $keep as root after checking the live files"
+			exit 1
+		fi
 		if [ -d "$NKP_CRED_OLD" ]; then
 			rm -rf "$NKP_CRED_OLD" || {
 				echo "nodkey health: cannot remove $NKP_CRED_OLD; remove it as root"
@@ -135,17 +151,46 @@ while :; do
 			}
 			echo "nodkey health: the new credentials stay"
 		fi
+		if [ -n "$pending" ] && ! rm -rf "$keep"; then
+			echo "nodkey health: cannot remove $keep; remove it as root after checking the live files"
+			exit 1
+		fi
 		exit 0
 	fi
 	if [ "$(date +%s)" -ge "$end" ]; then
 		echo "nodkey health: no good answer in ${NKP_HEALTH_TIMEOUT}s: $why; read journalctl -u $NKP_UNIT"
+		restored=
+		if [ -n "$pending" ]; then
+			# Never overwrite a change that root made after the apply.
+			(cd "$NKP_ETC" && sha256sum --status -c "$keep/pending") || {
+				echo "nodkey health: the files in $NKP_ETC changed after the apply, so the old ones do not go back"
+				[ ! -d "$NKP_CRED_OLD" ] || echo "nodkey health: the new credentials stay live too; the old ones are in $NKP_CRED_OLD: compare them with $NKP_CREDENTIALS as root"
+				exit 1
+			}
+			# Consume the marker before moving either file.
+			rm "$keep/pending" || exit 1
+			for f in $NKP_FILES; do
+				mv -f "$keep/$f" "$NKP_ETC/$f" || {
+					echo "nodkey health: restore the remaining files from $keep to $NKP_ETC as root, then run systemctl restart $NKP_UNIT"
+					exit 1
+				}
+			done
+			rmdir "$keep"
+			restored="the old config files"
+		fi
 		if [ -d "$NKP_CRED_OLD" ]; then
 			if ! nkp_creds_restore; then
+				[ -z "$restored" ] || echo "nodkey health: $restored are back"
 				echo "nodkey health: cannot put the old credentials back from $NKP_CRED_OLD; put them in $NKP_CREDENTIALS by hand, as root, then run systemctl restart $NKP_UNIT"
-			elif systemctl restart "$NKP_UNIT"; then
-				echo "nodkey health: the old credentials are back, and the broker restarted"
+				exit 1
+			fi
+			restored="${restored:+$restored and }the old credentials"
+		fi
+		if [ -n "$restored" ]; then
+			if systemctl restart "$NKP_UNIT"; then
+				echo "nodkey health: $restored are back, and the broker restarted"
 			else
-				echo "nodkey health: the old credentials are back, but the restart failed; read journalctl -u $NKP_UNIT"
+				echo "nodkey health: $restored are back, but the restart failed; read journalctl -u $NKP_UNIT"
 			fi
 		fi
 		exit 1
