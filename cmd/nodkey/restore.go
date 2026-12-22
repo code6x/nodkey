@@ -45,6 +45,8 @@ func restoreGrants(core *approval.Core, path string, now time.Time) restored {
 // start dropped.
 func endCauseOf(r approval.DropReason) audit.EndCause {
 	switch r {
+	case approval.DropRenewed:
+		return audit.EndRenewed
 	case approval.DropEnded:
 		return audit.EndEnded
 	case approval.DropConfig, approval.DropClient:
@@ -128,6 +130,10 @@ func resetText(c audit.ResetCause) string {
 // dropText says why a grant was dropped.
 func dropText(r approval.DropReason) string {
 	switch r {
+	case approval.DropParent:
+		return "the old grant ended without a handover"
+	case approval.DropRenewed:
+		return "its renewal took over"
 	case approval.DropEnded:
 		return "it ended while the broker was stopped"
 	case approval.DropConfig:

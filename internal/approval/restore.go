@@ -1,6 +1,7 @@
 package approval
 
 import (
+	"cmp"
 	"encoding/hex"
 	"errors"
 	"slices"
@@ -19,6 +20,10 @@ const (
 	// DropEnded: its end passed while the broker was stopped, or it has
 	// no use left.
 	DropEnded DropReason = "ended"
+	// DropRenewed: the old grant handed its token to a waiting renewal.
+	DropRenewed DropReason = "renewed"
+	// DropParent: the old grant ended without a handover.
+	DropParent DropReason = "parent"
 	// DropConfig: its secret, key or host is gone from the config, or its
 	// rule no longer allows that kind of grant, or its approvals are not
 	// enough for the approvers of now, or the client has too many
@@ -42,7 +47,8 @@ type RestoredGrant struct {
 
 // logGrant is what Restore read from the log about one grant.
 type logGrant struct {
-	subject audit.Subject
+	expiredIndex int // position in dropped, plus one, or zero if not expired
+	subject      audit.Subject
 	// approvals are the decision entries that made the grant: one, or one
 	// for each part of a request in parts.
 	approvals []audit.Decision
@@ -171,9 +177,14 @@ func (c *Core) Restore(recs []audit.Record, head uint64) (open, dropped []Restor
 				}
 				add(r, g)
 			case e.Answer == audit.AnswerRenew && s.Kind == audit.KindStanding:
-				if o := grants[e.RenewOf]; o != nil && o.standing && !o.ended {
-					add(r, &logGrant{subject: s, approvals: approvals, standing: true, renewOf: e.RenewOf, reason: reason})
+				n := &logGrant{subject: s, approvals: approvals, standing: true, renewOf: e.RenewOf, reason: reason}
+				if o := grants[e.RenewOf]; o == nil || !o.standing || o.ended {
+					// The old grant ended while this entry was written: the
+					// renewal never had a token. It is dropped, unless its
+					// own grant_ended entry follows.
+					n.renewOf, n.reason = "", cmp.Or(reason, DropParent)
 				}
+				add(r, n)
 			}
 		case audit.Denied:
 			if g := grants[byRequest[e.RequestID]]; g != nil {
@@ -181,9 +192,11 @@ func (c *Core) Restore(recs []audit.Record, head uint64) (open, dropped []Restor
 			}
 		case audit.GrantEnded:
 			if g := grants[e.GrantID]; g != nil {
+				wasEnded := g.ended
 				g.ended = true
-				if e.Cause == audit.EndRenewed {
-					// The grant handed its token to its renewal.
+				if e.Cause == audit.EndRenewed && !wasEnded {
+					// The grant handed its token to its renewal. A second
+					// end entry never undoes an end, such as a Revoke.
 					if n := waitingRenewal(grants, e.GrantID); n != nil {
 						handOverLog(g, n)
 					}
@@ -239,8 +252,18 @@ func (c *Core) Restore(recs []audit.Record, head uint64) (open, dropped []Restor
 				continue // it is linked to o below
 			}
 			if o.reason != "" || o.ended {
+				reason := o.reason
+				if reason == "" {
+					reason = DropParent
+				}
+				dropped = append(dropped, RestoredGrant{Subject: lg.subject, UsesLeft: noLimit, Reason: reason})
 				lg.ended = true
 				continue
+			}
+			// The old grant was rebuilt first. Record the handover so
+			// the next start can replay it before the first use.
+			if o.expiredIndex != 0 {
+				dropped[o.expiredIndex-1].Reason = DropRenewed
 			}
 			handOverLog(o, lg)
 		}
@@ -253,6 +276,11 @@ func (c *Core) Restore(recs []audit.Record, head uint64) (open, dropped []Restor
 		}
 		g, reason := c.rebuild(lg, now, since)
 		if g == nil {
+			if reason == DropEnded {
+				lg.expiredIndex = len(dropped) + 1
+			} else {
+				lg.reason = reason
+			}
 			rg.Reason = reason
 			dropped = append(dropped, rg)
 			c.queueNotUsed(lg, reason)

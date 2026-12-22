@@ -56,15 +56,16 @@ func TestRestoredWrite(t *testing.T) {
 	if err := (restored{cause: audit.ResetClock}).write(l); err != nil {
 		t.Fatal(err)
 	}
-	r := restored{dropped: []approval.RestoredGrant{droppedGrant(approval.DropEnded), droppedGrant(approval.DropClient)}}
+	r := restored{dropped: []approval.RestoredGrant{droppedGrant(approval.DropEnded), droppedGrant(approval.DropClient), droppedGrant(approval.DropRenewed), droppedGrant(approval.DropParent)}}
 	if err := r.write(l); err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(logEvents(t, path), " "); got != "grants_reset grant_ended grant_ended" {
+	if got := strings.Join(logEvents(t, path), " "); got != "grants_reset grant_ended grant_ended grant_ended grant_ended" {
 		t.Errorf("entries %q", got)
 	}
 	b, _ := os.ReadFile(path) //nolint:gosec // G304: a file in the test's own temporary directory.
-	if !strings.Contains(string(b), `"cause":"ended"`) || !strings.Contains(string(b), `"cause":"config_changed"`) {
+	if !strings.Contains(string(b), `"cause":"renewed"`) || !strings.Contains(string(b), `"cause":"stopped"`) ||
+		!strings.Contains(string(b), `"cause":"ended"`) || !strings.Contains(string(b), `"cause":"config_changed"`) {
 		t.Errorf("the causes are not in the log: %s", b)
 	}
 }
@@ -83,10 +84,12 @@ func TestRestoredNotice(t *testing.T) {
 		t.Errorf("notice %q", msg)
 	}
 	for reason, want := range map[approval.DropReason]string{
-		approval.DropEnded:  "dropped: it ended while the broker was stopped",
-		approval.DropConfig: "dropped: the config no longer allows it",
-		approval.DropClient: "dropped: its client is gone from the config",
-		approval.DropHead:   "dropped: its last use is not proven by the audit log",
+		approval.DropRenewed: "dropped: its renewal took over",
+		approval.DropParent:  "dropped: the old grant ended without a handover",
+		approval.DropEnded:   "dropped: it ended while the broker was stopped",
+		approval.DropConfig:  "dropped: the config no longer allows it",
+		approval.DropClient:  "dropped: its client is gone from the config",
+		approval.DropHead:    "dropped: its last use is not proven by the audit log",
 	} {
 		if msg := (restored{dropped: []approval.RestoredGrant{droppedGrant(reason)}}).notice(); !strings.Contains(msg, want) {
 			t.Errorf("reason %s: notice %q", reason, msg)

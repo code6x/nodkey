@@ -2466,11 +2466,12 @@ count. The warning message then becomes the message of the new grant, with
 its Revoke button. The new grant has no token. The next use of the old
 token gets the token of the new grant, and the old grant ends with cause
 `renewed`. If the old grant reaches its end first, it ends with cause
-`renewed` then, and its token passes to the new grant. The old tokens pass
-too, so an old token is still an alarm. If the old grant ends in another
-way before that (Revoke, an alarm, a cancel, a stop), the new grant ends
-with it, with the same cause: it has no token of its own. Until the
-handover, the list and `/grants` show the old grant only. Once a week (`summary`, broker local
+`renewed` then, and its token passes to the new grant. If this happens
+while the broker is stopped, the next start records the handover. The old
+tokens pass too, so an old token is still an alarm. If the old grant ends
+in another way before that (Revoke, an alarm, a cancel, a stop), the new
+grant ends with it, with the same cause: it has no token of its own. Until
+the handover, the list and `/grants` show the old grant only. Once a week (`summary`, broker local
 time) a message lists each standing grant: the client, the secrets, the
 windows, the last use and the end date. The bot command `/grants` from the
 approver shows the same list. The list never shows a token or a hash.
@@ -2540,7 +2541,9 @@ long grants.
 - **Drop checks.** A grant is dropped, with a reason, when: its end passed
   while the broker was stopped; its secret, key or login item is gone from
   the config, or its rule no longer allows that kind of grant; its
-  approvals are not enough for the approvers of now; its client is gone; the log does not verify or does not match the head file; the
+  approvals are not enough for the approvers of now; its client is gone; it is a renewal whose old grant ended without a
+  handover, and the log has no end for it (cause `stopped`); the log does
+  not verify or does not match the head file; the
   wall clock is earlier than the time of the last entry; or an entry does
   not decode (a format change). The last four drop every grant, the
   broker sends an alarm, and it writes `grants_reset` so the next start
