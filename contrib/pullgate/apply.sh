@@ -27,10 +27,13 @@ fail() {
 	exit 1
 }
 
+# pullgate asks about a held commit again only after --ask-again.
+again="pullgate status ${PULLGATE_INSTANCE:-nodkey-broker} --resume --ask-again"
+
 # Even an invalid retry must preserve an earlier backup.
 if [ -e "$keep" ]; then
 	moved=1
-	fail "$keep is left from an earlier apply; compare it with $NKP_ETC as root, put back what is right, run systemctl restart $NKP_UNIT, remove the copy, then run pullgate status \$PULLGATE_INSTANCE --resume"
+	fail "$keep is left from an earlier apply; compare it with $NKP_ETC as root, put back what is right, run systemctl restart $NKP_UNIT, remove the copy, then run $again"
 fi
 
 nkp_files_ok "$new" || fail "fix the config repo"
@@ -45,7 +48,7 @@ kh=$(nkp_top_key "$NKP_ETC/broker.toml" known_hosts) ||
 # The same for the old credentials: only health.sh, or root, removes them.
 [ ! -e "$NKP_CRED_OLD" ] || {
 	moved=1
-	fail "$NKP_CRED_OLD is left from an earlier apply whose health check did not end, or whose restore failed; compare it with $NKP_CREDENTIALS, put back what is right, remove it, then run pullgate status \$PULLGATE_INSTANCE --resume"
+	fail "$NKP_CRED_OLD is left from an earlier apply whose health check did not end, or whose restore failed; compare it with $NKP_CREDENTIALS, put back what is right, remove it, then run $again"
 }
 rm -rf "$stage" || fail "cannot remove $stage; remove it by hand, as root"
 mkdir -m 0700 "$stage" "$keep" || fail "cannot make $stage and $keep"
@@ -96,6 +99,11 @@ action=$(nkp_action "$NKP_ETC" "$stage")
 systemctl is-active --quiet "$NKP_UNIT" || action=restart
 echo "nodkey apply: the change needs a $action"
 
+# The sums of the stage, not of the live files: root may edit those at any
+# time after the move.
+# shellcheck disable=SC2086 # NKP_FILES is a list of names.
+sums=$(cd "$stage" && sha256sum -- $NKP_FILES) || fail "cannot read the files in $stage; read the error above"
+
 moved=1
 for f in $NKP_FILES; do
 	mv -f "$stage/$f" "$NKP_ETC/$f" || fail "cannot move $stage/$f to $NKP_ETC; the old files are in $keep"
@@ -107,13 +115,21 @@ if [ -n "$changed$removed" ] && ! nkp_creds_install "$new" "$changed" "$removed"
 	echo "nodkey apply: cannot install the new credentials (above)"
 fi
 
-if [ -n "$credok" ] && nkp_run "$action"; then
-	# Only the first apply has no rollback commit.
-	if [ -z "${PULLGATE_OLD_SHA:-}" ] && [ -z "${PULLGATE_OLD_TREE:-}" ] && [ "${PULLGATE_ROLLBACK:-}" != 1 ]; then
-		touch "$keep/pending" || fail "cannot mark $keep; restore both files from it as root and run systemctl restart $NKP_UNIT"
-	else
+# Only the first apply has no rollback commit: its copy stays until
+# health.sh passes. "pending" says that the copy is complete, and holds the
+# sums of the new files: health.sh restores only over these.
+keep_or_remove() {
+	if [ -n "${PULLGATE_OLD_SHA:-}${PULLGATE_OLD_TREE:-}" ] || [ "${PULLGATE_ROLLBACK:-}" = 1 ]; then
 		rm -rf "$keep"
+		return 0
 	fi
+	sync -- "$keep"/* "$keep" && printf '%s\n' "$sums" >"$keep/pending" && return 0
+	rm -f "$keep/pending"
+	echo "nodkey apply: cannot mark the copy in $keep; read the error above, and check the space in $NKP_ETC"
+	return 1
+}
+
+if [ -n "$credok" ] && nkp_run "$action" && keep_or_remove; then
 	# The names only, never a value.
 	for n in $changed; do
 		echo "nodkey apply: credential $n: the new value is in $NKP_CREDENTIALS/$n.cred"

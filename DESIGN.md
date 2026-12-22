@@ -5528,8 +5528,10 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
   again, and fails. `health.sh` (root): waits until `reload-status.json`
   names the unit's main process, a result of `started` or `loaded`, and
   the SHA-256 of the live `broker.toml`. On the first apply, the old
-  files stay in `pullgate-old` with a `pending` marker until health passes.
-  On timeout the config check restores both before restarting. The host
+  files stay in `pullgate-old` until health passes, with a file `pending`
+  that holds the SHA-256 of both new files. On timeout the config check
+  restores both before restarting, but only when the live files still have
+  these sums: a change that root made after the apply stays. The host
   check with `--binary` leaves this copy alone. The one rule for "reload or
   restart" is in `lib.sh`: a reload only when every line of the full
   `config-diff` is about a client, secret, project, SSH key (not a new

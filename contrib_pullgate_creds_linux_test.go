@@ -544,6 +544,23 @@ func TestPullgateCredsRollback(t *testing.T) {
 		}
 		e.noValue(t, out)
 	})
+	t.Run("a failed health check of the first apply", func(t *testing.T) {
+		e := newCredEnv(t)
+		before := e.liveSum(t)
+		tree := e.tree(t, "new", map[string]string{"telegram-token.age": e.encrypt(t, pgValue)})
+		if code, out := e.run(t, "apply.sh", tree, ""); code != 0 {
+			t.Fatalf("apply: exit %d:\n%s", code, out)
+		}
+		e.runFake(t, "status", "refused")
+		code, out := e.run(t, "health.sh", e.dir, "")
+		if code != 1 || !strings.Contains(out, "the old config files and the old credentials are back, and the broker restarted") {
+			t.Fatalf("health: exit %d:\n%s", code, out)
+		}
+		if got := e.cred(t, "telegram-token"); got != pgCred("telegram-token", "old-telegram-token") || e.liveSum(t) != before {
+			t.Errorf("the old files are not back: telegram-token.cred %q", got)
+		}
+		e.noValue(t, out)
+	})
 	t.Run("a failed restart", func(t *testing.T) {
 		e := newCredEnv(t)
 		// The first value is applied; then a change whose restart fails.

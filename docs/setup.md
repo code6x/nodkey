@@ -2448,9 +2448,12 @@ One `pullgate bootstrap --recipe` command sets up one or both
   the process that runs now uses the new `broker.toml`. A failure starts
   the rollback. On the first apply there is no earlier commit. On timeout
   the script puts back `broker.toml` and `known_hosts` and restarts the
-  broker. If interrupted, compare `/etc/nodkey/pullgate-old` with
+  broker, unless you changed one of them after the apply. If interrupted,
+  or if you changed one, compare `/etc/nodkey/pullgate-old` with
   `/etc/nodkey` as root. Restore the right files, restart the broker and
-  check its status before removing the backup and resuming pullgate.
+  check its status before removing the backup. If the commit also changed
+  credentials, do the same with `/etc/nodkey/credentials/pullgate-old`.
+  Then run `pullgate status nodkey-broker --resume --ask-again`.
 - `lib.sh` holds the one rule for "reload or restart" that the scripts
   share. Only changes of `[client.*]`, `[secret.*]`, `[project.*]`,
   `[key.*]` (but not a new key or a new key file) and the host keys in

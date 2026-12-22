@@ -135,6 +135,12 @@ end=$(($(date +%s) + NKP_HEALTH_TIMEOUT))
 while :; do
 	if why=$(once); then
 		echo "nodkey health: $why"
+		# The new config runs: do not advise to restore the old one.
+		trap - EXIT
+		if [ -n "$pending" ] && ! rm -f "$keep/pending"; then
+			echo "nodkey health: cannot remove $keep/pending; remove $keep as root after checking the live files"
+			exit 1
+		fi
 		if [ -d "$NKP_CRED_OLD" ]; then
 			rm -rf "$NKP_CRED_OLD" || {
 				echo "nodkey health: cannot remove $NKP_CRED_OLD; remove it as root"
@@ -152,6 +158,12 @@ while :; do
 		echo "nodkey health: no good answer in ${NKP_HEALTH_TIMEOUT}s: $why; read journalctl -u $NKP_UNIT"
 		restored=
 		if [ -n "$pending" ]; then
+			# Never overwrite a change that root made after the apply.
+			(cd "$NKP_ETC" && sha256sum --status -c "$keep/pending") || {
+				echo "nodkey health: the files in $NKP_ETC changed after the apply, so the old ones do not go back"
+				[ ! -d "$NKP_CRED_OLD" ] || echo "nodkey health: the new credentials stay live too; the old ones are in $NKP_CRED_OLD: compare them with $NKP_CREDENTIALS as root"
+				exit 1
+			}
 			# Consume the marker before moving either file.
 			rm "$keep/pending" || exit 1
 			for f in $NKP_FILES; do
@@ -165,10 +177,11 @@ while :; do
 		fi
 		if [ -d "$NKP_CRED_OLD" ]; then
 			if ! nkp_creds_restore; then
+				[ -z "$restored" ] || echo "nodkey health: $restored are back"
 				echo "nodkey health: cannot put the old credentials back from $NKP_CRED_OLD; put them in $NKP_CREDENTIALS by hand, as root, then run systemctl restart $NKP_UNIT"
 				exit 1
 			fi
-			restored="the old credentials"
+			restored="${restored:+$restored and }the old credentials"
 		fi
 		if [ -n "$restored" ]; then
 			if systemctl restart "$NKP_UNIT"; then

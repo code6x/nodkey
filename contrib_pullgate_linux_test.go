@@ -588,7 +588,8 @@ func TestPullgateFirstStartFails(t *testing.T) {
 	if code, out := e.run(t, "apply.sh", tree, ""); code != 0 || e.liveSum(t) == before {
 		t.Fatalf("first apply: %d %s", code, out)
 	}
-	if code, out := e.run(t, "apply.sh", e.dir, ""); code != 1 || !strings.Contains(out, "compare it") {
+	if code, out := e.run(t, "apply.sh", e.dir, ""); code != 1 || !strings.Contains(out, "compare it") ||
+		!strings.Contains(out, "pullgate status nodkey-broker --resume --ask-again") {
 		t.Fatalf("retry: %d %s", code, out)
 	}
 	e.runFake(t, "status", "refused")
@@ -598,5 +599,54 @@ func TestPullgateFirstStartFails(t *testing.T) {
 	hosts, err := os.ReadFile(filepath.Join(e.etc, "known_hosts"))
 	if err != nil || len(hosts) != 0 || e.liveSum(t) != before {
 		t.Fatal("old files were not restored")
+	}
+	// The next try passes: the copy goes away, the new config stays.
+	e.runFake(t, "status", "started")
+	for _, script := range []string{"apply.sh", "health.sh"} {
+		if code, out := e.run(t, script, tree, ""); code != 0 {
+			t.Fatalf("%s again: %d %s", script, code, out)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(e.etc, "pullgate-old")); !os.IsNotExist(err) || e.liveSum(t) == before {
+		t.Fatalf("after a pass: the copy is left (%v), or the new config is not live", err)
+	}
+}
+
+// TestPullgateFirstApplyRootEdit: a failed health check never puts the old
+// files over a change that root made after the apply.
+func TestPullgateFirstApplyRootEdit(t *testing.T) {
+	e := newPGEnv(t)
+	if code, out := e.run(t, "apply.sh", e.pgTree(t, "first", e.pgConfig(t, pgRestartType)), ""); code != 0 {
+		t.Fatalf("first apply: %d %s", code, out)
+	}
+	hosts := filepath.Join(e.etc, "known_hosts")
+	pgWrite(t, hosts, "# changed by root\n")
+	live := e.liveSum(t)
+	pgWrite(t, filepath.Join(e.fake, "calls"), "")
+	e.runFake(t, "status", "refused")
+	code, out := e.run(t, "health.sh", e.dir, "")
+	if code != 1 || !strings.Contains(out, "changed after the apply") || !strings.Contains(out, "as root, compare") || e.calls(t) != "" {
+		t.Fatalf("health: %d, calls %q: %s", code, e.calls(t), out)
+	}
+	if string(readFile(t, hosts)) != "# changed by root\n" || e.liveSum(t) != live {
+		t.Error("the files that root changed are gone")
+	}
+	if _, err := os.Stat(filepath.Join(e.etc, "pullgate-old", "broker.toml")); err != nil {
+		t.Errorf("the old copy is gone: %v", err)
+	}
+}
+
+// TestPullgateFirstApplyNoCopy: when apply.sh cannot keep the old files for
+// health.sh, it puts them back.
+func TestPullgateFirstApplyNoCopy(t *testing.T) {
+	e := newPGEnv(t)
+	before := e.liveSum(t)
+	pgScript(t, filepath.Join(e.bin, "sync"), "echo 'sync: Input/output error' >&2; exit 1\n")
+	code, out := e.run(t, "apply.sh", e.pgTree(t, "first", e.pgConfig(t, pgRestartType)), "")
+	if code != 1 || !strings.Contains(out, "cannot mark the copy") || !strings.Contains(out, "the old config runs again") || e.liveSum(t) != before {
+		t.Fatalf("apply: %d %s", code, out)
+	}
+	if _, err := os.Stat(filepath.Join(e.etc, "pullgate-old")); !os.IsNotExist(err) {
+		t.Errorf("the copy is left: %v", err)
 	}
 }
