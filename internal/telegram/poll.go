@@ -126,10 +126,16 @@ func (a *Approver) logPanic(ctx context.Context) {
 // poll is the loop of Run.
 func (a *Approver) poll(ctx context.Context, answer func(approval.Answer) error) error {
 	var offset int64
+	var lastUpdate time.Time
 	backoff := pollFirstBackoff
 	for {
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("telegram: polling stopped: %w", err)
+		}
+		// Telegram can restart IDs after a quiet week. Drop the offset
+		// a day early so a long poll cannot hide the first lower ID.
+		if offset != 0 && a.pollTime().Sub(lastUpdate) >= 6*24*time.Hour {
+			offset = 0
 		}
 		updates, e := a.api.getUpdates(ctx, offset)
 		if e != nil {
@@ -154,8 +160,19 @@ func (a *Approver) poll(ctx context.Context, answer func(approval.Answer) error)
 			}
 			continue
 		}
-		backoff = pollFirstBackoff
 		a.endedReports(ctx)
+		previous := offset
+		// A batch entirely below the last ID starts a new sequence.
+		// A batch ending at the last ID is a repeat.
+		var next int64
+		for _, u := range updates {
+			if u.UpdateID >= 0 && u.UpdateID < math.MaxInt64 {
+				next = max(next, u.UpdateID+1)
+			}
+		}
+		if next > 0 && next < offset {
+			offset = 0
+		}
 		for _, u := range updates {
 			if u.UpdateID < offset || u.UpdateID < 0 || u.UpdateID == math.MaxInt64 {
 				continue // handled before, or not a valid ID
@@ -165,7 +182,23 @@ func (a *Approver) poll(ctx context.Context, answer func(approval.Answer) error)
 			offset = u.UpdateID + 1
 			a.handle(ctx, u, answer)
 		}
+		if offset != previous {
+			lastUpdate = a.pollTime()
+		} else if len(updates) > 0 {
+			if err := a.api.sleep(ctx, backoff); err != nil {
+				return fmt.Errorf("telegram: polling stopped: %w", err)
+			}
+			backoff = min(2*backoff, pollMaxBackoff)
+			continue
+		}
+		backoff = pollFirstBackoff
 	}
+}
+
+func (a *Approver) pollTime() time.Time {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.now()
 }
 
 // conflict alerts after a polling conflict, and returns ErrPollConflict.
