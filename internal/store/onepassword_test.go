@@ -8,10 +8,12 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"weak"
 
 	"github.com/1password/onepassword-sdk-go"
 
@@ -367,5 +369,45 @@ func TestOPLoginHangs(t *testing.T) {
 	case <-closed:
 	case <-time.After(5 * time.Second):
 		t.Fatal("Close waits for a hung login")
+	}
+}
+
+// Only Get is used. The embedded interface supplies the other SDK methods.
+type gcItems struct {
+	onepassword.ItemsAPI
+	closeStore func()
+	client     weak.Pointer[onepassword.Client]
+}
+
+func (g *gcItems) Get(context.Context, string, string) (onepassword.Item, error) {
+	g.closeStore()
+	runtime.GC()
+	if g.client.Value() == nil {
+		return onepassword.Item{}, errors.New("client collected during Get")
+	}
+	return onepassword.Item{}, context.Canceled
+}
+
+func TestOPKeepsClient(t *testing.T) {
+	items := &gcItems{}
+	s := &opStore{
+		connect: func(context.Context, string) (opItems, error) {
+			c := &onepassword.Client{ItemsAPI: items}
+			items.client = weak.Make(c)
+			return clientItems(c), nil
+		},
+		timeout: time.Minute,
+		slots:   make(chan struct{}, 1),
+	}
+	items.closeStore = s.Close
+	if err := s.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	runtime.GC()
+	if items.client.Value() == nil {
+		t.Fatal("1Password client collected while the store still holds its items")
+	}
+	if _, err := s.Fetch(t.Context(), opItem+"/field"); !errors.Is(err, context.Canceled) {
+		t.Fatal("expected the SDK cancellation to deny the fetch")
 	}
 }

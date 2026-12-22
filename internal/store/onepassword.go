@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -69,7 +70,21 @@ func sdkConnect(ctx context.Context, token string) (opItems, error) {
 	if err != nil {
 		return nil, err
 	}
-	return c.ItemsAPI, nil
+	return clientItems(c), nil
+}
+
+// The SDK finalizes the client and releases its ID. ItemsAPI alone
+// does not keep the client alive.
+type sdkItems struct{ client *onepassword.Client }
+
+func clientItems(c *onepassword.Client) opItems {
+	return &sdkItems{client: c}
+}
+
+func (s *sdkItems) Get(ctx context.Context, vaultID, itemID string) (onepassword.Item, error) {
+	// Close can drop the store's reference while Get is still running.
+	defer runtime.KeepAlive(s.client)
+	return s.client.ItemsAPI.Get(ctx, vaultID, itemID)
 }
 
 // opStore gets values from 1Password with a service account, through the
