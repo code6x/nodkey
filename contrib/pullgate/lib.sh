@@ -73,6 +73,9 @@ nkp_action() {
 # no such key all mean false. The setting is not enough when somebody
 # changed the approvers by hand on the host (nkp_may_change_approvers).
 #
+# A new store is refused too, but a rollback may bring back one that the
+# failed commit removed (nkp_goes_back).
+#
 # This is a list of the lines of config-diff that a commit may cause, never
 # of the ones that it may not: any other line is refused, with or without
 # ⚠. So a new part of the config is refused until it is added here, and so
@@ -111,12 +114,36 @@ nkp_host_parts() {
 		[ "${PULLGATE_ROLLBACK:-}" != 1 ] ||
 			nkp_ok="$nkp_ok|^⚠ \\[telegram\\] names: (approver [0-9]+ has no name now \\(was $nkp_n\\)|the name of approver [0-9]+ has spaces or letters that do not show)\$"
 	fi
+	if printf '%s\n' "$nkp_diff" | LC_ALL=C grep -Eq '^⚠ store ".*": new store ' && nkp_goes_back "$2"; then
+		nkp_ok="$nkp_ok|^⚠ store $nkp_n: new store of type $nkp_n\$"
+	fi
 	# grep -v exits with 1 only when every line is in the list, and grep
 	# with 1 only when no line is cut. Any other exit is a refusal.
 	printf '%s\n' "$nkp_diff" | LC_ALL=C grep -Ev "$nkp_ok"
 	[ $? -eq 1 ] || return 1
 	printf '%s\n' "$nkp_diff" | LC_ALL=C grep '…$'
 	[ $? -eq 1 ]
+}
+
+# nkp_goes_back NEW: this is the rollback of the last apply, the live files
+# are the very ones that it installed, and those in the directory NEW are
+# the very ones that were live before it. So the rollback brings back only
+# what the host had. NKP_FILES_BACK holds the commit of that apply
+# (pullgate gives the failed commit of a rollback in PULLGATE_OLD_SHA), and
+# the sums of the files before and after it. apply.sh writes and empties it.
+NKP_FILES_BACK=$NKP_ETC/pullgate-files-go-back
+nkp_goes_back() {
+	[ "${PULLGATE_ROLLBACK:-}" = 1 ] && [ -n "${PULLGATE_OLD_SHA:-}" ] && [ -f "$NKP_FILES_BACK" ] &&
+		nkp_was=$(nkp_files_sum "$1") && nkp_live=$(nkp_files_sum "$NKP_ETC") &&
+		[ "$(cat "$NKP_FILES_BACK")" = "$PULLGATE_OLD_SHA $nkp_was $nkp_live" ]
+}
+
+# nkp_files_sum DIR prints one SHA-256 for the two files of the config.
+nkp_files_sum() {
+	# shellcheck disable=SC2086 # NKP_FILES is a list of names.
+	nkp_sums=$(cd "$1" && sha256sum -- $NKP_FILES) || return 1
+	nkp_sums=$(printf '%s\n' "$nkp_sums" | sha256sum) && [ -n "$nkp_sums" ] || return 1
+	echo "${nkp_sums%% *}"
 }
 
 # nkp_may_change_approvers: a commit may change the approvers only when the
