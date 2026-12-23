@@ -32,9 +32,10 @@ nkp_files_ok() {
 # and "restart" when it cannot. This is the one place that decides it.
 #
 # It reads the full list of nodkey broker config-diff. A reload can change
-# the clients, the secrets, the projects, the SSH keys and the host keys
-# in known_hosts (DESIGN.md section 14, "Reload"). So each line must name
-# one of them; any other line, or a failed compare, means a restart. A new
+# the clients, the secrets, the projects, the SSH keys, the host keys in
+# known_hosts, and timeout and ssh_timeout of the approval channel
+# (DESIGN.md section 14, "Reload"). So each line must name one of them; any
+# other line, or a failed compare, means a restart. A new
 # SSH key, or a key with another file, also needs a restart: systemd
 # loads the credentials only at the start.
 nkp_action() {
@@ -59,7 +60,7 @@ nkp_action() {
 	if printf '%s\n' "$nkp_diff" | LC_ALL=C grep -Eq '^(⚠ |  )SSH key ".*": (new key|file changed)'; then
 		echo restart
 	elif printf '%s\n' "$nkp_diff" |
-		LC_ALL=C grep -Evq '^(⚠ |  )((client|secret|project|SSH key) "|known_hosts: (new host|host) ")'; then
+		LC_ALL=C grep -Evq '^(⚠ |  )((client|secret|project|SSH key) "|known_hosts: (new host|host) "|\[(telegram|ntfy)\] (ssh_)?timeout: changed )'; then
 		echo restart
 	else
 		echo reload
@@ -73,6 +74,8 @@ nkp_action() {
 # listen address, the paths of known_hosts and the audit log, and the
 # stores with their programs and credentials. A commit that changes them
 # could send a credential to another server, or approve its own requests.
+# Two keys of the channel are not the gate: timeout and ssh_timeout say how
+# long a request waits, never who may approve it or where it goes.
 #
 # This is a list of the lines of config-diff that a commit may cause, never
 # of the ones that it may not: any other line is refused, with or without
@@ -93,6 +96,7 @@ nkp_host_parts() {
 	nkp_ok="^(⚠ |  )(client $nkp_n: "
 	nkp_ok="$nkp_ok|(secret|project|logins|SSH key) $nkp_n( item (…[A-Za-z0-9_-]+|$nkp_n))?( client $nkp_n)?: "
 	nkp_ok="$nkp_ok|known_hosts: (new )?host $nkp_n( |: |, |\$)"
+	nkp_ok="$nkp_ok|\\[(telegram|ntfy)\\] (ssh_)?timeout: changed from [0-9hms.]+ to [0-9hms.]+\$"
 	nkp_ok="$nkp_ok|\\[updates\\] check: changed "
 	nkp_ok="$nkp_ok|\\[preapprove\\] (max_ahead|max_open|max_uses|max_grants): changed "
 	nkp_ok="$nkp_ok|\\[standing\\]: (new|removed): "

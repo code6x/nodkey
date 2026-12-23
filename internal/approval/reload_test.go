@@ -6,6 +6,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/code6x/nodkey/internal/approval"
 	"github.com/code6x/nodkey/internal/audit"
 	"github.com/code6x/nodkey/internal/config"
 )
@@ -157,6 +158,111 @@ func TestReloadDuringWait(t *testing.T) {
 			t.Error("SkippedByReload is false")
 		}
 		e.needsTap(secretsReq("laptop", "github-token"), 2)
+	})
+}
+
+// TestReloadTimeouts: a reload with other wait times. A request that waits
+// for a tap, or in the queue, keeps the end it started with; a new request
+// has the new time; a grant stays.
+func TestReloadTimeouts(t *testing.T) {
+	for _, tt := range []struct {
+		name         string
+		secrets, ssh time.Duration
+	}{
+		{"longer", 5 * secretsTimeout, sshTimeout + 20*time.Second},
+		{"shorter", secretsTimeout / 4, sshTimeout / 3},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				e := newEnv(t, nil)
+				defer e.stop()
+				h := e.hosts
+				e.approveWindow(secretsReq("laptop", "github-token"), 1)
+
+				old := e.decide(secretsReq("laptop", "db-password"))
+				mustWait(t, old)
+				oldSSH := e.decide(loginReq("build", "deploy", h.web1, "deploy"))
+				mustWait(t, oldSSH)
+				e.clock.Advance(time.Second)
+
+				next := copyConfig(e.cfg)
+				next.Telegram.Timeout, next.Telegram.SSHTimeout = tt.secrets, tt.ssh
+				if n := e.core.Reload(next, sameKeys); n != 0 {
+					t.Fatalf("Reload ended %d grants, want 0", n)
+				}
+				checkAllowed(t, e.now(secretsReq("laptop", "github-token"))) // the grant is still there
+
+				// The old requests end at their old time.
+				e.clock.Advance(sshTimeout - time.Second - time.Nanosecond)
+				mustWait(t, oldSSH)
+				e.clock.Advance(time.Nanosecond)
+				checkDenied(t, mustResult(t, oldSSH), audit.CauseExpired)
+				e.clock.Advance(secretsTimeout - sshTimeout - time.Nanosecond)
+				mustWait(t, old)
+				e.clock.Advance(time.Nanosecond)
+				checkDenied(t, mustResult(t, old), audit.CauseExpired)
+
+				// New requests have the new times.
+				for _, n := range []struct {
+					req  *approval.Request
+					wait time.Duration
+				}{
+					{secretsReq("laptop", "db-password"), tt.secrets},
+					{loginReq("build", "deploy", h.web1, "deploy"), tt.ssh},
+				} {
+					ch := e.decide(n.req)
+					mustWait(t, ch)
+					e.clock.Advance(n.wait - time.Nanosecond)
+					mustWait(t, ch)
+					e.clock.Advance(time.Nanosecond)
+					checkDenied(t, mustResult(t, ch), audit.CauseExpired)
+				}
+			})
+		})
+	}
+}
+
+// TestReloadTimeoutsQueued: a request in the queue, which has no message
+// yet, also keeps the end it started with when a reload brings a longer
+// time.
+func TestReloadTimeoutsQueued(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t, nil)
+		defer e.stop()
+		e.fill(approval.MaxOpenMessages)
+		queued := e.decide(secretsReq("laptop", "npm-token"))
+		mustWait(t, queued)
+		e.asked(approval.MaxOpenMessages)
+
+		next := copyConfig(e.cfg)
+		next.Telegram.Timeout = 5 * secretsTimeout
+		e.core.Reload(next, sameKeys)
+		mustWait(t, queued)
+		e.clock.Advance(secretsTimeout)
+		r := mustResult(t, queued)
+		if r.Allowed || (r.Cause != audit.CauseExpired && r.Cause != audit.CauseLimit) {
+			t.Fatalf("allowed %t, cause %q; want a deny at the old end", r.Allowed, r.Cause)
+		}
+	})
+}
+
+// TestReloadShorterTimeoutLateTap: a reload with a shorter time does not
+// shorten a request that waits already: a tap just before its old end
+// still counts.
+func TestReloadShorterTimeoutLateTap(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t, nil)
+		defer e.stop()
+		ch := e.decide(secretsReq("laptop", "db-password"))
+		mustWait(t, ch)
+		e.asked(1)
+		next := copyConfig(e.cfg)
+		next.Telegram.Timeout, next.Telegram.SSHTimeout = secretsTimeout/4, sshTimeout/4
+		e.core.Reload(next, sameKeys)
+		e.clock.Advance(secretsTimeout - time.Nanosecond)
+		mustWait(t, ch)
+		e.tap(1, audit.AnswerApproveOnce)
+		checkAllowed(t, mustResult(t, ch))
 	})
 }
 

@@ -2404,10 +2404,13 @@ To check a config before you use it, run `nodkey broker check`
   the config, and run the command again.
 
 A reload can change `[client.*]`, `[access.*]`, `[secret.*]`, `[key.*]`,
-`[project.*]` and `known_hosts`. A change of a block that a `[logins.*]`
+`[project.*]`, `known_hosts`, and `timeout` and `ssh_timeout` of
+`[telegram]` or `[ntfy]` (from the version after 0.13.0 on). A request
+that waits already keeps its old time. A change of a block that a `[logins.*]`
 section or item lists is a change of `[logins.*]`: it needs a restart. A change of `listen`, `tls_key`, `audit_log`,
-`[telegram]`, `[ntfy]`, `[updates]`, `[preapprove]`, `[standing]` or a
-`[store.*]` section needs a restart: the reload refuses it, and says so.
+any other key of `[telegram]` or `[ntfy]`, `[updates]`, `[preapprove]`,
+`[standing]` or a `[store.*]` section needs a restart: the reload refuses
+it, and says so.
 A new key file in `${CREDENTIALS_DIRECTORY}` also needs a restart, because
 systemd loads the credentials only at the start.
 
@@ -2472,8 +2475,9 @@ One `pullgate bootstrap --recipe` command sets up one or both
   Then run `pullgate status nodkey-broker --resume --ask-again`.
 - `lib.sh` holds the one rule for "reload or restart" that the scripts
   share. Only changes of `[client.*]`, `[secret.*]`, `[project.*]`,
-  `[key.*]` (but not a new key or a new key file) and the host keys in
-  `known_hosts` are done with a reload. Any other change, or a failed
+  `[key.*]` (but not a new key or a new key file), the host keys in
+  `known_hosts`, and `timeout` and `ssh_timeout` of the approval channel
+  are done with a reload. Any other change, or a failed
   compare, means a restart.
 - `setup.sh` runs once, as root, when `pullgate bootstrap --recipe`
   sets up an instance, before it writes the instance config. It checks
@@ -2502,7 +2506,13 @@ approve its own requests.
 
 - `listen`, `tls_key`, and the paths of `known_hosts` and `audit_log`;
 - `[telegram]` and `[ntfy]`: the approvers and their names, the bot, the
-  server, the topics, the token file and the timeouts;
+  server, the topics and the token file. Only `timeout` and `ssh_timeout`
+  may come from a commit: they say how long a request waits, not who may
+  approve it. A commit that changes one of them and another key of the
+  section is refused. The broker that runs must be as new as the recipe:
+  an older one refuses the reload, and the old files go back
+  (`nodkey_restart: false` can leave an old one running: restart it
+  first);
 - a new or changed `[store.*]` (a removed store is allowed,
   but only the first apply can bring it back by itself. Later, when the
   health check of that commit fails, put the store back on the host, as

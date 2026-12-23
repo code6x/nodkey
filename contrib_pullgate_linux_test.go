@@ -328,8 +328,12 @@ var (
 	pgRestartType = [2]string{"[client.laptop]", "[updates]\ncheck = false\n\n[client.laptop]"}
 )
 
-// pgTelegram is another timeout of [telegram]: a part of the gate.
-var pgTelegram = [2]string{"user_id = 123456789", "user_id = 123456789\ntimeout = \"300s\""}
+// pgTimeouts are other wait times of [telegram], which a commit may make.
+// pgTelegram is the same with another approver: a part of the gate.
+var (
+	pgTimeouts = [2]string{"user_id = 123456789", "user_id = 123456789\ntimeout = \"300s\"\nssh_timeout = \"60s\""}
+	pgTelegram = [2]string{"user_id = 123456789", "user_id = 987654321\ntimeout = \"300s\""}
+)
 
 // TestPullgateCheck: check.sh passes a good commit, and refuses a missing
 // file, a symlink, a config that is not valid, and a change of the path of
@@ -371,7 +375,7 @@ func TestPullgateCheck(t *testing.T) {
 		{"another approver", func() string {
 			return e.pgTree(t, "approver", e.pgConfig(t, [2]string{"user_id = 123456789", "user_id = 987654321"}))
 		}, "Refused"},
-		{"another telegram timeout", func() string {
+		{"another telegram timeout and approver", func() string {
 			return e.pgTree(t, "tgtimeout", e.pgConfig(t, pgTelegram))
 		}, "Refused"},
 		{"another store program", func() string {
@@ -406,6 +410,14 @@ func TestPullgateSummary(t *testing.T) {
 	if code != 0 || strings.Contains(out, restart) ||
 		!strings.Contains(out, `⚠ secret "mail-password": new secret in store "main", item …11112222`) {
 		t.Fatalf("a reload-safe change: exit %d:\n%s", code, out)
+	}
+
+	// Longer and shorter wait times: a reload takes them, and the longer
+	// one is marked.
+	code, out = e.run(t, "summary.sh", e.pgTree(t, "timeouts", e.pgConfig(t, pgTimeouts)), old)
+	if code != 0 || strings.Contains(out, restart) || !strings.Contains(out, "⚠ [telegram] timeout: changed from 2m to 5m\n") ||
+		!strings.Contains(out, "[telegram] ssh_timeout: changed from 1m30s to 1m") {
+		t.Fatalf("other wait times: exit %d:\n%s", code, out)
 	}
 
 	code, out = e.run(t, "summary.sh", e.pgTree(t, "restart", e.pgConfig(t, pgRestartType)), old)
@@ -462,6 +474,7 @@ func TestPullgateApply(t *testing.T) {
 		wantCalls string
 	}{
 		{name: "reload-safe", change: pgReloadSafe, wantCalls: "reload"},
+		{name: "other wait times", change: pgTimeouts, wantCalls: "reload"},
 		{name: "restart-type", change: pgRestartType, wantCalls: "restart"},
 		{name: "refused reload", change: pgReloadSafe, fails: "reload-fails", wantCode: 1, wantCalls: "reload reload"},
 		{name: "failed restart", change: pgRestartType, fails: "restart-fails", wantCode: 1, wantCalls: "restart restart"},

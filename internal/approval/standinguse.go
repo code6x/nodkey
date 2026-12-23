@@ -97,10 +97,10 @@ func (c *Core) UseStanding(r StandingRequest) *Result {
 		req = &Request{Client: r.Client, Kind: audit.KindSSHLogin, Key: r.Key, HostKey: r.HostKey,
 			RemoteUser: r.RemoteUser, Claim: r.Claim}
 	}
-	p.deadline = p.start.add(c.timeout(req.Kind))
 	if !c.check(req, p) {
 		return c.denied(p, audit.CauseNotAllowed)
 	}
+	p.deadline = p.start.add(timeout(p.cfg, req.Kind))
 	tok, err := grantkey.New()
 	if err != nil {
 		res := c.denied(p, audit.CauseError)

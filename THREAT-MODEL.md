@@ -1933,12 +1933,26 @@ What nodkey does:
   unseen. The guide
   says: tap Skip on a `⚠` line that you did not ask for.
 - **A commit cannot change the gate.** The approval channel
-  (`[telegram]`, `[ntfy]`), `listen`, `tls_key`, the paths of
+  (`[telegram]`, `[ntfy]`; not its two wait times, see below), `listen`, `tls_key`, the paths of
   `known_hosts` and `audit_log`, and a new or changed `[store.*]` are
   refused by `check.sh` and again by `apply.sh` as root, also in a
   rollback. Else a commit could point the channel at its own server, or
   a token file at another credential that the broker holds, and approve
   its own requests. These changes stay a step on the host, as root.
+  A commit may change `timeout` and `ssh_timeout` of the channel (issue
+  #295): how long a request waits, from 15 seconds to 10 minutes (110
+  seconds for an SSH login). They name no approver and no place that a
+  request goes to. They count for new requests only: one that waits
+  already keeps its end. A longer time leaves each new request open for
+  a tap longer, and a message that nobody answers keeps its place (of 5
+  for each client) longer. With `[ntfy]`, someone who can read the
+  request topic has that longer time to answer (T40). So `config-diff`
+  marks a longer time with `⚠`. A shorter time opens nothing, but the
+  person has less time to read: with 15 seconds, a request can expire
+  before anyone read it, and unlike a Deny, that starts no pause, so the
+  agent can ask again at once (the limit of 6 new messages in a minute
+  stays). Its line has no `⚠`. A change of a wait time together with any
+  other key of the channel is refused.
   The rule is a list of the changes that a commit may make, not of the
   ones that it may not: a line of `config-diff` that the scripts do not
   know is refused, with or without `⚠`, and so is a line that is too
