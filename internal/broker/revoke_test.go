@@ -101,10 +101,10 @@ func TestRevokeAllNotRecorded(t *testing.T) {
 	}
 }
 
-// TestRevokeAllWaitsForTheWatcher: the watcher of the core took the entry
-// of an earlier Revoke, and is still writing it. RevokeAll returns only
-// after it is written.
-func TestRevokeAllWaitsForTheWatcher(t *testing.T) {
+// TestRevokeAllWaitsForAnEarlierEnd: the core took the entry of an earlier
+// Revoke, and is still writing it. RevokeAll returns only after it is
+// written, and so does the tap.
+func TestRevokeAllWaitsForAnEarlierEnd(t *testing.T) {
 	e := newEnv(t, envOptions{config: preapproveOn})
 	c := e.httpClient("laptop")
 	e.preapprove(c, preReq(2, "github-token"), 1)
@@ -115,7 +115,8 @@ func TestRevokeAllWaitsForTheWatcher(t *testing.T) {
 	e.audit.gate = gate
 	e.audit.gateFor = func(ev audit.Event) bool { _, ok := ev.(audit.GrantEnded); return ok }
 	e.audit.mu.Unlock()
-	e.tap(id, audit.AnswerRevoke)
+	tapped := make(chan error, 1)
+	go func() { tapped <- e.approver.Tap(id, audit.AnswerRevoke) }()
 	e.audit.waitGated(t)
 	done := make(chan error, 1)
 	go func() {
@@ -124,12 +125,15 @@ func TestRevokeAllWaitsForTheWatcher(t *testing.T) {
 	}()
 	select {
 	case err := <-done:
-		t.Errorf("RevokeAll returned (%v) before the entry of the watcher was written", err)
+		t.Errorf("RevokeAll returned (%v) before the entry was written", err)
 		done <- err
+	case err := <-tapped:
+		t.Errorf("the tap returned (%v) before the entry was written", err)
+		tapped <- err
 	case <-time.After(100 * time.Millisecond):
 	}
 	close(gate)
-	if err := <-done; err != nil {
+	if err := errors.Join(<-done, <-tapped); err != nil {
 		t.Fatal(err)
 	}
 	mustEvents(t, e.audit.all()[before:], "grant_ended:revoked grants_reset")
@@ -156,4 +160,40 @@ func TestRevokeAllStopsAnSSHGrant(t *testing.T) {
 	e.waitAsked(2) // no grant: the person is asked
 	login.cancel()
 	login.wait(t)
+}
+
+// TestDenyWritesEndsBeforeTheMessage: while the entry of the grant that a
+// Deny ended is being written, no message says "Denied", and the tap has no
+// answer. A crash then leaves nothing on the phone that is not true.
+func TestDenyWritesEndsBeforeTheMessage(t *testing.T) {
+	e := newEnv(t, envOptions{config: preapproveOn})
+	c := e.httpClient("laptop")
+	e.preapprove(c, preReq(2, "github-token"), 1)
+	if _, err := e.approver.WaitEnded(2, waitLimit); err != nil { // approved, then the Revoke button
+		t.Fatal(err)
+	}
+	p := e.start(c, api.PathSecrets, secretsRequest("GH_TOKEN", "github-token"))
+	id := e.waitAsked(2)[1].Prompt.RequestID
+	gate := make(chan struct{})
+	e.audit.mu.Lock()
+	e.audit.gate = gate
+	e.audit.gateFor = func(ev audit.Event) bool { _, ok := ev.(audit.GrantEnded); return ok }
+	e.audit.mu.Unlock()
+	tapped := make(chan error, 1)
+	go func() { tapped <- e.approver.Tap(id, audit.AnswerDeny) }()
+	e.audit.waitGated(t)
+	select {
+	case err := <-tapped:
+		t.Errorf("the tap returned (%v) before the entry was written", err)
+		tapped <- err
+	case <-time.After(100 * time.Millisecond):
+	}
+	if n := len(e.approver.Ended()); n != 2 {
+		t.Errorf("%d message updates before the entry was written, want the 2 of the grant", n)
+	}
+	close(gate)
+	if err := <-tapped; err != nil {
+		t.Fatal(err)
+	}
+	mustStatus(t, p.wait(t), http.StatusForbidden)
 }

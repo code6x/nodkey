@@ -38,7 +38,7 @@ type Head struct {
 func (h Head) String() string { return h.Anchor.String() + " " + h.LogID.String() }
 
 // makesGrant reports whether ev moves the head: an approving or renewing
-// decision of kind preapprove or standing, a use of a scheduled or
+// decision of kind preapprove or standing, the start of its grant, a use of a scheduled or
 // standing grant (a standing use makes its next token), the end of such a
 // grant, a denied entry of such a request, or a grants_reset barrier. A use and an end move it too, so that
 // an older copy of the log, from before a revoke or a use, no longer
@@ -49,6 +49,8 @@ func makesGrant(ev Event) bool {
 		return e.Kind.IsPreapprove() && (e.Answer == AnswerApproveOnce || e.Answer == AnswerRenew)
 	case GrantUsed:
 		return e.Via == ViaStanding || e.Via == ViaScheduled
+	case GrantStarted:
+		return true
 	case GrantEnded:
 		return e.Kind.IsPreapprove()
 	case Denied:

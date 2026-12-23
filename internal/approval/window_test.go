@@ -263,16 +263,16 @@ func TestDenyKeepsStandingGrants(t *testing.T) {
 		c.grants = []*grant{mk(tt.kind)}
 		cs := &clientState{paused: map[ref]time.Time{}, denied: map[ref]uint64{}}
 		p := &pending{client: "web-1", items: []item{{ref: r}}}
-		res := &Result{}
-		c.deny(cs, p, res, c.now(), 1)
+		c.endedQueue = nil
+		c.deny(cs, p, c.now(), 1)
 		if kept := len(c.grants) == 1; kept != tt.kept {
 			t.Errorf("kind %d: kept = %v, want %v", tt.kind, kept, tt.kept)
 		}
-		if tt.kind == kindStanding && len(res.ended) != 0 {
+		if tt.kind == kindStanding && len(c.endedQueue) != 0 {
 			t.Error("a Deny wrote an end entry for a standing grant")
 		}
-		if tt.kind == kindScheduled && (len(res.ended) != 1 || res.ended[0].Cause != audit.EndDenied) {
-			t.Errorf("scheduled: ended = %v", res.ended)
+		if tt.kind == kindScheduled && (len(c.endedQueue) != 1 || c.endedQueue[0].Cause != audit.EndDenied) {
+			t.Errorf("scheduled: ended = %v", c.endedQueue)
 		}
 	}
 }

@@ -33,6 +33,7 @@ func allEvents() []Event {
 		Approval{Subject: standing, UserID: 1, ChatID: -1001234567890, Answer: AnswerApproveOnce, Count: 1, RequiredApprovals: 2, Part: 1, Parts: 2},
 		GrantUsed{Subject: standing, Via: ViaStanding, NewTokenHash: strings.Repeat("cd", 32)},
 		GrantUsed{Subject: preapproveSubject(), Via: ViaScheduled},
+		GrantStarted{Subject: preapproveSubject()},
 		GrantEnded{Subject: preapproveSubject(), Cause: EndUsedUp},
 		GrantEnded{Subject: standing, Cause: EndRevoked, UsesLeft: 1},
 		GrantAlarm{Subject: standing, Cause: AlarmMissedWindow},
