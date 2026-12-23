@@ -3,6 +3,9 @@ package config
 import (
 	"strings"
 	"testing"
+	"unicode"
+
+	"github.com/code6x/nodkey/internal/claim"
 )
 
 // A [logins.*] section with a block, an item rule with the same block, and
@@ -41,7 +44,9 @@ func TestDiffNewSections(t *testing.T) {
 		}, new: []edit{{`hosts = ["db-1"]`, `hosts = ["web-1"]`}}},
 			[]string{`known_hosts: new host "staging", host key SHA256:`, `, the host key of "db-1" before`}},
 		{diffCase{name: "the limits of standing grants", new: []edit{{"[client.laptop]", "[standing]\nmax_days = 366\n\n[client.laptop]"}}},
-			[]string{`standing grants are allowed, max_days 366, max_window `}},
+			[]string{`standing grants are allowed, max_days 366, max_window `, `, warn_days 7, summary "Mon 09:00"`}},
+		{diffCase{name: "the warning and the summary of standing grants", new: []edit{{"[client.laptop]", "[standing]\nwarn_days = 1\nsummary = \"sun 23:30\"\n\n[client.laptop]"}}},
+			[]string{`, warn_days 1, summary "Sun 23:30"`}},
 		{diffCase{name: "a never rule", new: []edit{add(never)}}, []string{`ask = "never", with notify false, max_per_day no limit, hours any time`}},
 		{diffCase{name: "the approvers of a row", old: []edit{threeApprovers}, new: []edit{add(block("a", "approvers = [\"Bea\"]\nask = \"always\"") + blockSecret)}},
 			[]string{`client "laptop" may now ask for it (access "a"), ask = "always", by "Bea" (222), 1 tap`}},
@@ -96,5 +101,154 @@ func TestDiffNewSections(t *testing.T) {
 				t.Errorf("the diff:\n%s", diffText(changes))
 			}
 		})
+	}
+}
+
+// TestDiffLoginsConflict: an item that two [logins.*] sections have is
+// denied. A line about a changed collection or store says what happens to
+// such an item (issue #311), and says nothing of it with one section. The
+// broker's side of it is in TestLoginChangedSection.
+func TestDiffLoginsConflict(t *testing.T) {
+	const (
+		col3       = "33333333-3333-4333-8333-333333333333"
+		collection = `; an item of the old one that another [logins.*] has too can get the rule of that one now, ` +
+			`unless this section still has it or a rule for it; an item of the new one that another has too is denied`
+		store = `; an item that another [logins.*] has too is denied`
+	)
+	vault := func(name string) Store { return Store{Name: name, Type: StoreBW} }
+	section := func(name, store, col string) Logins {
+		return Logins{Name: name, Store: store, Collection: col, Clients: []string{"laptop"}, Rule: Rule{Ask: AskAlways}}
+	}
+	cfg := func(ls ...Logins) *Broker {
+		b := reloadBase()
+		b.Stores = map[string]Store{"vault": vault("vault"), "vault2": vault("vault2")}
+		b.Logins = make(map[string]Logins)
+		for _, l := range ls {
+			b.Logins[l.Name] = l
+		}
+		return b
+	}
+	old, other := section("web", "vault", testCol), section("other", "vault", testCol2)
+	for _, c := range []struct {
+		name  string
+		next  Logins
+		lines []string // the lines with a second section, by their end
+	}{
+		{"another collection", section("web", "vault", col3), []string{collection}},
+		{"another store", section("web", "vault2", testCol), []string{store}},
+		{"both", section("web", "vault2", col3), []string{"", collection}},
+	} {
+		for _, second := range []bool{true, false} {
+			a, b := cfg(old), cfg(c.next)
+			if second {
+				a, b = cfg(old, other), cfg(c.next, other)
+			}
+			changes := Diff(a, b)
+			if len(changes) != len(c.lines) {
+				t.Fatalf("%s: the diff:\n%s", c.name, diffText(changes))
+			}
+			for i, end := range c.lines {
+				got := changes[i]
+				if !got.Widens || !strings.HasPrefix(got.Text, `logins "web": now other logins: `) {
+					t.Errorf("%s: %s", c.name, got)
+				}
+				if has := strings.Contains(got.Text, "another"); has != (second && end != "") || second && !strings.HasSuffix(got.Text, end) {
+					t.Errorf("%s, a second section: %t: %s", c.name, second, got)
+				}
+			}
+		}
+	}
+}
+
+// TestDiffLoginsItemRuleRemoved: an item with a rule in one section can be
+// in the collection of another one only. Without the rule, that one opens
+// it, so the line does not name only the rule of its own section.
+func TestDiffLoginsItemRuleRemoved(t *testing.T) {
+	const end = `; when only another [logins.*] has the item in its collection, the rule of that one applies`
+	rule := Rule{Ask: AskAlways}
+	cfg := func(item, second bool) *Broker {
+		b := reloadBase()
+		b.Stores = map[string]Store{"vault": {Name: "vault", Type: StoreBW}}
+		web := Logins{Name: "web", Store: "vault", Collection: testCol, Clients: []string{"laptop"}, Rule: rule}
+		if item {
+			web.Items = map[string]LoginItemRule{testItem: {ID: testItem, Clients: []string{"laptop"}, Rule: rule}}
+		}
+		b.Logins = map[string]Logins{"web": web}
+		if second {
+			b.Logins["other"] = Logins{Name: "other", Store: "vault", Collection: testCol2, Clients: []string{"laptop"}, Rule: rule}
+		}
+		return b
+	}
+	for _, second := range []bool{true, false} {
+		changes := Diff(cfg(true, second), cfg(false, second))
+		if len(changes) != 1 || !changes[0].Widens || strings.HasSuffix(changes[0].Text, end) != second ||
+			!strings.Contains(changes[0].Text, "its own rule is removed; the collection's rule applies now: ") {
+			t.Errorf("a second section: %t; the diff:\n%s", second, diffText(changes))
+		}
+	}
+}
+
+// TestDiffFieldsDiffer: two fields of a 1Password item that differ never
+// give the same line, also after claim.Line, which every line passes
+// (issue #311).
+func TestDiffFieldsDiffer(t *testing.T) {
+	fields := []string{"api key", "api  key", "api   key", " api key", "  api key", "api key ", "api key  ",
+		"api\u00a0key", "api\u200bkey", "api key\ufe0f", "api\u3164key", `api\x20key`, `api \x20key`, `api\u00a0key`,
+		"caf\u00e9", "cafe\u0301", "a\u0440i key", "a\u0301\u0301\u0301\u0301\u0301\u0301", "a\u0301\u0301\u0301\u0301\u0301\u0301\u0301",
+		`x" ("y`, "\ufffd", "password"}
+	cfg := func(f string) *Broker {
+		if !validField(f) {
+			t.Fatalf("%q is no valid field", f)
+		}
+		b := reloadBase()
+		b.Stores = map[string]Store{"op": {Name: "op", Type: StoreOnePassword}}
+		b.Secrets = map[string]Secret{"token": {Name: "token", Store: "op", ID: "abcdefghijklmnopqrstuvwxyz", Field: f,
+			Clients: []string{"laptop"}, Rule: Rule{Ask: AskAlways}}}
+		return b
+	}
+	none := cfg("x")
+	none.Secrets = nil
+	line := func(old, next *Broker) string {
+		changes := Diff(old, next)
+		if len(changes) == 0 || !changes[0].Widens {
+			t.Fatalf("the diff:\n%s", diffText(changes))
+		}
+		return claim.Line(changes[0].Text, 2000)
+	}
+	ascii := func(s string) string { // what is left when only ASCII is sure to be read
+		return strings.Map(func(r rune) rune {
+			if r > unicode.MaxASCII {
+				return '?'
+			}
+			return r
+		}, s)
+	}
+	seen := make(map[string]string)
+	for _, f := range fields {
+		got := ascii(line(none, cfg(f)))
+		if other, ok := seen[got]; ok {
+			t.Errorf("a new secret with the field %q or %q: the same line %s", f, other, got)
+		}
+		seen[got] = f
+		for _, g := range fields {
+			if f == g {
+				continue
+			}
+			text := ascii(line(cfg(f), cfg(g)))
+			a, rest, ok := strings.Cut(strings.TrimPrefix(text, `secret "token": now another item: field changed from `), " to ")
+			if b, _, ok2 := strings.Cut(rest, ", item "); !ok || !ok2 || a == b {
+				t.Errorf("the field %q to %q: %s", f, g, text)
+			}
+		}
+	}
+	for f, want := range map[string]string{
+		"api key":                  `"api key"`,
+		"api  key":                 `"api \x20key"`,
+		"api\u00a0key":             `"api\u00a0key"`,
+		"\u043a\u043b\u044e\u0447": "\"\u043a\u043b\u044e\u0447\" (" + `"\u043a\u043b\u044e\u0447")`,
+	} {
+		if got := fieldText(f); got != want {
+			t.Errorf("fieldText(%q) = %s, want %s", f, got, want)
+		}
 	}
 }

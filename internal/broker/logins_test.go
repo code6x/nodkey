@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"github.com/code6x/nodkey/internal/api"
 	"github.com/code6x/nodkey/internal/audit"
 	"github.com/code6x/nodkey/internal/config"
+	"github.com/code6x/nodkey/internal/loginmatch"
 	"github.com/code6x/nodkey/internal/store"
 )
 
@@ -290,6 +292,52 @@ func TestLoginByTap(t *testing.T) {
 	}
 	if strings.Contains(l.logs.String(), l.pw) || strings.Contains(l.approverTexts(), l.pw) {
 		t.Error("the password is in the log or in a message")
+	}
+}
+
+// TestLoginChangedSection: what happens to an item that two [logins.*]
+// sections have, when the collection or the store of one of them changes.
+// "nodkey broker config-diff" says this in its lines (internal/config,
+// TestDiffLoginsConflict).
+func TestLoginChangedSection(t *testing.T) {
+	const collThird = "aaaaaaaa-0000-0000-0000-000000000004" // the collection of [logins.third]
+	page, err := loginmatch.ParsePage(pageShop)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := newLoginEnv(t, nil)
+	for _, c := range []struct {
+		name        string
+		collections []string // of the item
+		edit        func(web *config.Logins)
+		section     string // that opens the item, or "" for a deny
+	}{
+		{"two sections have it", []string{collWeb, collOther}, func(*config.Logins) {}, ""},
+		{"another collection", []string{collWeb, collOther}, func(w *config.Logins) { w.Collection = collNone }, "other"},
+		{"another collection that has it too", []string{collWeb, collOther, collNone},
+			func(w *config.Logins) { w.Collection = collNone }, ""},
+		{"another collection, with an item rule", []string{collWeb, collOther}, func(w *config.Logins) {
+			w.Collection = collNone
+			w.Items = map[string]config.LoginItemRule{itemShop: {ID: itemShop, Clients: w.Clients, Rule: w.Rule}}
+		}, ""},
+		{"three sections had it", []string{collWeb, collOther, collThird}, func(w *config.Logins) { w.Collection = collNone }, ""},
+		{"an item of the new collection", []string{collOther, collNone}, func(w *config.Logins) { w.Collection = collNone }, ""},
+		{"another store", []string{collWeb, collOther}, func(w *config.Logins) { w.Store = "vault2" }, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			cfg := *l.cfg
+			cfg.Logins = maps.Clone(l.cfg.Logins)
+			web := cfg.Logins["web"]
+			web.Items = nil
+			c.edit(&web)
+			cfg.Logins["web"] = web
+			cfg.Logins["third"] = config.Logins{Name: "third", Store: "vault", Collection: collThird, Clients: web.Clients, Rule: web.Rule}
+			meta := store.LoginItem{ID: itemShop, Collections: c.collections, URIs: []store.LoginURI{{URI: "https://example.com"}}}
+			sel, why := checkLoginItem(&cfg, "laptop", page, meta, "vault")
+			if sel.section != c.section || (why == "") != (c.section != "") {
+				t.Errorf("section %q, reason %q; want section %q", sel.section, why, c.section)
+			}
+		})
 	}
 }
 

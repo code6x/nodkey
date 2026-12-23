@@ -1943,7 +1943,11 @@ Check what a new section stands for, not only its name:
   had another name before;
 - a removed `[secret.*]` with `⚠`: when its item is in a `[project.*]`,
   the rule of the project applies to it now. A removed `[logins.*]`, or
-  a removed item rule in it, works the same way.
+  a removed item rule in it, works the same way;
+- another `collection` of a `[logins.*]`, when the config has a second
+  one: an item in the collections of both was denied. Now the rule of the
+  other section can apply to it, and the line says so. With only another
+  `store`, such an item is still denied.
 
 A line about a new or changed secret, `[project.*]` or `[logins.*]`
 names what it reads in the store: the item ID (or the project ID or
@@ -1951,8 +1955,11 @@ collection ID), shortened to its last 8 characters, such as `…3f9a1c2e`.
 Check that it is the item you made. A secret can keep a name that you
 trust and read another item: that line is `⚠` too. For a secret in
 Infisical, the line names the project ID, the environment, the path and
-the name. When two IDs end with the same 8 characters, the line shows
-both IDs in full.
+the name. For a field of a 1Password item, `\x20` stands for one more
+space, and a field with letters that are not plain ASCII is followed by
+their codes, such as `"é" ("\u00e9")`, because some letters look the same.
+When two IDs end with the same 8 characters, the line shows both IDs in
+full.
 
 `--short` gives a short form for one Telegram message, at most
 `--max-chars` characters (3500 by default). It puts the lines with `⚠`
