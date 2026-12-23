@@ -2515,7 +2515,8 @@ One `pullgate bootstrap --recipe` command sets up one or both
   sets up an instance, before it writes the instance config. It checks
   what were steps by hand: the installed nodkey is the version of the
   recipe (the host instance also takes an older one, from 0.8.0 on:
-  [Take over a host with an older nodkey](#take-over-a-host-with-an-older-nodkey));
+  [Take over a host with an older nodkey](#take-over-a-host-with-an-older-nodkey),
+  and installs nodkey on a host that has none: [Set up a new host](#set-up-a-new-host));
   for the host instance, the unit is the unit of the release, or
   differs from it only in `LoadCredentialEncrypted=` and `MemoryMax=`
   lines ("The host instance" below); `/etc/nodkey/broker.toml` and `known_hosts` are plain files,
@@ -2664,6 +2665,8 @@ release after 0.9.0, or newer), pullgate 0.4.0 or newer, and gh 2.93.0
 or newer as a file of root (`/usr/bin/gh`, such as from GitHub's Debian
 package, or give `--gh PATH`): pullgate checks the attestation of the
 recipe with it. Run every step on the broker host, as root.
+
+A host with no nodkey yet: go to [Set up a new host](#set-up-a-new-host).
 
 1. Install nodkey and set up the broker as sections 2 to 10 say. The
    broker must run with `/etc/nodkey/broker.toml`, and
@@ -2891,9 +2894,11 @@ the `changed back` line.
 A new host has a new identity: values encrypted to the old one cannot be
 decrypted there.
 
-1. Set up the broker host by hand first (sections 3 to 10): the broker
-   must start before the bootstrap, so place at least the credentials
-   that the live config names (the TLS key, the bot or ntfy token, the
+1. Set up the broker host by hand first (sections 2 to 10), or let the
+   host instance install nodkey
+   ([Set up a new host](#set-up-a-new-host)). The broker
+   must start before the bootstrap of `nodkey-broker`, so place at least
+   the credentials that the live config names (the TLS key, the bot or ntfy token, the
    store tokens) with `systemd-creds encrypt`, as root. Then set up the
    recipe as above. `setup.sh` prints the new recipient.
 2. Put it into `credentials/recipient.txt`, and encrypt each value
@@ -3068,6 +3073,117 @@ the setup: keep it in a drop-in, such as `local.conf`.
   restarts the broker at the end of the play, or says that the restart
   is due with `nodkey_restart: false`. With no change, it never
   restarts the broker.
+
+#### Set up a new host
+
+A host with no nodkey needs no install by hand: the setup of the host
+instance installs nodkey. It needs the recipe of a release after 0.14.0.
+(An older recipe says in its manifest that it needs `nodkey`, so pullgate
+refuses it on such a host, also with `pullgate recipe fetch`.)
+
+The order, as root on the host:
+
+1. Install what the recipe needs: Python 3.11 or newer with PyYAML
+   (`python3-yaml` on Debian), `ansible-core`, `curl`, `tar` and `flock`.
+   Then pullgate and gh, as [Install](#install) says.
+2. Bootstrap the host instance **alone**:
+
+   ```sh
+   VERSION=1.2.3
+   pullgate bootstrap \
+     --recipe "https://github.com/code6x/nodkey/releases/download/v$VERSION/nodkey_${VERSION}_pullgate.tar.gz" \
+     --instance nodkey-host --repo ssh://git@github.com/owner/host-data.git
+   ```
+
+   pullgate checks the recipe. Its `setup.sh` gets the Ansible recipe of
+   the same version and checks it (`SHA256SUMS` and the build
+   attestation). Then it runs `playbooks/broker-host.yml`, as an Apply
+   does, but with no broker config. This installs nodkey with the
+   `install.sh` of the release, the user `nodkey`, `/etc/nodkey`,
+   `/etc/nodkey/credentials` and the unit. You started this command as
+   root, so there is no question on the phone for this install. Setup
+   then checks the version and the unit. It does not start the broker.
+3. Set up the broker by hand. These steps stay yours: they are the gate
+   itself.
+   - The work directory for plain keys. The user `nodkey` and the folders
+     in `/etc/nodkey` are there already, so of
+     [The user and the directories](#the-user-and-the-directories) you
+     need only this:
+
+     ```sh
+     install -d -o root -g root -m 0700 /run/nodkey-setup
+     ```
+
+   - The credentials ([section 3](#encrypted-credentials)), at least the
+     TLS key and the bot token ([section 4](#4-the-telegram-bot)).
+   - A drop-in that loads only the credentials that you made. The unit of
+     the release names more, and systemd does not start the broker when
+     one of the files is missing. Leave the unit itself as it is. For the
+     TLS key and the bot token, write
+     `/etc/systemd/system/nodkey.service.d/credentials.conf`:
+
+     ```ini
+     [Service]
+     LoadCredentialEncrypted=
+     LoadCredentialEncrypted=broker-tls-key:/etc/nodkey/credentials/broker-tls-key.cred
+     LoadCredentialEncrypted=telegram-token:/etc/nodkey/credentials/telegram-token.cred
+     ```
+
+     Commit the same names, in the same order, to `host.yml` of the data
+     repo:
+
+     ```yaml
+     nodkey_version: "1.2.3"
+     nodkey_broker_config: /etc/nodkey/broker.toml
+     nodkey_credentials: [broker-tls-key, telegram-token]
+     ```
+
+     Without `nodkey_credentials`, the commit is refused: Apply would
+     remove the drop-in, and the broker could fail to start. The first
+     Apply writes this file again from `host.yml`, so it restarts the
+     broker, and short grants end.
+   - `/etc/nodkey/broker.toml`, with at least one `[client.NAME]`, and
+     `/etc/nodkey/known_hosts` ([section 7](#7-the-config-file)).
+   - The first start: `systemctl daemon-reload`, then
+     `systemctl enable --now nodkey` ([section 10](#10-start-the-broker)).
+4. Ask for the first commit of the data repo:
+
+   ```sh
+   pullgate status nodkey-host --ask-again
+   ```
+
+   While there is no `broker.toml`, or the broker does not run, a commit
+   gets a notice that says what is missing, and no question. When the
+   check cannot ask systemd (such as in pullgate's check sandbox), a
+   question can come before the broker runs. It then starts with
+   `⚠ a new host: Apply stops with no change if you did not start the
+   broker yet`.
+5. After the first Apply of `nodkey-host`, add the broker config
+   instance. The host is paired already, so `--add` asks for no token:
+
+   ```sh
+   VERSION=1.2.3
+   pullgate bootstrap --add \
+     --recipe "https://github.com/code6x/nodkey/releases/download/v$VERSION/nodkey_${VERSION}_pullgate.tar.gz" \
+     --instance nodkey-broker --repo ssh://git@github.com/owner/broker-config.git
+   ```
+
+Do not give both instances in step 2. The setup of `nodkey-broker` needs a
+broker that runs, so it fails, and then pullgate writes the config of
+neither instance. With `nodkey-broker` first, nodkey is not installed
+either.
+
+Setup installs nodkey only on a host that never had a broker. It installs
+nothing when `nodkey.service` runs or systemd tries to start it, when
+`/etc/nodkey/broker.toml`, `/etc/nodkey/known_hosts` or `/var/lib/nodkey`
+is there, when `/etc/systemd/system/nodkey.service` is there but is not
+the unit of this release, or when a drop-in of an earlier setup is there
+(`credentials.conf` or `ssh-keys.conf`). Install nodkey by hand on such a
+host ([section 2](#2-get-nodkey)). If the install was cut off, run
+the same command again, with the recipe of the same version: it goes on.
+The file
+`/etc/pullgate-recipes/nodkey-host/new-host` marks a new host. The first
+Apply whose playbook passed removes it.
 
 #### Take over a host with an older nodkey
 

@@ -2074,7 +2074,15 @@ What nodkey does:
   all grants end`. A broker that runs an older binary than the file on
   disk (an update by hand with no restart) is restarted by the role,
   and fails `health.sh --binary`; the role never restarts a broker that
-  runs the file on disk with no other change. The playbook runs
+  runs the file on disk with no other change. On a **new host** with no
+  nodkey, the setup of the host instance installs nodkey with no tap:
+  root runs the bootstrap on the host, as with `install.sh` by hand. The
+  code is the checked Ansible recipe of the same version, and its
+  `install.sh` checks the release. No value from the data repo is used.
+  The setup writes no broker config and no credential, starts no broker,
+  and installs nothing on a host where `nodkey.service` runs, or where a
+  broker config, broker state or another unit is there: so it cannot put
+  an older nodkey under a broker that lost its binary. The playbook runs
   outside the tree, with its own `ansible.cfg`. Both applies take one
   lock, so they never restart the broker at the same time.
 What nodkey does not do:
@@ -2461,6 +2469,18 @@ would be open again.
   refuses the mark too, such as one that is read-only, a grant can come
   back: the command, and the alert that the log cannot be written, say to
   run `nodkey revoke --all` after the restart.
+- **A grant that never started.** A crash between the tap and the start of
+  the grant leaves an approving `decision` with no end, also when a Deny
+  or the emergency stop came between them. So a grant opens again only
+  with its `grant_started` entry, which the broker writes just before it
+  answers the client. What remains: a crash between that entry and the
+  answer. The person did approve that grant, the client has no ID or
+  token of it, and the notice after the start lists it as open.
+- **A crash right after a Deny or a Revoke.** Both end grants, and the
+  broker writes their `grant_ended` entries at the tap, before it answers
+  the phone or updates a message. A crash before that leaves the grant
+  open, and the phone shows no answer to the tap. The notice after the
+  start lists the grant.
 - **A use needs its proof.** A use counts only with a `secret_sent` or
   `signed` entry after it, so a crash gives no extra use.
 - **The approvers of now.** A person who left `user_ids` or the
@@ -2485,10 +2505,7 @@ would be open again.
   --all` and the **Revoke all** button end every grant, each with a
   `grant_ended` entry of cause `revoked`, and write a `grants_reset` entry,
   so no grant from before it opens again, also one that was approved but
-  had not started. (One case is left, issue 246: the broker is killed
-  after it writes the `decision` of such an approval behind that
-  `grants_reset`, and before the `denied` entry that follows at once.)
-  The person must use it when
+  had not started. The person must use it when
   they doubt the host, because a restart does not do it any more. The
   button counts only from the first approver, in the private chat, on the
   newest answer to `/grants`, with the random value of that answer, and

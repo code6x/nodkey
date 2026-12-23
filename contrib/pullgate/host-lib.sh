@@ -33,6 +33,17 @@ NKH_VERSION_RE='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
 # host with an older nodkey").
 NKH_OLDEST=0.8.0
 
+# The mark of a new host: setup.sh writes it before it installs nodkey on
+# a host with none, and host-apply.sh removes it after the first Apply
+# whose playbook passed with a broker that runs. One line: "installing
+# X.Y.Z", then "installed X.Y.Z". The check user reads it. No other host
+# has it.
+NKH_NEW_HOST=${NKH_NEW_HOST:-/etc/pullgate-recipes/${PULLGATE_INSTANCE:-nodkey-host}/new-host}
+
+# The state directory of the broker (StateDirectory= of the unit). systemd
+# makes it at the first start of the broker.
+NKH_STATE_DIR=${NKH_STATE_DIR:-/var/lib/nodkey}
+
 # The only broker config of the host. The role checks it with nodkey
 # broker check of the new binary before a restart.
 NKH_BROKER_CONFIG=/etc/nodkey/broker.toml
@@ -95,6 +106,81 @@ nkh_installed() {
 		return 1
 	fi
 	printf '%s\n' "$v"
+}
+
+# nkh_absent: there is no nodkey at all, also no broken link.
+nkh_absent() { [ ! -e "$NKH_NODKEY" ] && [ ! -L "$NKH_NODKEY" ]; }
+
+# nkh_broker_state prints "running" when the broker runs, "stopped" when
+# it does not run and systemd does not try to start it, and "starting" in
+# every other state, such as between two tries of a broker that cannot
+# start. It fails when systemd cannot be asked (such as in pullgate's
+# check sandbox).
+nkh_broker_state() {
+	bs=$(systemctl show -P ActiveState "$NKH_UNIT" 2>/dev/null) || return 1
+	case $bs in
+	"") return 1 ;;
+	inactive | failed) echo stopped ;;
+	active | reloading) echo running ;;
+	*) echo starting ;;
+	esac
+}
+
+# nkh_new_host_mark VERSION prints "installing" or "installed" when the
+# mark of a new host is there for VERSION, and only root can change it.
+# Else it prints nothing and fails.
+nkh_new_host_mark() {
+	# shellcheck disable=SC2046 # the paths have no spaces: they are ours
+	[ -f "$NKH_NEW_HOST" ] && nkh_root_only $(nkh_dirs_of "$NKH_NEW_HOST") >/dev/null || return 1
+	case $(cat "$NKH_NEW_HOST") in
+	"installing $1") echo installing ;;
+	"installed $1") echo installed ;;
+	*) return 1 ;;
+	esac
+}
+
+# nkh_new_host_write STATE VERSION writes the mark, as a new file.
+nkh_new_host_write() {
+	(umask 022 && mkdir -p "${NKH_NEW_HOST%/*}" && printf '%s %s\n' "$1" "$2" >"$NKH_NEW_HOST.new" &&
+		mv -f "$NKH_NEW_HOST.new" "$NKH_NEW_HOST")
+}
+
+# nkh_new_host_creds DATA: on a new host, the owner wrote the drop-in
+# credentials.conf by hand. It fails when that file sets credentials, but
+# DATA has no nodkey_credentials: the role would remove the file, the lines
+# of the unit would count again, and the broker would not start when one of
+# their files is missing. A file that cannot be read counts as missing
+# here: host-apply.sh checks it again as root.
+nkh_new_host_creds() {
+	cc=$NKH_UNIT_FILE.d/credentials.conf
+	grep -q '^[[:space:]]*LoadCredentialEncrypted[[:space:]]*=' "$cc" 2>/dev/null || return 0
+	nc=$(nkh_value "$1" nodkey_credentials) || return 1
+	[ -z "$nc" ] || return 0
+	echo "This is a new host: $cc sets the credentials of the broker, but host.yml has no nodkey_credentials."
+	echo "Apply would remove that file, and the broker could fail to start."
+	echo "Fix: list the same credentials in nodkey_credentials of host.yml (docs/setup.md, \"Set up a new host\")."
+	return 1
+}
+
+# nkh_playbook RECIPE DATA WORK runs broker-host.yml of the checked Ansible
+# recipe RECIPE as root, on this host, with the data file DATA. WORK is a
+# private folder of the caller. Never in the tree of a commit:
+# ansible-playbook reads ansible.cfg from the working directory. The config
+# is ours, and every Ansible path is in WORK.
+nkh_playbook() {
+	(
+		if ! mkdir -p "$3/ansible" || ! printf '[defaults]\nretry_files_enabled = False\n' >"$3/ansible.cfg" || ! cd "$1"; then
+			echo "cannot write $3/ansible.cfg, or cannot enter $1; check the disk and the folder as root"
+			exit 1
+		fi
+		env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+			HOME="$3/ansible" LANG=C.UTF-8 \
+			ANSIBLE_CONFIG="$3/ansible.cfg" ANSIBLE_HOME="$3/ansible" \
+			ANSIBLE_LOCAL_TEMP="$3/ansible/tmp" ANSIBLE_REMOTE_TEMP="$3/ansible/tmp" \
+			ANSIBLE_NOCOLOR=1 \
+			"$NKH_ANSIBLE_PLAYBOOK" -i localhost, --connection local --diff \
+			"$1/playbooks/broker-host.yml" -e "nodkey_data_file=$2"
+	)
 }
 
 # nkh_older A B: version A is older than version B (both X.Y.Z).

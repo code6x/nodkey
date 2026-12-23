@@ -34,6 +34,27 @@ inst=$(nkh_installed) || {
 	echo "$inst"
 	exit 1
 }
+# A new host, where setup.sh installed nodkey: until its broker is set up,
+# an Apply can only fail, so there is no question. When systemd cannot be
+# asked (pullgate's check sandbox), only the config counts here, and the
+# question says what Apply needs. Only the tests set NKH_NEW_CONFIG.
+newhost=
+if nkh_new_host_mark "$inst" >/dev/null; then
+	newhost=1
+	why=
+	cfg=${NKH_NEW_CONFIG:-$NKH_BROKER_CONFIG}
+	if ! [ -f "$cfg" ]; then
+		why="there is no $cfg yet"
+	elif state=$(nkh_broker_state) && [ "$state" != running ]; then
+		why="the broker does not run yet"
+	fi
+	if [ -n "$why" ]; then
+		echo "This is a new host: nodkey $inst is installed, but $why."
+		echo "Fix: as root, set up the broker and start it (docs/setup.md, \"Set up a new host\"),"
+		echo "then run: pullgate status ${PULLGATE_INSTANCE:-nodkey-host} --ask-again"
+		exit 1
+	fi
+fi
 # On a takeover (the installed nodkey is older than this recipe, from
 # NKH_OLDEST on), the Ansible recipe of this recipe's version: the first
 # Apply runs it.
@@ -75,6 +96,7 @@ if [ -n "$takeover" ] && [ "$want" != "$takeover" ]; then
 	echo "Fix host.yml in the data repo: set nodkey_version: \"$takeover\"."
 	exit 1
 fi
+[ -z "$newhost" ] || nkh_new_host_creds "$data" || exit 1
 # The unit and the data keys nodkey_credentials and nodkey_memory_max:
 # an Apply that the role would stop, or that would replace a unit changed
 # by hand and lose credentials, gets no question.

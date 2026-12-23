@@ -61,8 +61,8 @@ func TestStandingGrantIsMade(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the token does not parse: %v", err)
 	}
-	events := requestEvents(e.audit.waitFor(t, 2), pr.RequestID)
-	mustEvents(t, events, "request decision:approve_once")
+	events := requestEvents(e.audit.waitFor(t, 3), pr.RequestID)
+	mustEvents(t, events, "request decision:approve_once grant_started")
 	d := events[1].(audit.Decision)
 	if d.Kind != audit.KindStanding || d.Uses != 2 || d.NotBefore != "2026-10-14T12:00:00Z" || d.NotAfter != "2026-11-14T00:00:00Z" ||
 		strings.Join(d.Windows, "|") != "daily 03:00-05:00|mon,thu 10:30-11:00" || d.GrantID != ans.ID {
@@ -251,8 +251,8 @@ func TestStandingAnswerNotWritten(t *testing.T) {
 	id := e.waitAsked(1)[0].Prompt.RequestID
 	e.tap(id, audit.AnswerApproveOnce)
 	p.wait(t)
-	events := e.audit.waitFor(t, 3)
-	mustEvents(t, events, "request decision:approve_once grant_ended:cancelled")
+	events := e.audit.waitFor(t, 4)
+	mustEvents(t, events, "request decision:approve_once grant_started grant_ended:cancelled")
 	e.clock.Advance(time.Hour)
 	if n := len(e.alarmEntries()); n != 0 {
 		t.Errorf("%d alarms", n)

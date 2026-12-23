@@ -116,7 +116,7 @@ func TestRestoreNotUsed(t *testing.T) {
 		e := preEnv(t)
 		defer e.stop()
 		e.clock.Advance(3 * time.Hour)
-		open, dropped, err := e.core.Restore(log.recs, log.seqOf(t, isDecision))
+		open, dropped, err := e.core.Restore(log.recs, log.seqOf(t, isStarted))
 		if err != nil || len(open) != 0 || len(dropped) != 1 || dropped[0].Reason != approval.DropEnded {
 			t.Fatalf("Restore = %+v, %+v, %v; want the grant dropped as ended", open, dropped, err)
 		}
@@ -139,7 +139,7 @@ func TestRestoreNotUsed(t *testing.T) {
 		e := preEnv(t)
 		defer e.stop()
 		e.clock.Advance(time.Hour)
-		if open, _, _ := e.core.Restore(log.recs, log.seqOf(t, isDecision)); len(open) != 1 {
+		if open, _, _ := e.core.Restore(log.recs, log.seqOf(t, isStarted)); len(open) != 1 {
 			t.Fatal("no grant")
 		}
 		if got := notUsed(e); len(got) != 0 {
@@ -153,7 +153,7 @@ func TestRestoreNotUsed(t *testing.T) {
 		e := preEnv(t)
 		defer e.stop()
 		e.clock.Advance(3 * time.Hour)
-		if open, dropped, _ := e.core.Restore(log.recs, log.seqOf(t, isDecision)); len(open)+len(dropped) != 0 {
+		if open, dropped, _ := e.core.Restore(log.recs, log.seqOf(t, isStarted)); len(open)+len(dropped) != 0 {
 			t.Fatalf("Restore = %+v, %+v; want nothing", open, dropped)
 		}
 		if got := notUsed(e); len(got) != 0 {
@@ -170,7 +170,7 @@ func TestRestoreNotUsedLater(t *testing.T) {
 		log, id := restoreEnv(t)
 		e := preEnv(t)
 		defer e.stop()
-		if open, _, err := e.core.Restore(log.recs, log.seqOf(t, isDecision)); err != nil || len(open) != 1 {
+		if open, _, err := e.core.Restore(log.recs, log.seqOf(t, isStarted)); err != nil || len(open) != 1 {
 			t.Fatalf("Restore = %+v, %v; want the grant", open, err)
 		}
 		e.clock.Advance(2*time.Hour + time.Second)

@@ -2550,6 +2550,14 @@ long grants.
   - A request in parts (section 7, "Approvers of a block") makes a grant
     only with the `decision` of every part. The grant covers the secrets
     of all the parts.
+  - A grant needs its `grant_started` entry, at or before the head entry.
+    The broker writes it after the grant started, just before the answer
+    to the client. Without it, the broker stopped between the tap and the
+    answer, so the client does not know the grant, or a Deny or the
+    emergency stop came first: the grant is dropped. A renewal has none;
+    the entry of its old grant counts for it. A log of version 0.14.0 or
+    older has no such entry, so the first start after an update from it
+    drops the grants from before, once.
   - The approvals must be enough for the config of now: each secret or
     key needs taps by as many approvers of its row as the row asks for
     now. The taps are those of `user_id` or `approved_by`; a person who is
@@ -2564,7 +2572,8 @@ long grants.
   - The rebuild reads only the fields it needs, with a strict decoder.
     Claimed text in an entry never changes what is rebuilt.
 - **Drop checks.** A grant is dropped, with a reason, when: its end passed
-  while the broker was stopped; its secret, key or login item is gone from
+  while the broker was stopped; it has no `grant_started` entry
+  (above); its secret, key or login item is gone from
   the config, or its rule no longer allows that kind of grant; its
   approvals are not enough for the approvers of now; its client is gone; it is a renewal whose old grant ended without a
   handover, and the log has no end for it (cause `stopped`); the log does
@@ -2647,7 +2656,7 @@ and the alarm comes. Run the job as its own system user (see
 - A line is at most 64 KiB. The broker refuses a longer entry, so the
   request is denied.
 - Events: `broker_started`, `config_reloaded`, `request`, `approval`, `decision`, `grant_used`,
-  `grant_ended`, `grant_alarm`, `secret_sent`, `signed`, `denied`, `foreign_tap`, `error`,
+  `grant_started`, `grant_ended`, `grant_alarm`, `secret_sent`, `signed`, `denied`, `foreign_tap`, `error`,
   `log_recovered`, `grants_reset`, `broker_stopped`. Each event about a request holds the
   request ID, the client, the names, the verified host if any, and the
   claimed command and reason (masked as in section 7).
@@ -2696,7 +2705,7 @@ that error drops every grant.
 **The head file.** `audit.jsonl.head` is next to the log, mode `0600`. It
 holds the log ID, the `seq` and the hash of the last grant-making entry:
 an approving or renewing `decision` of kind `preapprove` or `standing`,
-a scheduled or standing `grant_used`, a `grant_ended` of such a grant, a
+a scheduled or standing `grant_used`, a `grant_started` or `grant_ended` of such a grant, a
 `denied` of such a request (its grant did not start),
 or a `grants_reset` (so the next start matches the barrier). A use and an
 end move it too, so an old copy of the log from before a revoke or a use
@@ -2730,6 +2739,7 @@ The fields of each event, after `seq`, `time`, `event` and `prev`:
 | `decision` | the request fields; `user_id`: the Telegram user that answered, or 0 with ntfy; `message_id`: the message of the request (for a request in parts, only in the entry of part 1). A rebuilt grant does not use it yet: after a restart, the Revoke button of the old message is refused, and Revoke all ends the grant (issue 246). It is text, as the approver names the message (for Telegram the chat and the message number, `CHAT:NUMBER`), not the number of `foreign_tap`; `channel`: only with ntfy, `ntfy:` and the answer topic, such as `ntfy:nodkey-answers`; `answer`: `approve_once`, `approve_window`, `deny` or `renew`; `window_minutes` for `approve_window`; `chat_id`: only for an answer in a group chat of a block (section 7, "A group chat for a block"), the ID of that supergroup; `token_hash`: for an approved standing request (`approve_once`), the hash of its first token (in the entry of each part, for a request in parts); a `renew` has none, because the new grant keeps the token of the grant in `renew_of`; for `renew`, the fields of the new standing grant (a new `request_id` and `grant_id`, `not_before` the time of the tap) and `renew_of`, the ID of the grant it renews. For a request in parts (section 7, "Approvers of a block"): one entry for each part that was approved, and one for the Deny that decided it, each with `part` (from 1) and `parts` (the number of parts), and the secrets and `access` of its part only; the approvals of the parts are written also when the request then expired or ended in another way. For an approval of a request or a part that needs more than one approval (section 7, "N of M approvals"): `required_approvals`, the N, and `approved_by`, the user ID of every approver who approved, in order; `user_id` is the last of them, and `answer` and `window_minutes` are what all of them give |
 | `approval` | Telegram only. One approval that counted on a request, or a part of one, that needs taps by more than one approver (section 7, "N of M approvals"), or one Renew tap of a standing grant that needs them: the request fields (for a Renew, those of the grant), `user_id`, `chat_id` for a group chat, `answer` (`approve_once`, `approve_window` or `renew`), `window_minutes`, `renew_of` for a Renew, `approval`: the number of this approval, from 1, `required_approvals`: N, and `part` and `parts` for a request in parts. The entries of a request come after its `request` entry and before its `decision`, also when it then expired or was denied. A Renew tap counts only once its entry is on disk |
 | `grant_used` | the request fields; `via`: `grant`, `never_rule`, `scheduled` or `standing` (then `grant_id` is in the request fields); for `standing` also `new_token_hash` |
+| `grant_started` | the request fields of the `preapprove` or `standing` request, with its `grant_id`: its grant started. Not for a login pre-approval |
 | `grant_ended` | the request fields of the `preapprove` request that made the grant, with its `grant_id`; `cause`: `used_up`, `ended`, `cancelled`, `denied`, `revoked`, `stopped`, `alarm`, `renewed` or `config_changed`; `uses_left`; for `revoked` on Telegram, `user_id`: the approver who tapped Revoke, and `chat_id` when the tap was in a group chat of a block (section 7, "A group chat for a block") |
 | `grant_alarm` | the request fields; `grant_id` (none for an unknown token); `cause`: `old_token`, `over_uses`, `outside_window`, `unknown_token` or `missed_window` |
 | `secret_sent`, `signed` | the request fields |
@@ -2777,17 +2787,23 @@ starts either: then a `denied` entry with cause `limit` follows, and the
 client gets 429. When grants and a "never ask"
 rule allow one request together, it gets two `grant_used` entries, one for
 each, and each lists the secrets it covered. A scheduled grant (section 8)
-never joins them. An approved `preapprove` request hands out nothing, so it ends with its
-`decision`, unless the broker cancels the grant it started because the
-client hung up or the answer failed: then `grant_ended` with cause
-`cancelled` follows. It can also end with `denied` and cause `cancelled`
+never joins them. An approved `preapprove` or `standing` request hands out nothing. It ends
+with `grant_started`, which the broker writes after the grant started and
+before its answer; if it cannot be written, no grant is left (a login
+pre-approval has no such entry, and ends with its `decision`). When the
+broker cancels the grant it started, because the client hung up or the
+answer failed, `grant_ended` with cause `cancelled` follows; for a client
+that hung up before `grant_started`, that entry is left out. It can also end with `denied` and cause `cancelled`
 (the client hung up before the grant started) or `limit` (the end came,
 a Deny came, or the client has too many grants), or, if the approver
 stopped, with `error` and `denied` with cause `error`. The `grant_ended` entry of a
-grant comes when the grant ends. If a request ended it (the last use, or
-a Deny), the entry comes after the entries of that request that the
-approval writes (`request`, `decision`, `grant_used`, `denied`), and
-before `secret_sent` or `signed`, which the broker writes later. It names
+grant comes when the grant ends. For the last use, it comes after the
+entries of that request that the approval writes (`request`,
+`grant_used`), and before `secret_sent` or `signed`, which the broker
+writes later. For a Deny and a Revoke, the broker writes it at the tap,
+before the phone gets its answer; the entries of the denied request come
+later, after its messages are updated. So a crash right after the tap does
+not bring the grant back. It names
 the request that made the grant, not the request that ended it. A Revoke
 tap that counts writes only this entry, with cause `revoked`, and no
 `decision` entry: the cause says who ended the grant, because only the
@@ -5842,6 +5858,41 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
   `⚠ nodkey A → B: Apply updates nodkey` and the line of the restart by
   hand). `setup.sh broker` still needs the version of the recipe: the
   host instance comes first.
+- A **new host** (#254): nodkey is not installed (no file and no link at
+  `/usr/local/bin/nodkey`). The manifest does not name `nodkey` in
+  `requires`, because pullgate checks the programs of all instances
+  before any setup runs; `setup.sh` checks nodkey itself. `setup.sh
+  broker` refuses such a host and names the host instance. `setup.sh host`
+  installs the version of the recipe: `host-get-recipe.sh` gets and checks
+  the Ansible recipe, then the same playbook run as in `host-apply.sh`
+  (`nkh_playbook` in `host-lib.sh`), with a data file that names that
+  version and `nodkey_broker_config: ""`. There is no tap for it: root
+  started the bootstrap on the host. It installs nothing when someone
+  other than root can change the folders of the binary; when
+  `nodkey.service` is in another state than `inactive` or `failed`, or
+  systemd cannot be asked; when `broker.toml`, `known_hosts` or
+  `/var/lib/nodkey` is there (a broker host that lost its binary: a person
+  picks the version); or when another unit file, or a drop-in that the
+  role would remove, is there. After the playbook the version must be
+  the one of the recipe, and the unit the one of the role (`cmp`). It
+  starts no broker. The mark `/etc/pullgate-recipes/NAME/new-host`
+  (`installing X.Y.Z`, then `installed X.Y.Z`; only root can write it)
+  lets the next bootstrap go on after a cut install. While the mark is
+  there and the broker does not run, setup accepts that both config files
+  are missing, and does not run `health.sh`; `host-check.sh` fails a commit
+  while the config is missing or the broker does not run. When it cannot
+  ask systemd, the question starts with `⚠ a new host: Apply stops with no
+  change if you did not start the broker yet`, and `host-apply.sh` does so,
+  as root, before any change. A broker that systemd starts again and again
+  does not count as running. While the mark is there, both scripts also
+  refuse a `host.yml` with no `nodkey_credentials` when the drop-in
+  `credentials.conf`, written by hand, sets credentials: the role would
+  remove it, and the broker could fail to start. The role writes that
+  drop-in again with its own comment lines, so the question shows the
+  restart. The first Apply whose playbook passed removes the mark. A host
+  with nodkey and no mark goes through every check. A mark of another
+  version, while the broker does not run, makes setup name the recipe of
+  that version.
 - **The broker runs the installed binary.** The role, as root, reads
   `/proc/MAINPID/exe` of `nodkey.service`: when it ends in ` (deleted)`,
   or its device and inode are not those of `/usr/local/bin/nodkey`, it

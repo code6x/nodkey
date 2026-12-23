@@ -11,7 +11,7 @@
 #     of each data repo is asked, tapped and applied; the playbook of the
 #     host instance with changed=0; pullgate doctor finds no problem.
 #
-#   sh contrib/pullgate/test/ci.sh DIST VERSION [OLD]
+#   sh contrib/pullgate/test/ci.sh DIST VERSION [OLD | new-host]
 #
 # DIST holds the files of a test build of VERSION:
 #   sh scripts/build-release.sh VERSION DIST
@@ -22,6 +22,10 @@
 # VERSION. Then VERSION must be a published release, newer than OLD: the
 # first Apply gets it from GitHub with "nodkey update" of OLD. It needs
 # network access to GitHub.
+#
+# With new-host, it tests a host with no nodkey (newhost.sh): the setup of
+# the host instance installs nodkey VERSION. Then VERSION must be a
+# published release too: install.sh gets it from GitHub.
 # It runs from the root of the repository, needs Docker, curl and network
 # access (for the image and pullgate), and removes the container and the
 # image that it makes.
@@ -40,8 +44,8 @@ pullgate_sha256=3ec1f734771cad4c0622879a2623e14340164e903d05d6006361b0a3b95350f4
 dist=$1
 v=$2
 old=${3:-}
-[ -z "$old" ] || printf '%s\n' "$old" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+' || {
-	echo "ci.sh: the version OLD '$old' is not X.Y.Z (exit 64)" >&2
+[ -z "$old" ] || [ "$old" = new-host ] || printf '%s\n' "$old" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+' || {
+	echo "ci.sh: the version OLD '$old' is not X.Y.Z or new-host (exit 64)" >&2
 	exit 64
 }
 printf '%s\n' "$v" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+' || {
@@ -94,12 +98,15 @@ docker exec "$ct" install -d -o root -g root -m 0755 /opt/test
 docker cp "$dist" "$ct:/opt/test/dist"
 docker cp contrib/pullgate/test/inside.sh "$ct:/opt/test/inside.sh"
 docker cp contrib/pullgate/test/takeover.sh "$ct:/opt/test/takeover.sh"
+docker cp contrib/pullgate/test/newhost.sh "$ct:/opt/test/newhost.sh"
 docker cp install.sh "$ct:/opt/test/install.sh"
 docker cp contrib/pullgate/test/faketg.py "$ct:/opt/test/faketg.py"
 docker cp "$work/pullgate" "$ct:/usr/local/bin/pullgate"
 docker exec "$ct" sh -c 'chown -R root:root /opt/test /usr/local/bin/pullgate && chmod -R go-w /opt/test && chmod 0755 /usr/local/bin/pullgate'
 docker exec "$ct" pullgate --version
-if [ -n "$old" ]; then
+if [ "$old" = new-host ]; then
+	docker exec "$ct" sh /opt/test/newhost.sh "$v"
+elif [ -n "$old" ]; then
 	docker exec "$ct" sh /opt/test/takeover.sh "$old" "$v"
 else
 	docker exec "$ct" sh /opt/test/inside.sh "$v"

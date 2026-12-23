@@ -12,12 +12,14 @@
 #           recipe of the installed nodkey into /opt. It also takes over
 #           a host with an older nodkey, from NKH_OLDEST on: then it gets
 #           the Ansible recipe of this recipe's version, and the first
-#           Apply updates nodkey to it.
+#           Apply updates nodkey to it. On a new host, with no nodkey,
+#           it installs nodkey of this recipe's version with that Ansible
+#           recipe. It does not start the broker: there is no config yet.
 #
-# It changes nothing on the host, but the Ansible recipe in /opt, and for
-# broker: the host settings (if there are none), the age identity of the
-# host (if there is none) and its recipient (docs/setup.md, "Credentials
-# from the config repo").
+# On a host with nodkey, it changes nothing but the Ansible recipe in
+# /opt, and for broker: the host settings (if there are none), the age
+# identity of the host (if there is none) and its recipient (docs/setup.md,
+# "Credentials from the config repo").
 set -u
 dir=${0%/*}
 . "$dir/lib.sh"
@@ -39,6 +41,12 @@ bad() {
 	failed=1
 }
 
+# stop_failed ends the setup after a PROBLEM.
+stop_failed() {
+	echo "nodkey setup ($name): a check failed; pullgate wrote no config and enabled no unit. Fix each PROBLEM above, then run the same pullgate bootstrap again."
+	exit 1
+}
+
 if [ "$(id -u)" != 0 ] && [ "$NKH_ROOT_UID" = 0 ]; then
 	echo "nodkey setup: run it as root (pullgate bootstrap runs it so)"
 	exit 1
@@ -47,6 +55,137 @@ fi
 # The version of this recipe, from its manifest (pullgate checked that it
 # is the version of the release).
 recipe_v=$(sed -n 's/^version = "\([0-9.]*\)"$/\1/p' "$dir/pullgate-recipe.toml" | head -n 1)
+
+# old_broker_file prints a file of an earlier broker that is there: its
+# config, its known_hosts or its state. It fails when there is none.
+old_broker_file() {
+	for f in "$NKP_ETC/broker.toml" "$NKP_ETC/known_hosts" "$NKH_STATE_DIR"; do
+		if [ -e "$f" ] || [ -L "$f" ]; then
+			printf '%s\n' "$f"
+			return 0
+		fi
+	done
+	return 1
+}
+lost_binary() {
+	bad "$1 is there, but $NKH_NODKEY is not, so this is not a new host. This run installed nothing. Fix: install nodkey as root with install.sh, not older than the version that this host had (docs/setup.md section 2)"
+}
+
+# install_new installs nodkey $recipe_v on a new host, with the Ansible
+# recipe of that version (host-get-recipe.sh checks it first), as the
+# first Apply does, but with no broker config. It is for a host that never
+# had a broker: before it installs anything, it stops when a broker runs,
+# when its config or its state is there, or when a unit or a drop-in is
+# there that the role would replace or remove.
+install_new() {
+	# shellcheck disable=SC2046 # the paths have no spaces: they are ours
+	why=$(nkh_root_only $(nkh_dirs_of "${NKH_NODKEY%/*}")) || {
+		bad "$why. This run installed nothing. Fix: as root, make it a folder of root that no group and no others can write"
+		return 1
+	}
+	state=$(nkh_broker_state) || {
+		bad "cannot ask systemd whether $NKH_UNIT runs. This run installed nothing. Fix: check it as root with systemctl status $NKH_UNIT"
+		return 1
+	}
+	[ "$state" = stopped ] || {
+		bad "$NKH_UNIT runs, or systemd tries to start it, so this is not a new host. This run installed nothing. Fix: check it as root with systemctl status $NKH_UNIT, and install nodkey with install.sh (docs/setup.md section 2)"
+		return 1
+	}
+	# A broker host that lost its nodkey file: a person installs the
+	# version that it had, or a newer one.
+	if nkh_absent && f=$(old_broker_file); then
+		lost_binary "$f"
+		return 1
+	fi
+	for f in credentials.conf ssh-keys.conf; do
+		if [ -e "$NKH_UNIT_FILE.d/$f" ] || [ -L "$NKH_UNIT_FILE.d/$f" ]; then
+			# An install that was cut off: only this setup can finish it.
+			if nkh_new_host_mark "$recipe_v" >/dev/null; then
+				bad "the install of nodkey $recipe_v was cut off, and $NKH_UNIT_FILE.d/$f is there: the install would remove it. This run changed nothing. Fix: as root, move the file out of that folder, run the same pullgate bootstrap again, then put it back"
+				return 1
+			fi
+			bad "$NKH_UNIT_FILE.d/$f is there, a drop-in of an earlier setup, so this is not a new host. This run installed nothing. Fix: as root, move it away, or install nodkey with install.sh (docs/setup.md section 2)"
+			return 1
+		fi
+	done
+	if ! out=$("$dir/host-get-recipe.sh" "$recipe_v" 2>&1) || ! rec=$(nkh_recipe "$recipe_v"); then
+		printf '%s\n' "$out"
+		bad "host-get-recipe.sh $recipe_v failed (above). This run installed nothing. Fix what it says, then run pullgate bootstrap again"
+		return 1
+	fi
+	unit=$rec/roles/nodkey/files/nodkey.service
+	if [ -L "$NKH_UNIT_FILE" ] || { [ -e "$NKH_UNIT_FILE" ] && ! cmp -s "$unit" "$NKH_UNIT_FILE"; }; then
+		if nkh_new_host_mark "$recipe_v" >/dev/null; then
+			bad "the install of nodkey $recipe_v was cut off, and $NKH_UNIT_FILE is not the unit of nodkey $recipe_v. This run changed nothing. Fix: as root, move it away (keep your changes in a drop-in, docs/setup.md section 8), then run the same pullgate bootstrap again"
+			return 1
+		fi
+		bad "$NKH_UNIT_FILE is there, but it is not the unit of nodkey $recipe_v, so this is not a new host. This run installed nothing. Fix: as root, move it away (keep your changes in a drop-in, docs/setup.md section 8), or install nodkey with install.sh (docs/setup.md section 2)"
+		return 1
+	fi
+	work=$(mktemp -d /tmp/nodkey-host-setup.XXXXXX) || {
+		bad "cannot make a temporary directory in /tmp. Fix: check /tmp as root"
+		return 1
+	}
+	trap 'rm -rf "$work"' EXIT
+	# From here on, a run that was cut off goes on at the next bootstrap.
+	if ! nkh_new_host_write installing "$recipe_v" ||
+		! printf 'nodkey_version: "%s"\nnodkey_broker_config: ""\n' "$recipe_v" >"$work/host.yml"; then
+		bad "cannot write $NKH_NEW_HOST or $work/host.yml. This run installed nothing. Fix: check the disk as root"
+		return 1
+	fi
+	echo "nodkey setup ($name): installing nodkey $recipe_v with $rec/playbooks/broker-host.yml"
+	if ! nkh_playbook "$rec" "$work/host.yml" "$work" >"$work/out" 2>&1; then
+		cat "$work/out"
+		bad "the playbook that installs nodkey $recipe_v failed (above). Fix what it says, then run the same pullgate bootstrap again: it goes on with the install"
+		return 1
+	fi
+	if ! got=$(nkh_installed) || [ "$got" != "$recipe_v" ]; then
+		bad "the playbook passed, but nodkey $recipe_v is not installed: $got. Fix: check $NKH_NODKEY as root, then run pullgate bootstrap again"
+		return 1
+	fi
+	if [ -L "$NKH_UNIT_FILE" ] || ! cmp -s "$unit" "$NKH_UNIT_FILE"; then
+		bad "the playbook passed, but $NKH_UNIT_FILE is not the unit of nodkey $recipe_v. Fix: check it as root, then run pullgate bootstrap again"
+		return 1
+	fi
+	nkh_new_host_write installed "$recipe_v" || {
+		bad "cannot write $NKH_NEW_HOST. Fix: check the disk as root, then run pullgate bootstrap again"
+		return 1
+	}
+	ok "nodkey $recipe_v and its unit are installed; the broker was not started"
+}
+
+# 0. A new host. newhost is set while nodkey comes from this setup and its
+# broker does not run yet: then the config may be missing (step 2), and
+# there is no broker to check (step 6). The mark in NKH_NEW_HOST says so
+# at the next bootstrap too; a host with nodkey and no mark goes through
+# every check below.
+newhost=
+if nkh_absent; then
+	if [ "$role" = broker ]; then
+		if f=$(old_broker_file); then
+			lost_binary "$f"
+			stop_failed
+		fi
+		bad "nodkey is not installed. Fix: set up the host instance first, with only the line --instance nodkey-host: its setup installs nodkey $recipe_v (or install nodkey as root with install.sh, docs/setup.md section 2). Then set up the broker and start it, and add this instance (docs/setup.md, \"Set up a new host\")"
+		stop_failed
+	fi
+	nkh_recipe_version >/dev/null || {
+		bad "$(nkh_recipe_version)"
+		stop_failed
+	}
+	install_new || stop_failed
+	newhost=1
+elif [ "$role" = host ] && mark=$(nkh_new_host_mark "$recipe_v") && [ "$(nkh_installed)" = "$recipe_v" ] && [ "$(nkh_broker_state)" = stopped ]; then
+	if [ "$mark" = installing ]; then
+		install_new || stop_failed
+	fi
+	newhost=1
+elif [ "$role" = host ] && got=$(nkh_installed) && [ "$got" != "$recipe_v" ] && nkh_new_host_mark "$got" >/dev/null && [ "$(nkh_broker_state)" = stopped ]; then
+	# The setup of another version began here, and the broker was never
+	# started: that version goes on.
+	bad "the setup of this new host began with nodkey $got, and its broker does not run yet, but this is the recipe of nodkey $recipe_v. Fix: give the recipe of $got, https://github.com/code6x/nodkey/releases/download/v$got/nodkey_${got}_pullgate.tar.gz; a newer version comes later, in a commit of host.yml"
+	stop_failed
+fi
 
 # 1. The installed nodkey is the version of this recipe: a script of a
 # new version never runs with an older nodkey. Only the host instance
@@ -78,7 +217,16 @@ fi
 
 # 2. The live config: both files, and the two lines at its top that the
 # scripts read.
-if why=$(nkp_files_ok "$NKP_ETC"); then
+noconfig=
+if [ -n "$newhost" ]; then
+	noconfig=1
+	for f in $NKP_FILES; do
+		if [ -e "$NKP_ETC/$f" ] || [ -L "$NKP_ETC/$f" ]; then noconfig=; fi
+	done
+fi
+if [ -n "$noconfig" ]; then
+	echo "nodkey setup ($name): note: a new host: there is no broker config in $NKP_ETC yet"
+elif why=$(nkp_files_ok "$NKP_ETC"); then
 	ok "$NKP_ETC/broker.toml and $NKP_ETC/known_hosts are plain files"
 	kh=$(nkp_top_key "$NKP_ETC/broker.toml" known_hosts) || kh=
 	if [ "$kh" = "$NKP_ETC/known_hosts" ]; then
@@ -210,7 +358,17 @@ if [ "$role" = broker ]; then
 fi
 
 # 6. The broker runs the live config: the health check of both instances.
-if [ "$failed" = 0 ]; then
+if [ "$failed" = 0 ] && [ -n "$newhost" ]; then
+	echo "nodkey setup ($name): note: the broker does not run yet, so it was not checked. As root, do these steps next"
+	echo "  (docs/setup.md, \"Set up a new host\"):"
+	echo "  1. Put the credentials into $NKP_CREDENTIALS. Write a drop-in $NKH_UNIT_FILE.d/credentials.conf"
+	echo "     that loads only these, and list them in nodkey_credentials of host.yml: the broker does not start"
+	echo "     when a credential that its unit names is missing."
+	echo "  2. Write $NKP_ETC/broker.toml, with at least one [client.NAME], and $NKP_ETC/known_hosts."
+	echo "  3. Start the broker: systemctl daemon-reload, then systemctl enable --now $NKH_UNIT"
+	echo "  4. Ask for the first commit: pullgate status $name --ask-again"
+	echo "  Before that, a commit of the data repo gets a notice, or a question whose Apply changes nothing."
+elif [ "$failed" = 0 ]; then
 	if out=$("$dir/health.sh" 2>&1); then
 		ok "health.sh: ${out#nodkey health: }"
 	else
@@ -218,8 +376,5 @@ if [ "$failed" = 0 ]; then
 	fi
 fi
 
-if [ "$failed" != 0 ]; then
-	echo "nodkey setup ($name): a check failed; pullgate wrote no config and enabled no unit. Fix each PROBLEM above, then run the same pullgate bootstrap again."
-	exit 1
-fi
+[ "$failed" = 0 ] || stop_failed
 echo "nodkey setup ($name): every check passed"

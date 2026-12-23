@@ -30,7 +30,6 @@ fail() {
 [ "$(id -u)" = 0 ] || [ "$NKH_ROOT_UID" != 0 ] || fail "run it as root (pullgate runs it so)"
 work=$(mktemp -d /tmp/nodkey-host-apply.XXXXXX) || fail "cannot make a temporary directory in /tmp"
 trap 'rm -rf "$work"' EXIT
-mkdir "$work/ansible" || fail "cannot make $work/ansible"
 
 # A private copy: the playbook copies it again, and checks that copy.
 nkh_plain "$new/host.yml" || fail "fix the data repo"
@@ -48,6 +47,14 @@ why=$(nkh_rules "$data") || fail "$why"
 want=$(nkh_version "$data") || fail "$want"
 if [ -n "$takeover" ] && [ "$want" != "$takeover" ]; then
 	fail "nodkey $inst is installed, and this instance runs the recipe of nodkey $takeover: until its first Apply, nodkey_version must be \"$takeover\"; fix host.yml with a new commit. Nothing was changed"
+fi
+
+# A new host, where setup.sh installed nodkey: the owner starts the broker
+# first. Else the playbook could pass, and only the health check fail.
+if nkh_new_host_mark "$inst" >/dev/null; then
+	[ "$(nkh_broker_state)" = running ] ||
+		fail "this is a new host, and $NKH_UNIT does not run yet (or systemd cannot be asked). Fix: as root, set up the broker and start it (docs/setup.md, \"Set up a new host\"), then run: pullgate status $self --resume --ask-again. Nothing was changed"
+	why=$(nkh_new_host_creds "$data") || fail "$why Nothing was changed"
 fi
 
 # The pullgate instances of this recipe, and those of them that do not
@@ -71,18 +78,8 @@ if [ -n "$move" ]; then
 fi
 recipe=$(nkh_recipe "$want") || fail "$recipe"
 
-# Never in the tree: ansible-playbook reads ansible.cfg from the working
-# directory. The config is ours, and every Ansible path is in $work.
-printf '[defaults]\nretry_files_enabled = False\n' >"$work/ansible.cfg"
-cd "$recipe" || fail "cannot enter $recipe"
 echo "nodkey host apply: ansible-playbook -i localhost, --connection local --diff $recipe/playbooks/broker-host.yml"
-env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-	HOME="$work/ansible" LANG=C.UTF-8 \
-	ANSIBLE_CONFIG="$work/ansible.cfg" ANSIBLE_HOME="$work/ansible" \
-	ANSIBLE_LOCAL_TEMP="$work/ansible/tmp" ANSIBLE_REMOTE_TEMP="$work/ansible/tmp" \
-	ANSIBLE_NOCOLOR=1 \
-	"$NKH_ANSIBLE_PLAYBOOK" -i localhost, --connection local --diff \
-	"$recipe/playbooks/broker-host.yml" -e "nodkey_data_file=$data" ||
+nkh_playbook "$recipe" "$data" "$work" ||
 	fail "the playbook failed; the instance pauses at this commit, and the pullgate instances stay on the recipe they had. Read the lines above (journalctl -t pullgate), then fix it with a new commit"
 
 # The recipe of the pullgate instances goes with the binary. Only after
@@ -95,5 +92,7 @@ if [ -n "$move" ]; then
 		echo "nodkey host apply: the pullgate instance $name now runs the recipe of nodkey $want"
 	done
 fi
+# Also a mark of another version: a new version that failed part way.
+rm -f "$NKH_NEW_HOST" || fail "nodkey $want is installed, but $NKH_NEW_HOST cannot be removed; remove it as root"
 echo "nodkey host apply: done, nodkey $want"
 report "nodkey host apply: done, nodkey $want"

@@ -44,7 +44,7 @@ func partsLog(t *testing.T, e *env, r *approval.Request) (*recordLog, string) {
 	}
 	res := mustResult(t, ch)
 	checkAllowed(t, res)
-	log.add(res.Events()...)
+	log.addGrant(res)
 	return log, res.GrantID
 }
 
@@ -58,12 +58,12 @@ func TestRestoreParts(t *testing.T) {
 		open  int
 		drops int
 	}{
-		{"all parts", (*recordLog).lastDecision, 1, 0},
+		{"all parts", func(l *recordLog) uint64 { return l.lastDecision() + 1 }, 1, 0}, // its grant_started
 		{"last part after the head", func(l *recordLog) uint64 { return l.lastDecision() - 1 }, 0, 1},
 		{"last part missing", func(l *recordLog) uint64 {
 			n := l.lastDecision()
-			l.recs = l.recs[:n-1] // the decision is the last entry
-			return n - 1
+			l.recs = slices.Delete(l.recs, int(n)-1, int(n)) //nolint:gosec // G115: a small number
+			return n                                         // the grant_started entry
 		}, 0, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -105,7 +105,7 @@ func TestRestorePartsStanding(t *testing.T) {
 		log, id := partsLog(t, standEnv(t, edit), standReq("laptop", tok, "db-password", "github-token"))
 		e := standEnv(t, edit)
 		defer e.stop()
-		open, dropped, err := e.core.Restore(log.recs, log.lastDecision())
+		open, dropped, err := e.core.Restore(log.recs, log.seqOf(t, isStarted))
 		if err != nil || len(open) != 1 || len(dropped) != 0 || open[0].Subject.GrantID != id {
 			t.Fatalf("Restore = %+v, %+v, %v; want the standing grant", open, dropped, err)
 		}
@@ -149,12 +149,12 @@ func TestRestoreApprovalsOfNow(t *testing.T) {
 				if err := as(old, 1, bea, audit.AnswerApproveOnce); err != nil {
 					t.Fatal(err)
 				}
-				log.add(mustResult(t, ch).Events()...)
+				log.addGrant(mustResult(t, ch))
 				old.stop()
 
 				e := preEnv(t, base, tc.edit)
 				defer e.stop()
-				open, dropped, err := e.core.Restore(log.recs, log.lastDecision())
+				open, dropped, err := e.core.Restore(log.recs, log.seqOf(t, isStarted))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -193,12 +193,12 @@ func TestRestoreChannelOfNow(t *testing.T) {
 				if err := as(old, 1, tc.user, audit.AnswerApproveOnce); err != nil {
 					t.Fatal(err)
 				}
-				log.add(mustResult(t, ch).Events()...)
+				log.addGrant(mustResult(t, ch))
 				old.stop()
 
 				e := preEnv(t, tc.now)
 				defer e.stop()
-				open, dropped, err := e.core.Restore(log.recs, log.lastDecision())
+				open, dropped, err := e.core.Restore(log.recs, log.seqOf(t, isStarted))
 				if err != nil || (len(open) == 1) != tc.open || (len(dropped) == 0) != tc.open {
 					t.Errorf("Restore = %+v, %+v, %v; want open %v", open, dropped, err, tc.open)
 				}
