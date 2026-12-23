@@ -204,3 +204,95 @@ func reopen(t *testing.T, path string, _ *testLog) *testLog {
 	t.Helper()
 	return mustOpen(t, path, testHooks())
 }
+
+// tornRestart appends torn bytes to the log at path, as a power cut leaves
+// them, and opens it again at the time now, so that Open writes a
+// log_recovered entry with that time.
+func tornRestart(t *testing.T, path string, now time.Time) {
+	t.Helper()
+	b, err := os.ReadFile(path) //nolint:gosec // G304: a file in the test's own temporary directory.
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, path, append(b, `{"seq":4,"ti`...))
+	h := testHooks()
+	h.now = func() time.Time { return now }
+	l := mustOpen(t, path, h)
+	if len(l.alerts) != 1 {
+		t.Fatalf("%d torn line alerts, want 1", len(l.alerts))
+	}
+	_ = l.Close()
+}
+
+// TestReadForRestoreClockAfterATornLine: the clock is compared with the
+// last entry before the crash, not with the log_recovered entry that the
+// start itself wrote.
+func TestReadForRestoreClockAfterATornLine(t *testing.T) {
+	path, l, _ := restoreLog(t)
+	_ = l.Close()
+	early := testTime.Add(-time.Hour)
+	tornRestart(t, path, early)
+	if _, cause := readForRestoreCause(t, path, early); cause != ResetClock {
+		t.Errorf("a clock set back over a torn line: cause %q, want %q", cause, ResetClock)
+	}
+
+	path, l, _ = restoreLog(t)
+	_ = l.Close()
+	late := testTime.Add(time.Hour)
+	tornRestart(t, path, late)
+	got, cause := readForRestoreCause(t, path, late)
+	if at, ok := LastBeforeRecovery(got.Records); cause != "" || !ok || !at.Equal(testTime) {
+		t.Errorf("a right clock: cause %q, last entry before the crash %v (%v); want none, %v", cause, at, ok, testTime)
+	}
+	// The start with the early clock wrote its broker_started, and lost its
+	// grants_reset.
+	path2, l, _ := restoreLog(t)
+	_ = l.Close()
+	h := testHooks()
+	h.now = func() time.Time { return early }
+	l = mustOpen(t, path2, h)
+	mustAppend(t, l, BrokerStarted{Version: "1.2.0"})
+	_ = l.Close()
+	tornRestart(t, path2, early)
+	if _, cause := readForRestoreCause(t, path2, early); cause != ResetClock {
+		t.Errorf("a clock set back, after a start that lost its grants_reset: cause %q, want %q", cause, ResetClock)
+	}
+	// A clock earlier than the first of two log_recovered entries.
+	path3, l, _ := restoreLog(t)
+	_ = l.Close()
+	tornRestart(t, path3, late)
+	tornRestart(t, path3, testTime)
+	if _, cause := readForRestoreCause(t, path3, testTime); cause != ResetClock {
+		t.Errorf("a clock before the first of two log_recovered entries: cause %q, want %q", cause, ResetClock)
+	}
+	// A clock earlier than the log_recovered entry of an earlier start.
+	if _, cause := readForRestoreCause(t, path, testTime); cause != ResetClock {
+		t.Errorf("a clock before the log_recovered entry: cause %q, want %q", cause, ResetClock)
+	}
+}
+
+// TestReadForRestoreOldFormatBeforeBarrier: once a grants_reset is after an
+// entry that does not decode, the next start finds nothing wrong.
+func TestReadForRestoreOldFormatBeforeBarrier(t *testing.T) {
+	path, l, _ := restoreLog(t)
+	_ = l.Close()
+	b, err := os.ReadFile(path) //nolint:gosec // G304: a file in the test's own temporary directory.
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := appendLine(nil, l.last.Seq+1, testTime, "future_event", l.last.Hash, []byte(`{"x":1}`))
+	writeFile(t, path, append(append(b, line...), '\n'))
+	if _, cause := readForRestoreCause(t, path, testTime); cause != ResetFormat {
+		t.Fatalf("cause %q, want %q", cause, ResetFormat)
+	}
+	l2 := reopen(t, path, l)
+	reset, err := l2.Append(GrantsReset{Cause: ResetFormat})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = l2.Close()
+	got, cause := readForRestoreCause(t, path, testTime)
+	if cause != "" || got.Head != reset.Seq {
+		t.Errorf("the start after the barrier: head %d, cause %q; want head %d and no cause", got.Head, cause, reset.Seq)
+	}
+}

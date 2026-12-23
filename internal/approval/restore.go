@@ -226,13 +226,14 @@ func (c *Core) Restore(recs []audit.Record, head uint64) (open, dropped []Restor
 		}
 	}
 	now := c.now()
-	// since is when the broker stopped: the time of the last entry. The
+	// since is when the broker stopped: the time of the last entry, but not
+	// of a log_recovered entry, which this start wrote. The
 	// windows and ends between it and now passed while the broker was
 	// stopped (DESIGN.md section 8, "Windows missed while stopped").
 	since := now.wall
 	// The log holds UTC times; the windows are in the clock's own zone.
-	if n := len(recs); n > 0 && recs[n-1].Time.Before(since) {
-		since = recs[n-1].Time.In(since.Location())
+	if last, ok := audit.LastBeforeRecovery(recs); ok && last.Before(since) {
+		since = last.In(since.Location())
 	}
 	for _, id := range order {
 		lg := grants[id]
