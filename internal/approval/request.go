@@ -177,6 +177,9 @@ type Result struct {
 	vias      []audit.Via        // what allowed each secret or key without a tap
 	windows   []windowGrant      // the grants of the approve_window answers, one per part
 	seq       uint64             // the number of the answer (see Core.decisions)
+	// spentID is the scheduled grant that lost a use to this denied
+	// request: its notice may have gone out (notify).
+	spentID string
 	// firstSeq is the number of the oldest approval that an allowed
 	// request needed: RevokeAll after it stops a scheduled grant.
 	firstSeq uint64
@@ -211,7 +214,8 @@ type Result struct {
 //     grant_used entry for each of the three that was used, with the
 //     secrets it covered;
 //   - if it was denied without an answer, for cause error an error entry,
-//     then a denied entry.
+//     then a denied entry. If it took a use of a scheduled grant (its
+//     notice failed), a grant_used entry comes before them.
 //
 // The grant_ended entry of a scheduled grant whose last use this request
 // took comes last in Events, so it follows the entries above. The entries
@@ -295,6 +299,11 @@ func (r *Result) mainEvents() []audit.Event {
 			events = append(events, gu)
 		}
 	default:
+		if r.spentID != "" {
+			s := r.Subject
+			s.GrantID = r.spentID
+			events = append(events, audit.GrantUsed{Subject: s, Via: audit.ViaScheduled})
+		}
 		if r.Cause == audit.CauseError && r.ErrorCode != "" {
 			events = append(events, audit.Failure{Subject: r.Subject, Code: r.ErrorCode})
 		}

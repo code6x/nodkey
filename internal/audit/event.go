@@ -333,7 +333,7 @@ type Decision struct {
 	// MessageID names the message that was answered, as the approver
 	// named it: for Telegram the chat and the message number, for ntfy
 	// the message ID. For a request in parts, only the entry of part 1
-	// has it. A rebuilt grant does not use it yet (issue 246).
+	// has it. A rebuilt grant uses it for its Revoke button.
 	MessageID string `json:"message_id,omitempty"`
 	// TokenHash is the SHA-256 hash of the first token of a standing
 	// grant, in hex, for an approved KindStanding request only. Never the

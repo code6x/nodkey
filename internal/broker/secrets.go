@@ -111,7 +111,7 @@ func (rq *request) secrets(ctx context.Context, r *http.Request) {
 		rq.cancelled()
 		return
 	}
-	if !rq.handOut(rc, audit.SecretSent{Subject: rq.sub}) {
+	if !rq.handOut(rc, audit.SecretSent{Subject: rq.usedSubject(res)}) {
 		return
 	}
 	rq.answered = true
