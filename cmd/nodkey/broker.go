@@ -440,7 +440,7 @@ func (b *brokerParts) start(ctx context.Context, path string) error {
 	}
 	b.ch = ch
 	approver := ch.approver
-	core, err := approval.New(cfg, approver, approval.Options{Logger: b.log})
+	core, err := approval.New(cfg, approver, approval.Options{Logger: b.log, KeyFingerprint: svc.KeyFingerprint})
 	if err != nil {
 		return err
 	}

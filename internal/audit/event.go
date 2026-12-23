@@ -339,6 +339,12 @@ type Decision struct {
 	// grant, in hex, for an approved KindStanding request only. Never the
 	// token itself.
 	TokenHash string `json:"token_hash,omitempty"`
+	// ScopeSHA256 is the SHA-256, in hex, of what the names of the grant
+	// mean at the approval: the client's TLS key, the store items, the SSH
+	// key and the host keys. It is set on an approval of a KindPreapprove
+	// or KindStanding request and on a Renew. After a restart, only a grant
+	// whose names mean the same opens again. It holds no secret value.
+	ScopeSHA256 string `json:"scope_sha256,omitempty"`
 	// Part and Parts are set for a request in parts (DESIGN.md section 7,
 	// "Approvers of a block"): the part that the answer was on, from 1,
 	// and the number of parts. The secrets are those of the part. Both
@@ -903,6 +909,9 @@ func (e Decision) validate() error {
 		}
 	default:
 		return errors.New("answer is not known")
+	}
+	if e.ScopeSHA256 != "" && (!isHex64(e.ScopeSHA256) || !e.Kind.IsPreapprove() || (e.Answer != AnswerApproveOnce && e.Answer != AnswerRenew)) {
+		return errors.New("scope_sha256 is 64 hex digits, on an approval or a Renew of a scheduled or standing grant")
 	}
 	if e.RequiredApprovals == 0 && e.ApprovedBy == nil {
 		return nil

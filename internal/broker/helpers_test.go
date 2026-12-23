@@ -566,7 +566,9 @@ func newEnv(t *testing.T, opts envOptions) *env {
 		}
 		e.userKeys[name] = signer
 	}
-	core, err := approval.New(e.cfg, e.approver, approval.Options{Clock: e.clock})
+	core, err := approval.New(e.cfg, e.approver, approval.Options{Clock: e.clock, KeyFingerprint: func(name string) string {
+		return e.svc.KeyFingerprint(name)
+	}})
 	if err != nil {
 		t.Fatal(err)
 	}

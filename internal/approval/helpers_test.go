@@ -116,11 +116,12 @@ func testConfig(t testing.TB) (*config.Broker, hosts) {
 		Clients: map[string]config.Client{
 			"laptop": {Name: "laptop"}, "build": {Name: "build"}, "ci": {Name: "ci"},
 		},
+		Stores: map[string]config.Store{"main": {Name: "main", Type: config.StoreBWS}},
 		Secrets: map[string]config.Secret{
-			"github-token": {Name: "github-token", Clients: []string{"laptop", "build"}, Rule: window(15 * time.Minute)},
-			"npm-token":    {Name: "npm-token", Clients: []string{"laptop"}, Rule: window(5 * time.Minute)},
-			"db-password":  {Name: "db-password", Clients: []string{"laptop"}, Rule: always},
-			"backup-token": {Name: "backup-token", Clients: []string{"ci"}, Rule: never},
+			"github-token": {Name: "github-token", Store: "main", ID: "00000001-0000-4000-8000-000000000000", Clients: []string{"laptop", "build"}, Rule: window(15 * time.Minute)},
+			"npm-token":    {Name: "npm-token", Store: "main", ID: "00000002-0000-4000-8000-000000000000", Clients: []string{"laptop"}, Rule: window(5 * time.Minute)},
+			"db-password":  {Name: "db-password", Store: "main", ID: "00000003-0000-4000-8000-000000000000", Clients: []string{"laptop"}, Rule: always},
+			"backup-token": {Name: "backup-token", Store: "main", ID: "00000004-0000-4000-8000-000000000000", Clients: []string{"ci"}, Rule: never},
 		},
 		Keys: map[string]config.Key{
 			"deploy": {Name: "deploy", Clients: []string{"laptop", "build"}, Rule: window(15 * time.Minute)},
@@ -175,7 +176,7 @@ func newEnv(t *testing.T, edit func(*config.Broker)) *env {
 func newEnvWith(t *testing.T, cfg *config.Broker, h hosts, clock *approvaltest.Clock) *env {
 	t.Helper()
 	fake := approvaltest.NewApprover(approverID)
-	core, err := approval.New(cfg, fake, approval.Options{Clock: clock})
+	core, err := approval.New(cfg, fake, approval.Options{Clock: clock, KeyFingerprint: testKeyFingerprint})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -372,3 +373,7 @@ func parseHours(t testing.TB, s string) config.Hours {
 	clock := func(h, m int) time.Duration { return time.Duration(h)*time.Hour + time.Duration(m)*time.Minute }
 	return config.Hours{From: clock(h1, m1), To: clock(h2, m2)}
 }
+
+// testKeyFingerprint is approval.Options.KeyFingerprint of the test core:
+// each key keeps its fingerprint across a restart.
+func testKeyFingerprint(name string) string { return "SHA256:" + name }
