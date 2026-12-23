@@ -66,40 +66,13 @@ elif rec=$(nkh_recipe "$inst" 2>/dev/null); then
 	fi
 fi
 
-# The SSH keys of the broker: a change of nodkey_ssh_keys or
-# nodkey_ssh_key_with_key rewrites the drop-in of the unit, so the role
-# restarts the broker; a new name also makes a new key on the broker.
-# On the first apply, a list that is not empty counts as a change. The
-# names are safe to show: check-data allows only [a-z0-9-].
-# It prints "same" or "changed", then the new names, if any.
-keys=$("$NKH_PYTHON" -I -c '
-import sys, yaml
-def load(p):
-    with open(p, encoding="utf-8") as f:
-        d = yaml.safe_load(f)
-    return d if isinstance(d, dict) else {}
-new = load(sys.argv[1])
-old = load(sys.argv[2]) if sys.argv[2] else None
-nk = new.get("nodkey_ssh_keys") or []
-if old is None:
-    print("changed" if nk else "same")
-    ok = set()
-else:
-    ok = {k.get("name") for k in (old.get("nodkey_ssh_keys") or [])}
-    same = (old.get("nodkey_ssh_keys") or []) == nk and old.get("nodkey_ssh_key_with_key") == new.get("nodkey_ssh_key_with_key")
-    print("same" if same else "changed")
-print(" ".join(k.get("name", "") for k in nk if k.get("name") not in ok))
-' "$data" "$oldfile") || exit 1
-keys_changed=${keys%%
-*}
-
-# The credentials and MemoryMax of the data: a change rewrites the
-# drop-in credentials.conf, so the role restarts the broker. host-unit.py
+# The credentials, MemoryMax and SSH keys of the data: when the lines of a
+# drop-in of the role on the host (credentials.conf, ssh-keys.conf) are not
+# the ones of the data, the role writes it again and restarts the broker. host-unit.py
 # prints "same" or "changed", then its ⚠ lines, then its other lines.
 unitdata=$("$NKH_PYTHON" -I "${0%/*}/host-unit.py" summary "$data" "${oldfile:--}" "$NKH_UNIT_FILE" "$recunit") || exit 1
 unitdata_changed=${unitdata%%
 *}
-keys_new=$(printf '%s\n' "$keys" | sed -n 2p)
 
 # A held commit: its apply stopped part way. The role may have a restart
 # due, and the next apply does it. So this line comes first, on every
@@ -114,7 +87,7 @@ if [ -n "$takeover" ]; then
 	else
 		echo "⚠ nodkey $inst → $want: Apply updates nodkey and restarts the broker; all grants end"
 	fi
-elif [ "$want" != "$inst" ] || [ "$prev" != "$inst" ] || [ "$unit" = new ] || [ "$keys_changed" = changed ] || [ "$unitdata_changed" = changed ] || [ -n "$stale" ]; then
+elif [ "$want" != "$inst" ] || [ "$prev" != "$inst" ] || [ "$unit" = new ] || [ "$unitdata_changed" = changed ] || [ -n "$stale" ]; then
 	if [ "$restart" = false ]; then
 		echo "⚠ a broker restart is due, but nodkey_restart is false: the broker runs as before until you restart it by hand (short grants end then)"
 	else
@@ -122,9 +95,6 @@ elif [ "$want" != "$inst" ] || [ "$prev" != "$inst" ] || [ "$unit" = new ] || [ 
 	fi
 fi
 printf '%s\n' "$unitdata" | sed -n '2,$p' | grep '^⚠' || :
-if [ -n "$keys_new" ]; then
-	echo "⚠ new SSH keys made on the broker: $keys_new"
-fi
 if [ "$unit" = new ] && [ "$want" = "$inst" ]; then
 	echo "$NKH_UNIT_FILE is not the unit of nodkey $want: Apply installs it."
 fi

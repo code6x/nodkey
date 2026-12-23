@@ -1,5 +1,5 @@
-"""host-unit.py: the unit of the broker and the data keys nodkey_credentials
-and nodkey_memory_max, for the host instance of the pullgate recipe of
+"""host-unit.py: the unit of the broker and the data keys nodkey_credentials,
+nodkey_memory_max and nodkey_ssh_keys, for the host instance of the pullgate recipe of
 nodkey (docs/setup.md, "The host instance"). host-summary.sh and setup.sh
 run it with python3 -I. It only reads files.
 
@@ -11,7 +11,7 @@ check fails (exit 1) when the Apply of NEW_YML would stop before any
 change, or would replace a unit changed by hand and lose credentials.
 
 It reads the unit file and the drop-ins in LIVE_UNIT.d/*.conf, as systemd
-does for these two settings, as the check user can (the role checks
+does for these settings, as the check user can (the role checks
 systemd's own view, as root, before it changes anything). It prints only
 the names of settings, of credentials and of drop-ins, and sizes; never
 another value of a unit, which may hold a secret. A setting is named only
@@ -20,7 +20,8 @@ line that is not a known setting", so the part of a value before a "="
 (such as a line that goes on from the line before) is never shown.
 
 A file that it cannot read counts as missing: the role checks systemd's
-own view again, as root, before any change.
+own view again, as root, before any change. But for the SSH keys, the
+summary says when it cannot read ssh-keys.conf or list the drop-ins.
 """
 
 import hashlib
@@ -46,6 +47,14 @@ SETTING_RE = re.compile(r"([A-Za-z][A-Za-z0-9]*)\s*=")
 PLAIN_RE = re.compile(r"[A-Za-z0-9._-]{1,64}")
 SIZE_RE = re.compile(r"[A-Za-z0-9.%]{1,24}")
 OWN_DROPINS = ("credentials.conf", "ssh-keys.conf")
+# The drop-in ssh-keys.conf, byte for byte as the role writes it
+# (templates/nodkey-ssh-keys.conf.j2; a test compares the two).
+SSH_HEAD = """# Written by the nodkey role: one line for each key of nodkey_ssh_keys.
+# The role writes this file again at each run; put your own changes in
+# another drop-in, such as local.conf (contrib/ansible/README.md).
+[Service]
+"""
+SSH_LINE = "LoadCredentialEncrypted=ssh-%s:/etc/nodkey/credentials/ssh-%s.cred"
 
 
 def plain(name):
@@ -96,6 +105,23 @@ def dropins(unit):
     except OSError:
         return []
     return [(n, read(os.path.join(d, n))) for n in names]
+
+
+def hidden(unit):
+    """The directory of the drop-ins is there, but this user cannot list
+    it, or not read the files in it."""
+    try:
+        os.listdir(unit + ".d")
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return not os.access(unit + ".d", os.X_OK)
+
+
+def held():
+    """An apply after the last applied commit failed (pullgate says so)."""
+    return bool(os.environ.get("PULLGATE_FAILED_SHA"))
 
 
 def view(unit_text, drops):
@@ -214,6 +240,61 @@ def check(new_yml, unit, stock):
     return 1 if stops else 0
 
 
+def ssh_names(data):
+    keys = (data or {}).get("nodkey_ssh_keys") or []
+    return [k.get("name", "") for k in keys if isinstance(k, dict)]
+
+
+def ssh_dropin(new, old, unit, drops):
+    """The drop-in ssh-keys.conf: (changed, warn, info). The role writes or
+    removes this file, and then restarts the broker, when it is not the one
+    of the data. So the file on the host counts here, not the last commit:
+    it may hold keys that no commit ever listed. The last commit counts too
+    when an apply after it failed (the drop-in may be new already, and the
+    restart still due), and when the drop-ins cannot be listed."""
+    names, before = ssh_names(new), ssh_names(old)
+    d = unit + ".d"
+    there = any(n == "ssh-keys.conf" for n, _ in drops)
+    live = read_raw(os.path.join(d, "ssh-keys.conf")) if there else None
+    want = SSH_HEAD + "".join(SSH_LINE % (n, n) + "\n" for n in names)
+    changed = differs = live != want if names else there
+    warn, info = [], []
+    if hidden(unit):
+        changed, differs = names != before, False
+        warn.append(
+            "⚠ cannot read the drop-ins in %s: Apply may restart the broker, which then may lose SSH keys that this"
+            " question cannot name. Fix: as root, run chmod 0755 %s" % (d, d)
+        )
+    elif there and live is None:
+        warn.append(
+            "⚠ cannot read %s/ssh-keys.conf: the broker may lose SSH keys at the restart that this question cannot name."
+            " Fix: as root, run chmod 0644 %s/ssh-keys.conf" % (d, d)
+        )
+    elif held():
+        changed = changed or names != before
+    have = lines(live)
+    fresh = [n for n in names if n not in before]
+    made = [n for n in fresh if SSH_LINE % (n, n) not in have]
+    kept = [n for n in fresh if n not in made]
+    if made:
+        warn.append("⚠ new SSH keys made on the broker: %s" % " ".join(made))
+    if kept:
+        info.append(
+            "SSH keys that the drop-in ssh-keys.conf has already: %s. Apply makes a new key only when the file of"
+            " a key is gone, and that needs a broker restart too." % " ".join(kept)
+        )
+    if not changed and (names != before or (old is None and there)):
+        # The host has the drop-in of the data, but no applied commit made
+        # it so: the role ran by hand. Only root can see its restart mark.
+        info.append(
+            "This question cannot tell whether an earlier run of the role stopped before its broker restart:"
+            " if so, the restart is still due, and Apply does it unless nodkey_restart is false."
+        )
+    if differs:
+        info.append("Apply %s the drop-in ssh-keys.conf." % ("writes" if names else "removes"))
+    return changed, warn, info
+
+
 def analyze(new_yml, old_yml, unit, stock):
     new, old = load(new_yml), load(old_yml)
     nc = list(new.get("nodkey_credentials") or [])
@@ -222,13 +303,44 @@ def analyze(new_yml, old_yml, unit, stock):
         changed = bool(nc or nm)
     else:
         changed = nc != list(old.get("nodkey_credentials") or []) or nm != (old.get("nodkey_memory_max") or "")
-    ssh = ["ssh-" + k.get("name", "") for k in (new.get("nodkey_ssh_keys") or []) if isinstance(k, dict)]
+    ssh = ["ssh-" + n for n in ssh_names(new)]
     live_text = read_raw(unit)
     stock_text = read(stock) if stock != "-" else None
     drops = dropins(unit)
+    ssh_changed, ssh_warn, ssh_info = ssh_dropin(new, old, unit, drops)
     warn, info, stops = [], [], []
+    own_ssh = []
+    for n, text in drops:
+        if n == "ssh-keys.conf":
+            own_ssh = [c for c in settings_of(text)[0] if re.fullmatch(r"ssh-[a-z0-9-]+", c)]
+    live_creds, _ = view(live_text, drops)
+    # What systemd loads after the Apply: the unit of the recipe, the
+    # drop-ins of the host, and the two drop-ins of the role as the
+    # data writes them.
+    gen = ""
+    if nc:
+        gen += "LoadCredentialEncrypted=\n" + "".join(
+            "LoadCredentialEncrypted=%s:/etc/nodkey/credentials/%s.cred\n" % (c, c) for c in nc
+        )
+    if nm:
+        gen += "MemoryMax=%s\n" % nm
+    after_drops = [(n, t) for n, t in drops if n not in OWN_DROPINS]
+    if gen:
+        after_drops.append(("credentials.conf", gen))
+    if ssh:
+        after_drops.append(("ssh-keys.conf", "".join("LoadCredentialEncrypted=%s:x\n" % c for c in ssh)))
+    after_drops.sort()
+    after, _ = view(stock_text if stock_text is not None else live_text, after_drops)
+    ssh_lost = [c for c in own_ssh if c in live_creds]
+    if held() or hidden(unit) or any(n == "ssh-keys.conf" and t is None for n, t in drops):
+        ssh_lost += ["ssh-" + n for n in ssh_names(old)]
+    ssh_lost = [c for c in dict.fromkeys(ssh_lost) if c not in after]
+    if ssh_lost:
+        warn.append(
+            "⚠ SSH keys that the broker loses at the restart: %s (their files stay on the host)"
+            % " ".join(plain(c[len("ssh-"):]) for c in ssh_lost)
+        )
     if live_text is not None:
-        live_creds, _ = view(live_text, drops)
         # The drop-in of the role on the host: the Apply changes it, and
         # restarts the broker, only when it differs from the data.
         # The setting lines that the template of the role writes; a file
@@ -247,10 +359,6 @@ def analyze(new_yml, old_yml, unit, stock):
             cc = dict(drops)["credentials.conf"]
             have = [ln for ln in lines(cc) if ln and ln[0] not in "#;" and ln != "[Service]"] if cc is not None else None
             changed = not (nc or nm) or have != want_lines
-        own_ssh = []
-        for n, text in drops:
-            if n == "ssh-keys.conf":
-                own_ssh = [c for c in settings_of(text)[0] if re.fullmatch(r"ssh-[a-z0-9-]+", c)]
         hand = stock_text is not None and not is_stock(live_text, stock, stock_text)
         if nc or nm:
             for n, text in drops:
@@ -274,23 +382,6 @@ def analyze(new_yml, old_yml, unit, stock):
                     "⚠ %s was changed by hand in %s: Apply stops before any change."
                     " As root, keep that change in a drop-in such as local.conf" % (unit, few(names))
                 )
-        # What systemd loads after the Apply: the unit of the recipe, the
-        # drop-ins of the host, and the two drop-ins of the role as the
-        # data writes them.
-        gen = ""
-        if nc:
-            gen += "LoadCredentialEncrypted=\n" + "".join(
-                "LoadCredentialEncrypted=%s:/etc/nodkey/credentials/%s.cred\n" % (c, c) for c in nc
-            )
-        if nm:
-            gen += "MemoryMax=%s\n" % nm
-        after_drops = [(n, t) for n, t in drops if n not in OWN_DROPINS]
-        if gen:
-            after_drops.append(("credentials.conf", gen))
-        if ssh:
-            after_drops.append(("ssh-keys.conf", "".join("LoadCredentialEncrypted=%s:x\n" % c for c in ssh)))
-        after_drops.sort()
-        after, _ = view(stock_text if stock_text is not None else live_text, after_drops)
         if hand:
             # The rule of the role: a unit changed by hand is replaced only
             # when the data lists every credential that it loads. Without
@@ -324,7 +415,7 @@ def analyze(new_yml, old_yml, unit, stock):
                 info.append("Apply writes the drop-in credentials.conf: it %s." % ", and ".join(what))
             else:
                 info.append("Apply removes the drop-in credentials.conf: the lines of the unit count again.")
-    return changed, stops + warn, info, stops
+    return changed or ssh_changed, stops + warn + ssh_warn, info + ssh_info, stops
 
 
 def main(argv):

@@ -2998,8 +2998,9 @@ the setup: keep it in a drop-in, such as `local.conf`.
     grants end`: the first question of a takeover. With
     `nodkey_restart: false`, the line says only `Apply updates nodkey`,
     and the next line says that the restart is due, and you do it by hand.
-  - `⚠ broker restart: short grants end`: a new version, a new unit, or a
-    change of `nodkey_ssh_keys` or `nodkey_ssh_key_with_key`. The grants
+  - `⚠ broker restart: short grants end`: a new version, a new unit, or an
+    Apply that changes the drop-in `ssh-keys.conf` on the host (it is not
+    the one that the role writes for `nodkey_ssh_keys`). The grants
     of an "Approve N min" tap and the login pre-approvals end, and
     requests that wait for a tap are denied. With
     `nodkey_restart: false` the line says that the restart is due, and
@@ -3010,8 +3011,25 @@ the setup: keep it in a drop-in, such as `local.conf`.
     cannot ask systemd (such as in pullgate's check sandbox), the
     question says that it cannot tell, with no `⚠`; the Apply still
     restarts a broker that runs an older binary.
+  - `⚠ SSH keys that the broker loses at the restart: NAMES (their files
+    stay on the host)`: the drop-in `ssh-keys.conf` on the host loads them
+    now, and nothing loads them after the Apply, also when no commit ever
+    listed them. To keep a key, add its name to `nodkey_ssh_keys`. While a
+    commit is held, the keys that only the last applied commit lists count
+    too.
+  - `⚠ cannot read the drop-ins in …` or `⚠ cannot read
+    …/ssh-keys.conf`: the check user cannot see which SSH keys the broker
+    loads, so the question cannot name the ones that it loses. The line
+    has the command that fixes it.
+  - `This question cannot tell whether an earlier run of the role stopped
+    before its broker restart`: `ssh-keys.conf` on the host is already the
+    one of the new data, but no applied commit made it so. Only root can
+    see whether that run left a restart that is still due.
   - `⚠ new SSH keys made on the broker: NAMES`: the role makes a new SSH
-    key on the broker for each new name.
+    key on the broker for each new name, or loads the old key again when
+    its file is still there. For a new name that `ssh-keys.conf` has
+    already, a line with no `⚠` says that the key stays, unless its file
+    is gone.
   - `⚠ credentials that the broker loses at the restart: NAMES`: the
     broker loads them now, and `nodkey_credentials` does not list them.
   - `⚠ MemoryMax goes back to 1G of the unit`: a unit changed by hand

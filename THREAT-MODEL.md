@@ -2055,8 +2055,11 @@ What nodkey does:
   so the new nodkey checks the live config before a restart; a new
   version comes alone in its commit. The question says
   `⚠ broker restart: short grants end` first for every change that makes
-  the role restart the broker (a new version or unit, a change of the
-  SSH keys), and `⚠ new SSH keys made on the broker` for a new key. For a new version the apply
+  the role restart the broker (a new version or unit, a change of its
+  drop-ins on the host), `⚠ SSH keys that the broker loses at the
+  restart` for each key of the drop-in that nothing loads after the
+  Apply, and
+  `⚠ new SSH keys made on the broker` for a new key. For a new version the apply
   checks the Ansible recipe (SHA-256 and attestation, with a gh pinned
   by SHA-256) and the pullgate recipe before any change, and moves both
   instances to the new recipe only after the playbook passed: a script
