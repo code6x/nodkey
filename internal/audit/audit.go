@@ -461,10 +461,6 @@ func CheckEvent(ev Event) error {
 // append writes ev. afterTorn puts a newline before the entry, to end a
 // torn line.
 func (l *Logger) append(ev Event, afterTorn bool) (Anchor, error) {
-	name, body, err := encodeEvent(ev)
-	if err != nil {
-		return Anchor{}, fmt.Errorf("audit log: %w", err)
-	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	switch {
@@ -474,6 +470,10 @@ func (l *Logger) append(ev Event, afterTorn bool) (Anchor, error) {
 		return Anchor{}, l.err
 	case l.last.Seq == math.MaxUint64:
 		return Anchor{}, errors.New("audit log: no seq is left")
+	}
+	name, body, err := encodeEvent(ev)
+	if err != nil {
+		return Anchor{}, fmt.Errorf("audit log: %w", err)
 	}
 	seq := l.last.Seq + 1
 	line := appendLine(nil, seq, l.now(), name, l.last.Hash, body)
@@ -496,10 +496,10 @@ func (l *Logger) append(ev Event, afterTorn bool) (Anchor, error) {
 		err = io.ErrShortWrite
 	}
 	if err != nil {
-		return Anchor{}, l.fail(fmt.Errorf("audit log: write: %w", err))
+		return Anchor{}, l.fail(ev, fmt.Errorf("audit log: write: %w", err))
 	}
 	if err := l.w.Sync(); err != nil {
-		return Anchor{}, l.fail(fmt.Errorf("audit log: sync: %w", err))
+		return Anchor{}, l.fail(ev, fmt.Errorf("audit log: sync: %w", err))
 	}
 	l.last = a
 	if l.id.IsZero() {
@@ -508,14 +508,19 @@ func (l *Logger) append(ev Event, afterTorn bool) (Anchor, error) {
 	}
 	// The anchor goes to the journal only when the entry is on disk.
 	if _, err := io.WriteString(l.journal, JournalPrefix+a.String()+" "+l.id.String()+"\n"); err != nil {
-		return Anchor{}, l.fail(fmt.Errorf("audit log: journal: %w", err))
+		return Anchor{}, l.fail(ev, fmt.Errorf("audit log: journal: %w", err))
 	}
 	// The head file names the entry only when it is on disk. If the write
 	// fails, the entry is after the head, so it makes no grant at the next
 	// start, and every later Append fails.
 	if makesGrant(ev) {
 		if err := writeHead(l.path, Head{LogID: l.id, Anchor: a}, l.syncDir); err != nil {
-			return Anchor{}, l.fail(fmt.Errorf("audit log: head file: %w", err))
+			return Anchor{}, l.fail(ev, fmt.Errorf("audit log: head file: %w", err))
+		}
+	}
+	if _, ok := ev.(GrantsReset); ok {
+		if err := clearBroken(l.path, l.syncDir); err != nil {
+			return Anchor{}, l.fail(ev, fmt.Errorf("audit log: the mark of a failed write: %w", err))
 		}
 	}
 	return a, nil
@@ -523,9 +528,22 @@ func (l *Logger) append(ev Event, afterTorn bool) (Anchor, error) {
 
 // fail records the first failed write, so that every later Append fails
 // too. It returns err with ErrBroken, so the caller of the Append that
-// failed knows at once that the log is broken.
-func (l *Logger) fail(err error) error {
+// failed knows at once that the log is broken. ev is the event of that
+// Append. It also marks the log (markBroken): the end of a grant may be
+// missing in it, now or later in this run, so the next start must rebuild
+// no grant. When the disk refuses that too, the error says so. A failed
+// entry of a start or a stop leaves no mark: every entry before it is on
+// disk, and no grant can end after it.
+func (l *Logger) fail(ev Event, err error) error {
 	l.err = fmt.Errorf("%w (%w)", ErrBroken, err)
+	switch ev.(type) {
+	case logRecovered, BrokerStarted, BrokerStopped:
+		return l.err
+	}
+	if merr := markBroken(l.path, l.syncDir); merr != nil {
+		l.err = fmt.Errorf("%w; the log could not be marked, so a grant that ends now may be open again after "+
+			"a restart: after it, run nodkey revoke --all, as root (%w)", l.err, merr)
+	}
 	return l.err
 }
 

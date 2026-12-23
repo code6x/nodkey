@@ -808,6 +808,12 @@ func (c *Core) Answer(a Answer) error {
 		c.decisions++
 	}
 	res.seq = c.decisions
+	res.firstSeq = res.seq
+	for _, pt := range p.parts {
+		if len(pt.approvals) > 0 {
+			res.firstSeq = min(res.firstSeq, pt.approvals[0].seq)
+		}
+	}
 	cs := c.client(p.client)
 	cs.releaseN(p.places())
 	c.finish(p, res)

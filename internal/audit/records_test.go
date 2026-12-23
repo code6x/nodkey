@@ -91,3 +91,36 @@ func TestReadRecordsFormat(t *testing.T) {
 		}
 	}
 }
+
+// TestReadRecordsBeforeBarrier: an entry before the last grants_reset that
+// does not decode is no error; its record has no event. One after it is.
+func TestReadRecordsBeforeBarrier(t *testing.T) {
+	odd := func(c *chain) {
+		line := appendLine(nil, c.last.Seq+1, testTime, "future_event", c.last.Hash, []byte(`{"x":1}`))
+		c.last = Anchor{Seq: c.last.Seq + 1, Hash: sha256.Sum256(line)}
+		c.lines = append(c.lines, line)
+	}
+	c := newChain(t)
+	c.add(BrokerStarted{Version: "1.2.0"})
+	odd(c)
+	oddHash := c.last.Hash
+	c.add(GrantsReset{Cause: ResetFormat})
+	c.add(BrokerStopped{})
+	recs, _, err := ReadRecords(bytes.NewReader(c.bytes()))
+	if err != nil || len(recs) != 4 {
+		t.Fatalf("got %d records, %v; want 4", len(recs), err)
+	}
+	if r := recs[1]; r.Seq != 2 || r.Hash != oddHash || r.Event != nil {
+		t.Errorf("record 2 = %+v; want its seq and hash, and no event", r)
+	}
+	if recs[2].Event != (GrantsReset{Cause: ResetFormat}) {
+		t.Errorf("record 3 = %+v; want the barrier", recs[2])
+	}
+	odd(c)
+	c.add(BrokerStopped{})
+	recs, _, err = ReadRecords(bytes.NewReader(c.bytes()))
+	var fe *FormatError
+	if !errors.As(err, &fe) || fe.Seq != 5 || recs != nil {
+		t.Errorf("after the barrier: err %v, %d records; want a *FormatError for entry 5 and none", err, len(recs))
+	}
+}

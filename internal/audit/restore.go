@@ -22,17 +22,21 @@ type RestoreLog struct {
 	NoHead bool
 }
 
-// ReadForRestore reads the log at path and its head file at start, before
+// ReadForRestore reads the log at path and its head file at start, after
 // Open, to rebuild grants (DESIGN.md section 8, "Grants after a restart").
 // It returns a cause, and no records, when no grant may be rebuilt from
 // the log at all:
 //
+//   - ResetBroken: a write to the log failed in the run before
+//     (Logger.fail), so the end of a grant may be missing.
 //   - ResetChain: the chain does not verify, or the log cannot be read.
-//   - ResetFormat: an entry is not as this version writes it.
+//   - ResetFormat: an entry after the last grants_reset is not as this
+//     version writes it.
 //   - ResetHead: the head file cannot be read, or its entry is not in the
 //     log with the same hash, or the log ID differs. A log that was cut,
 //     or an older copy, is shorter than the head.
-//   - ResetClock: wall is earlier than the time of the last entry.
+//   - ResetClock: wall is earlier than the time of the last entry, or of
+//     an entry before it that only starts are after (clockSetBack).
 //
 // Each error says how to fix it. The broker then sends an alarm and appends a grants_reset entry with the
 // cause. A log with no head file is no cause, and it is not read: there
@@ -51,6 +55,10 @@ const restoreFix = "; no grant from before this start is open again, and each mu
 	"Check the log with \"nodkey audit verify --anchors\" (DESIGN.md section 15)"
 
 func readForRestore(path string, wall time.Time) (RestoreLog, ResetCause, error) {
+	if isBroken(path) {
+		return RestoreLog{}, ResetBroken, errors.New("audit log: a write to it failed before this start, so the end " +
+			"of a grant may be missing; check the disk")
+	}
 	head, herr := ReadHead(path)
 	if errors.Is(herr, ErrNoHead) {
 		// No entry ever made a grant, or the log is from a version
@@ -79,7 +87,7 @@ func readForRestore(path string, wall time.Time) (RestoreLog, ResetCause, error)
 	case err != nil:
 		return RestoreLog{}, ResetChain, fmt.Errorf("audit log: %w", err)
 	}
-	if last := recs[len(recs)-1]; wall.Before(last.Time) {
+	if clockSetBack(recs, wall) {
 		return RestoreLog{}, ResetClock, errors.New("audit log: the clock is earlier than the time of the last entry; " +
 			"set the clock right, then restart the broker")
 	}
@@ -95,6 +103,25 @@ func readForRestore(path string, wall time.Time) (RestoreLog, ResetCause, error)
 		return RestoreLog{}, ResetHead, fmt.Errorf("audit log: entry %d is not the entry that the head file names", head.Anchor.Seq)
 	}
 	return RestoreLog{Records: recs, Head: head.Anchor.Seq}, "", nil
+}
+
+// clockSetBack reports whether wall is earlier than the time of the last
+// entry of recs, or of one of the entries that starts may have written
+// since the broker last did anything: log_recovered and broker_started. A
+// start with a wrong clock writes these with that clock, so the entry
+// before them counts too.
+func clockSetBack(recs []Record, wall time.Time) bool {
+	for i := len(recs) - 1; i >= 0; i-- {
+		if wall.Before(recs[i].Time) {
+			return true
+		}
+		switch recs[i].Event.(type) {
+		case logRecovered, BrokerStarted:
+		default:
+			return false
+		}
+	}
+	return false
 }
 
 // grantsWithoutHead reports whether the log at path, which has no head

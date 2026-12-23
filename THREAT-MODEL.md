@@ -2446,7 +2446,18 @@ would be open again.
   alarm and writes `grants_reset`. Later starts read only after it, so the
   bad log is not trusted at the next start.
 - **Clock.** A wall clock earlier than the last entry rebuilds nothing, so
-  a clock set back does not make a grant last longer.
+  a clock set back does not make a grant last longer. After a crash with a
+  torn line, or a start that stopped early, the last entry before the
+  `log_recovered` and `broker_started` entries counts too: a start writes
+  these with its own clock.
+- **An end that is not in the log.** When a write to the log fails, a
+  Revoke, a Deny or an alarm still ends its grants in the running broker,
+  but the log does not have it. So the broker marks the log
+  (`audit.jsonl.broken`), and the next start rebuilds nothing. `nodkey
+  revoke --all` and **Revoke all** then report a failure. When the disk
+  refuses the mark too, such as one that is read-only, a grant can come
+  back: the command, and the alert that the log cannot be written, say to
+  run `nodkey revoke --all` after the restart.
 - **A use needs its proof.** A use counts only with a `secret_sent` or
   `signed` entry after it, so a crash gives no extra use.
 - **The approvers of now.** A person who left `user_ids` or the
@@ -2464,11 +2475,17 @@ would be open again.
   from before opens for the new one; a reload ends it. Only who can write
   the config of the broker host can do this. Run `nodkey revoke --all`
   before such a restart.
-- **Strict decoder.** An entry that does not decode drops every grant.
+- **Strict decoder.** An entry after the last `grants_reset` that does not
+  decode drops every grant.
   Claimed text never changes what is rebuilt.
 - **Emergency stop.** A restart no longer ends all grants. `nodkey revoke
   --all` and the **Revoke all** button end every grant, each with a
-  `grant_ended` entry of cause `revoked`. The person must use it when
+  `grant_ended` entry of cause `revoked`, and write a `grants_reset` entry,
+  so no grant from before it opens again, also one that was approved but
+  had not started. (One case is left, issue 246: the broker is killed
+  after it writes the `decision` of such an approval behind that
+  `grants_reset`, and before the `denied` entry that follows at once.)
+  The person must use it when
   they doubt the host, because a restart does not do it any more. The
   button counts only from the first approver, in the private chat, on the
   newest answer to `/grants`, with the random value of that answer, and
@@ -2480,7 +2497,8 @@ would be open again.
   scheduled grant whose end passed with uses left gets the "not used"
   notice. That notice has no claimed reason, as the log keeps none for
   it, and a rebuilt grant gets a new short code. The scan starts at the
-  last entry of the log, also an entry after the head. A forged last
+  last entry of the log that is not `log_recovered`, also an entry after
+  the head. A forged last
   entry can so hide a missed-window alarm, but it gives no use: a use
   still needs the rebuilt grant and its token. A scheduled grant whose
   end passed and whose client is gone from the config is dropped with

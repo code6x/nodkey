@@ -383,7 +383,7 @@ func (c *Core) wakeGrants() {
 // OnGrantEnded sets the function that gets the audit entry of each
 // scheduled grant that ends without a request to carry it: at its end, at
 // a stop. The broker writes the entry. f is called from the core's own
-// goroutines, not under its lock, and maybe from two at once. Call it
+// goroutines, not under its lock, one entry after the other. Call it
 // before Run.
 func (c *Core) OnGrantEnded(f func(audit.GrantEnded)) {
 	c.mu.Lock()
@@ -508,7 +508,11 @@ func (c *Core) endMessage(ctx context.Context, u msgUpdate) error {
 }
 
 // deliverEnded gives the queued entries to the function of OnGrantEnded.
+// When it returns, every entry that was queued before the call has been
+// handed out, also one that another goroutine took.
 func (c *Core) deliverEnded() {
+	c.endedMu.Lock()
+	defer c.endedMu.Unlock()
 	evs, f := c.takeEnded()
 	if f == nil {
 		return
@@ -659,10 +663,13 @@ func (c *Core) revoke(a Answer) error {
 // standing grants, a restart is no stop any more. Each scheduled or
 // standing grant gets its grant_ended entry with cause revoked, through
 // the function of OnGrantEnded, and its message loses the Revoke button.
-// A window grant has no entry. A request that waits for a tap still waits.
-// It returns how many grants ended.
+// A window grant has no entry. A request that waits for a tap still waits,
+// but an approval from before this call starts no grant after it. It
+// returns how many grants ended, after the function of OnGrantEnded got
+// every entry.
 func (c *Core) RevokeAll() int {
 	c.mu.Lock()
+	c.revokedAt = c.decisions
 	n := 0
 	c.queueEnded(c.endWhere(func(*grant) audit.EndCause {
 		n++
@@ -798,8 +805,8 @@ func (c *Core) settle(p *pending, res *Result) {
 }
 
 // startScheduled starts the scheduled grant of r, at now. It does not
-// start it when the end has passed, when a Deny came after the tap, or
-// when the client has too many grants, or when the core has stopped (its
+// start it when the end has passed, when a Deny or a RevokeAll came
+// after the tap, or when the client has too many grants, or when the core has stopped (its
 // grants were dropped already). Core.mu must be held.
 func (c *Core) startScheduled(r *Result, now moment) {
 	g := r.plan
@@ -829,6 +836,9 @@ func (c *Core) startScheduled(r *Result, now moment) {
 	c.sweepGrants(now)
 	if !now.before(g.end) {
 		return
+	}
+	if r.firstSeq <= c.revokedAt {
+		return // every grant was ended (RevokeAll) after a tap that approved this one
 	}
 	if g.standing() {
 		// A Deny of another request does not touch a standing grant

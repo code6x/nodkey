@@ -15,6 +15,24 @@ From 2026-11-17 on, the release notes list such a change under
 ([docs/releasing.md](releasing.md#changes-in-behavior-for-callers)).
 Older releases listed it as a normal feature.
 
+## Updating from 0.14.0 or older: `nodkey revoke --all` can fail
+
+**What changed (#246).** `nodkey revoke --all` exits 1 when the grants
+ended but the audit log could not record it, such as on a full disk.
+Before, it printed success and exited 0, and a restart opened the grants
+again. After a run in which a write to the audit log failed, the next
+start opens no grant from before, and sends an alarm. `nodkey ssh-grant`
+is refused (exit 77) when a Deny or a `nodkey revoke --all` came between
+the tap and the start of the grant. Before, it exited 0 with no grant.
+
+**Who is affected.** A script that runs `nodkey revoke --all`.
+
+**What to do.** Check the exit code, and do what the message says:
+
+```sh
+nodkey revoke --all || echo "a restart may open some grants again"
+```
+
 ## Updating from 0.14.0 or older
 
 **What changed (#300).** `nodkey broker config-diff` has other texts for a

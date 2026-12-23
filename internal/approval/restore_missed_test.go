@@ -4,6 +4,7 @@ package approval_test
 // (DESIGN.md section 8, "Windows missed while stopped").
 
 import (
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -222,6 +223,32 @@ func TestRestoreWarnsAgain(t *testing.T) {
 		synctest.Wait()
 		if err := e.renewTap(e.warning()); err != nil {
 			t.Errorf("Renew after a restart: %v", err)
+		}
+	})
+}
+
+// TestRestoreMissedWindowAfterACrash: after a torn line, the last entry is
+// the log_recovered entry with the time of the new start. The scan for
+// missed windows still starts at the last entry before it.
+func TestRestoreMissedWindowAfterACrash(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		log, id, _, _ := standingLog(t)
+		head := log.recs[len(log.recs)-2].Seq
+		e := standEnv(t)
+		defer e.stop()
+		entries := alarmLog(e)
+		e.pass(41*time.Hour + time.Minute) // 05:01 on 2026-10-16
+		rec, err := audit.DecodeEvent("log_recovered", []byte(`{"torn_length":3,"torn_sha256":"`+strings.Repeat("ab", 32)+`"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		log.clock = e.clock
+		log.add(rec)
+		if open, _, err := e.core.Restore(log.recs, head); err != nil || len(open) != 1 {
+			t.Fatalf("Restore = %+v, %v; want the standing grant", open, err)
+		}
+		if got := entries(); len(got) != 1 || got[0].Cause != audit.AlarmMissedWindow || got[0].GrantID != id {
+			t.Fatalf("alarm entries %+v; want one missed_window of the grant", got)
 		}
 	})
 }

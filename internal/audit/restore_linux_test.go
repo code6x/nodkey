@@ -2,8 +2,10 @@ package audit
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -203,4 +205,189 @@ func writeFile(t *testing.T, path string, b []byte) {
 func reopen(t *testing.T, path string, _ *testLog) *testLog {
 	t.Helper()
 	return mustOpen(t, path, testHooks())
+}
+
+// tornRestart appends torn bytes to the log at path, as a power cut leaves
+// them, and opens it again at the time now, so that Open writes a
+// log_recovered entry with that time.
+func tornRestart(t *testing.T, path string, now time.Time) {
+	t.Helper()
+	b, err := os.ReadFile(path) //nolint:gosec // G304: a file in the test's own temporary directory.
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, path, append(b, `{"seq":4,"ti`...))
+	h := testHooks()
+	h.now = func() time.Time { return now }
+	l := mustOpen(t, path, h)
+	if len(l.alerts) != 1 {
+		t.Fatalf("%d torn line alerts, want 1", len(l.alerts))
+	}
+	_ = l.Close()
+}
+
+// TestReadForRestoreClockAfterATornLine: the clock is compared with the
+// last entry before the crash, not with the log_recovered entry that the
+// start itself wrote.
+func TestReadForRestoreClockAfterATornLine(t *testing.T) {
+	path, l, _ := restoreLog(t)
+	_ = l.Close()
+	early := testTime.Add(-time.Hour)
+	tornRestart(t, path, early)
+	if _, cause := readForRestoreCause(t, path, early); cause != ResetClock {
+		t.Errorf("a clock set back over a torn line: cause %q, want %q", cause, ResetClock)
+	}
+
+	path, l, _ = restoreLog(t)
+	_ = l.Close()
+	late := testTime.Add(time.Hour)
+	tornRestart(t, path, late)
+	got, cause := readForRestoreCause(t, path, late)
+	if at, ok := LastBeforeRecovery(got.Records); cause != "" || !ok || !at.Equal(testTime) {
+		t.Errorf("a right clock: cause %q, last entry before the crash %v (%v); want none, %v", cause, at, ok, testTime)
+	}
+	// The start with the early clock wrote its broker_started, and lost its
+	// grants_reset.
+	path2, l, _ := restoreLog(t)
+	_ = l.Close()
+	h := testHooks()
+	h.now = func() time.Time { return early }
+	l = mustOpen(t, path2, h)
+	mustAppend(t, l, BrokerStarted{Version: "1.2.0"})
+	_ = l.Close()
+	tornRestart(t, path2, early)
+	if _, cause := readForRestoreCause(t, path2, early); cause != ResetClock {
+		t.Errorf("a clock set back, after a start that lost its grants_reset: cause %q, want %q", cause, ResetClock)
+	}
+	// A clock earlier than the first of two log_recovered entries.
+	path3, l, _ := restoreLog(t)
+	_ = l.Close()
+	tornRestart(t, path3, late)
+	tornRestart(t, path3, testTime)
+	if _, cause := readForRestoreCause(t, path3, testTime); cause != ResetClock {
+		t.Errorf("a clock before the first of two log_recovered entries: cause %q, want %q", cause, ResetClock)
+	}
+	// A clock earlier than the log_recovered entry of an earlier start.
+	if _, cause := readForRestoreCause(t, path, testTime); cause != ResetClock {
+		t.Errorf("a clock before the log_recovered entry: cause %q, want %q", cause, ResetClock)
+	}
+}
+
+// TestReadForRestoreOldFormatBeforeBarrier: once a grants_reset is after an
+// entry that does not decode, the next start finds nothing wrong.
+func TestReadForRestoreOldFormatBeforeBarrier(t *testing.T) {
+	path, l, _ := restoreLog(t)
+	_ = l.Close()
+	b, err := os.ReadFile(path) //nolint:gosec // G304: a file in the test's own temporary directory.
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := appendLine(nil, l.last.Seq+1, testTime, "future_event", l.last.Hash, []byte(`{"x":1}`))
+	writeFile(t, path, append(append(b, line...), '\n'))
+	if _, cause := readForRestoreCause(t, path, testTime); cause != ResetFormat {
+		t.Fatalf("cause %q, want %q", cause, ResetFormat)
+	}
+	l2 := reopen(t, path, l)
+	reset, err := l2.Append(GrantsReset{Cause: ResetFormat})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = l2.Close()
+	got, cause := readForRestoreCause(t, path, testTime)
+	if cause != "" || got.Head != reset.Seq {
+		t.Errorf("the start after the barrier: head %d, cause %q; want head %d and no cause", got.Head, cause, reset.Seq)
+	}
+}
+
+// TestBrokenLogRebuildsNothing: after a run whose log broke, with a
+// grant_ended entry that never reached the disk, the next start finds the
+// cause broken, once: the grants_reset entry clears the mark.
+func TestBrokenLogRebuildsNothing(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		writeErr error
+		partial  int
+		syncErr  error
+	}{
+		{name: "the disk is full", writeErr: errDiskFull},
+		{name: "torn line", writeErr: errDiskFull, partial: 12},
+		{name: "sync fails", syncErr: errIO},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "audit.jsonl")
+			ff := &faultyFile{}
+			l := mustOpen(t, path, faultyHooks(ff))
+			mustAppend(t, l, Decision{Subject: preapproveSubject(), UserID: 1, Answer: AnswerApproveOnce})
+			ff.set(tc.writeErr, tc.partial, tc.syncErr)
+			if _, err := l.Append(GrantEnded{Subject: preapproveSubject(), Cause: EndRevoked}); !errors.Is(err, ErrBroken) {
+				t.Fatalf("Append: %v; want ErrBroken", err)
+			}
+			_ = l.Close()
+
+			// Two starts that stop before their grants_reset entry.
+			for range 2 {
+				_ = mustOpen(t, path, testHooks()).Close()
+				if _, cause := readForRestoreCause(t, path, testTime); cause != ResetBroken {
+					t.Fatalf("cause %q, want %q", cause, ResetBroken)
+				}
+			}
+			l = mustOpen(t, path, testHooks())
+			reset := mustAppend(t, l, GrantsReset{Cause: ResetBroken})
+			mustAppend(t, l, Decision{Subject: preapproveSubject(), UserID: 1, Answer: AnswerApproveOnce})
+			_ = l.Close()
+			got, cause := readForRestoreCause(t, path, testTime)
+			if cause != "" || got.Head != reset.Seq+1 {
+				t.Errorf("after the barrier: head %d, cause %q; want head %d and no cause", got.Head, cause, reset.Seq+1)
+			}
+		})
+	}
+}
+
+// TestBrokenLogWithoutGrants: a log that never made a grant has nothing to
+// lose, so a failed write leaves no mark and no alarm.
+func TestBrokenLogWithoutGrants(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	ff := &faultyFile{}
+	l := mustOpen(t, path, faultyHooks(ff))
+	ff.set(errDiskFull, 0, nil)
+	if _, err := l.Append(Request{Subject: secretsSubject()}); !errors.Is(err, ErrBroken) {
+		t.Fatalf("Append: %v; want ErrBroken", err)
+	}
+	_ = l.Close()
+	if _, cause := readForRestoreCause(t, path, testTime); cause != "" {
+		t.Errorf("cause %q, want none", cause)
+	}
+}
+
+// TestBrokenAtStop: when only the last entry of a stop fails, every end is
+// on disk: the next start finds nothing wrong.
+func TestBrokenAtStop(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	ff := &faultyFile{}
+	l := mustOpen(t, path, faultyHooks(ff))
+	a := mustAppend(t, l, Decision{Subject: preapproveSubject(), UserID: 1, Answer: AnswerApproveOnce})
+	ff.set(errDiskFull, 0, nil)
+	if _, err := l.Append(BrokerStopped{}); !errors.Is(err, ErrBroken) {
+		t.Fatalf("Append: %v; want ErrBroken", err)
+	}
+	_ = l.Close()
+	if got, cause := readForRestoreCause(t, path, testTime); cause != "" || got.Head != a.Seq {
+		t.Errorf("head %d, cause %q; want head %d and no cause", got.Head, cause, a.Seq)
+	}
+}
+
+// TestBrokenLogCannotBeMarked: when even the mark fails, the error says
+// that a restart may open a grant again.
+func TestBrokenLogCannotBeMarked(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	ff := &faultyFile{}
+	h := faultyHooks(ff)
+	l := mustOpen(t, path, h)
+	mustAppend(t, l, Decision{Subject: preapproveSubject(), UserID: 1, Answer: AnswerApproveOnce})
+	l.syncDir = func(string) error { return errIO }
+	ff.set(errDiskFull, 0, nil)
+	_, err := l.Append(GrantEnded{Subject: preapproveSubject(), Cause: EndRevoked})
+	if !errors.Is(err, ErrBroken) || !errors.Is(err, errDiskFull) || !strings.Contains(err.Error(), "nodkey revoke --all") {
+		t.Errorf("Append: %v; want ErrBroken, the cause and what to do", err)
+	}
 }

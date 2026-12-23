@@ -1,9 +1,15 @@
 package broker
 
 import (
+	"errors"
+	"fmt"
+	"net/http"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/code6x/nodkey/internal/api"
+	"github.com/code6x/nodkey/internal/approval"
 	"github.com/code6x/nodkey/internal/audit"
 )
 
@@ -41,8 +47,12 @@ func TestRevokeAll(t *testing.T) {
 	if err != nil || n != 1 {
 		t.Fatalf("RevokeAll = %d, %v; want 1, nil", n, err)
 	}
-	events := e.audit.waitFor(t, before+1)[before:]
-	mustEvents(t, events, "grant_ended:revoked")
+	// Both entries are written before RevokeAll returns.
+	events := e.audit.all()[before:]
+	mustEvents(t, events, "grant_ended:revoked grants_reset")
+	if r := events[1].(audit.GrantsReset); r.Cause != audit.ResetRevoked {
+		t.Errorf("entry %+v; want cause %q", r, audit.ResetRevoked)
+	}
 	if end := events[0].(audit.GrantEnded); end.GrantID != g.ID || end.UsesLeft != 2 {
 		t.Errorf("entry %+v", end)
 	}
@@ -64,4 +74,86 @@ func TestRevokeAllBeforeRun(t *testing.T) {
 	if got := len(e.audit.all()); got != before {
 		t.Errorf("%d entries, want %d", got, before)
 	}
+}
+
+// TestRevokeAllNotRecorded: when the audit log cannot be written, RevokeAll
+// ends the grants but says that it failed, and so does the one alert about
+// it: a restart may open them again.
+func TestRevokeAllNotRecorded(t *testing.T) {
+	for _, only := range []string{"", "grants_reset"} {
+		e := newEnv(t, envOptions{config: preapproveOn})
+		c := e.httpClient("laptop")
+		e.preapprove(c, preReq(2, "github-token"), 1)
+		e.audit.setFail(func(ev audit.Event) error {
+			if _, ok := ev.(audit.GrantsReset); only != "" && !ok {
+				return nil
+			}
+			return fmt.Errorf("%w (made-up: no space left on the disk)", audit.ErrBroken)
+		})
+		n, err := e.svc.RevokeAll("a test")
+		if n != 1 || !errors.Is(err, approval.ErrNotRecorded) || !strings.Contains(err.Error(), "run nodkey revoke --all again") {
+			t.Errorf("RevokeAll = %d, %v; want 1, ErrNotRecorded and the fix", n, err)
+		}
+		waitLog(t, e.alerts, "But the audit log could not record it")
+		if got := e.alerts.String(); strings.Contains(got, "Each later request") {
+			t.Errorf("alerts %q say that the revoke worked", got)
+		}
+	}
+}
+
+// TestRevokeAllWaitsForTheWatcher: the watcher of the core took the entry
+// of an earlier Revoke, and is still writing it. RevokeAll returns only
+// after it is written.
+func TestRevokeAllWaitsForTheWatcher(t *testing.T) {
+	e := newEnv(t, envOptions{config: preapproveOn})
+	c := e.httpClient("laptop")
+	e.preapprove(c, preReq(2, "github-token"), 1)
+	id := e.waitAsked(1)[0].Prompt.RequestID
+	before := len(e.audit.all())
+	gate := make(chan struct{})
+	e.audit.mu.Lock()
+	e.audit.gate = gate
+	e.audit.gateFor = func(ev audit.Event) bool { _, ok := ev.(audit.GrantEnded); return ok }
+	e.audit.mu.Unlock()
+	e.tap(id, audit.AnswerRevoke)
+	e.audit.waitGated(t)
+	done := make(chan error, 1)
+	go func() {
+		_, err := e.svc.RevokeAll("a test")
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Errorf("RevokeAll returned (%v) before the entry of the watcher was written", err)
+		done <- err
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(gate)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	mustEvents(t, e.audit.all()[before:], "grant_ended:revoked grants_reset")
+}
+
+// TestRevokeAllStopsAnSSHGrant: every grant is ended between the tap on an
+// SSH grant and its start. No grant starts, and the client is told so.
+func TestRevokeAllStopsAnSSHGrant(t *testing.T) {
+	e := newEnv(t, envOptions{})
+	e.svc.startHook = func(string) {
+		if _, err := e.svc.RevokeAll("a test"); err != nil {
+			t.Error(err)
+		}
+	}
+	c := e.httpClient("laptop")
+	p := e.start(c, api.PathSSHGrant, api.GrantRequest{
+		Key: "deploy", User: "deploy", Hosts: []string{"web-1"}, Seconds: 15 * 60, Reason: "r",
+	})
+	id := e.waitAsked(1)[0].Prompt.RequestID
+	e.tap(id, audit.AnswerApproveWindow)
+	mustStatus(t, p.wait(t), http.StatusTooManyRequests)
+	mustEvents(t, requestEvents(e.audit.all(), id), "request decision:approve_window denied:limit")
+	login := e.start(c, api.PathSign, e.signRequest(t, "deploy", "web-1", "deploy"))
+	e.waitAsked(2) // no grant: the person is asked
+	login.cancel()
+	login.wait(t)
 }

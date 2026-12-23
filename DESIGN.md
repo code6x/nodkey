@@ -2539,7 +2539,8 @@ long grants.
     after the head is dropped. Other entries after the head, such as a
     use or an end, still count, so they can only take a grant away.
   - A `grants_reset` entry (section 9) is a barrier. Only the entries
-    after the last one are read.
+    after the last one count. An entry before it that does not decode
+    raises no alarm, but the chain must verify there too.
   - A use counts only when its `grant_used` is followed by a `secret_sent`
     or `signed` entry with the same `request_id`. So a crash right after a
     use gives no extra use.
@@ -2568,13 +2569,19 @@ long grants.
   approvals are not enough for the approvers of now; its client is gone; it is a renewal whose old grant ended without a
   handover, and the log has no end for it (cause `stopped`); the log does
   not verify or does not match the head file; the
-  wall clock is earlier than the time of the last entry; or an entry does
-  not decode (a format change). The last four drop every grant, the
+  wall clock is earlier than the time of the last entry, or of the last one
+  before the `log_recovered` and `broker_started` entries at the end of the
+  log; an entry after the last
+  `grants_reset` does not decode (a format change); or a write to the log
+  failed in the run before (section 9, "The head file"), so the end of a
+  grant may be missing. The last five drop every grant, the
   broker sends an alarm, and it writes `grants_reset` so the next start
   does not trust the bad log again.
 - **Windows missed while stopped** raise the missed-window alarm for a
   standing grant and the "not used" notice for a scheduled grant, so a gap
-  is seen. The stop time is the time of the last entry. A rebuilt standing
+  is seen. The stop time is the time of the last entry that is not
+  `log_recovered`: the start after a crash writes that one, with its own
+  time, before the rebuild. A rebuilt standing
   grant is scanned for missed windows from then, with the uses of the log,
   so a window used before the stop raises nothing. A scheduled grant whose
   end passed while the broker was stopped, with uses left, gets the "not
@@ -2591,12 +2598,26 @@ long grants.
   file without it is of an older broker, which `SIGUSR1` would stop, so
   the command sends nothing and says to update. The broker counts the
   ends in `revokes` and `grants_revoked`, with `revoke_error` when it
-  could not end them, and the command waits for the count. It also drops
+  could not end them or could not record it, and the command waits for the count. It also drops
   the logins that login pre-approvals keep, and sends one alert. The
   **Revoke all** button on the answer to `/grants` (Telegram) does the
   same from the phone, with the checks of section 7. Both end every
   grant, of every kind, each with a `grant_ended` entry of cause
-  `revoked`. See T59 in THREAT-MODEL.md.
+  `revoked`. Then a `grants_reset` entry with cause `revoked` keeps every
+  grant from before it closed at the next start, also one whose end is not
+  written yet. An approval from before the command starts no grant after
+  it, also when only one of several approvals is from before. The command
+  and the button say that it worked only when these entries are on disk.
+  When they cannot be written, the grants still end in the running
+  broker, but the command exits 1, and the command, the button and the alert
+  say that a restart may open grants again, and what to do: check the
+  disk, restart the broker, run the command again. (On a full disk the
+  broker may not be able to write its answer for the command either. Then
+  the command exits 1 at its `--timeout`, and says to read the journal and
+  what to do.) A grant that starts while these entries are being written
+  goes on until the next restart, which does not open it and does not list
+  it. See T59 in
+  THREAT-MODEL.md.
 
 **The honest limit.** The token finds a theft; it does not stop it. The
 same user on the client can read and rewrite the token file, so a thief
@@ -2669,7 +2690,8 @@ and the alarm comes. Run the job as its own system user (see
 **The log is an input at start.** Since issue 111 the broker reads the log
 at start to rebuild standing and scheduled grants (section 8, "Grants
 after a restart"). It reads it with a strict decoder: an unknown field or
-a bad value is an error, and that error drops every grant.
+a bad value in an entry after the last `grants_reset` is an error, and
+that error drops every grant.
 
 **The head file.** `audit.jsonl.head` is next to the log, mode `0600`. It
 holds the log ID, the `seq` and the hash of the last grant-making entry:
@@ -2685,7 +2707,14 @@ one that is shorter than the head, rebuilds nothing. A log with a
 grant entry but no head file (from a version before the head file, or
 with the file gone) rebuilds nothing too, and gets one `grants_reset`
 entry without an alarm, so that a later head never opens a grant from
-before it. Root can rewrite both
+before it. When a write to the log fails, the broker renames the head file
+to `audit.jsonl.broken` (a rename needs no free space): the end of a grant
+may be missing in the log, so (unless the entry was `log_recovered`,
+`broker_started` or `broker_stopped`, which no end can follow) the next
+start rebuilds nothing, sends the
+alarm, writes `grants_reset` with cause `broken`, and removes that file. If
+the disk refuses the rename too, the broker's log says so, and that a grant
+that ended then may be open again after a restart. Root can rewrite both
 files (THREAT-MODEL.md section 5); `audit verify --anchors` still finds
 that against the journal.
 
@@ -2695,7 +2724,7 @@ The fields of each event, after `seq`, `time`, `event` and `prev`:
 |---|---|
 | `broker_started` | `version` |
 | `broker_stopped` | none |
-| `grants_reset` | `cause`: why the broker refused to rebuild grants (`chain`, `head`, `clock` or `format`). Entries before it never make a grant again |
+| `grants_reset` | `cause`: why the broker refused to rebuild grants (`chain`, `head`, `clock`, `format`, or `broken`: a write to the log failed in the run before), or `revoked`: the person ended every grant (section 8, "Emergency stop"). Entries before it never make a grant again |
 | `config_reloaded` | `config_sha256`: the SHA-256 of the new config file, in hex; `grants_ended`: how many grants the reload ended, of every kind (section 14, "Reload") |
 | `request` | the request fields; `message`: the exact text the approver saw, if a message was sent |
 | `decision` | the request fields; `user_id`: the Telegram user that answered, or 0 with ntfy; `message_id`: the message of the request (for a request in parts, only in the entry of part 1). A rebuilt grant does not use it yet: after a restart, the Revoke button of the old message is refused, and Revoke all ends the grant (issue 246). It is text, as the approver names the message (for Telegram the chat and the message number, `CHAT:NUMBER`), not the number of `foreign_tap`; `channel`: only with ntfy, `ntfy:` and the answer topic, such as `ntfy:nodkey-answers`; `answer`: `approve_once`, `approve_window`, `deny` or `renew`; `window_minutes` for `approve_window`; `chat_id`: only for an answer in a group chat of a block (section 7, "A group chat for a block"), the ID of that supergroup; `token_hash`: for an approved standing request (`approve_once`), the hash of its first token (in the entry of each part, for a request in parts); a `renew` has none, because the new grant keeps the token of the grant in `renew_of`; for `renew`, the fields of the new standing grant (a new `request_id` and `grant_id`, `not_before` the time of the tap) and `renew_of`, the ID of the grant it renews. For a request in parts (section 7, "Approvers of a block"): one entry for each part that was approved, and one for the Deny that decided it, each with `part` (from 1) and `parts` (the number of parts), and the secrets and `access` of its part only; the approvals of the parts are written also when the request then expired or ended in another way. For an approval of a request or a part that needs more than one approval (section 7, "N of M approvals"): `required_approvals`, the N, and `approved_by`, the user ID of every approver who approved, in order; `user_id` is the last of them, and `answer` and `window_minutes` are what all of them give |
@@ -2742,7 +2771,10 @@ the client hangs up after the approval, before anything was handed out, a
 `denied` entry with cause `cancelled` follows. An approved SSH grant hands
 out nothing, so it ends with its `decision`, unless its client hung up
 before the grants started: then a `denied` entry with cause `cancelled`
-follows, and no grant starts (section 13). When grants and a "never ask"
+follows, and no grant starts (section 13). When a Deny or the end of every
+grant came after the tap, or the end of the grants has passed, no grant
+starts either: then a `denied` entry with cause `limit` follows, and the
+client gets 429. When grants and a "never ask"
 rule allow one request together, it gets two `grant_used` entries, one for
 each, and each lists the secrets it covered. A scheduled grant (section 8)
 never joins them. An approved `preapprove` request hands out nothing, so it ends with its
@@ -4331,7 +4363,9 @@ stop"). It finds and checks the broker as `nodkey broker reload` does,
 and sends SIGUSR1. SIGUSR1 never stops the broker: it ends every grant.
 The command reads the status file until the count of `revokes` goes up,
 at most `--timeout` (default 60s), and prints how many grants ended. It
-exits 1 when the broker could not end them, restarted, did not answer in
+exits 1 when the broker could not end them, could not record it in the
+audit log (then a restart may open them again, and the message says what
+to do), restarted, did not answer in
 time, or is older than the command (then it sends no signal); 64 on
 wrong usage, also without `--all`.
 
