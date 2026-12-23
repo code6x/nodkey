@@ -2,10 +2,12 @@ package telegram
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
 
+	"github.com/code6x/nodkey/internal/approval"
 	"github.com/code6x/nodkey/internal/audit"
 )
 
@@ -131,15 +133,23 @@ func TestRevokeAllButtonFirstApprover(t *testing.T) {
 // TestRevokeAllButtonError: when the broker cannot end the grants, the
 // phone says so and how to end them on the broker host.
 func TestRevokeAllButtonError(t *testing.T) {
-	e := newEnv(t)
-	e.a.revokeAll = func() (int, error) { return 0, errors.New("stopped") }
-	e.a.SetGrantSource(testGrants)
-	stop := e.run(t, (&stubCore{}).answer)
-	defer func() { _ = stop() }()
-	msg, data := grantsWithButton(t, e, 1)
-	cb := e.f.tap(goodTap(msg, data))
-	if got := e.f.waitAnswer(cb).str("text"); got != tapRevokeAllFailed {
-		t.Errorf("answer %q", got)
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{errors.New("stopped"), tapRevokeAllFailed},
+		{fmt.Errorf("2 grants ended, but %w", approval.ErrNotRecorded), tapRevokeAllNotRecorded},
+	} {
+		e := newEnv(t)
+		e.a.revokeAll = func() (int, error) { return 0, tc.err }
+		e.a.SetGrantSource(testGrants)
+		stop := e.run(t, (&stubCore{}).answer)
+		msg, data := grantsWithButton(t, e, 1)
+		cb := e.f.tap(goodTap(msg, data))
+		if got := e.f.waitAnswer(cb).str("text"); got != tc.want || len([]rune(got)) > 200 {
+			t.Errorf("answer %q, want %q, at most 200 characters", got, tc.want)
+		}
+		_ = stop()
 	}
 }
 

@@ -2,8 +2,10 @@ package audit
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -294,5 +296,98 @@ func TestReadForRestoreOldFormatBeforeBarrier(t *testing.T) {
 	got, cause := readForRestoreCause(t, path, testTime)
 	if cause != "" || got.Head != reset.Seq {
 		t.Errorf("the start after the barrier: head %d, cause %q; want head %d and no cause", got.Head, cause, reset.Seq)
+	}
+}
+
+// TestBrokenLogRebuildsNothing: after a run whose log broke, with a
+// grant_ended entry that never reached the disk, the next start finds the
+// cause broken, once: the grants_reset entry clears the mark.
+func TestBrokenLogRebuildsNothing(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		writeErr error
+		partial  int
+		syncErr  error
+	}{
+		{name: "the disk is full", writeErr: errDiskFull},
+		{name: "torn line", writeErr: errDiskFull, partial: 12},
+		{name: "sync fails", syncErr: errIO},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "audit.jsonl")
+			ff := &faultyFile{}
+			l := mustOpen(t, path, faultyHooks(ff))
+			mustAppend(t, l, Decision{Subject: preapproveSubject(), UserID: 1, Answer: AnswerApproveOnce})
+			ff.set(tc.writeErr, tc.partial, tc.syncErr)
+			if _, err := l.Append(GrantEnded{Subject: preapproveSubject(), Cause: EndRevoked}); !errors.Is(err, ErrBroken) {
+				t.Fatalf("Append: %v; want ErrBroken", err)
+			}
+			_ = l.Close()
+
+			// Two starts that stop before their grants_reset entry.
+			for range 2 {
+				_ = mustOpen(t, path, testHooks()).Close()
+				if _, cause := readForRestoreCause(t, path, testTime); cause != ResetBroken {
+					t.Fatalf("cause %q, want %q", cause, ResetBroken)
+				}
+			}
+			l = mustOpen(t, path, testHooks())
+			reset := mustAppend(t, l, GrantsReset{Cause: ResetBroken})
+			mustAppend(t, l, Decision{Subject: preapproveSubject(), UserID: 1, Answer: AnswerApproveOnce})
+			_ = l.Close()
+			got, cause := readForRestoreCause(t, path, testTime)
+			if cause != "" || got.Head != reset.Seq+1 {
+				t.Errorf("after the barrier: head %d, cause %q; want head %d and no cause", got.Head, cause, reset.Seq+1)
+			}
+		})
+	}
+}
+
+// TestBrokenLogWithoutGrants: a log that never made a grant has nothing to
+// lose, so a failed write leaves no mark and no alarm.
+func TestBrokenLogWithoutGrants(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	ff := &faultyFile{}
+	l := mustOpen(t, path, faultyHooks(ff))
+	ff.set(errDiskFull, 0, nil)
+	if _, err := l.Append(Request{Subject: secretsSubject()}); !errors.Is(err, ErrBroken) {
+		t.Fatalf("Append: %v; want ErrBroken", err)
+	}
+	_ = l.Close()
+	if _, cause := readForRestoreCause(t, path, testTime); cause != "" {
+		t.Errorf("cause %q, want none", cause)
+	}
+}
+
+// TestBrokenAtStop: when only the last entry of a stop fails, every end is
+// on disk: the next start finds nothing wrong.
+func TestBrokenAtStop(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	ff := &faultyFile{}
+	l := mustOpen(t, path, faultyHooks(ff))
+	a := mustAppend(t, l, Decision{Subject: preapproveSubject(), UserID: 1, Answer: AnswerApproveOnce})
+	ff.set(errDiskFull, 0, nil)
+	if _, err := l.Append(BrokerStopped{}); !errors.Is(err, ErrBroken) {
+		t.Fatalf("Append: %v; want ErrBroken", err)
+	}
+	_ = l.Close()
+	if got, cause := readForRestoreCause(t, path, testTime); cause != "" || got.Head != a.Seq {
+		t.Errorf("head %d, cause %q; want head %d and no cause", got.Head, cause, a.Seq)
+	}
+}
+
+// TestBrokenLogCannotBeMarked: when even the mark fails, the error says
+// that a restart may open a grant again.
+func TestBrokenLogCannotBeMarked(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	ff := &faultyFile{}
+	h := faultyHooks(ff)
+	l := mustOpen(t, path, h)
+	mustAppend(t, l, Decision{Subject: preapproveSubject(), UserID: 1, Answer: AnswerApproveOnce})
+	l.syncDir = func(string) error { return errIO }
+	ff.set(errDiskFull, 0, nil)
+	_, err := l.Append(GrantEnded{Subject: preapproveSubject(), Cause: EndRevoked})
+	if !errors.Is(err, ErrBroken) || !errors.Is(err, errDiskFull) || !strings.Contains(err.Error(), "nodkey revoke --all") {
+		t.Errorf("Append: %v; want ErrBroken, the cause and what to do", err)
 	}
 }

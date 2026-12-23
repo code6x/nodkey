@@ -46,7 +46,7 @@ func (b *brokerParts) revokeAll() {
 		b.revoked = n
 	}
 	if b.revokeErr != "" {
-		b.log.Error("nodkey broker: cannot end the grants", slog.String("error", b.revokeErr))
+		b.log.Error("nodkey broker: nodkey revoke --all did not fully work", slog.String("error", b.revokeErr))
 	}
 	// The result of the last reload stays in the file.
 	b.writeReloadStatus(b.status)
@@ -60,16 +60,18 @@ the login pre-approvals and the standing grants. It is the emergency
 stop. A restart of the broker does not end the scheduled and the
 standing grants: the next start opens them again. Run it on the broker
 host, as root, or as the broker's user. It sends SIGUSR1 to the broker
-and waits for the result. Each grant gets a grant_ended entry in the
-audit log, and the approver gets one alert. A request that waits for a
-tap still waits.
+and waits for the result. Each scheduled or standing grant gets a
+grant_ended entry in the audit log, then a grants_reset entry keeps every
+grant from before it closed after a restart, and the approver gets one
+alert. A request that waits for a tap still waits.
 
   --all               end every grant; it must be given
   --config FILE       the broker config (default /etc/nodkey/broker.toml)
   --timeout DURATION  how long to wait for the result (default 60s)
 
 Exit codes: 0 the broker ended every grant, 1 the broker could not end
-them, or did not answer in time, or the result cannot be read, 64 wrong
+them or could not record it in the audit log (then a restart may open them
+again; the message says what to do), or did not answer in time, or the result cannot be read, 64 wrong
 usage.
 `
 
@@ -132,13 +134,14 @@ func runRevoke(args []string, stdout, stderr io.Writer) int {
 			return fail("the broker restarted; the grants from before may be open again; check that it runs, " +
 				"then run nodkey revoke --all again")
 		case err == nil && st.Revokes > before.Revokes && st.RevokeError != "":
-			return fail("the broker did not end the grants: " + claim.Line(st.RevokeError, 1000))
+			return fail("it did not fully work: " + claim.Line(st.RevokeError, 1000))
 		case err == nil && st.Revokes > before.Revokes:
 			_, _ = fmt.Fprintf(stdout, "nodkey revoke: the broker ended every grant: %d grant(s)\n", st.GrantsRevoked)
 			return exitOK
 		case time.Now().After(deadline):
 			return fail(fmt.Sprintf("the broker did not write the result to %s within %s; read its journal "+
-				"(journalctl -u nodkey), and run nodkey revoke --all again", statusPath, *timeout))
+				"(journalctl -u nodkey), which says whether the grants ended; if the disk is full, free some space and "+
+				"restart the broker (systemctl restart nodkey), as root; then run nodkey revoke --all again", statusPath, *timeout))
 		}
 	}
 }

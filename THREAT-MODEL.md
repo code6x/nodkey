@@ -1444,7 +1444,8 @@ must never take answers from a terminal.
   client cannot reach the trial broker: the trial knows only its own
   client key.
 - Its files are in one directory, mode 0700, that it removes when it
-  stops. Each message of `nodkey try` says `TRY MODE`, and each line that
+  stops. It makes this directory only where group and others cannot
+  write, and otherwise does not start. Each message of `nodkey try` says `TRY MODE`, and each line that
   `nodkey try run` prints starts with `TRY MODE`, so a person does not take
   the trial for a setup. The trial allows no scheduled and no standing grant.
 
@@ -2449,6 +2450,14 @@ would be open again.
   torn line, or a start that stopped early, the last entry before the
   `log_recovered` and `broker_started` entries counts too: a start writes
   these with its own clock.
+- **An end that is not in the log.** When a write to the log fails, a
+  Revoke, a Deny or an alarm still ends its grants in the running broker,
+  but the log does not have it. So the broker marks the log
+  (`audit.jsonl.broken`), and the next start rebuilds nothing. `nodkey
+  revoke --all` and **Revoke all** then report a failure. When the disk
+  refuses the mark too, such as one that is read-only, a grant can come
+  back: the command, and the alert that the log cannot be written, say to
+  run `nodkey revoke --all` after the restart.
 - **A use needs its proof.** A use counts only with a `secret_sent` or
   `signed` entry after it, so a crash gives no extra use.
 - **The approvers of now.** A person who left `user_ids` or the
@@ -2471,7 +2480,12 @@ would be open again.
   Claimed text never changes what is rebuilt.
 - **Emergency stop.** A restart no longer ends all grants. `nodkey revoke
   --all` and the **Revoke all** button end every grant, each with a
-  `grant_ended` entry of cause `revoked`. The person must use it when
+  `grant_ended` entry of cause `revoked`, and write a `grants_reset` entry,
+  so no grant from before it opens again, also one that was approved but
+  had not started. (One case is left, issue 246: the broker is killed
+  after it writes the `decision` of such an approval behind that
+  `grants_reset`, and before the `denied` entry that follows at once.)
+  The person must use it when
   they doubt the host, because a restart does not do it any more. The
   button counts only from the first approver, in the private chat, on the
   newest answer to `/grants`, with the random value of that answer, and

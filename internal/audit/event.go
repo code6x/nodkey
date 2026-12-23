@@ -258,8 +258,9 @@ type BrokerStarted struct {
 // BrokerStopped is the last entry of a broker run that ends cleanly.
 type BrokerStopped struct{}
 
-// ResetCause says why the broker refused to rebuild grants from the log at
-// start (DESIGN.md section 8, "Grants after a restart").
+// ResetCause says why no grant from before an entry may be rebuilt: the
+// broker refused the log at start (DESIGN.md section 8, "Grants after a
+// restart"), or the person ended every grant.
 type ResetCause string
 
 // The causes of a grants_reset entry.
@@ -268,10 +269,16 @@ const (
 	ResetHead   ResetCause = "head"   // the log does not match the head file
 	ResetClock  ResetCause = "clock"  // the wall clock is earlier than the last entry
 	ResetFormat ResetCause = "format" // an entry does not decode
+	// ResetBroken: a write to the log failed in the run before, so the log
+	// may miss the end of a grant.
+	ResetBroken ResetCause = "broken"
+	// ResetRevoked: the person ended every grant ("Revoke all"). It is no
+	// fault of the log.
+	ResetRevoked ResetCause = "revoked"
 )
 
 // GrantsReset is a barrier: the broker refused to rebuild grants from the
-// log. A later rebuild reads only the entries after the last one, so the
+// log, or the person ended every grant. A later rebuild reads only the entries after the last one, so the
 // entries before it never make a grant again (DESIGN.md section 9).
 type GrantsReset struct {
 	// Cause says why.
@@ -777,10 +784,10 @@ func (BrokerStopped) validate() error { return nil }
 
 func (e GrantsReset) validate() error {
 	switch e.Cause {
-	case ResetChain, ResetHead, ResetClock, ResetFormat:
+	case ResetChain, ResetHead, ResetClock, ResetFormat, ResetBroken, ResetRevoked:
 		return nil
 	}
-	return errors.New("cause must be chain, head, clock or format")
+	return errors.New("cause must be chain, head, clock, format, broken or revoked")
 }
 
 func (e ConfigReloaded) validate() error {

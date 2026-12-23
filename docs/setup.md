@@ -2387,7 +2387,10 @@ It asks the broker to end every grant (with `SIGUSR1`), and waits for
 the result. Each grant gets a `grant_ended` entry with the cause
 `revoked`, and you get one alert. After it, each request needs your tap
 again. With Telegram, the **Revoke all** button under the answer to
-`/grants` does the same from your phone. With more than one approver, only
+`/grants` does the same from your phone. If the audit log cannot be
+written, such as on a full disk, the command exits 1 and the alert says
+that a restart may open grants again. Then check the disk, restart the
+broker, and run the command again. With more than one approver, only
 the first of `user_ids` gets this button. A broker older than this
 command refuses: update it first
 ([section 13](#a-new-version-of-nodkey)). Until then, `systemctl stop

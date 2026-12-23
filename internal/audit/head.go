@@ -14,6 +14,11 @@ import (
 // file, such as audit.jsonl.head (DESIGN.md section 9, "The head file").
 const HeadSuffix = ".head"
 
+// BrokenSuffix is added to the path of the log for the path of the mark
+// that a write to the log failed (Logger.fail). While the mark is there,
+// ReadForRestore gives no grant back.
+const BrokenSuffix = ".broken"
+
 // headWriteFlags open the temporary head file: like the log, but it is
 // made new each time.
 const headWriteFlags = (writeFlags &^ os.O_APPEND) | os.O_TRUNC
@@ -84,6 +89,46 @@ func writeHead(path string, h Head, syncDir func(string) error) error {
 		err = syncDir(filepath.Dir(path))
 	}
 	return err
+}
+
+// markBroken makes the head file of the log at path the mark that a write
+// failed: the log may miss the end of a grant, so the next start must not
+// rebuild any (DESIGN.md section 9, "The head file"). It renames the head
+// file, because that needs no free space on a full disk. With no head file
+// there is no grant to rebuild, and it does nothing. When the rename fails,
+// it removes the head file, which has the same effect at the next start but
+// no alarm.
+func markBroken(path string, syncDir func(string) error) error {
+	err := os.Rename(path+HeadSuffix, path+BrokenSuffix)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		if rerr := os.Remove(path + HeadSuffix); rerr != nil {
+			return err
+		}
+	}
+	return syncDir(filepath.Dir(path))
+}
+
+// clearBroken removes the mark of markBroken, once a grants_reset entry is
+// on disk.
+func clearBroken(path string, syncDir func(string) error) error {
+	err := os.Remove(path + BrokenSuffix)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return syncDir(filepath.Dir(path))
+}
+
+// isBroken reports whether the log at path has the mark of markBroken. When
+// it cannot tell, it says yes.
+func isBroken(path string) bool {
+	_, err := os.Lstat(path + BrokenSuffix)
+	return !errors.Is(err, os.ErrNotExist)
 }
 
 // ErrNoHead is the error of ReadHead when the log has no head file, such
