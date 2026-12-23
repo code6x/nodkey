@@ -943,7 +943,11 @@ func (c *Core) notify(ctx context.Context, p *pending, res *Result) *Result {
 	case err != nil:
 		out = c.failed(p, err)
 	}
-	// The use counts, also in a deny. If it was the last, the grant ends.
+	// The use counts, also in a deny: the log must say so for the next
+	// start. If it was the last, the grant ends.
+	if p.used != nil && !out.Allowed {
+		out.spentID = p.used.id
+	}
 	c.settle(p, out)
 	return out
 }

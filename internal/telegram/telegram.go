@@ -234,6 +234,10 @@ type sentMessage struct {
 	// it. heldID is the request ID in that button.
 	held   bool
 	heldID string
+	// kept is true for the message of a grant from before a restart
+	// (KeepMessage). The broker may have stopped before End gave it the
+	// Revoke button, so it may still show the buttons of its request.
+	kept bool
 	// user is the approver that the message went to: its private chat.
 	// It is 0 for a message in a group chat.
 	user int64
@@ -729,6 +733,26 @@ func (a *Approver) isRequestChat(id int64) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.groups[id]
+}
+
+// KeepMessage takes m, from the audit log, as the message of an open grant
+// from before a restart, with the Revoke button for the request id
+// (approval.MessageKeeper). m must be in the private chat of an approver
+// (chat 0), or in the group chat chat.
+func (a *Approver) KeepMessage(m approval.MessageID, chat int64, id string) bool {
+	in, _, ok := parseMessageID(m)
+	if !ok || (chat != 0 && (in != chat || !config.IsSupergroupID(in))) || (chat == 0 && !a.isApprover(in)) {
+		return false
+	}
+	a.hold(m, id)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	e := a.entryLocked(m)
+	e.kept = true
+	if e.chat = chat; chat == 0 {
+		e.user = in
+	}
+	return true
 }
 
 // isApprover reports whether id is the user ID of an approver.

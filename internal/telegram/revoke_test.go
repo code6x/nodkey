@@ -438,3 +438,68 @@ func TestCoreRevokeOnWaitingMessage(t *testing.T) {
 	f.tap(goodTap(msg, dataDeny+id)) // it still waits
 	checkDeniedBy(t, waitResult(t, ch))
 }
+
+// TestKeepMessage: after a restart, only a message in the private chat of
+// an approver, or in the group chat that the log names, can carry the
+// Revoke button of a grant from before.
+func TestKeepMessage(t *testing.T) {
+	e := newEnv(t)
+	const group = int64(-1001234567890)
+	for _, tc := range []struct {
+		m    approval.MessageID
+		chat int64
+		want bool
+	}{
+		{messageID(approverID, 7), 0, true},
+		{messageID(approverID+1, 7), 0, false}, // no approver
+		{messageID(group, 7), 0, false},
+		{messageID(group, 7), group, true},
+		{messageID(group-1, 7), group, false},
+		{messageID(approverID, 7), group, false},
+		{messageID(approverID, 7), approverID, false}, // no group chat
+		{"", 0, false},
+		{"Ab12Cd34Ef56", 0, false}, // of ntfy
+		{messageID(approverID, 0), 0, false},
+	} {
+		if got := e.a.KeepMessage(tc.m, tc.chat, "id"); got != tc.want {
+			t.Errorf("KeepMessage(%q, %d) = %v, want %v", tc.m, tc.chat, got, tc.want)
+		}
+	}
+}
+
+// TestKeptMessageGetsItsRevokeButton: the broker stopped after the grant
+// started, before its message got the Revoke button. After the restart, a
+// tap on an old button does not say that the request ended: it says that
+// the grant is open, and puts the Revoke button there.
+func TestKeptMessageGetsItsRevokeButton(t *testing.T) {
+	f := newFake(t)
+	ce := newCoreEnv(t, f)
+	id, msg, _ := ce.grantEnv(t, 1)
+	if !ce.a.KeepMessage(messageID(approverID, msg), 0, id) {
+		t.Fatal("the message was refused")
+	}
+	// The Renew button of a warning holds the ID of the grant before.
+	for _, data := range []string{dataDeny + id, dataOnce + id, dataRenew + testID(9)} {
+		n := len(f.callsOf("editMessageReplyMarkup"))
+		cb := f.tap(goodTap(msg, data))
+		if got := f.waitAnswer(cb).str("text"); got != tapGrantOpen {
+			t.Errorf("the phone shows %q for %s", got, data)
+		}
+		f.waitHandled(cb)
+		edits := f.callsOf("editMessageReplyMarkup")[n:]
+		if len(edits) != 1 || edits[0].num("message_id") != msg || !strings.Contains(edits[0].field("reply_markup"), dataRevoke+id) {
+			t.Errorf("edits %v after %s, want the Revoke button", edits, data)
+		}
+	}
+	// Once the grant ended, the button does not come back.
+	f.waitHandled(f.tap(goodTap(msg, dataRevoke+id)))
+	f.waitFor("the end of the grant on its message", func() bool {
+		sent, _ := ce.a.lookup(messageID(approverID, msg))
+		return sent.final != ""
+	})
+	n := len(f.callsOf("editMessageReplyMarkup"))
+	ce.a.showRevoke(t.Context(), &message{MessageID: msg, Chat: chat{ID: approverID}})
+	if got := len(f.callsOf("editMessageReplyMarkup")); got != n {
+		t.Error("the Revoke button came back after the end")
+	}
+}

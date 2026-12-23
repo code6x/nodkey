@@ -2267,7 +2267,20 @@ its end.
   denied), "This button does not count." (the message is not the
   grant's); each
   is a `foreign_tap` entry with its cause (section 9), as for the other
-  buttons. A Revoke only takes a right away, so a forged or replayed one
+  buttons. After a restart of the broker, the button works as before on
+  Telegram: the log names the message (`message_id`), and it must be in
+  the private chat of an approver of now, or in the group chat where such
+  a request goes now. With more than one approver in private chats, the
+  log names only the message of the first one, so only that button works
+  after a restart; **Revoke all** and `nodkey revoke --all` always work.
+  When the broker stopped before the message got its button, a tap on an
+  old button there puts the **Revoke** button on it, and the phone shows
+  "This request was approved. To end its grant, tap Revoke."
+  When the grant ends, that message then shows its end without the reason
+  that the client gave, because a rebuilt grant holds no claimed text, and
+  with the new short code. An ntfy button holds a random value that is
+  only in memory, so it does not work after a restart.
+  A Revoke only takes a right away, so a forged or replayed one
   can only end a grant; the data is still bound to the request ID and to
   the message, so it cannot name another grant. The grant can be revoked
   before its start too.
@@ -2541,9 +2554,13 @@ long grants.
   - A `grants_reset` entry (section 9) is a barrier. Only the entries
     after the last one count. An entry before it that does not decode
     raises no alarm, but the chain must verify there too.
-  - A use counts only when its `grant_used` is followed by a `secret_sent`
-    or `signed` entry with the same `request_id`. So a crash right after a
-    use gives no extra use.
+  - A use of a scheduled grant counts with its `grant_used` entry, as in
+    the running broker, also when nothing was sent for it, such as after
+    a failed store. A request that was denied because its notice failed
+    has a `grant_used` entry too, when it took the use.
+  - A use of a standing grant counts, and moves its token, only when its
+    `grant_used` is followed by a `secret_sent` or `signed` entry with the
+    same `request_id`: without it, the client never got the new token.
   - The token of a standing grant is the same. The log holds the hash of
     the first token (`token_hash` on the `decision`) and each
     `new_token_hash` of a use. The broker never holds a token.
@@ -2706,7 +2723,8 @@ that error drops every grant.
 holds the log ID, the `seq` and the hash of the last grant-making entry:
 an approving or renewing `decision` of kind `preapprove` or `standing`,
 a scheduled or standing `grant_used`, a `grant_started` or `grant_ended` of such a grant, a
-`denied` of such a request (its grant did not start),
+`denied` of such a request (its grant did not start), a `secret_sent` or
+`signed` with a `grant_id` (a use of such a grant that went out),
 or a `grants_reset` (so the next start matches the barrier). A use and an
 end move it too, so an old copy of the log from before a revoke or a use
 does not match it. The broker writes it after the log sync: write a
@@ -2736,13 +2754,13 @@ The fields of each event, after `seq`, `time`, `event` and `prev`:
 | `grants_reset` | `cause`: why the broker refused to rebuild grants (`chain`, `head`, `clock`, `format`, or `broken`: a write to the log failed in the run before), or `revoked`: the person ended every grant (section 8, "Emergency stop"). Entries before it never make a grant again |
 | `config_reloaded` | `config_sha256`: the SHA-256 of the new config file, in hex; `grants_ended`: how many grants the reload ended, of every kind (section 14, "Reload") |
 | `request` | the request fields; `message`: the exact text the approver saw, if a message was sent |
-| `decision` | the request fields; `user_id`: the Telegram user that answered, or 0 with ntfy; `message_id`: the message of the request (for a request in parts, only in the entry of part 1). A rebuilt grant does not use it yet: after a restart, the Revoke button of the old message is refused, and Revoke all ends the grant (issue 246). It is text, as the approver names the message (for Telegram the chat and the message number, `CHAT:NUMBER`), not the number of `foreign_tap`; `channel`: only with ntfy, `ntfy:` and the answer topic, such as `ntfy:nodkey-answers`; `answer`: `approve_once`, `approve_window`, `deny` or `renew`; `window_minutes` for `approve_window`; `chat_id`: only for an answer in a group chat of a block (section 7, "A group chat for a block"), the ID of that supergroup; `token_hash`: for an approved standing request (`approve_once`), the hash of its first token (in the entry of each part, for a request in parts); a `renew` has none, because the new grant keeps the token of the grant in `renew_of`; for `renew`, the fields of the new standing grant (a new `request_id` and `grant_id`, `not_before` the time of the tap) and `renew_of`, the ID of the grant it renews. For a request in parts (section 7, "Approvers of a block"): one entry for each part that was approved, and one for the Deny that decided it, each with `part` (from 1) and `parts` (the number of parts), and the secrets and `access` of its part only; the approvals of the parts are written also when the request then expired or ended in another way. For an approval of a request or a part that needs more than one approval (section 7, "N of M approvals"): `required_approvals`, the N, and `approved_by`, the user ID of every approver who approved, in order; `user_id` is the last of them, and `answer` and `window_minutes` are what all of them give |
+| `decision` | the request fields; `user_id`: the Telegram user that answered, or 0 with ntfy; `message_id`: the message of the request (for a request in parts, only in the entry of part 1). A rebuilt grant uses it for its Revoke button (section 8, "Revoke on the phone"). It is text, as the approver names the message (for Telegram the chat and the message number, `CHAT:NUMBER`), not the number of `foreign_tap`; `channel`: only with ntfy, `ntfy:` and the answer topic, such as `ntfy:nodkey-answers`; `answer`: `approve_once`, `approve_window`, `deny` or `renew`; `window_minutes` for `approve_window`; `chat_id`: only for an answer in a group chat of a block (section 7, "A group chat for a block"), the ID of that supergroup; `token_hash`: for an approved standing request (`approve_once`), the hash of its first token (in the entry of each part, for a request in parts); a `renew` has none, because the new grant keeps the token of the grant in `renew_of`; for `renew`, the fields of the new standing grant (a new `request_id` and `grant_id`, `not_before` the time of the tap) and `renew_of`, the ID of the grant it renews. For a request in parts (section 7, "Approvers of a block"): one entry for each part that was approved, and one for the Deny that decided it, each with `part` (from 1) and `parts` (the number of parts), and the secrets and `access` of its part only; the approvals of the parts are written also when the request then expired or ended in another way. For an approval of a request or a part that needs more than one approval (section 7, "N of M approvals"): `required_approvals`, the N, and `approved_by`, the user ID of every approver who approved, in order; `user_id` is the last of them, and `answer` and `window_minutes` are what all of them give |
 | `approval` | Telegram only. One approval that counted on a request, or a part of one, that needs taps by more than one approver (section 7, "N of M approvals"), or one Renew tap of a standing grant that needs them: the request fields (for a Renew, those of the grant), `user_id`, `chat_id` for a group chat, `answer` (`approve_once`, `approve_window` or `renew`), `window_minutes`, `renew_of` for a Renew, `approval`: the number of this approval, from 1, `required_approvals`: N, and `part` and `parts` for a request in parts. The entries of a request come after its `request` entry and before its `decision`, also when it then expired or was denied. A Renew tap counts only once its entry is on disk |
 | `grant_used` | the request fields; `via`: `grant`, `never_rule`, `scheduled` or `standing` (then `grant_id` is in the request fields); for `standing` also `new_token_hash` |
 | `grant_started` | the request fields of the `preapprove` or `standing` request, with its `grant_id`: its grant started. Not for a login pre-approval |
 | `grant_ended` | the request fields of the `preapprove` request that made the grant, with its `grant_id`; `cause`: `used_up`, `ended`, `cancelled`, `denied`, `revoked`, `stopped`, `alarm`, `renewed` or `config_changed`; `uses_left`; for `revoked` on Telegram, `user_id`: the approver who tapped Revoke, and `chat_id` when the tap was in a group chat of a block (section 7, "A group chat for a block") |
 | `grant_alarm` | the request fields; `grant_id` (none for an unknown token); `cause`: `old_token`, `over_uses`, `outside_window`, `unknown_token` or `missed_window` |
-| `secret_sent`, `signed` | the request fields |
+| `secret_sent`, `signed` | the request fields; `grant_id` for a use of a scheduled or standing grant of `nodkey preapprove` |
 | `denied` | the request fields; `cause`: `approver`, `expired`, `cancelled`, `not_allowed`, `limit`, `error`, `no_tap` (a website login with the no-tap header that nothing covered, section 21.10), or `config_changed` (a reload changed the approvers of a row of the request while it waited, section 14 "Reload") |
 | `foreign_tap` | Telegram only. `user_id`, `chat_id`, `message_id`, `data`: the button data, at most 64 bytes, and `cause`: why it did not count (section 7). Causes `bot` and `forwarded_message`: a tap from a bot, or on a forwarded message (section 7, "A group chat for a block"). For a tap that the core refused on one part of a request (cause `not_approver`: an approver of the broker but not of the part's rows; or `not_allowed`: a second Approve on a part that is approved): `client`, `access` (the blocks of the part, joined with `,`) and `part` (from 1, or none for a request in one part). An entry with cause `edited_message` can belong to a Deny that counted: its `data` is `d:` and the request ID, and that request has a `decision` entry with `deny` |
 | `error` | the request fields, if the failure is about one request; `code`: `store_failed`, `sign_failed`, `approver_failed` or `poll_conflict`; `user_id` with `approver_failed` when the message of the request did not reach one approver of `user_ids`, while it reached another (section 7, "More than one approver") |

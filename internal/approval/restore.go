@@ -63,9 +63,8 @@ type logGrant struct {
 	ended     bool
 	// reason, if set, drops the grant with it.
 	reason DropReason
-	// using are the uses whose grant_used came, and whose secret_sent or
-	// signed has not come yet, by request ID, with the new token hash of
-	// a standing use.
+	// using are the uses of a standing grant whose grant_used came, and
+	// whose secret_sent or signed has not come yet, by request ID.
 	using map[string]logUse
 	// A standing grant: its token hash now and before, and the times of
 	// its uses. renewOf is the grant that a renewal renews, until the
@@ -114,10 +113,13 @@ const (
 //     entry of the grant it renews counts for it.
 //   - A denied entry of the same request after it means that the tap made
 //     no grant, and a grant_ended entry of the grant ends it.
-//   - A grant_used entry of the grant counts as a use only when a
-//     secret_sent or signed entry of the same request follows it: before
-//     that, nothing was sent. A standing use moves the token to its
-//     new_token_hash only then. A standing use after head drops the grant.
+//   - A grant_used entry of a scheduled grant counts as a use, also when
+//     nothing was sent for it, such as after a store failure: the running
+//     broker counts it too.
+//   - A grant_used entry of a standing grant counts, and moves the token to
+//     its new_token_hash, only when a secret_sent or signed entry of the
+//     same request follows it: before that, the client did not get the new
+//     token. A standing use after head drops the grant.
 //   - A renewal takes the token of the grant it renews at the first use
 //     of it, or when that grant has ended.
 //   - The grant must pass the checks of a new request against the config
@@ -231,6 +233,10 @@ func (c *Core) Restore(recs []audit.Record, head uint64) (open, dropped []Restor
 			}
 			if g.renewOf != "" && !g.handed {
 				handOverLog(grants[g.renewOf], g)
+			}
+			if !g.standing {
+				g.uses-- // as in the running broker, also when nothing was sent
+				continue
 			}
 			g.using[e.RequestID] = u
 		case audit.SecretSent:
@@ -464,7 +470,8 @@ func decodeHash(h *[32]byte, s string) bool {
 	return *h != [32]byte{}
 }
 
-// countUse counts the use of the request id, if a grant_used came for it.
+// countUse counts the use of a standing grant by the request id, if a
+// grant_used came for it, and moves the token.
 func countUse(grants map[string]*logGrant, id string) {
 	for _, g := range grants {
 		u, ok := g.using[id]
@@ -472,10 +479,6 @@ func countUse(grants map[string]*logGrant, id string) {
 			continue
 		}
 		delete(g.using, id)
-		if !g.standing {
-			g.uses--
-			continue
-		}
 		g.old = append(g.old, g.token)
 		g.token = u.newHash
 		g.useTimes = append(g.useTimes, u.at)
@@ -537,20 +540,18 @@ func (c *Core) rebuild(lg *logGrant, now moment, since time.Time) (*grant, DropR
 	if !ok || (!lg.standing && lg.uses < 1) || !now.wall.Before(r.NotAfter) {
 		return nil, DropEnded
 	}
-	g, ok := c.checkAgain(r, lg, now, since)
+	g, p, ok := c.checkAgain(r, lg, now, since)
 	if !ok {
 		return nil, DropConfig
 	}
-	if g.standing() {
-		if c.standingCount(s.Client) >= cfg.Standing.MaxGrants {
-			return nil, DropConfig
-		}
-		return g, ""
-	}
-	if c.scheduledCount(s.Client) >= cfg.Preapprove.MaxGrants {
+	switch {
+	case g.standing() && c.standingCount(s.Client) >= cfg.Standing.MaxGrants,
+		!g.standing() && c.scheduledCount(s.Client) >= cfg.Preapprove.MaxGrants:
 		return nil, DropConfig
+	case !g.standing():
+		g.uses = lg.uses
 	}
-	g.uses = lg.uses
+	c.restoreMessage(g, p, lg.approvals[0], now)
 	return g, ""
 }
 
@@ -562,24 +563,25 @@ func (c *Core) rebuildRenewal(lg *logGrant, o *grant, now moment) *grant {
 	if !ok || !now.wall.Before(r.NotAfter) {
 		return nil
 	}
-	n, ok := c.checkAgain(r, lg, now, now.wall)
+	n, p, ok := c.checkAgain(r, lg, now, now.wall)
 	if !ok {
 		return nil
 	}
 	n.tokenHash, n.oldHashes = [32]byte{}, nil
 	n.code, n.prompt.ShortCode, n.start = o.code, o.code, time.Time{}
+	c.restoreMessage(n, p, lg.approvals[0], now)
 	return n
 }
 
 // checkAgain runs the checks of a new request on r, with the approval of
 // lg as the time of the check, so a grant that was made far ahead passes
-// the limit of how far ahead it may start. It returns the grant of the
-// checks with the state that the log holds. A standing grant is scanned
+// the limit of how far ahead it may start. It returns the checked request
+// and its grant, with the state that the log holds and with no message yet. A standing grant is scanned
 // for missed windows from since on. Core.mu must be held.
-func (c *Core) checkAgain(r *Request, lg *logGrant, now moment, since time.Time) (*grant, bool) {
+func (c *Core) checkAgain(r *Request, lg *logGrant, now moment, since time.Time) (*grant, *pending, bool) {
 	p := &pending{start: moment{wall: lg.approved, mono: now.mono}}
 	if !c.check(r, p) || p.plan == nil || p.plan.standing() != lg.standing || !c.approvedNow(p, lg) {
-		return nil, false
+		return nil, nil, false
 	}
 	p.makeParts()
 	p.planParts()
@@ -601,7 +603,7 @@ func (c *Core) checkAgain(r *Request, lg *logGrant, now moment, since time.Time)
 	g.prompt.Secrets, g.prompt.Access = slices.Clone(p.labels), p.access
 	g.end.mono = now.mono.Add(g.end.wall.Sub(now.wall))
 	if !g.standing() {
-		return g, true
+		return g, p, true
 	}
 	g.tokenHash, g.oldHashes = lg.token, slices.Clone(lg.old)
 	if g.oldHashes == nil {
@@ -635,7 +637,35 @@ func (c *Core) checkAgain(r *Request, lg *logGrant, now moment, since time.Time)
 	// Counted from the approval: when the warning is due already, it comes
 	// (again) at once, as the Renew button of an old one does not work.
 	g.warnAt = c.warnTime(g, lg.approved)
-	return g, true
+	return g, p, true
+}
+
+// restoreMessage gives the rebuilt grant g the message that d, the
+// decision entry of its request or of part 1, or of its Renew, names, so
+// that its Revoke button works again and its end shows on it. p is the
+// request, checked against the config of now. The message must be one that
+// the approver of now can have sent: in the group chat where a request for
+// part 1 goes now, or in a private chat; a warning, and so the message of a
+// renewal, is always in a private chat. No two grants have one message. If
+// a check fails, g has no message: a tap on the old button is refused. With
+// more than one approver in private chats, the log names only the first
+// message, so only its button works. Call it only for a grant that opens:
+// the approver then keeps the message. Core.mu must be held.
+func (c *Core) restoreMessage(g *grant, p *pending, d audit.Decision, now moment) {
+	m := MessageID(d.MessageID)
+	k, ok := c.approver.(MessageKeeper)
+	if !ok || m == "" || len(p.parts) == 0 || slices.ContainsFunc(c.grants, func(o *grant) bool { return o.msg == m }) {
+		return
+	}
+	first := Prompt{} // a private message
+	if d.Answer != audit.AnswerRenew {
+		first = p.partPrompt(now, 0)
+	}
+	if d.ChatID != first.Chat || !k.KeepMessage(m, first.Chat, g.reqID) {
+		return
+	}
+	g.msg = m
+	g.prompt.Chat, g.prompt.Approvers, g.prompt.ApproverNames, g.prompt.Need = first.Chat, first.Approvers, first.ApproverNames, first.Need
 }
 
 // parseWindowText reads a window as windowText writes it, such as "daily

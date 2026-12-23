@@ -737,11 +737,15 @@ func TestScheduledUseNoticeFails(t *testing.T) {
 		e.fake.FailNotify(errors.New("telegram is down"))
 		res := e.now(req)
 		checkDenied(t, res, audit.CauseError)
-		checkEvents(t, res, "request", "error:approver_failed", "denied:error")
-		// The use counted: one is left.
+		// The use counted, and the log says so: one is left.
+		checkEvents(t, res, "request", "grant_used:scheduled", "error:approver_failed", "denied:error")
+		if u := res.Events()[1].(audit.GrantUsed); u.GrantID != g.GrantID {
+			t.Errorf("grant_used names %q, want the grant %q", u.GrantID, g.GrantID)
+		}
 		e.fake.FailNotify(fmt.Errorf("busy: %w", approval.ErrLimit))
 		res = e.now(req)
 		checkDenied(t, res, audit.CauseLimit)
+		checkEvents(t, res, "request", "denied:limit")
 		e.fake.FailNotify(nil)
 		last := e.uses(req, g.GrantID) // the limit did not take the last use
 		if lastEnded(t, last).Cause != audit.EndUsedUp {
