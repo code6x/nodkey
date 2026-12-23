@@ -2351,6 +2351,13 @@ level=INFO msg="nodkey broker: the approver runs: it polls Telegram for the answ
 level=INFO msg="nodkey broker: listening; the broker is ready" address=192.0.2.10:7743
 ```
 
+The last line, `the broker is ready`, means that the broker takes
+requests, and that `nodkey broker reload` works
+([Change the config without a restart](#change-the-config-without-a-restart)).
+If an error line before it says `cannot write the reload status file`,
+`nodkey broker reload` does not work: fix the directory of the audit log,
+such as a full disk, then restart the broker.
+
 The lines `audit anchor SEQ:HASH LOGID` and `audit open SEQ:HASH LOGID`
 are the anchors of the audit log
 ([section 12](#12-check-the-audit-log)). LOGID names the log. On a new

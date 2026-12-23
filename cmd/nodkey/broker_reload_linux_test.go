@@ -6,9 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"encoding/pem"
-	"errors"
 	"fmt"
-	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -16,7 +14,6 @@ import (
 	"strings"
 	"syscall"
 	"testing"
-	"time"
 
 	"golang.org/x/crypto/ssh"
 
@@ -38,36 +35,6 @@ func (e *brokerEnv) reloadStatusFile() string {
 	return filepath.Join(filepath.Dir(e.auditPath), reloadStatusName)
 }
 
-// waitReloadStatus waits until the broker of e has written its reload
-// status file. The broker writes the file just after the line
-// lineListening, so nodkey broker reload right after that line can still
-// find no file. Run it after lineListening and before the first
-// runReload of a test.
-func (e *brokerEnv) waitReloadStatus(t *testing.T) {
-	t.Helper()
-	path := e.reloadStatusFile()
-	deadline := time.NewTimer(brokerWait)
-	defer deadline.Stop()
-	tick := time.NewTicker(10 * time.Millisecond)
-	defer tick.Stop()
-	for {
-		_, err := os.Lstat(path)
-		if err == nil {
-			return
-		}
-		if !errors.Is(err, fs.ErrNotExist) {
-			t.Fatalf("cannot check the reload status file: %v", err)
-		}
-		select {
-		case <-tick.C:
-		case <-e.exited:
-			t.Fatalf("the broker ended before it wrote %s; its log:\n%s", path, e.stderr.text())
-		case <-deadline.C:
-			t.Fatalf("the broker did not write %s in %s; its log:\n%s", path, brokerWait, e.stderr.text())
-		}
-	}
-}
-
 // listKeys asks the broker for the keys of the client, with c.
 func listKeys(t *testing.T, e *brokerEnv, c *http.Client) []api.Key {
 	t.Helper()
@@ -80,6 +47,34 @@ func listKeys(t *testing.T, e *brokerEnv, c *http.Client) []api.Key {
 	return ans.Keys
 }
 
+// TestBrokerReadyAfterStatus: when the broker logs that it is ready, the
+// reload status file of this start is there, so nodkey broker reload works
+// (issue #261). A file that the last process left does not count.
+func TestBrokerReadyAfterStatus(t *testing.T) {
+	t.Parallel()
+	e := startListening(t, brokerOptions{}, seamStatusAtReady)
+	check := func(which string) {
+		t.Helper()
+		e.stderr.wait(t, lineListening)
+		if !e.stderr.has(lineStatusAtReady) {
+			t.Fatalf("%s: the ready line came before the status file; the log:\n%s", which, e.stderr.text())
+		}
+		if code, out, errOut := runReload(e); code != exitOK {
+			t.Fatalf("%s: reload after the ready line: exit %d, stdout %q, stderr %q", which, code, out, errOut)
+		}
+	}
+	check("the first start")
+	e.signal(syscall.SIGTERM)
+	if code := e.waitExit(); code != exitOK {
+		t.Fatalf("SIGTERM: exit %d; the log:\n%s", code, e.stderr.text())
+	}
+	if _, err := os.Lstat(e.reloadStatusFile()); err != nil {
+		t.Fatalf("no file of the last process: %v", err)
+	}
+	e.start(seamStatusAtReady)
+	check("the second start")
+}
+
 // TestBrokerReload: nodkey broker reload sends SIGHUP and exits 0 only
 // when the broker loaded the config that is in the file. An invalid config
 // and a change that needs a restart are refused: the command exits 1 with
@@ -90,7 +85,6 @@ func TestBrokerReload(t *testing.T) {
 	t.Parallel()
 	e := startListening(t, brokerOptions{})
 	e.stderr.wait(t, lineListening)
-	e.waitReloadStatus(t)
 	c := e.httpClient()
 	orig, err := os.ReadFile(e.cfgPath)
 	if err != nil {
@@ -220,7 +214,6 @@ func TestBrokerReloadRestoresPins(t *testing.T) {
 	t.Parallel()
 	e := startListening(t, brokerOptions{})
 	e.stderr.wait(t, lineListening)
-	e.waitReloadStatus(t)
 	orig, err := os.ReadFile(e.cfgPath)
 	if err != nil {
 		t.Fatal(err)
@@ -357,7 +350,6 @@ func TestBrokerReloadDuringTap(t *testing.T) {
 	t.Parallel()
 	e := startListening(t, brokerOptions{})
 	e.stderr.wait(t, lineListening)
-	e.waitReloadStatus(t)
 	c := e.httpClient()
 	orig, err := os.ReadFile(e.cfgPath)
 	if err != nil {

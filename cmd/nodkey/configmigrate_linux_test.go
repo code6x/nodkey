@@ -67,7 +67,6 @@ func TestBrokerAccessWarnings(t *testing.T) {
 	e := startListening(t, brokerOptions{})
 	e.stderr.wait(t, "nodkey broker: warning: [key.deploy]: clients and the rule keys on the section are deprecated")
 	e.stderr.wait(t, lineListening)
-	e.waitReloadStatus(t)
 	orig, err := os.ReadFile(e.cfgPath)
 	if err != nil {
 		t.Fatal(err)

@@ -91,6 +91,10 @@ const (
 	// seamSlowLoginStore makes the store "web" a slow fake bw for logins
 	// (slowLoginStore).
 	seamSlowLoginStore = "slow-login-store"
+	// seamStatusAtReady looks for the reload status file of this start
+	// just before the child writes the line lineListening, and writes
+	// lineStatusAtReady when it is there, else lineNoStatusAtReady.
+	seamStatusAtReady = "status-at-ready"
 )
 
 // telegramHost is the host of the Bot API, and githubHost the host of
@@ -124,6 +128,7 @@ func TestBrokerChild(t *testing.T) {
 	if path == "" {
 		t.Skip("runs only as the child of the tests of nodkey broker")
 	}
+	var stderr io.Writer = os.Stderr
 	for seam := range strings.SplitSeq(os.Getenv(brokerChildSeams), ",") {
 		switch seam {
 		case "":
@@ -164,6 +169,13 @@ func TestBrokerChild(t *testing.T) {
 				fmt.Fprintln(os.Stderr, "child: cannot set the hard limit of core dumps to 0")
 				os.Exit(3)
 			}
+		case seamStatusAtReady:
+			cfg, err := config.ReadBroker(path)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "child: cannot read the config")
+				os.Exit(3)
+			}
+			stderr = statusAtReady{os.Stderr, reloadStatusPath(cfg)}
 		default:
 			fmt.Fprintln(os.Stderr, "child: unknown test change")
 			os.Exit(3)
@@ -184,7 +196,32 @@ func TestBrokerChild(t *testing.T) {
 			os.Exit(3)
 		}
 	}
-	os.Exit(run([]string{"broker", "--config", path}, os.Stdin, os.Stdout, os.Stderr))
+	os.Exit(run([]string{"broker", "--config", path}, os.Stdin, os.Stdout, stderr))
+}
+
+// The lines of statusAtReady.
+const (
+	lineStatusAtReady   = "child: the reload status file of this start is there"
+	lineNoStatusAtReady = "child: no reload status file of this start"
+)
+
+// statusAtReady is the stderr of a child with seamStatusAtReady: it checks
+// the reload status file at path before it writes the ready line, so the
+// result does not depend on the time.
+type statusAtReady struct {
+	io.Writer
+	path string
+}
+
+func (w statusAtReady) Write(p []byte) (int, error) {
+	if bytes.Contains(p, []byte(lineListening)) {
+		line := lineNoStatusAtReady
+		if st, _, err := readReloadStatus(w.path); err == nil && st.PID == os.Getpid() && st.Result == reloadStarted {
+			line = lineStatusAtReady
+		}
+		_, _ = fmt.Fprintln(w.Writer, line)
+	}
+	return w.Writer.Write(p)
 }
 
 // startFails is a store whose start fails. Fetch is the real store's.

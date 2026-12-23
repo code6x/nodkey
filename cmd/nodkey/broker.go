@@ -500,8 +500,10 @@ func (b *brokerParts) start(ctx context.Context, path string) error {
 	b.tellUnreached(ch)
 	b.startCheck(ch.inform, ch.loud)
 	b.serve(srv, ln)
-	b.log.Info("nodkey broker: listening; the broker is ready", slog.String("address", ln.Addr().String()))
+	// The status file first: a script that waits for the ready line may run
+	// nodkey broker reload right after it (issue #261).
 	b.writeReloadStatus(reloadStatus{Result: reloadStarted, ConfigSHA256: cfg.Sum})
+	b.log.Info("nodkey broker: listening; the broker is ready", slog.String("address", ln.Addr().String()))
 	return nil
 }
 
