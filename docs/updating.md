@@ -51,6 +51,28 @@ nodkey preapprove --secret github-token --uses 1 \
   --from 2027-01-10T03:00 --until 2027-01-10T04:00 --reason "job nightly-backup"
 ```
 
+## Updating from 0.14.0 or older: some lines of `config-diff` say more
+
+**What changed (#311).** Some lines of `nodkey broker config-diff` say
+more: a new `[standing]` also has `warn_days` and `summary`; another
+`collection` or `store` of a `[logins.*]`, or a removed item rule, also
+says what happens to an item that another `[logins.*]` has too (the line
+of a removed `[logins.*]` now says that the item "can get" the other
+rule); and a
+`field` of a 1Password item shows a second space as `\x20`, and its
+letters that are not plain ASCII also as codes.
+
+**Who is affected.** A script that reads the full text of these lines. The
+start of each line, the `⚠` and the exit codes are the same. The pullgate
+recipe takes the new lines with no change.
+
+**What to do.** Read only the start of a line in such a script. To see the
+new text, compare the live config with a copy that has a new `[standing]`:
+
+```sh
+nodkey broker config-diff /etc/nodkey DIR
+```
+
 ## Updating from 0.14.0 or older
 
 **What changed (#300).** `nodkey broker config-diff` has other texts for a

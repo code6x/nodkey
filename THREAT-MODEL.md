@@ -1672,7 +1672,11 @@ A writer of the config could keep the name of a secret that the owner
 trusts and point it at another item, project or collection. So each
 line about a new or changed reference names its ID by the last 8
 characters, and a change of only the ID is a line with `⚠` (issue #196).
-The owner checks the ID against the item they made.
+The owner checks the ID against the item they made. The field of a
+1Password item is shown so that two different fields never give the same
+text: each extra space is marked, and a letter that is not plain ASCII
+also shows its code (issue #311). Two ASCII letters, such as `l` and `I`,
+can still look alike in the font of a phone.
 It is no control of the broker: it only helps a person to decide.
 
 **T43. A website login goes to a page that the client claims.**

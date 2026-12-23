@@ -142,7 +142,8 @@ func (d *differ) top(old, next *Broker) {
 	switch {
 	case !os.Enabled && ns.Enabled:
 		d.add("broker", "", true, "[standing]: new: standing grants are allowed, max_days %d, max_window %s, max_uses %d, "+
-			"max_grants %d", ns.MaxDays, dur(ns.MaxWindow), ns.MaxUses, ns.MaxGrants)
+			"max_grants %d, warn_days %d, summary %s", ns.MaxDays, dur(ns.MaxWindow), ns.MaxUses, ns.MaxGrants, ns.WarnDays,
+			summaryText(ns.SummaryDay, ns.SummaryMinute))
 	case os.Enabled && !ns.Enabled:
 		d.add("broker", "", false, "[standing]: removed: no standing grants")
 	case os.Enabled:
@@ -446,8 +447,13 @@ func (d *differ) secrets(old, next *Broker) {
 			a, b := idPair(o.Project, n.Project)
 			d.add("secret", name, true, "%s: now another item: project changed from %s to %s", what, a, b)
 		}
+		if o.Field != n.Field {
+			d.add("secret", name, true, "%s: now another item: field changed from %s to %s, %s", what,
+				fieldText(o.Field), fieldText(n.Field), secretRef(n))
+		}
+		// ReadBrokerFiles lets only letters, digits and a few signs into
+		// these three, so q shows each difference.
 		for _, p := range []struct{ key, old, new string }{
-			{"field", o.Field, n.Field},
 			{"environment", o.Environment, n.Environment},
 			{"path", o.Path, n.Path},
 			{"name", o.SecretName, n.SecretName},
@@ -547,19 +553,36 @@ func (d *differ) logins(old, next *Broker) {
 			if len(next.Logins) > 0 {
 				// An item in two collections of the config is denied, so
 				// without this section the other one can open it.
-				d.add("logins", name, true, "%s: removed; an item that is also in the collection of another [logins.*] gets the rule of that one now", what)
+				d.add("logins", name, true, "%s: removed; an item that is also in the collection of another [logins.*] can get the rule of that one now", what)
 				continue
 			}
 			d.add("logins", name, false, "%s: removed", what)
 			continue
 		}
+		// What happens to an item that another section has too
+		// (checkLoginItem in internal/broker): the broker looks only at
+		// the collections and the item rules, so another store alone does
+		// not let the other section open it. With three sections, two can
+		// still have it, so it only "can" get the rule of another one.
+		conflict := func(text string) string {
+			if len(next.Logins) < 2 {
+				return ""
+			}
+			return "; " + text
+		}
 		if o.Store != n.Store {
-			d.add("logins", name, true, "%s: now other logins: store changed from %s to %s, collection %s",
-				what, q(o.Store), q(n.Store), idText(n.Collection))
+			more := ""
+			if o.Collection == n.Collection {
+				more = conflict("an item that another [logins.*] has too is denied")
+			}
+			d.add("logins", name, true, "%s: now other logins: store changed from %s to %s, collection %s%s",
+				what, q(o.Store), q(n.Store), idText(n.Collection), more)
 		}
 		if o.Collection != n.Collection {
 			a, b := idPair(o.Collection, n.Collection)
-			d.add("logins", name, true, "%s: now other logins: collection changed from %s to %s", what, a, b)
+			d.add("logins", name, true, "%s: now other logins: collection changed from %s to %s%s", what, a, b,
+				conflict("an item of the old one that another [logins.*] has too can get the rule of that one now, "+
+					"unless this section still has it or a rule for it; an item of the new one that another has too is denied"))
 		}
 		items := sortedUnion(o.Items, n.Items)
 		if len(o.Access) > 0 || len(n.Access) > 0 || o.anyItemAccess() || n.anyItemAccess() {
@@ -601,8 +624,9 @@ func (d *differ) logins(old, next *Broker) {
 					d.add("logins", name, !slices.Contains(o.Clients, c), "%s: client %s may ask for it", iw, q(c))
 				}
 			case !inN:
-				d.add("logins", name, true, "%s: its own rule is removed; the collection's rule applies now: %s, for %s",
-					iw, ruleText(n.Rule), clientsText(n.Clients))
+				d.add("logins", name, true, "%s: its own rule is removed; the collection's rule applies now: %s, for %s%s",
+					iw, ruleText(n.Rule), clientsText(n.Clients),
+					conflict("when only another [logins.*] has the item in its collection, the rule of that one applies"))
 			default:
 				d.clientList("logins", name, iw, "ask for it", oi.Clients, ni.Clients, ni.Rule)
 				d.rule("logins", name, iw, oi.Rule, ni.Rule)
@@ -809,6 +833,25 @@ func itemText(id string, ids []string) string {
 	return idText(id)
 }
 
+// fieldText is the field of a 1Password item, which can hold almost any
+// character. A line is cleaned with claim.Line, which makes one space of
+// many, and letters of two alphabets can look alike. So a space after a space is shown
+// as \x20, and a field with a character that shows and is not ASCII is
+// followed by its form with only ASCII: two fields that differ never give the same text.
+func fieldText(s string) string {
+	double := func(t string) string {
+		for strings.Contains(t, "  ") {
+			t = strings.Replace(t, "  ", ` \x20`, 1)
+		}
+		return t
+	}
+	text, ascii := double(q(s)), double(strconv.QuoteToASCII(s))
+	if text == ascii {
+		return text
+	}
+	return text + " (" + ascii + ")"
+}
+
 // secretRef names the item that a [secret.*] section reads: the item's
 // ID shortened, and the field for 1password when it is not "password";
 // for infisical, the project's ID shortened, the environment, the path
@@ -820,7 +863,7 @@ func secretRef(s Secret) string {
 	}
 	ref := "item " + idText(s.ID)
 	if s.Field != "" && s.Field != "password" {
-		ref += ", field " + q(s.Field)
+		ref += ", field " + fieldText(s.Field)
 	}
 	if s.TOTP {
 		ref += ", its TOTP code"

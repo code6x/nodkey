@@ -146,6 +146,11 @@ func TestPullgateGateLines(t *testing.T) {
 		{`⚠ [updates] check: changed from true to false`, allow},
 		{`⚠ [preapprove] max_uses: changed from 5 to 10`, allow},
 		{`⚠ [standing]: new: standing grants are allowed`, allow},
+		{`⚠ [standing]: new: standing grants are allowed, max_days 90, max_window 2h, max_uses 10, max_grants 5, warn_days 7, summary "Mon 09:00"`, allow},
+		{`⚠ secret "a": now another item: field changed from "api key" to "api \x20key", item …3f9a1c2e, field "api \x20key"`, allow},
+		{`⚠ secret "a": new secret in store "main", item …3f9a1c2e, field "ключ" ("\u043a\u043b\u044e\u0447"), ask = "always"`, allow},
+		{`⚠ logins "web": now other logins: collection changed from …3f9a1c2e to …7c6d5e4f; an item of the old one that another [logins.*] has too can get the rule of that one now, unless this section still has it or a rule for it; an item of the new one that another has too is denied`, allow},
+		{`⚠ logins "web": now other logins: store changed from "vault" to "vault2", collection …3f9a1c2e; an item that another [logins.*] has too is denied`, allow},
 		{`  [standing] warn_days: changed from 3 to 7`, allow},
 
 		{`⚠ [hidden: too long]`, deny},

@@ -4453,7 +4453,8 @@ list. Text from a config is quoted and each line cleaned with
 
 The lines of a new section say what decides about the access: the pin of
 a client, the file of an SSH key, the host key of a host (and the name
-that this key had before), the limits of `[standing]`, the clients of an
+that this key had before), the limits of `[standing]` with
+its `warn_days` and `summary`, the clients of an
 item rule of `[logins.*]`, the whole `"never"` rule, and the `approvers`
 and `required_approvals` of a new row, when its block has them. A
 removed `[secret.*]` of a `bws` store, or one that gets another item, is
@@ -4462,7 +4463,12 @@ was in place of the project's, and the config does not say which items a
 project holds. The same holds for an item rule of `[logins.*]` that comes
 or goes, also with the same rows, and for a removed `[logins.*]` while
 another one stays: an item in two sections is denied, so the other
-section can open it afterwards.
+section can open it afterwards. The line for another `collection` says
+this too, and that an item of the new collection that another section has
+is denied. The line for a removed item rule says that the rule of another
+section applies when only that one has the item. The line for only
+another `store` says that an item that another section has is denied: the
+check of 21.3 looks at the collections, not at the store.
 
 `--reload` prints no list. It answers whether a reload can take the
 broker from OLD to NEW, with `config.Broker.ReloadFixed`, the check that
@@ -4516,8 +4522,13 @@ of the old and the new ID are the same (also in another case), or two
 item rules of one `[logins.*]` have the same short form, the IDs are
 shown in full, so a change always shows. A change of the field,
 environment, path or name of a secret names the item too. An ID with a
-character that IDs do not have is quoted in full. All these lines are
-marked, so `--short` puts them first.
+character that IDs do not have is quoted in full. The field of a
+1password secret can hold almost any character, and `claim.Line` makes
+one space of many. So a space after a space is shown as `\x20`, and a
+field with a character that shows and is not ASCII is followed by its
+form with only ASCII, such as `"é" ("\u00e9")`: two different fields never give
+the same text (`fieldText`, issue #311). All these lines are marked, so
+`--short` puts them first.
 
 `--short` fits one Telegram message: at most `--max-chars` characters,
 counted in UTF-16 code units as Telegram counts them (default 3500, from 200 to 100000). It puts the lines that widen first,
