@@ -158,6 +158,27 @@ func TestBrokerReload(t *testing.T) {
 		t.Fatalf("reload of a new listen address: exit %d, stderr %q", code, errOut)
 	}
 
+	// Other wait times: loaded. With another approver in the same change:
+	// refused, and the broker goes on with the config it has.
+	section := "[telegram]\n"
+	if !strings.Contains(string(orig), section) {
+		t.Fatalf("the test config has no %q", section)
+	}
+	times := strings.Replace(string(orig), section, section+"timeout = \"10m\"\nssh_timeout = \"15s\"\n", 1)
+	write(times)
+	if code, out, errOut = runReload(e); code != exitOK || !strings.Contains(out, "the broker loaded the new config") {
+		t.Fatalf("reload of other wait times: exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	other := regexp.MustCompile(`(?m)^user_id = \d+$`).ReplaceAllString(times, "user_id = 7999999")
+	if other == times {
+		t.Fatal("the test config has no user_id line")
+	}
+	write(strings.Replace(other, "timeout = \"10m\"", "timeout = \"5m\"", 1))
+	code, _, errOut = runReload(e)
+	if code != exitFailure || !strings.Contains(errOut, "[telegram]: is changed, and a reload cannot change it") {
+		t.Fatalf("reload of a wait time and another approver: exit %d, stderr %q", code, errOut)
+	}
+
 	// The key is removed: the client sees it at once.
 	cut := strings.Index(string(orig), "[key.deploy]")
 	write(string(orig[:cut]))
@@ -188,8 +209,8 @@ func TestBrokerReload(t *testing.T) {
 	e.signal(syscall.SIGINT)
 	e.mustExit(exitOK)
 	got := eventNames(e.auditEntries())
-	if n := countOf(got, "config_reloaded"); n != 3 {
-		t.Errorf("%d config_reloaded entries, want 3: %q", n, got)
+	if n := countOf(got, "config_reloaded"); n != 4 {
+		t.Errorf("%d config_reloaded entries, want 4: %q", n, got)
 	}
 }
 

@@ -1522,8 +1522,8 @@ the same messages, the same checks, the same audit entries.
   equal: any listed approver can approve any request of the broker. So
   the weakest Telegram account among them decides how safe the broker
   is (THREAT-MODEL.md, T5). With `approvers`, see below.
-- A change of the list needs a restart, as every `[telegram]` change
-  (section 14, "Reload"). `nodkey broker config-diff` marks an added
+- A change of the list needs a restart, as every `[telegram]` change but
+  the two wait times (section 14, "Reload"). `nodkey broker config-diff` marks an added
   approver with ⚠, because it widens who can approve.
 - Why private chats by default, and not a group chat: a group can get
   new members, and every member reads every request. Each approver's
@@ -4075,16 +4075,21 @@ the grants that the new config takes away.
    each `request_chat_id` with Telegram (`getChat`), as a start does
    (section 7, "A group chat for a block").
 2. A reload may change only `[client.*]`, `[access.*]`, `[secret.*]`,
-   `[key.*]`, `[project.*]`, the `known_hosts` path and its hosts. It runs
+   `[key.*]`, `[project.*]`, the `known_hosts` path and its hosts, and
+   `timeout` and `ssh_timeout` of `[telegram]` or `[ntfy]`. It runs
    the checks of `[project.*]` again: `ask = "never"` and one project in
    two sections refuse the reload. A change of `[access.*]` that changes a
    row of a `[logins.*]` section or item is a change of `[logins.*]`: it
    needs a restart. Every other part must be equal, also
    a part that a later version adds, until it is decided otherwise. A change of `listen`, `tls_key`,
-   `audit_log`, `[telegram]`, `[ntfy]`, `[updates]`, `[preapprove]`,
-   `[standing]` or any `[store.*]` is refused with "needs a restart".
-   These parts hold open sockets, tokens, running stores and timers; a
-   restart is the one safe way to change them.
+   `audit_log`, any other key of `[telegram]` or `[ntfy]`, `[updates]`,
+   `[preapprove]`, `[standing]` or any `[store.*]` is refused with "needs
+   a restart". These parts hold open sockets, tokens, running stores and
+   timers; a restart is the one safe way to change them.
+   The two wait times are neither: they say how long a request waits for
+   an answer, never who may approve it or where it goes, and the core
+   reads them when a request comes (issue #295). A request that waits
+   already, also in the queue, keeps the end it started with.
 3. A refused reload changes nothing: the broker goes on with the config it
    has, logs why, and writes no audit entry.
 4. A good reload makes the new config the config of the server (the client
@@ -5536,12 +5541,14 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
   `lib.sh`. `check.sh` (check user): both files are plain files,
   `nodkey broker check --files` passes, and the commit changes no part
   of the gate (`nkp_host_parts` in `lib.sh`: `listen`, `tls_key`, the
-  paths of `known_hosts` and `audit_log`, `[telegram]`, `[ntfy]`, a new
-  or changed `[store.*]`); `apply.sh` checks this again as root, also in
+  paths of `known_hosts` and `audit_log`, `[telegram]` and `[ntfy]` but
+  for `timeout` and `ssh_timeout`, a new or changed `[store.*]`);
+  `apply.sh` checks this again as root, also in
   a rollback. The rule is a list of the `config-diff` lines that a commit
   may cause: a client, secret, project, logins or SSH key, a host of
-  `known_hosts`, a removed store, `[updates] check`, and the limits of
-  `[preapprove]` and `[standing]`. Any other line is refused, with or
+  `known_hosts`, a removed store, `[updates] check`, the limits of
+  `[preapprove]` and `[standing]`, and `timeout` and `ssh_timeout` of the
+  approval channel. Any other line is refused, with or
   without `⚠`: a line that the scripts do not know, one that is hidden
   (`[hidden: too long]`), and one that is cut (it ends with `…`).
   `known_hosts` and `audit_log` must be plain lines at the top of the new
@@ -5567,8 +5574,9 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
   check with `--binary` leaves this copy alone. The one rule for "reload or
   restart" is in `lib.sh`: a reload only when every line of the full
   `config-diff` is about a client, secret, project, SSH key (not a new
-  key or file: credentials load only at the start) or a host key of
-  `known_hosts`; anything else, or a failed compare, is a restart. Its
+  key or file: credentials load only at the start), a host key of
+  `known_hosts`, or `timeout` and `ssh_timeout` of the approval channel;
+  anything else, or a failed compare, is a restart. Its
   tests (`contrib_pullgate_linux_test.go`) run the scripts with `/bin/sh`
   against a fake `systemctl` and a fake `nodkey broker reload`, with the
   real `nodkey` for the check and the diff. CI runs shellcheck on them.

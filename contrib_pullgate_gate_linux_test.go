@@ -71,18 +71,32 @@ func TestPullgateGateRefuses(t *testing.T) {
 		{"a removed approver", [][2]string{{"[111, 222]\nnames = [\"Ana\", \"Bea\"]", "[111]\nnames = [\"Ana\"]"}}},
 		{"another order of the approvers", [][2]string{{"[111, 222]\nnames = [\"Ana\", \"Bea\"]", "[222, 111]\nnames = [\"Bea\", \"Ana\"]"}}},
 		{"another notice chat", [][2]string{{"-100123", "-100124"}}},
-		{"a shorter timeout", [][2]string{{"notice_chat_id = -100123", "notice_chat_id = -100123\ntimeout = \"60s\""}}},
+		{"a timeout and another notice chat", [][2]string{{"notice_chat_id = -100123", "notice_chat_id = -100124\ntimeout = \"60s\""}}},
+		{"a timeout and another name", [][2]string{{`names = ["Ana", "Bea"]`, "names = [\"Ana\", \"Eva\"]\ntimeout = \"600s\""}}},
+		{"a timeout and a new approver", [][2]string{{"[111, 222]\nnames = [\"Ana\", \"Bea\"]", "[111, 222, 333]\nnames = [\"Ana\", \"Bea\", \"Eva\"]\ntimeout = \"600s\""}}},
+		{"a timeout and another token", [][2]string{{"/telegram-token\"", "/bws-token\"\ntimeout = \"600s\""}}},
+		{"a timeout that is too long", [][2]string{{"notice_chat_id = -100123", "notice_chat_id = -100123\ntimeout = \"601s\""}}},
+		{"an ssh_timeout that is too long", [][2]string{{"notice_chat_id = -100123", "notice_chat_id = -100123\nssh_timeout = \"111s\""}}},
 		{"a store removed and made again", [][2]string{{"[store.main]", "[store.other]"}, {`store = "main"`, `store = "other"`}}},
 		{"known_hosts with an escape", [][2]string{{`known_hosts = "/`, `known_hosts = "\u002f`}}},
 		{"audit_log with an escape", [][2]string{{`audit_log = "/`, `audit_log = "\u002f`}}},
 		{"an unknown section", [][2]string{{"[client.laptop]", "[gate]\nopen = true\n\n[client.laptop]"}}},
 		{"a second section of the same name", [][2]string{{"[client.laptop]", "[telegram]\nuser_id = 333\n\n[client.laptop]"}}},
+		{"from ntfy: a timeout and another server", [][2]string{{"https://ntfy.example.com\"", "https://ntfy2.example.com\"\ntimeout = \"600s\""}}},
+		{"from ntfy: a timeout and another request topic", [][2]string{{"\"requests\"", "\"requests2\"\ntimeout = \"600s\""}}},
+		{"from ntfy: a timeout and another answer topic", [][2]string{{"\"answers\"", "\"answers2\"\ntimeout = \"600s\""}}},
+		{"from ntfy: a timeout and another token", [][2]string{{"/telegram-token\"", "/bws-token\"\ntimeout = \"600s\""}}},
+		{"from ntfy: a timeout and telegram", [][2]string{{"[ntfy]\nserver = \"https://ntfy.example.com\"\nrequest_topic = \"requests\"\n" +
+			"answer_topic = \"answers\"\n", "[telegram]\nuser_id = 123456789\ntimeout = \"600s\"\n"}}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e := newPGEnv(t)
 			live := [][2]string{pgTwoApprovers, pgAnaOnly}
 			if strings.HasPrefix(c.name, "ntfy") {
 				live = nil // the edit replaces [telegram]
+			}
+			if strings.HasPrefix(c.name, "from ntfy") {
+				live = [][2]string{pgNtfy("https://ntfy.example.com", "telegram-token")}
 			}
 			pgWrite(t, filepath.Join(e.etc, "broker.toml"), e.pgConfig(t, live...))
 			e.refused(t, e.pgConfig(t, append(live, c.edits...)...), "")
@@ -119,6 +133,10 @@ func TestPullgateGateLines(t *testing.T) {
 		{`  known_hosts: host "web-9" removed`, allow},
 		{`  known_hosts: host "web-9": host key SHA256:abc removed`, allow},
 		{`  store "old": removed`, allow},
+		{`⚠ [telegram] timeout: changed from 2m to 10m`, allow},
+		{`  [telegram] ssh_timeout: changed from 1m30s to 15s`, allow},
+		{`⚠ [ntfy] ssh_timeout: changed from 1m30s to 1m50s`, allow},
+		{`  [ntfy] timeout: changed from 2m to 1m0.5s`, allow},
 		{`⚠ [updates] check: changed from true to false`, allow},
 		{`⚠ [preapprove] max_uses: changed from 5 to 10`, allow},
 		{`⚠ [standing]: new: standing grants are allowed`, allow},
@@ -132,8 +150,14 @@ func TestPullgateGateLines(t *testing.T) {
 		{`⚠ known_hosts: changed from "/a" to "/b"`, deny},
 		{`⚠ the approval channel: changed from [telegram] to [ntfy] (server "https://ntfy.example.com")`, deny},
 		{`  [telegram] names: approver 111 is shown as "Bea", not "Ana"`, deny},
-		{`  [telegram] timeout: changed from 2m to 1m`, deny},
-		{`  [ntfy] timeout: changed from 2m to 1m`, deny},
+		{`⚠ [telegram] user_ids: approver 333 added; this person can approve every request`, deny},
+		{`⚠ [telegram] token_file: changed from "/a" to "/b"`, deny},
+		{`⚠ [ntfy] server: changed from "https://a.example.com" to "https://b.example.com"`, deny},
+		{`⚠ [telegram] timeout: new`, deny},
+		{`⚠ [telegram] timeout: changed from 2m to 5m and more`, deny},
+		{`⚠ [telegram] other_timeout: changed from 2m to 5m`, deny},
+		{`⚠ [other] timeout: changed from 2m to 5m`, deny},
+		{`⚠ timeout: changed from 2m to 5m`, deny},
 		{`⚠ store "main": new store of type "bws"`, deny},
 		{`⚠ store "main": program changed from "/a" to "/b"`, deny},
 		{`  store "main": something new`, deny},
@@ -188,6 +212,9 @@ func TestPullgateGateNormal(t *testing.T) {
 			edits: [][2]string{{`approvers = ["Ana"]`, "approvers = [\"Ana\", \"Bea\"]\nrequired_approvals = 2"}}},
 		{name: "limits", edits: [][2]string{{"[client.laptop]", "[updates]\ncheck = false\n\n[preapprove]\nmax_uses = 5\n\n" +
 			"[standing]\nmax_days = 30\n\n[client.laptop]"}}},
+		{name: "wait times", edits: [][2]string{pgTimeouts}},
+		{name: "wait times of ntfy", live: [][2]string{pgNtfy("https://ntfy.example.com", "bws-token")},
+			edits: [][2]string{{"answer_topic = \"answers\"", "answer_topic = \"answers\"\ntimeout = \"10m\"\nssh_timeout = \"110s\""}}},
 		{name: "a project", edits: [][2]string{add("[project.ci]\nstore = \"main\"\n" +
 			"project = \"00000000-0000-4000-8000-0000aaaabbbb\"\nclients = [\"laptop\"]\nask = \"always\"\n")}},
 	} {

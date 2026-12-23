@@ -220,10 +220,10 @@ func (c *Core) Decide(ctx context.Context, r *Request) *Result {
 	if r == nil {
 		return c.denied(p, audit.CauseNotAllowed)
 	}
-	p.deadline = p.start.add(c.timeout(r.Kind))
 	if !c.check(r, p) || (r.NoTap && p.kind != audit.KindWebLogin) {
 		return c.denied(p, audit.CauseNotAllowed)
 	}
+	p.deadline = p.start.add(timeout(p.cfg, r.Kind))
 	p.makeParts()
 	p.planParts()
 	p.noTap = r.NoTap

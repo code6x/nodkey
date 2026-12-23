@@ -197,7 +197,8 @@ Ask the running broker to load its config again, without a restart, and
 wait for the result. Run it as root, or as the broker's user, after you
 changed the config. The broker loads the config file and the files that
 it names, and checks them as at a start. A reload can change the
-clients, the secrets, the SSH keys and known_hosts. A change of any
+clients, the secrets, the SSH keys, known_hosts, and how long a request
+waits (timeout and ssh_timeout of [telegram] or [ntfy]). A change of any
 other part needs a restart: the reload refuses it.
 
 When the new config is good, the broker uses it at once. Grants that the

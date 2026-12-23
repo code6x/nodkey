@@ -262,16 +262,20 @@ func (c *Core) callContext(ctx context.Context, d time.Duration) (context.Contex
 	}
 }
 
-// timeout returns how long a request of kind k waits for an answer. SSH
-// logins have their own, shorter time, below sshd's LoginGraceTime
-// (DESIGN.md section 6). An SSH grant is not a login, so it has the time
-// of secrets.
-func (c *Core) timeout(k audit.Kind) time.Duration {
+// timeout returns how long a request of kind k waits for an answer with
+// the config cfg. SSH logins have their own, shorter time, below sshd's
+// LoginGraceTime (DESIGN.md section 6). An SSH grant is not a login, so it
+// has the time of secrets.
+//
+// A reload can change the times. So cfg is the config that the checks of
+// the request used (pending.cfg), never the one of now: else a reload
+// between the two reads gives a request the rules of one config and the
+// time of another.
+func timeout(cfg *config.Broker, k audit.Kind) time.Duration {
+	t, ssh := cfg.Timeouts()
 	if k == audit.KindSSHLogin {
-		_, ssh := c.conf().Timeouts()
 		return ssh
 	}
-	t, _ := c.conf().Timeouts()
 	return t
 }
 

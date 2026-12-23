@@ -153,6 +153,67 @@ func TestAnswerAfterTheDeadline(t *testing.T) {
 	}
 }
 
+// promptApprover keeps the last prompt, and fails every request.
+type promptApprover struct {
+	stubApprover
+	last Prompt
+}
+
+func (a *promptApprover) Ask(_ context.Context, p Prompt) (Shown, error) {
+	a.last = p
+	return Shown{}, errors.New("stub")
+}
+
+// TestOneConfigForTheDeadline: while reloads change the wait time, the end
+// of each request comes from the same config as its rules, never from
+// another one.
+func TestOneConfigForTheDeadline(t *testing.T) {
+	cfg := func(d time.Duration) *config.Broker {
+		return &config.Broker{
+			Telegram: config.Telegram{UserID: 1, NoticeChatID: 1, Timeout: d, SSHTimeout: d / 2},
+			Clients:  map[string]config.Client{"laptop": {Name: "laptop"}},
+			Secrets: map[string]config.Secret{"token": {Name: "token", Clients: []string{"laptop"},
+				Rule: config.Rule{Ask: config.AskAlways}}},
+		}
+	}
+	long, short := cfg(10*time.Minute), cfg(time.Minute)
+	clock := &manualClock{now: time.Date(2026, 10, 14, 12, 0, 0, 0, time.UTC)}
+	a := &promptApprover{}
+	c, err := New(long, a, Options{Clock: clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				c.cfgp.Store(short)
+				c.cfgp.Store(long)
+			}
+		}
+	}()
+	seen := map[time.Duration]int{}
+	for range 5000 {
+		clock.now = clock.now.Add(time.Hour) // past the limit of new messages
+		a.last = Prompt{}
+		r := c.Decide(t.Context(), &Request{Client: "laptop", Kind: audit.KindSecrets, Secrets: []string{"token"}})
+		want, _ := r.Config().Timeouts()
+		got := a.last.Expires.Sub(clock.now)
+		if got != want {
+			t.Errorf("a request with the config of %s ends after %s", want, got)
+			break
+		}
+		seen[got]++
+	}
+	close(stop)
+	<-stopped
+	t.Logf("requests by wait time: %v", seen)
+}
+
 // stubApprover is an approver that does nothing.
 type stubApprover struct{}
 

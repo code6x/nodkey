@@ -35,7 +35,7 @@ nkp_paths_plain "$new" || exit 1
 # change that is not in the list of nkp_host_parts is refused too.
 if ! nkp_host_parts "$NKP_ETC" "$new"; then
 	echo "Refused: a commit may not change listen, tls_key, the paths of known_hosts or audit_log,"
-	echo "[telegram], [ntfy] or a [store.*], or make a change that this check does not know"
+	echo "[telegram] or [ntfy] (but for timeout and ssh_timeout), or a [store.*], or make a change that this check does not know"
 	echo "or that is too long to show (or the compare with $NKP_ETC failed)."
 	echo "Fix: for a line above that says [hidden: too long] or ends with …, shorten the value or split the commit."
 	echo "Make any other such change on the host, as root (docs/setup.md, \"What stays a step on the host\"),"
