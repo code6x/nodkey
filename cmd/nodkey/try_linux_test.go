@@ -444,7 +444,7 @@ func TestTryRemovesAStaleDirectory(t *testing.T) {
 func TestTryRunWithoutATrial(t *testing.T) {
 	e := newTryEnv(t)
 	code, stderr := e.run(e.demoArgs()...).wait(t)
-	if code != 69 || !strings.Contains(stderr, "no trial runs") {
+	if code != 69 || !strings.Contains(stderr, "no trial runs") || !strings.Contains(stderr, "the same XDG_RUNTIME_DIR") {
 		t.Fatalf("exit code %d, want 69 and \"no trial runs\"; stderr:\n%s", code, stderr)
 	}
 	checkClientLines(t, stderr)

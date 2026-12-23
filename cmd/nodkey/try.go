@@ -123,7 +123,7 @@ func runTryRun(args []string, stderr io.Writer) int {
 	}
 	conf := filepath.Join(dir, tryClientConf)
 	if _, err := os.Lstat(conf); err != nil {
-		_, _ = fmt.Fprintf(out, "nodkey: no trial runs: start nodkey try in another terminal first (exit 69)\n")
+		_, _ = fmt.Fprintf(out, "nodkey: no trial runs: start nodkey try in another terminal first, with the same XDG_RUNTIME_DIR (exit 69)\n")
 		return 69
 	}
 	return client.RunWithConfig(args, out, version, conf)
