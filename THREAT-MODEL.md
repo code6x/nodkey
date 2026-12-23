@@ -1952,6 +1952,13 @@ What nodkey does:
   rollback. Else a commit could point the channel at its own server, or
   a token file at another credential that the broker holds, and approve
   its own requests. These changes stay a step on the host, as root.
+  One exception: a rollback may bring back a store that the failed commit
+  removed. A note of root on the host proves it: the rollback takes back
+  the commit of the last apply, the live files are the ones that it
+  installed, and `broker.toml` and `known_hosts` of the rollback are the
+  ones that were live before it, byte for byte. So it opens nothing that
+  the host did not have before this apply, and with a change by hand of
+  one of the two files, the store stays refused.
   A commit may change `timeout` and `ssh_timeout` of the channel (issue
   #295): how long a request waits, from 15 seconds to 10 minutes (110
   seconds for an SSH login). They name no approver and no place that a

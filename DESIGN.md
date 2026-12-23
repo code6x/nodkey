@@ -5680,10 +5680,20 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
   needs a proof: `apply.sh` writes the SHA-256 of the new `broker.toml`
   to `/etc/nodkey/pullgate-approvers-go-back`, just before it installs
   that file over the approvers of the last applied commit, and empties
-  the note at its start, after a rollback, and when it puts the old files
-  back itself. The rollback changes the approvers only when
+  the note at its start, after a rollback, when it stops before it
+  installs the files, and when it puts the old files back itself. The
+  rollback changes the approvers only when
   this very file is live. So after an apply that stopped early or never
-  ran, or a change by hand after it, it is refused. `summary.sh` prints each line about the
+  ran, or a change by hand after it, it is refused.
+  A rollback may also bring back a store that the failed commit removed.
+  The proof is `/etc/nodkey/pullgate-files-go-back`: the commit of the
+  apply, and the sums of `broker.toml` and `known_hosts` before and after
+  it. `apply.sh` writes it before it installs the files, and empties it when
+  it empties the note about the approvers.
+  The rollback must take back this very commit, over the files that it
+  installed, to the files that were live before it: so it brings back only
+  what the host had. A new store is refused in every other case.
+  `summary.sh` prints each line about the
   approvers since the last applied commit first, with `WARN: `, so that pullgate shows it in the head
   of the question, which it never cuts; more than 10 of them are refused.
   The lines of a nodkey older than the recipe are refused too: they say

@@ -2548,10 +2548,13 @@ approve its own requests.
   an older one refuses the reload, and the old files go back
   (`nodkey_restart: false` can leave an old one running: restart it
   first);
-- a new or changed `[store.*]` (a removed store is allowed,
-  but only the first apply can bring it back by itself. Later, when the
-  health check of that commit fails, put the store back on the host, as
-  root);
+- a new or changed `[store.*]`. A commit may remove a store. When the
+  health check of that commit fails, the rollback brings the store back,
+  but only when `broker.toml` and `known_hosts` were the ones of the last
+  applied commit before the apply, and nobody changed them by hand after
+  it. Else, or when the rollback itself fails, put the store back on the
+  host, as root. On the first apply,
+  `health.sh` puts the old files back itself;
 - a new credential name, such as a new SSH key file
   ([Encrypted credentials](#encrypted-credentials)), and a change of
   the unit. A new **value** for a name that the unit loads can come
