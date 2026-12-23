@@ -1094,6 +1094,14 @@ func (d *differ) unknown(old, next *Broker) {
 	if (x.Ntfy == nil) != (y.Ntfy == nil) {
 		x.Ntfy, y.Ntfy = nil, nil // a change of the channel is compared above
 	}
+	// user_id and user_ids can name the same approver: no list is the same
+	// as an empty one, so only a field that approvers does not compare
+	// counts. The same for a change between [telegram] and [ntfy].
+	for _, c := range []*Broker{&x, &y} {
+		if c.Telegram.List == nil {
+			c.Telegram.List = &ApproverList{}
+		}
+	}
 	zeroCompared(reflect.ValueOf(&x).Elem())
 	zeroCompared(reflect.ValueOf(&y).Elem())
 	if !reflect.DeepEqual(x, y) {
@@ -1109,7 +1117,8 @@ var compared = map[reflect.Type][]string{
 	// by rows. A block that no section lists gives no access.
 	reflect.TypeFor[Broker](): {"Path", "Sum", "Listen", "TLSKey", "AuditLog", "KnownHostsFile", "KnownHosts",
 		"Access"},
-	reflect.TypeFor[Telegram]():         {"TokenFile", "UserID", "List", "NoticeChatID", "Timeout", "SSHTimeout"},
+	reflect.TypeFor[Telegram]():         {"TokenFile", "UserID", "NoticeChatID", "Timeout", "SSHTimeout"},
+	reflect.TypeFor[ApproverList]():     {"UserIDs", "Names"},
 	reflect.TypeFor[Ntfy]():             {"Server", "RequestTopic", "AnswerTopic", "TokenFile", "Timeout", "SSHTimeout"},
 	reflect.TypeFor[Updates]():          {"Check"},
 	reflect.TypeFor[PreapproveLimits](): {"MaxAhead", "MaxOpen", "MaxUses", "MaxGrants"},
