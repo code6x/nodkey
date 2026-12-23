@@ -31,6 +31,10 @@ const (
 	DropConfig DropReason = "config"
 	// DropClient: its client is gone from the config.
 	DropClient DropReason = "client"
+	// DropNotStarted: the log has no grant_started entry for it, up to the
+	// head: the broker stopped between the tap and the answer to the
+	// client, or the log is from a version without that entry.
+	DropNotStarted DropReason = "not_started"
 )
 
 // RestoredGrant is a grant that Restore opened again, or dropped.
@@ -54,7 +58,8 @@ type logGrant struct {
 	approvals []audit.Decision
 	approved  time.Time
 	standing  bool
-	uses      int // a scheduled grant: the uses left
+	uses      int  // a scheduled grant: the uses left
+	started   bool // its grant_started entry is in the log, or that of the grant it renews
 	ended     bool
 	// reason, if set, drops the grant with it.
 	reason DropReason
@@ -104,6 +109,9 @@ const (
 //   - The approvals of a grant must be enough for the config of now: each
 //     secret or key needs as many approvals, by approvers of now, as its
 //     row asks for (approvedNow).
+//   - A grant needs its grant_started entry, at or before head: without
+//     it, the client never learned of the grant. A renewal has none; the
+//     entry of the grant it renews counts for it.
 //   - A denied entry of the same request after it means that the tap made
 //     no grant, and a grant_ended entry of the grant ends it.
 //   - A grant_used entry of the grant counts as a use only when a
@@ -178,13 +186,19 @@ func (c *Core) Restore(recs []audit.Record, head uint64) (open, dropped []Restor
 				add(r, g)
 			case e.Answer == audit.AnswerRenew && s.Kind == audit.KindStanding:
 				n := &logGrant{subject: s, approvals: approvals, standing: true, renewOf: e.RenewOf, reason: reason}
-				if o := grants[e.RenewOf]; o == nil || !o.standing || o.ended {
+				o := grants[e.RenewOf]
+				n.started = o != nil && o.started
+				if o == nil || !o.standing || o.ended {
 					// The old grant ended while this entry was written: the
 					// renewal never had a token. It is dropped, unless its
 					// own grant_ended entry follows.
 					n.renewOf, n.reason = "", cmp.Or(reason, DropParent)
 				}
 				add(r, n)
+			}
+		case audit.GrantStarted:
+			if g := grants[e.GrantID]; g != nil && r.Seq <= head {
+				g.started = true
 			}
 		case audit.Denied:
 			if g := grants[byRequest[e.RequestID]]; g != nil {
@@ -223,6 +237,11 @@ func (c *Core) Restore(recs []audit.Record, head uint64) (open, dropped []Restor
 			countUse(grants, e.RequestID)
 		case audit.Signed:
 			countUse(grants, e.RequestID)
+		}
+	}
+	for _, g := range grants {
+		if !g.started && g.reason == "" {
+			g.reason = DropNotStarted
 		}
 	}
 	now := c.now()

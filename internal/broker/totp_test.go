@@ -253,7 +253,7 @@ func TestTOTPPreapprove(t *testing.T) {
 	if codes[0] == codes[1] {
 		t.Error("two uses in two time steps got the same code")
 	}
-	events := e.audit.waitFor(t, 8)[2:]
+	events := e.audit.waitFor(t, 9)[3:]
 	mustEvents(t, events, "request grant_used:scheduled secret_sent "+
 		"request grant_used:scheduled grant_ended:used_up secret_sent")
 	if n := len(e.approver.Asked()); n != 1 {
