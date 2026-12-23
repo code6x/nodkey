@@ -236,6 +236,35 @@ func TestDiffComparesEveryField(t *testing.T) {
 	}
 }
 
+// TestDiffComparesHiddenTypes: a field in compared is left out as a whole,
+// with every field of its type. So these types may not get a new field
+// that Diff does not compare: add it to Diff first, then here.
+func TestDiffComparesHiddenTypes(t *testing.T) {
+	known := map[reflect.Type][]string{
+		reflect.TypeFor[Access]():     {"Name", "Clients", "Rule", "Approvers", "RequestChatID", "RequiredApprovals"},
+		reflect.TypeFor[Hours]():      {"From", "To"},
+		reflect.TypeFor[KnownHosts](): {"byName", "byKey"},
+	}
+	for typ, names := range compared {
+		for i := range typ.NumField() {
+			f := typ.Field(i)
+			ft := f.Type
+			for ft.Kind() == reflect.Pointer || ft.Kind() == reflect.Map || ft.Kind() == reflect.Slice {
+				ft = ft.Elem()
+			}
+			if !slices.Contains(names, f.Name) || ft.Kind() != reflect.Struct || ft.PkgPath() != typ.PkgPath() {
+				continue
+			}
+			for j := range ft.NumField() {
+				if name := ft.Field(j).Name; !slices.Contains(known[ft], name) && !slices.Contains(compared[ft], name) {
+					t.Errorf("%s.%s hides %s.%s: a change of it would show no line; "+
+						"compare it in Diff, then add it to known or compared", typ.Name(), f.Name, ft.Name(), name)
+				}
+			}
+		}
+	}
+}
+
 // TestDiffUnknownIsMarked: a change of a field that Diff does not compare
 // by name is marked.
 func TestDiffUnknownIsMarked(t *testing.T) {
@@ -251,6 +280,59 @@ func TestDiffUnknownIsMarked(t *testing.T) {
 	// The same config: no change.
 	if changes := (diffCase{}).run(t); len(changes) != 0 {
 		t.Fatalf("the same config:\n%s", diffText(changes))
+	}
+}
+
+// TestDiffUnknownApproverField: a change of a field of the approver list
+// that Diff does not compare is marked (issue #298), also when only one of
+// the two configs has the list. user_id and user_ids with the same
+// approver, and a change of the channel, still give only their own line.
+func TestDiffUnknownApproverField(t *testing.T) {
+	const unknown = "a change that config-diff does not know"
+	names := func(ids []int64, n map[int64]string) *ApproverList { return &ApproverList{UserIDs: ids, Names: n} }
+	with := func(l *ApproverList) *Broker {
+		b := reloadCopy(reloadBase())
+		b.Telegram.UserID, b.Telegram.List = 1, l
+		return b
+	}
+	ntfy := reloadCopy(reloadBase())
+	ntfy.Telegram, ntfy.Ntfy = Telegram{}, &Ntfy{Server: "https://ntfy.example.com"}
+	ana := names([]int64{1}, map[int64]string{1: "Ana"})
+	one := names([]int64{1}, nil)
+
+	// Every field is known: no line about an unknown change.
+	const same = "[telegram] user_ids: the same approver, written as user_id or user_ids"
+	for _, p := range [][2]*Broker{{with(nil), with(one)}, {with(one), with(nil)}} {
+		if changes := Diff(p[0], p[1]); len(changes) != 1 || changes[0].Text != same || changes[0].Widens {
+			t.Errorf("user_id and user_ids:\n%s", diffText(changes))
+		}
+	}
+	for _, p := range [][2]*Broker{{ntfy, with(ana)}, {with(ana), ntfy}, {with(one), with(ana)}, {with(nil), with(ana)}} {
+		if changes := Diff(p[0], p[1]); len(changes) == 0 {
+			t.Error("no change")
+		} else if _, ok := findChange(changes, unknown); ok {
+			t.Errorf("a known change:\n%s", diffText(changes))
+		}
+	}
+
+	// As if Names were a new field that Diff does not know.
+	typ := reflect.TypeFor[ApproverList]()
+	saved, ok := compared[typ]
+	if !ok {
+		t.Fatal("ApproverList is not in compared")
+	}
+	t.Cleanup(func() { compared[typ] = saved })
+	compared[typ] = slices.DeleteFunc(slices.Clone(saved), func(s string) bool { return s == "Names" })
+	bea := names([]int64{1}, map[int64]string{1: "Bea"})
+	for _, p := range [][2]*Broker{{with(ana), with(bea)}, {with(nil), with(ana)}, {with(ana), with(nil)}} {
+		if got, ok := findChange(Diff(p[0], p[1]), unknown); !ok || !got.Widens {
+			t.Errorf("no line for an unknown field:\n%s", diffText(Diff(p[0], p[1])))
+		}
+	}
+	for _, p := range [][2]*Broker{{with(ana), with(ana)}, {with(nil), with(one)}} {
+		if _, ok := findChange(Diff(p[0], p[1]), unknown); ok {
+			t.Errorf("an unknown change without one:\n%s", diffText(Diff(p[0], p[1])))
+		}
 	}
 }
 
