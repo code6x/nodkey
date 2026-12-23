@@ -844,13 +844,18 @@ func endingText(p approval.Prompt, e approval.Ending) *text {
 // (endedBy): "you", or the name of another approver.
 func endingTextBy(p approval.Prompt, e approval.Ending, by, endedBy, extra string) *text {
 	result := "\n" + resultLineBy(p, e, by, endedBy) + extra
-	var t *text
+	t := &text{}
 	if checkPromptBody(p, false) == nil {
-		t, _ = fitBody(p, false, min(bodyLimit(p), maxTextUnits-utf16Len(result)))
-	}
-	if t == nil {
-		// The body may no longer fit with all the decisions. Keep the result.
-		t = &text{}
+		fitted, err := fitBody(p, false, min(bodyLimit(p), maxTextUnits-utf16Len(result)))
+		if err == nil {
+			t = fitted
+		} else {
+			// The body does not fit with all the decisions. Keep the title,
+			// so that the approver sees which request it was.
+			t.write(title(p, false) + "\nThis request has ended.")
+		}
+	} else {
+		// Ask could not have sent a message for p. Show the result anyway.
 		t.write("This request has ended.")
 	}
 	t.write(result)

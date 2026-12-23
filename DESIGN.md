@@ -1578,8 +1578,8 @@ and a section in the old form have every approver, as before.
     line for each part that says who approved it, or "not approved".
     If the edit would exceed 4096 UTF-16 units, these lines leave out
     the repeated secret names. The broker then shortens claimed fields
-    as needed. If the body still cannot fit, it shows only the result
-    and the decisions.
+    as needed. If the body still cannot fit, it shows only the title
+    with the request code, the result and the decisions.
   - **"Approve N min" is per part:** it shows only when every secret of
     the part has `window`, and N is the shortest window in the part.
   - **No grant before the last part.** Grants start only after the last

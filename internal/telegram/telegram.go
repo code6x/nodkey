@@ -615,7 +615,7 @@ func (a *Approver) End(ctx context.Context, m approval.MessageID, p approval.Pro
 		t := endingTextBy(p, e, by, name(e.EndedBy), extra)
 		parts := partLines(p, e, name, false)
 		if t.units()+utf16Len(parts) > maxTextUnits {
-			// The body already names every secret.
+			// The body, when it fits, already names every secret.
 			parts = partLines(p, e, name, true)
 		}
 		if t.units()+utf16Len(parts) <= maxTextUnits {

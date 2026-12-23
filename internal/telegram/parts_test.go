@@ -294,8 +294,60 @@ func TestLargePartsEnd(t *testing.T) {
 			}
 			for _, edit := range edits {
 				plain := html.UnescapeString(strings.NewReplacer("<code>", "", "</code>", "").Replace(edit.str("text")))
-				if utf16Len(plain) > maxTextUnits || !strings.Contains(plain, tc.want) || !strings.Contains(plain, "part 5:") || edit.field("reply_markup") != `{"inline_keyboard":[]}` {
+				if utf16Len(plain) > maxTextUnits || !strings.Contains(plain, "✅ secrets: ") || !strings.Contains(plain, tc.want) || !strings.Contains(plain, "part 5:") || edit.field("reply_markup") != `{"inline_keyboard":[]}` {
 					t.Errorf("missing result, buttons remain or too long (%d units)", utf16Len(plain))
+				}
+			}
+		})
+	}
+}
+
+// Every part needs the most approvals: the names of who approved leave no
+// room for the body. The title still says which request it was.
+func TestLargePartsEndManyApprovals(t *testing.T) {
+	cfg := threeNamed()
+	var ids []int64
+	var names []string
+	cfg.List = &config.ApproverList{Names: map[int64]string{}}
+	for i := range config.MaxApprovers {
+		id, name := approverID+int64(i), fmt.Sprintf("%02d%s", i, strings.Repeat("A", 14))
+		ids, names = append(ids, id), append(names, name)
+		cfg.List.Names[id] = name
+	}
+	cfg.List.UserIDs = ids
+	for _, answer := range []audit.Answer{audit.AnswerApproveOnce, audit.AnswerApproveWindow, audit.AnswerDeny} {
+		t.Run(string(answer), func(t *testing.T) {
+			f := newFake(t)
+			env := newEnvWithConfig(t, f, cfg)
+			p := secretsPrompt()
+			p.Part, p.Need, p.Approvers, p.ApproverNames = 1, len(ids), ids, names
+			p.Parts = make([]approval.PartInfo, approval.MaxParts)
+			for i := range p.Parts {
+				p.Parts[i] = approval.PartInfo{Need: len(ids), Approvers: ids, Names: names, ApprovedBy: ids,
+					Answer: answer, WindowMinutes: 15}
+			}
+			for i := range api.MaxSecrets {
+				part := &p.Parts[i%len(p.Parts)]
+				part.Secrets = append(part.Secrets, fmt.Sprintf("%02d%s", i, strings.Repeat("a", 50)))
+			}
+			p.Secrets = p.Parts[0].Secrets
+			shown, err := env.a.Ask(t.Context(), p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			end := approval.Ending{Answer: answer, By: ids[0], At: noon, WindowMinutes: 15, Need: len(ids), ApprovedBy: &ids, Parts: &p.Parts}
+			if err := env.a.End(t.Context(), shown.ID, p, end); err != nil {
+				t.Fatal(err)
+			}
+			edits := f.callsOf("editMessageText")
+			if len(edits) != len(ids) {
+				t.Fatalf("got %d edits; want %d", len(edits), len(ids))
+			}
+			for _, edit := range edits {
+				plain := edit.str("text")
+				if utf16Len(plain) > maxTextUnits || !strings.HasPrefix(plain, title(p, false)+"\nThis request has ended.\n") ||
+					!strings.Contains(plain, "part 5:") || edit.field("reply_markup") != `{"inline_keyboard":[]}` {
+					t.Errorf("no title or result, buttons remain or too long (%d units):\n%s", utf16Len(plain), plain)
 				}
 			}
 		})
