@@ -1365,7 +1365,9 @@ each use. The token is in a file on the client.
   (T6): the approver's user ID, the private chat, strict button data, a
   warning message that nobody changed, and in the core the grant of the
   request ID with that very warning. Its `decision` entry is on disk before
-  the new grant exists. The new grant has no token: only the next use of
+  the new grant exists. The edited warning shows the machine, secrets or
+  SSH key, windows and new dates beside Revoke so the approver can tell
+  which grant it ends. The new grant has no token: only the next use of
   the old grant's token, which the job holds, gets one. So a forged Renew
   cannot give a new token to anyone who does not hold the old one. The old
   tokens pass to the new grant, so a stolen old token is still an alarm,

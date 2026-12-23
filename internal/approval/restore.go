@@ -577,6 +577,8 @@ func (c *Core) checkAgain(r *Request, lg *logGrant, now moment, since time.Time)
 		g.code = code
 	}
 	g.prompt = c.promptOf(lg, r, g.code)
+	// The log has only the names: the checks gave the lines of a message.
+	g.prompt.Secrets, g.prompt.Access = slices.Clone(p.labels), p.access
 	g.end.mono = now.mono.Add(g.end.wall.Sub(now.wall))
 	if !g.standing() {
 		return g, true

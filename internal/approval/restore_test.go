@@ -4,6 +4,8 @@ package approval_test
 
 import (
 	"encoding/hex"
+	"errors"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -314,6 +316,92 @@ func TestRestoreRenewal(t *testing.T) {
 			t.Errorf("the use took grant %q, want the renewal %q", res.UsedGrantID(), renew.GrantID)
 		}
 	})
+}
+
+// TestRenewedPromptNamesTheSecrets: the message of a renewed grant names
+// every secret as the message of the request did, with its block or
+// project rule, also for a request in parts and when the broker restarted
+// before the Renew.
+func TestRenewedPromptNamesTheSecrets(t *testing.T) {
+	rule := config.Rule{Ask: config.AskAlways, Standing: true}
+	block := func(name string, ids ...int64) config.Access {
+		return config.Access{Name: name, Clients: []string{"laptop"}, Rule: rule, Approvers: ids}
+	}
+	const id = "11111111-2222-4333-8444-55555555abcd"
+	for _, tc := range []struct {
+		name     string
+		edit     func(*config.Broker)
+		secrets  []string
+		projects map[string]approval.ProjectSecret
+		messages int
+		want     []string
+	}{
+		{"block", func(cfg *config.Broker) {
+			cfg.Secrets["crm"] = config.Secret{Name: "crm", Access: []config.Access{block("night")}}
+		}, []string{"crm"}, nil, 1, []string{"crm (access night)"}},
+		{"parts", func(cfg *config.Broker) {
+			team(cfg)
+			cfg.Secrets["crm"] = config.Secret{Name: "crm", Access: []config.Access{block("night", ana)}}
+			cfg.Secrets["erp"] = config.Secret{Name: "erp", Access: []config.Access{block("day", ana, bea)}}
+		}, []string{"crm", "erp"}, nil, 2, []string{"crm (access night)", "erp (access day)"}},
+		{"project", func(cfg *config.Broker) {
+			cfg.Projects = map[string]config.Project{"ci": {Name: "ci", Clients: []string{"laptop"}, Rule: rule}}
+		}, []string{"ci/DEPLOY"}, map[string]approval.ProjectSecret{"ci/DEPLOY": {Section: "ci", Key: "DEPLOY", ID: id}},
+			1, []string{"ci/DEPLOY (project rule, ID …5555abcd)"}},
+	} {
+		check := func(t *testing.T, e *env) {
+			t.Helper()
+			e.core.OnRenewed(func(audit.Decision) error { return nil })
+			w := e.warning()
+			if err := e.renewTap(w); err != nil {
+				t.Fatalf("Renew: %v", err)
+			}
+			synctest.Wait()
+			for _, u := range e.fake.Ended() {
+				if u.Message == w.Message {
+					if got := u.Prompt.Secrets; !slices.Equal(got, tc.want) {
+						t.Errorf("the renewed message names %q, want %q", got, tc.want)
+					}
+					return
+				}
+			}
+			t.Error("the warning did not become the message of the new grant")
+		}
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				e := standEnv(t, tc.edit)
+				log := &recordLog{clock: e.clock}
+				req := standReq("laptop", newToken(t), tc.secrets...)
+				req.Projects = tc.projects
+				ch := e.decide(req)
+				e.asked(tc.messages)
+				for n := 1; n < tc.messages; n++ {
+					if err := e.answer(n, nil); !errors.Is(err, approval.ErrPartApproved) {
+						t.Fatalf("part %d: %v", n, err)
+					}
+				}
+				if err := e.answer(tc.messages, nil); err != nil {
+					t.Fatal(err)
+				}
+				res := mustResult(t, ch)
+				checkAllowed(t, res)
+				res.StartGrants()
+				head := log.add(res.Events()...)
+				e.pass(23*day + time.Minute)
+				check(t, e)
+				e.stop()
+
+				e2 := standEnv(t, tc.edit)
+				defer e2.stop()
+				e2.pass(22 * day)
+				if open, dropped, err := e2.core.Restore(log.recs, head); err != nil || len(open) != 1 {
+					t.Fatalf("Restore = %+v, %+v, %v; want the grant", open, dropped, err)
+				}
+				e2.pass(day + time.Minute)
+				check(t, e2)
+			})
+		})
+	}
 }
 
 // TestRestoreInLocalZone runs the restore tests with a clock that is not

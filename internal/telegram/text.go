@@ -251,6 +251,21 @@ var errTooLong = errors.New("telegram: the message does not fit in one Telegram 
 // message cannot show more or other than it should. notice is true for
 // the prompt of Notify.
 func checkPrompt(p approval.Prompt, notice bool) error {
+	if err := checkPromptBody(p, notice); err != nil || notice {
+		return err
+	}
+	if p.Kind.IsPreapprove() && !p.Once {
+		return errors.New("telegram: the prompt is not valid: missing Approve button")
+	}
+	if p.Expires.IsZero() || p.TimeLeft <= 0 {
+		return errors.New("telegram: the prompt is not valid: the expiry")
+	}
+	return nil
+}
+
+// checkPromptBody also checks the details shown after a decision.
+// A renewed grant has no waiting request, Approve button or expiry.
+func checkPromptBody(p approval.Prompt, notice bool) error {
 	bad := func(what string) error { return errors.New("telegram: the prompt is not valid: " + what) }
 	switch {
 	case !validRequestID(p.RequestID):
@@ -316,7 +331,7 @@ func checkPrompt(p approval.Prompt, notice bool) error {
 				return bad("the fields of a login pre-approval")
 			}
 			if notice != validRequestID(p.GrantID) || (notice && p.UsesLeft != 1) ||
-				(!notice && (p.GrantID != "" || p.UsesLeft != 0 || !p.Once)) {
+				(!notice && (p.GrantID != "" || p.UsesLeft != 0)) {
 				return bad("the fields of a login pre-approval")
 			}
 			break
@@ -331,7 +346,7 @@ func checkPrompt(p approval.Prompt, notice bool) error {
 		// The notice that a grant ended with uses left names the grant;
 		// the message of the request does not.
 		if notice != validRequestID(p.GrantID) || (notice && (p.UsesLeft < 1 || p.UsesLeft > p.Uses)) ||
-			(!notice && (p.GrantID != "" || p.UsesLeft != 0 || !p.Once)) {
+			(!notice && (p.GrantID != "" || p.UsesLeft != 0)) {
 			return bad("the fields of a scheduled grant")
 		}
 	case audit.KindStanding:
@@ -340,7 +355,7 @@ func checkPrompt(p approval.Prompt, notice bool) error {
 			len(p.Hosts) <= approval.MaxGrantHosts && allNames(p.Hosts) && remoteUserPattern.MatchString(p.RemoteUser)
 		if notice || (!named && !keyed) || p.HostKey != "" || !p.GrantEnds.IsZero() || p.WindowMinutes != 0 ||
 			p.Uses < 1 || p.From.IsZero() || !p.From.Before(p.Until) || p.Via != "" ||
-			p.GrantID != "" || p.UsesLeft != 0 || !p.Once || len(p.Windows) < 1 ||
+			p.GrantID != "" || p.UsesLeft != 0 || len(p.Windows) < 1 ||
 			len(p.Windows) > approval.MaxStandingWindows {
 			return bad("the fields of a standing grant")
 		}
@@ -357,9 +372,6 @@ func checkPrompt(p approval.Prompt, notice bool) error {
 			return bad("a notice has buttons")
 		}
 		return nil
-	}
-	if p.Expires.IsZero() || p.TimeLeft <= 0 {
-		return bad("the expiry")
 	}
 	if p.WindowMinutes < 0 || p.WindowMinutes > maxWindowMinutes {
 		return bad("the window")
@@ -479,7 +491,7 @@ func claimedOf(p approval.Prompt) claimedValues {
 }
 
 // body writes the title, the verified lines and the claimed lines of p,
-// which checkPrompt passed. cv are the claimed fields of p; they are cut
+// which checkPromptBody passed. cv are the claimed fields of p; they are cut
 // to c.
 func body(p approval.Prompt, notice bool, cv claimedValues, c caps) *text {
 	t := &text{}
@@ -828,7 +840,7 @@ func endingText(p approval.Prompt, e approval.Ending) *text {
 // (endedBy): "you", or the name of another approver.
 func endingTextBy(p approval.Prompt, e approval.Ending, by, endedBy string) *text {
 	var t *text
-	if checkPrompt(p, false) == nil {
+	if checkPromptBody(p, false) == nil {
 		t, _ = fitBody(p, false, bodyLimit(p))
 	}
 	if t == nil {

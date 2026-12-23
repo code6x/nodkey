@@ -2,17 +2,22 @@ package telegram
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"errors"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"golang.org/x/crypto/ssh"
+
 	"github.com/code6x/nodkey/internal/approval"
 	"github.com/code6x/nodkey/internal/approval/approvaltest"
 	"github.com/code6x/nodkey/internal/audit"
 	"github.com/code6x/nodkey/internal/claim"
 	"github.com/code6x/nodkey/internal/config"
+	"github.com/code6x/nodkey/internal/grantkey"
 )
 
 // These tests run the real approval core with the Telegram approver and a
@@ -56,12 +61,17 @@ func coreConfig() *config.Broker {
 // newCoreEnv starts a core with a Telegram approver for the fake f.
 func newCoreEnv(t *testing.T, f *fakeTelegram) *coreEnv {
 	t.Helper()
+	return newCoreEnvWithConfig(t, f, coreConfig())
+}
+
+func newCoreEnvWithConfig(t *testing.T, f *fakeTelegram, cfg *config.Broker) *coreEnv {
+	t.Helper()
 	e := newEnvFor(t, f)
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close) // after the cleanup below has stopped the core
 	e.a.api.base = srv.URL
 	clock := approvaltest.NewClock(noon)
-	core, err := approval.New(coreConfig(), e.a, approval.Options{Clock: clock})
+	core, err := approval.New(cfg, e.a, approval.Options{Clock: clock})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -610,5 +620,128 @@ func TestCoreGlobalNoticeLimit(t *testing.T) {
 	<-done
 	if asked.num("chat_id") != approverID || !asked.has("reply_markup") {
 		t.Errorf("the next use did not ask the person: %s", asked.Raw)
+	}
+}
+
+// TestCoreRenewedMessage: the message of a renewed grant names what the
+// message of the first grant named, with the block of a row.
+func TestCoreRenewedMessage(t *testing.T) {
+	night := config.Access{Name: "night", Clients: []string{"laptop"},
+		Rule: config.Rule{Ask: config.AskAlways, Standing: true}}
+	t.Run("secret", func(t *testing.T) {
+		cfg := coreConfig()
+		s := cfg.Secrets["github-token"]
+		s.Rule.Standing = true
+		cfg.Secrets["github-token"] = s
+		testRenewedMessage(t, cfg, &approval.Request{Secrets: []string{"github-token"}}, "secrets: github-token")
+	})
+	t.Run("secret of a block", func(t *testing.T) {
+		cfg := coreConfig()
+		cfg.Access = map[string]config.Access{night.Name: night}
+		cfg.Secrets["crm"] = config.Secret{Name: "crm", Access: []config.Access{night}}
+		testRenewedMessage(t, cfg, &approval.Request{Secrets: []string{"crm"}}, "secrets: crm (access night)")
+	})
+	t.Run("key of a block", func(t *testing.T) {
+		cfg := coreConfig()
+		cfg.Access = map[string]config.Access{night.Name: night}
+		cfg.Keys = map[string]config.Key{"deploy": {Name: "deploy", Access: []config.Access{night}}}
+		var lines strings.Builder
+		for _, host := range []string{"web-1", "db-1"} {
+			pub, _, err := ed25519.GenerateKey(rand.Reader)
+			if err != nil {
+				t.Fatal(err)
+			}
+			key, err := ssh.NewPublicKey(pub)
+			if err != nil {
+				t.Fatal(err)
+			}
+			lines.WriteString(host + " " + string(ssh.MarshalAuthorizedKey(key)))
+		}
+		var err error
+		if cfg.KnownHosts, err = config.ParseKnownHosts([]byte(lines.String())); err != nil {
+			t.Fatal(err)
+		}
+		testRenewedMessage(t, cfg, &approval.Request{Key: "deploy", Hosts: []string{"web-1", "db-1"}, RemoteUser: "deploy"},
+			"key: deploy", "access: night", "web-1", "db-1", "remote user: deploy")
+	})
+}
+
+// testRenewedMessage makes a standing grant of laptop for what req names,
+// renews it, and checks that both messages have the lines of want.
+func testRenewedMessage(t *testing.T, cfg *config.Broker, req *approval.Request, want ...string) {
+	t.Helper()
+	cfg.Standing = config.DefaultStanding()
+	f := newFake(t)
+	ce := newCoreEnvWithConfig(t, f, cfg)
+	ce.core.OnRenewed(func(audit.Decision) error { return nil })
+	token, err := grantkey.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Client, req.Kind, req.Uses = "laptop", audit.KindStanding, 1
+	req.Windows = []approval.WindowSpec{{From: 3 * time.Hour, To: 5 * time.Hour}}
+	req.NotBefore, req.NotAfter, req.TokenHash = noon, noon.Add(8*24*time.Hour), grantkey.Hash(token)
+	ch := ce.decide(req)
+	id, msg := ce.asked(t, 1)
+	// Standing grants also start a weekly summary timer. Wait for the
+	// request or grant timer in addition to that timer throughout.
+	ce.waitTimers(t, 2)
+	f.tap(goodTap(msg, dataOnce+id))
+	r := waitResult(t, ch)
+	if !r.Allowed {
+		t.Fatal("standing grant was denied")
+	}
+	r.StartGrants()
+	ce.waitTimers(t, 2)
+	ce.clock.Advance(24*time.Hour + time.Minute)
+	var warning int64
+	f.waitFor("Renew button", func() bool {
+		for _, c := range f.callsOfLocked("sendMessage") {
+			if data := c.buttonData(); len(data) == 1 && data[0] == dataRenew+id {
+				warning = c.MsgID
+				return true
+			}
+		}
+		return false
+	})
+	// The grant watcher sets its next timer after recording the warning.
+	ce.waitTimers(t, 2)
+	f.tap(goodTap(warning, dataRenew+id))
+	var edit fakeCall
+	f.waitFor("edit of the warning", func() bool {
+		for _, c := range f.callsOfLocked("editMessageText") {
+			if c.num("message_id") == warning {
+				edit = c
+				return true
+			}
+		}
+		return false
+	})
+	first := f.callsOf("sendMessage")[0].str("text")
+	for _, line := range append(want, "machine: laptop", "window: daily 03:00-05:00") {
+		if !strings.Contains(first, line) {
+			t.Errorf("the first message lacks %q:\n%s", line, first)
+		}
+		if !strings.Contains(edit.str("text"), line) {
+			t.Errorf("the renewed message lacks %q:\n%s", line, edit.str("text"))
+		}
+	}
+	if !strings.Contains(edit.str("text"), "approved by you") {
+		t.Error("the renewed message does not say who approved it")
+	}
+	if data := edit.buttonData(); len(data) != 1 || !strings.HasPrefix(data[0], dataRevoke) || data[0] == dataRevoke+id {
+		t.Error("expected Revoke for the new grant")
+	}
+}
+
+func TestRenewalStillChecksScope(t *testing.T) {
+	p := standingPrompt()
+	p.Once, p.Expires, p.TimeLeft = false, time.Time{}, 0
+	if checkPrompt(p, false) == nil {
+		t.Error("Ask accepted a renewal without buttons or expiry")
+	}
+	p.Windows[0] = "invalid"
+	if !strings.HasPrefix(endingText(p, approval.Ending{}).plain.String(), "This request has ended.") {
+		t.Error("ending showed an invalid window")
 	}
 }
