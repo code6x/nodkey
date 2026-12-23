@@ -5831,15 +5831,19 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
   `/etc/nodkey/broker.toml`; a commit that changes `nodkey_version`
   changes no other key. `host-summary.sh` (check user): the `⚠` lines
   first (a held commit: `⚠ the last apply failed part way: a broker
-  restart may be due`; a new version, a new unit or a change of
-  `nodkey_ssh_keys` or `nodkey_ssh_key_with_key`, `nodkey_credentials` or
-  `nodkey_memory_max`: `⚠ broker restart: short grants end`; a new SSH key
-  name: `⚠ new SSH keys made on the broker`; credentials that the broker
+  restart may be due`; a new version, a new unit, or a drop-in of the
+  role (`credentials.conf`, `ssh-keys.conf`) whose lines are not the ones
+  of the new data: `⚠ broker restart: short grants end`; SSH keys that
+  `ssh-keys.conf` on the host loads and the new data does not list, also
+  when no commit ever listed them: `⚠ SSH keys that the broker loses at
+  the restart`; an `ssh-keys.conf` or a drop-in directory that the check
+  user cannot read; an SSH key that the drop-in, changed by hand, loads
+  from another file; a new SSH key name: `⚠ new SSH keys for the broker`; credentials that the broker
   loads now and the new data drops; a size of a unit changed by hand that
   goes back to `1G`), then the changed keys, old → new. `host-unit.py`
   (run by `host-check.sh`, `host-summary.sh` and `setup.sh`) reads the
   unit and its drop-ins in `/etc/systemd/system/nodkey.service.d` as files,
-  the way systemd treats these two settings; it prints only the names of
+  the way systemd treats these settings; it prints only the names of
   settings, credentials and drop-ins, and sizes, never another value of a
   unit. `host-check.sh` fails a commit whose apply the role would stop, or
   that would replace a unit changed by hand and lose a credential. The

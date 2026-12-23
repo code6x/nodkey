@@ -358,9 +358,9 @@ func TestPullgateHostSummary(t *testing.T) {
 		{"the first apply", e.tree(t, hostYML(hostOld)), "", "",
 			[]string{"First apply: the values in host.yml."}, "  nodkey_version: " + hostOld},
 		{"a new SSH key", e.tree(t, hostYML(hostOld, "nodkey_ssh_keys:\n  - name: deploy\n")), old, "",
-			[]string{"⚠ broker restart: short grants end", "⚠ new SSH keys made on the broker: deploy"}, "  nodkey_ssh_keys: (not set) → "},
+			[]string{"⚠ broker restart: short grants end", "⚠ new SSH keys for the broker: deploy (made now, unless their file is on the host)"}, "  nodkey_ssh_keys: (not set) → "},
 		{"an SSH key on the first apply", e.tree(t, hostYML(hostOld, "nodkey_ssh_keys:\n  - name: deploy\n")), "", "",
-			[]string{"⚠ broker restart: short grants end", "⚠ new SSH keys made on the broker: deploy"}, "First apply"},
+			[]string{"⚠ broker restart: short grants end", "⚠ new SSH keys for the broker: deploy (made now, unless their file is on the host)"}, "First apply"},
 		{"an SSH key change without a restart", e.tree(t, hostYML(hostOld, "nodkey_restart: false\nnodkey_ssh_keys:\n  - name: deploy\n")), e.tree(t, hostYML(hostOld, "nodkey_restart: false\n")), "",
 			[]string{"⚠ a broker restart is due, but nodkey_restart is false: the broker runs as before until you restart it by hand (short grants end then)"}, "deploy"},
 	} {
@@ -858,15 +858,14 @@ func (e *hostEnv) dropIn(t *testing.T, name, text string) {
 		t.Fatal(err)
 	}
 	pgWrite(t, p, text)
+	if err := os.Chmod(p, 0o644); err != nil { //nolint:gosec // G302: as the role writes it.
+		t.Fatal(err)
+	}
 }
 
 // stockCreds is the YAML list of the credential names of the stock unit.
 const stockCreds = "[broker-tls-key, telegram-token, ntfy-token, bws-token, bws-token-backup, bw-master-password, op-token, infisical-secret, ssh-deploy]" //nolint:gosec // G101: names of credentials, no secret.
 
-// TestPullgateHostUnitData: nodkey_credentials and nodkey_memory_max in
-// the summary and in the check: the restart line first, the credentials
-// that come and go, a drop-in of the host or a unit changed by hand that
-// would stop the Apply, and a second commit with no change.
 // TestPullgateHostUnitDataNewVersion: a commit with a new version, before
 // its recipe is here, still checks the unit against the recipe of the
 // installed version.
@@ -884,6 +883,117 @@ func TestPullgateHostUnitDataNewVersion(t *testing.T) {
 	}
 }
 
+// sshDropIn is the drop-in of the SSH keys, from the template of the role.
+func sshDropIn(t *testing.T, names ...string) string {
+	t.Helper()
+	template := string(readFile(t, filepath.Join("contrib", "ansible", "roles", "nodkey", "templates", "nodkey-ssh-keys.conf.j2")))
+	text, loop, ok := strings.Cut(template, "{% for key in nodkey_ssh_keys %}\n")
+	line, rest, ok2 := strings.Cut(loop, "{% endfor %}\n")
+	if !ok || !ok2 || rest != "" {
+		t.Fatalf("the template of ssh-keys.conf has another form:\n%s", template)
+	}
+	for _, n := range names {
+		text += strings.ReplaceAll(line, "{{ key.name }}", n)
+	}
+	return text
+}
+
+// TestPullgateHostSSHKeysUnclear: a held commit, drop-ins that the check
+// user cannot read, and a missing unit file never hide a lost SSH key.
+func TestPullgateHostSSHKeysUnclear(t *testing.T) {
+	const (
+		restart = "⚠ broker restart: short grants end\n"
+		listed  = "nodkey_ssh_keys:\n  - name: example\n"
+		lost    = "⚠ SSH keys that the broker loses at the restart: example (their files stay on the host)\n"
+		maybe   = "⚠ SSH keys of the last applied commit that the broker does not load after the next restart: example (their files stay on the host)\n"
+		unsure  = "This question cannot tell whether an earlier run of the role stopped before its broker restart: "
+	)
+	dir := func(e *hostEnv) string { return filepath.Join(e.dir, "nodkey.service.d") }
+	chmod := func(t *testing.T, path string, mode os.FileMode) {
+		t.Helper()
+		if err := os.Chmod(path, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		name, dropin string
+		tree, old    string
+		failed       string
+		prepare      func(t *testing.T, e *hostEnv)
+		has, hasNot  []string
+	}{
+		{name: "a held commit removed the drop-in already", tree: "", old: listed, failed: strings.Repeat("1", 40),
+			has: []string{maybe}, hasNot: []string{restart, lost, "Apply removes"}},
+		{name: "no held commit, and no drop-in", tree: "", old: listed, has: []string{unsure}, hasNot: []string{"⚠", "ssh-keys.conf"}},
+		{name: "a run by hand wrote the drop-in before the commit", dropin: "example", tree: listed, old: "",
+			has: []string{unsure, "has already: example."}, hasNot: []string{"⚠"}},
+		{name: "a directory that cannot be listed", dropin: "example", tree: "", old: listed,
+			prepare: func(t *testing.T, e *hostEnv) {
+				t.Helper()
+				chmod(t, dir(e), 0)
+				t.Cleanup(func() { chmod(t, dir(e), 0o700) })
+			},
+			has: []string{restart, maybe, "⚠ cannot read the drop-ins in ", "then run chmod 0755 "}, hasNot: []string{"Apply removes"}},
+		{name: "a directory that cannot be listed, no change", dropin: "example", tree: listed, old: listed,
+			prepare: func(t *testing.T, e *hostEnv) {
+				t.Helper()
+				chmod(t, dir(e), 0)
+				t.Cleanup(func() { chmod(t, dir(e), 0o700) })
+			},
+			has: []string{"⚠ cannot read the drop-ins in "}, hasNot: []string{restart, "Apply writes", "loses at"}},
+		{name: "a directory that can only be listed", dropin: "example", tree: "", old: listed,
+			prepare: func(t *testing.T, e *hostEnv) {
+				t.Helper()
+				chmod(t, dir(e), 0o400)
+				t.Cleanup(func() { chmod(t, dir(e), 0o700) })
+			},
+			has: []string{restart, maybe, "⚠ cannot read the drop-ins in ", "then run chmod 0755 "}, hasNot: []string{"chmod 0644"}},
+		{name: "a drop-in that cannot be read", dropin: "example", tree: "", old: listed,
+			prepare: func(t *testing.T, e *hostEnv) { t.Helper(); chmod(t, filepath.Join(dir(e), "ssh-keys.conf"), 0) },
+			has:     []string{restart, maybe, "⚠ cannot read ", "it must be a plain file of root with mode 0644", "Apply removes the drop-in ssh-keys.conf."}},
+		{name: "a drop-in with another mode", dropin: "example", tree: listed, old: listed,
+			prepare: func(t *testing.T, e *hostEnv) { t.Helper(); chmod(t, filepath.Join(dir(e), "ssh-keys.conf"), 0o444) },
+			has:     []string{restart, "Apply writes the drop-in ssh-keys.conf."}, hasNot: []string{"⚠ cannot", "loses"}},
+		{name: "no unit file", dropin: "example", tree: "", old: "",
+			prepare: func(t *testing.T, e *hostEnv) {
+				t.Helper()
+				if err := os.Remove(filepath.Join(e.dir, "nodkey.service")); err != nil {
+					t.Fatal(err)
+				}
+			},
+			has: []string{restart, lost}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newHostEnv(t)
+			if c.dropin != "" {
+				e.dropIn(t, "ssh-keys.conf", sshDropIn(t, c.dropin))
+			}
+			if c.prepare != nil {
+				c.prepare(t, e)
+			}
+			code, out := e.run(t, "host-summary.sh", hostRun{tree: e.tree(t, hostYML(hostOld, c.tree)), old: e.tree(t, hostYML(hostOld, c.old)), failed: c.failed})
+			if code != 0 {
+				t.Fatalf("exit %d:\n%s", code, out)
+			}
+			for _, want := range c.has {
+				if !strings.Contains(out, want) {
+					t.Errorf("no %q in:\n%s", want, out)
+				}
+			}
+			for _, not := range c.hasNot {
+				if strings.Contains(out, not) {
+					t.Errorf("%q in:\n%s", not, out)
+				}
+			}
+		})
+	}
+}
+
+// TestPullgateHostUnitData: nodkey_credentials, nodkey_memory_max and
+// nodkey_ssh_keys in
+// the summary and in the check: the restart line first, the credentials
+// that come and go, a drop-in of the host or a unit changed by hand that
+// would stop the Apply, and a second commit with no change.
 func TestPullgateHostUnitData(t *testing.T) {
 	e := newHostEnv(t)
 	unitFile := filepath.Join(e.dir, "nodkey.service")
@@ -925,6 +1035,39 @@ func TestPullgateHostUnitData(t *testing.T) {
 		{name: "the keys removed", dropins: roleDropIn, tree: "", old: three,
 			first: []string{"⚠ broker restart: short grants end", "Apply removes the drop-in credentials.conf: the lines of the unit count again."},
 			has:   []string{"  nodkey_credentials: added none; removed broker-tls-key telegram-token bws-token"}, hasNot: []string{"loses"}},
+		{name: "SSH keys of the host that no commit lists", sshKeys: sshDropIn(t, "deploy", "example", "spare"), tree: "", old: "-",
+			// The stock unit loads ssh-deploy itself.
+			first: []string{"⚠ broker restart: short grants end", "⚠ SSH keys that the broker loses at the restart: example spare (their files stay on the host)"},
+			has:   []string{"Apply removes the drop-in ssh-keys.conf."}, hasNot: []string{"new SSH keys", "credentials that"}},
+		{name: "SSH keys of the host that neither commit lists", sshKeys: sshDropIn(t, "example", "spare"), tree: "nodkey_ssh_keys:\n  - name: example\n", old: "nodkey_ssh_keys:\n  - name: example\n",
+			first: []string{"⚠ broker restart: short grants end", "⚠ SSH keys that the broker loses at the restart: spare (their files stay on the host)"},
+			has:   []string{"Apply writes the drop-in ssh-keys.conf.", "host.yml: no key changed."}, hasNot: []string{"new SSH keys"}},
+		{name: "SSH keys lost, a restart by hand", sshKeys: sshDropIn(t, "example"), tree: "nodkey_restart: false\n", old: "-",
+			first: []string{"⚠ a broker restart is due, but nodkey_restart is false: the broker runs as before until you restart it by hand (short grants end then)",
+				"⚠ SSH keys that the broker loses at the restart: example (their files stay on the host)"}},
+		{name: "SSH keys that the drop-in has, the first apply", sshKeys: sshDropIn(t, "example", "spare"), tree: "nodkey_ssh_keys:\n  - name: example\n  - name: spare\n", old: "-",
+			first: []string{"SSH keys that the drop-in ssh-keys.conf has already: example spare. Apply makes a new key only when the file of a key is gone, and that needs a broker restart too.",
+				"This question cannot tell whether an earlier run of the role stopped before its broker restart: if so, the restart is still due, and Apply does it unless nodkey_restart is false."}, hasNot: []string{"⚠", "Apply writes"}},
+		{name: "SSH keys that the drop-in has, a later commit", sshKeys: sshDropIn(t, "example"), tree: "nodkey_ssh_key_with_key: host\nnodkey_ssh_keys:\n  - name: example\n", old: "nodkey_ssh_keys:\n  - name: example\n",
+			hasNot: []string{"⚠", "ssh-keys.conf"}},
+		{name: "an SSH key more than the drop-in has", sshKeys: sshDropIn(t, "example"), tree: "nodkey_ssh_keys:\n  - name: example\n  - name: spare\n", old: "-",
+			first: []string{"⚠ broker restart: short grants end", "⚠ new SSH keys for the broker: spare (made now, unless their file is on the host)"}, hasNot: []string{"loses"}},
+		{name: "the drop-in of the SSH keys was changed by hand", sshKeys: sshDropIn(t, "example") + "# by hand\n", tree: "nodkey_ssh_keys:\n  - name: example\n", old: "nodkey_ssh_keys:\n  - name: example\n",
+			first: []string{"⚠ broker restart: short grants end"}, has: []string{"Apply writes the drop-in ssh-keys.conf."}, hasNot: []string{"loses", "new SSH keys"}},
+		{name: "an SSH key from another file", sshKeys: strings.Replace(sshDropIn(t, "example"), "ssh-example.cred", "hand.cred", 1), tree: "nodkey_ssh_keys:\n  - name: example\n", old: "-",
+			first:  []string{"⚠ broker restart: short grants end", "⚠ SSH keys that ssh-keys.conf, changed by hand, loads from another file now: example. Apply goes back to the file of the role, or stops part way when that file is not there"},
+			hasNot: []string{"loses", "new SSH keys", "hand.cred"}},
+		{name: "an SSH key with no path", sshKeys: strings.Replace(sshDropIn(t, "example"), ":/etc/nodkey/credentials/ssh-example.cred", "", 1), tree: "nodkey_ssh_keys:\n  - name: example\n", old: "nodkey_ssh_keys:\n  - name: example\n",
+			first: []string{"⚠ broker restart: short grants end"}, has: []string{"from another file now: example. "}},
+		{name: "an SSH key line with spaces", sshKeys: strings.Replace(sshDropIn(t, "example"), "Encrypted=", "Encrypted = ", 1), tree: "nodkey_ssh_keys:\n  - name: example\n", old: "-",
+			first: []string{"⚠ broker restart: short grants end"}, hasNot: []string{"another file", "new SSH keys", "loses"}},
+		{name: "an SSH key line that a later line resets", sshKeys: sshDropIn(t, "example") + "LoadCredentialEncrypted=ssh-example:/etc/example/x.cred\nLoadCredentialEncrypted=\n", tree: "nodkey_ssh_keys:\n  - name: example\n", old: "-",
+			first: []string{"⚠ broker restart: short grants end", "⚠ new SSH keys for the broker: example (made now, unless their file is on the host)"}, hasNot: []string{"another file"}},
+		{name: "a value of the drop-in that goes on after a comment", sshKeys: "[Service]\nEnvironment=A=1 \\\n# a comment\nLoadCredentialEncrypted=ssh-hunter2:x\n", tree: "", old: "-",
+			first: []string{"⚠ broker restart: short grants end"}, hasNot: []string{"loses"}},
+		{name: "a hand-edited unit, an SSH key of the drop-in", sshKeys: sshDropIn(t, "example"),
+			unit: e.unitWith(t, hostOld, "", "2G"), tree: "nodkey_credentials: " + stockCreds + "\n", old: "-",
+			has: []string{"⚠ SSH keys that the broker loses at the restart: example (their files stay on the host)"}},
 		{name: "SSH keys are listed", tree: "nodkey_credentials: [broker-tls-key]\nnodkey_ssh_keys:\n  - name: deploy\n", old: "-",
 			has: []string{"⚠ credentials that the broker loses at the restart: telegram-token ntfy-token"}, hasNot: []string{"ssh-deploy"}},
 		{name: "a drop-in of the host sets MemoryMax", local: "[Service]\nMemoryMax=3G\n", tree: "nodkey_memory_max: \"2G\"\n", old: "",
