@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/code6x/nodkey/internal/api"
+	"github.com/code6x/nodkey/internal/audit"
 )
 
 // restoreNotice is the start of the notice after a start that opened
@@ -198,6 +199,9 @@ func TestBrokerRefusesBadLogAtStart(t *testing.T) {
 			i := bytes.Index(b, []byte(`"event":"grant_used"`))
 			return b[:bytes.LastIndexByte(b[:i], '\n')+1]
 		}},
+		// A write to the log failed in the run before: its last entries may
+		// be missing. The rename below is what the broker did then.
+		{"broken", "broken", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -217,12 +221,18 @@ func TestBrokerRefusesBadLogAtStart(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			bad := tc.edit(bytes.Clone(log))
-			if bytes.Equal(bad, log) {
-				t.Fatal("the log did not change")
-			}
-			if err := os.WriteFile(e.auditPath, bad, 0o600); err != nil {
-				t.Fatal(err)
+			if tc.edit == nil {
+				if err := os.Rename(e.auditPath+audit.HeadSuffix, e.auditPath+audit.BrokenSuffix); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				bad := tc.edit(bytes.Clone(log))
+				if bytes.Equal(bad, log) {
+					t.Fatal("the log did not change")
+				}
+				if err := os.WriteFile(e.auditPath, bad, 0o600); err != nil {
+					t.Fatal(err)
+				}
 			}
 			e.start()
 			e.stderr.wait(t, lineListening)

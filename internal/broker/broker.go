@@ -128,7 +128,8 @@ const (
 // The alerts that the broker sends. They are its own text.
 const (
 	brokenAlert = "The audit log of the broker cannot be written. The broker denies every request until it " +
-		"starts again. Check the disk, then restart the broker."
+		"starts again. Check the disk, then restart the broker. If you just ended a grant, or end one before the " +
+		"restart, run nodkey revoke --all on the broker host, as root, after it."
 )
 
 // AuditLog is the part of *audit.Logger that the broker uses. Append
@@ -194,7 +195,7 @@ type Service struct {
 	// change it. Read it with mu held.
 	now func() time.Time
 
-	// startHook, if set, runs in a request for a scheduled grant right
+	// startHook, if set, runs in a request for a grant right
 	// before ("before") and after ("after") the core starts the grant.
 	// Only tests set it.
 	startHook func(point string)

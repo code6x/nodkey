@@ -321,4 +321,7 @@ var (
 	// ErrStopped: the core no longer takes answers, because Run returned.
 	// A request that needed the person then ended with this error.
 	ErrStopped = errors.New("approval: the approver has stopped")
+	// ErrNotRecorded says that grants ended, but the audit log does not
+	// have it, so a restart may open them again (broker.Service.RevokeAll).
+	ErrNotRecorded = errors.New("the audit log could not record it, so a restart may open grants again")
 )

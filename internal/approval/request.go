@@ -177,6 +177,9 @@ type Result struct {
 	vias      []audit.Via        // what allowed each secret or key without a tap
 	windows   []windowGrant      // the grants of the approve_window answers, one per part
 	seq       uint64             // the number of the answer (see Core.decisions)
+	// firstSeq is the number of the oldest approval that an allowed
+	// request needed: RevokeAll after it stops a scheduled grant.
+	firstSeq uint64
 	// part is the index of the part whose answer decided the request.
 	// parts and partSecrets are the parts of a request in parts (nil
 	// with one part): for the messages, and the names of the secrets of
@@ -192,7 +195,7 @@ type Result struct {
 	needs   []int
 	chats   []int64
 	started bool // StartGrants ran; under core.mu
-	live    bool // the scheduled grant started; under core.mu
+	live    bool // a grant started; under core.mu
 	stopped bool // the scheduled grant did not start: the core had stopped; under core.mu
 }
 
@@ -311,8 +314,9 @@ func (r *Result) GrantStopped() bool {
 }
 
 // GrantStarted reports whether StartGrants started the scheduled grant of
-// an approved KindPreapprove request. It is false before StartGrants, for
-// any other result, and when the grant did not start.
+// an approved KindPreapprove request, or at least one grant of an approve
+// window answer or an SSH grant. It is false before StartGrants, for any
+// other result, and when no grant started.
 func (r *Result) GrantStarted() bool {
 	if r == nil || r.core == nil {
 		return false
@@ -336,7 +340,8 @@ func (r *Result) GrantStarted() bool {
 // scheduled grant, the broker does not call it when the client hung up
 // after the tap: the grants are all they give. A grant for a secret or key
 // that the person denied after this tap does not start: a Deny ends the
-// client's grants for it, also those that have not started yet. A
+// client's grants for it, also those that have not started yet. Nor does
+// any grant whose tap came before a RevokeAll. A
 // scheduled grant also does not start when its client has too many. For
 // any other result, and on a second call, StartGrants does nothing.
 func (r *Result) StartGrants() {
@@ -367,11 +372,12 @@ func (r *Result) StartGrants() {
 			continue
 		}
 		for _, k := range w.keys {
-			if c.client(k.client).denied[k.ref] > w.seq {
-				continue // a Deny came after the tap
+			if c.client(k.client).denied[k.ref] > w.seq || w.seq <= c.revokedAt {
+				continue // a Deny or a RevokeAll came after the tap
 			}
 			// A grant of the same scope from a later tap stays as it is.
 			c.addWindowGrant(k, w.end)
+			r.live = true
 		}
 	}
 }

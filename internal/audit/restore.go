@@ -27,6 +27,8 @@ type RestoreLog struct {
 // It returns a cause, and no records, when no grant may be rebuilt from
 // the log at all:
 //
+//   - ResetBroken: a write to the log failed in the run before
+//     (Logger.fail), so the end of a grant may be missing.
 //   - ResetChain: the chain does not verify, or the log cannot be read.
 //   - ResetFormat: an entry after the last grants_reset is not as this
 //     version writes it.
@@ -53,6 +55,10 @@ const restoreFix = "; no grant from before this start is open again, and each mu
 	"Check the log with \"nodkey audit verify --anchors\" (DESIGN.md section 15)"
 
 func readForRestore(path string, wall time.Time) (RestoreLog, ResetCause, error) {
+	if isBroken(path) {
+		return RestoreLog{}, ResetBroken, errors.New("audit log: a write to it failed before this start, so the end " +
+			"of a grant may be missing; check the disk")
+	}
 	head, herr := ReadHead(path)
 	if errors.Is(herr, ErrNoHead) {
 		// No entry ever made a grant, or the log is from a version
