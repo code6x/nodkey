@@ -1934,7 +1934,8 @@ What nodkey does:
   these lines come first in the summary. A line about a secret names its store item by
   the last 8 characters of its ID, so a commit cannot point a trusted
   name at another item unseen. A change that needs a restart says so
-  before them, because it ends the short grants. The list is from the live config,
+  before them, because it ends the short grants. The check that the broker
+  runs on a reload decides this, and an unclear answer means a restart. The list is from the live config,
   which the apply replaces. A live config that differs from the applied
   commit (a change by hand) is a `⚠` line too, and the list shows what
   the commit takes back of it. A new section shows what decides about its
