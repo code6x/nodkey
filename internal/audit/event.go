@@ -416,6 +416,15 @@ type GrantAlarm struct {
 	Cause AlarmCause `json:"cause"`
 }
 
+// GrantStarted records that the grant of an approved request for a
+// scheduled or standing grant started. The broker writes it before the
+// client gets its answer. After a restart, only a grant with this entry
+// opens again (approval.Core.Restore). Subject is that of the request,
+// with its GrantID.
+type GrantStarted struct {
+	Subject
+}
+
 // GrantEnded records the end of a scheduled grant. Subject is that of the
 // preapprove request that made the grant, with its GrantID. A grant that
 // was never used and ran out has UsesLeft as it asked.
@@ -568,6 +577,7 @@ const (
 	eventDecision      = "decision"
 	eventApproval      = "approval"
 	eventGrantUsed     = "grant_used"
+	eventGrantStarted  = "grant_started"
 	eventGrantEnded    = "grant_ended"
 	eventGrantAlarm    = "grant_alarm"
 	eventSecretSent    = "secret_sent"
@@ -590,6 +600,7 @@ func (Request) eventName() string        { return eventRequest }
 func (Decision) eventName() string       { return eventDecision }
 func (Approval) eventName() string       { return eventApproval }
 func (GrantUsed) eventName() string      { return eventGrantUsed }
+func (GrantStarted) eventName() string   { return eventGrantStarted }
 func (GrantEnded) eventName() string     { return eventGrantEnded }
 func (GrantAlarm) eventName() string     { return eventGrantAlarm }
 func (SecretSent) eventName() string     { return eventSecretSent }
@@ -986,6 +997,16 @@ func (e GrantAlarm) validate() error {
 	return errors.New("cause is not known")
 }
 
+func (e GrantStarted) validate() error {
+	if err := e.Subject.validate(true); err != nil {
+		return err
+	}
+	if !e.Kind.IsPreapprove() || e.GrantID == "" {
+		return errors.New("it needs a preapprove request and a grant_id")
+	}
+	return nil
+}
+
 func (e GrantEnded) validate() error {
 	if err := e.Subject.validate(true); err != nil {
 		return err
@@ -1076,7 +1097,7 @@ func encodeEvent(ev Event) (string, []byte, error) {
 	// pointer has the methods as well, and a nil pointer would panic in
 	// them.
 	switch ev.(type) {
-	case BrokerStarted, BrokerStopped, GrantsReset, ConfigReloaded, Request, Decision, Approval, GrantUsed, GrantEnded, GrantAlarm, SecretSent, Signed, Denied, ForeignTap, Failure,
+	case BrokerStarted, BrokerStopped, GrantsReset, ConfigReloaded, Request, Decision, Approval, GrantUsed, GrantStarted, GrantEnded, GrantAlarm, SecretSent, Signed, Denied, ForeignTap, Failure,
 		logRecovered, LoginList, LoginTOTP:
 	default:
 		return "", nil, errors.New("not an event of the audit package; pass an event such as audit.Signed{...} as a value")
@@ -1108,6 +1129,7 @@ var decoders = map[string]func([]byte) (Event, error){
 	eventDecision:      decodeAs[Decision],
 	eventApproval:      decodeAs[Approval],
 	eventGrantUsed:     decodeAs[GrantUsed],
+	eventGrantStarted:  decodeAs[GrantStarted],
 	eventGrantEnded:    decodeAs[GrantEnded],
 	eventGrantAlarm:    decodeAs[GrantAlarm],
 	eventSecretSent:    decodeAs[SecretSent],

@@ -605,11 +605,13 @@ func TestScheduledGrantStops(t *testing.T) {
 
 // TestScheduledGrantDeny: a later Deny for a secret of the grant, from the
 // same client, ends it, also a grant that has not started yet. The entries
-// come with the result of the Deny. Another client's Deny ends nothing.
+// are handed out at the tap. Another client's Deny ends nothing.
 func TestScheduledGrantDeny(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		e := preEnv(t)
 		defer e.stop()
+		var rec endedRecorder
+		e.core.OnGrantEnded(rec.add)
 		started := e.grant(preSecrets("laptop", 3, 0, time.Hour, "github-token", "npm-token"), 1)
 		waiting := e.grant(preSecrets("laptop", 3, 3*time.Hour, 4*time.Hour, "db-password"), 2)
 		// Another client's Deny.
@@ -622,12 +624,20 @@ func TestScheduledGrantDeny(t *testing.T) {
 		// as a whole, ends both grants that name a secret of it.
 		ch = e.decide(secretsReq("laptop", "npm-token", "db-password"))
 		mustWait(t, ch)
+		if n := len(rec.all()); n != 0 {
+			t.Fatalf("%d grants ended before the Deny", n)
+		}
 		e.tap(4, audit.AnswerDeny)
+		// When the tap has its answer, the entries are handed out: they do
+		// not wait for the messages.
+		evs := rec.all()
+		if len(evs) != 2 {
+			t.Fatalf("%d entries of ended grants at the tap, want 2", len(evs))
+		}
 		res := mustResult(t, ch)
 		checkDenied(t, res, audit.CauseApprover)
-		checkEvents(t, res, "request", "decision:deny", "denied:approver", "audit.GrantEnded", "audit.GrantEnded")
-		evs := res.Events()
-		first, second := evs[3].(audit.GrantEnded), evs[4].(audit.GrantEnded)
+		checkEvents(t, res, "request", "decision:deny", "denied:approver")
+		first, second := evs[0], evs[1]
 		if first.Cause != audit.EndDenied || first.UsesLeft != 2 || first.GrantID != started.GrantID ||
 			second.Cause != audit.EndDenied || second.UsesLeft != 3 || second.GrantID != waiting.GrantID {
 			t.Errorf("entries %+v and %+v", first, second)

@@ -33,6 +33,24 @@ the tap and the start of the grant. Before, it exited 0 with no grant.
 nodkey revoke --all || echo "a restart may open some grants again"
 ```
 
+## Updating from 0.14.0 or older: grants must be approved again
+
+**What changed (#246).** After a restart, the broker opens a scheduled or
+standing grant again only when the audit log shows that it started: the
+new entry `grant_started`, which follows the `decision`. A log of 0.14.0
+or older has no such entry, so the first start after the update drops
+every grant from before, once. The notice after the start lists them.
+
+**Who is affected.** Each client with a scheduled or standing grant, and
+a program that reads the entries of the audit log.
+
+**What to do.** Ask for each grant again after the update, for example:
+
+```sh
+nodkey preapprove --secret github-token --uses 1 \
+  --from 2027-01-10T03:00 --until 2027-01-10T04:00 --reason "job nightly-backup"
+```
+
 ## Updating from 0.14.0 or older
 
 **What changed (#300).** `nodkey broker config-diff` has other texts for a

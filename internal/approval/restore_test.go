@@ -44,6 +44,14 @@ func (l *recordLog) seqOf(t *testing.T, match func(audit.Event) bool) uint64 {
 
 func isDecision(ev audit.Event) bool { _, ok := ev.(audit.Decision); return ok }
 
+func isStarted(ev audit.Event) bool { _, ok := ev.(audit.GrantStarted); return ok }
+
+// addGrant adds the entries of res, whose grant started, as the broker
+// writes them, and returns the seq of the last one.
+func (l *recordLog) addGrant(res *approval.Result) uint64 {
+	return l.add(append(res.Events(), audit.GrantStarted{Subject: res.Subject})...)
+}
+
 // restoreEnv runs a broker that makes a scheduled grant for 3 uses of
 // github-token, from noon to two hours later, and uses it once. A second
 // use has its grant_used but no secret_sent: the broker stopped before it
@@ -54,7 +62,7 @@ func restoreEnv(t *testing.T) (*recordLog, string) {
 	defer e.stop()
 	log := &recordLog{clock: e.clock}
 	res := e.grant(preSecrets("laptop", 3, 0, 2*time.Hour, "github-token"), 1)
-	log.add(res.Events()...)
+	log.addGrant(res)
 	u := e.uses(secretsReq("laptop", "github-token"), res.GrantID)
 	log.add(u.Events()...)
 	log.add(audit.SecretSent{Subject: u.Subject})
@@ -72,7 +80,7 @@ func TestRestoreScheduled(t *testing.T) {
 		e := preEnv(t)
 		defer e.stop()
 		e.clock.Advance(time.Hour)
-		open, dropped, err := e.core.Restore(log.recs, log.seqOf(t, isDecision))
+		open, dropped, err := e.core.Restore(log.recs, log.seqOf(t, isStarted))
 		if err != nil || len(open) != 1 || len(dropped) != 0 || open[0].UsesLeft != 2 || open[0].Subject.GrantID != id {
 			t.Fatalf("Restore = %+v, %+v, %v; want one grant with 2 uses left", open, dropped, err)
 		}
@@ -80,7 +88,7 @@ func TestRestoreScheduled(t *testing.T) {
 		e.uses(secretsReq("laptop", "github-token"), id)
 		ch := e.decide(secretsReq("laptop", "github-token"))
 		mustWait(t, ch) // no use is left: the person is asked
-		if _, _, err := e.core.Restore(log.recs, log.seqOf(t, isDecision)); err == nil {
+		if _, _, err := e.core.Restore(log.recs, log.seqOf(t, isStarted)); err == nil {
 			t.Error("a second Restore: no error")
 		}
 	})
@@ -93,7 +101,7 @@ func TestRestoreScheduledEnd(t *testing.T) {
 		e := preEnv(t)
 		defer e.stop()
 		e.clock.Advance(2*time.Hour - time.Second)
-		if open, _, _ := e.core.Restore(log.recs, log.seqOf(t, isDecision)); len(open) != 1 {
+		if open, _, _ := e.core.Restore(log.recs, log.seqOf(t, isStarted)); len(open) != 1 {
 			t.Fatalf("Restore opened %d grants, want 1", len(open))
 		}
 		e.clock.Advance(time.Second)
@@ -143,7 +151,7 @@ func TestRestoreScheduledDrops(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				log, id := restoreEnv(t)
-				head := log.seqOf(t, isDecision)
+				head := log.seqOf(t, isStarted)
 				if tc.change != nil {
 					if h := tc.change(log, id); h != 0 {
 						head = h
@@ -194,7 +202,7 @@ func standingLog(t *testing.T) (log *recordLog, id string, first, next grantkey.
 	log = &recordLog{clock: e.clock}
 	first = newToken(t)
 	res := e.grant(standReq("laptop", first, "github-token"), 1)
-	log.add(res.Events()...)
+	log.addGrant(res)
 	e.pass(15*time.Hour + 30*time.Minute) // 03:30
 	u := e.use(first)
 	checkAllowed(t, u)
@@ -292,7 +300,7 @@ func TestRestoreRenewal(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		e, tok, old, rec, _ := renewEnv(t)
 		log := &recordLog{clock: e.clock}
-		log.add(old.Events()...)
+		log.addGrant(old)
 		e.pass(23*day + time.Minute)
 		if err := e.renewTap(e.warning()); err != nil {
 			t.Fatalf("Renew: %v", err)
@@ -386,7 +394,7 @@ func TestRenewedPromptNamesTheSecrets(t *testing.T) {
 				res := mustResult(t, ch)
 				checkAllowed(t, res)
 				res.StartGrants()
-				head := log.add(res.Events()...)
+				head := log.addGrant(res)
 				e.pass(23*day + time.Minute)
 				check(t, e)
 				e.stop()
@@ -418,7 +426,7 @@ func TestRestoreRenewalAcrossTwoStarts(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		e, tok, old, rec, _ := renewEnv(t)
 		log := &recordLog{clock: e.clock}
-		log.add(old.Events()...)
+		log.addGrant(old)
 		e.pass(23*day + time.Minute)
 		if err := e.renewTap(e.warning()); err != nil {
 			t.Fatalf("Renew: %v", err)
@@ -470,7 +478,7 @@ func TestRestoreRenewalAfterItsGrantEnded(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		e, tok, old, rec, _ := renewEnv(t)
 		log := &recordLog{clock: e.clock}
-		log.add(old.Events()...)
+		log.addGrant(old)
 		e.pass(23*day + time.Minute)
 		if err := e.renewTap(e.warning()); err != nil {
 			t.Fatalf("Renew: %v", err)
@@ -514,7 +522,7 @@ func TestRestoreRenewedAfterRevoke(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		e, tok, old, rec, _ := renewEnv(t)
 		log := &recordLog{clock: e.clock}
-		log.add(old.Events()...)
+		log.addGrant(old)
 		e.pass(23*day + time.Minute)
 		if err := e.renewTap(e.warning()); err != nil {
 			t.Fatalf("Renew: %v", err)
@@ -549,7 +557,7 @@ func TestRestoreRenewalHandedOver(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		e, tok, old, rec, endRec := renewEnv(t)
 		log := &recordLog{clock: e.clock}
-		log.add(old.Events()...)
+		log.addGrant(old)
 		e.pass(23*day + time.Minute)
 		if err := e.renewTap(e.warning()); err != nil {
 			t.Fatalf("Renew: %v", err)
@@ -578,6 +586,16 @@ func TestRestoreRenewalHandedOver(t *testing.T) {
 		if err != nil || len(open) != 1 || len(dropped) != 0 || open[0].Subject.GrantID != renew.GrantID {
 			t.Fatalf("Restore = %+v, %+v, %v; want the renewal", open, dropped, err)
 		}
+		// A log without the grant_started entry of the old grant, such as
+		// of an older version: the renewal does not open either.
+		log.recs = slices.DeleteFunc(log.recs, func(r audit.Record) bool { return isStarted(r.Event) })
+		e3 := standEnv(t)
+		defer e3.stop()
+		e3.pass(31*day + time.Hour)
+		open, dropped, err = e3.core.Restore(log.recs, head)
+		if err != nil || len(open) != 0 || len(dropped) != 1 || dropped[0].Reason != approval.DropNotStarted {
+			t.Fatalf("Restore = %+v, %+v, %v; want the renewal dropped as not started", open, dropped, err)
+		}
 		e2.pass(15 * time.Hour)
 		res := e2.use(tok)
 		checkAllowed(t, res)
@@ -591,7 +609,7 @@ func TestRestoreUseAcrossHandover(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		e, _, old, rec, _ := renewEnv(t)
 		log := &recordLog{clock: e.clock}
-		log.add(old.Events()...)
+		log.addGrant(old)
 		e.pass(23*day + time.Minute)
 		if err := e.renewTap(e.warning()); err != nil {
 			t.Fatalf("Renew: %v", err)
@@ -617,4 +635,36 @@ func TestRestoreUseAcrossHandover(t *testing.T) {
 			t.Error("the renewal does not hold the token of the last use")
 		}
 	})
+}
+
+// TestRestoreNotStarted: the broker stopped after the approving decision
+// was on disk and before the grant_started entry, so the client never
+// learned of the grant, or a Deny came between and its denied entry is
+// missing. No start opens it, also when the entry comes after the head.
+func TestRestoreNotStarted(t *testing.T) {
+	for _, standing := range []bool{false, true} {
+		for _, late := range []bool{false, true} {
+			synctest.Test(t, func(t *testing.T) {
+				mk, r := preEnv, preSecrets("laptop", 3, 0, 2*time.Hour, "github-token")
+				if standing {
+					mk, r = standEnv, standReq("laptop", newToken(t), "github-token")
+				}
+				e := mk(t)
+				log := &recordLog{clock: e.clock}
+				res := e.grant(r, 1)
+				head := log.add(res.Events()...)
+				if late {
+					log.add(audit.GrantStarted{Subject: res.Subject})
+				}
+				e.stop()
+				e = mk(t)
+				defer e.stop()
+				open, dropped, err := e.core.Restore(log.recs, head)
+				if err != nil || len(open) != 0 || len(dropped) != 1 || dropped[0].Reason != approval.DropNotStarted {
+					t.Errorf("standing %v, late %v: Restore = %+v, %+v, %v; want the grant dropped as not started",
+						standing, late, open, dropped, err)
+				}
+			})
+		}
+	}
 }

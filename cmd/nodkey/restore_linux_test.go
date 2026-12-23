@@ -84,12 +84,13 @@ func TestRestoredNotice(t *testing.T) {
 		t.Errorf("notice %q", msg)
 	}
 	for reason, want := range map[approval.DropReason]string{
-		approval.DropRenewed: "dropped: its renewal took over",
-		approval.DropParent:  "dropped: the old grant ended without a handover",
-		approval.DropEnded:   "dropped: it ended while the broker was stopped",
-		approval.DropConfig:  "dropped: the config no longer allows it",
-		approval.DropClient:  "dropped: its client is gone from the config",
-		approval.DropHead:    "dropped: its last use is not proven by the audit log",
+		approval.DropRenewed:    "dropped: its renewal took over",
+		approval.DropParent:     "dropped: the old grant ended without a handover",
+		approval.DropEnded:      "dropped: it ended while the broker was stopped",
+		approval.DropConfig:     "dropped: the config no longer allows it",
+		approval.DropClient:     "dropped: its client is gone from the config",
+		approval.DropNotStarted: "dropped: the audit log does not show that it started",
+		approval.DropHead:       "dropped: its last use is not proven by the audit log",
 	} {
 		if msg := (restored{dropped: []approval.RestoredGrant{droppedGrant(reason)}}).notice(); !strings.Contains(msg, want) {
 			t.Errorf("reason %s: notice %q", reason, msg)

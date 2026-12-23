@@ -213,9 +213,10 @@ type Result struct {
 //   - if it was denied without an answer, for cause error an error entry,
 //     then a denied entry.
 //
-// The grant_ended entries of the scheduled grants that this request ended
-// (the use that took the last use, or the Deny of the person) come last in
-// Events, so they follow the entries above. For an allowed request, the
+// The grant_ended entry of a scheduled grant whose last use this request
+// took comes last in Events, so it follows the entries above. The entries
+// of the grants that a Deny ended are not here: they went to the function
+// of OnGrantEnded at the tap. For an allowed request, the
 // broker writes secret_sent or signed later, once it has handed out the
 // values or the signature: so for the last use, grant_ended comes after
 // grant_used and before secret_sent or signed.
