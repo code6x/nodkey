@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.14.0](https://github.com/code6x/nodkey/compare/v0.13.0...v0.14.0) (2026-12-23)
+
+
+### ⚠ BREAKING CHANGES
+
+* standing and scheduled grants survive a broker restart ([#232](https://github.com/code6x/nodkey/issues/232))
+
+### Security
+
+* the pullgate recipe applies only the config changes that it knows ([#296](https://github.com/code6x/nodkey/issues/296)) ([7f54b4d](https://github.com/code6x/nodkey/commit/7f54b4d9dc681172a34c3650c08e32924d52cf17))
+
+
+### Features
+
+* a reload and a config commit can change timeout and ssh_timeout ([#299](https://github.com/code6x/nodkey/issues/299)) ([4186977](https://github.com/code6x/nodkey/commit/4186977e8acd114d40fec8257646f071ca60bcce))
+* standing and scheduled grants survive a broker restart ([#232](https://github.com/code6x/nodkey/issues/232)) ([1cb5335](https://github.com/code6x/nodkey/commit/1cb5335be987d057aa9b584e910f1c21cdbf5324))
+* the pullgate recipe takes over a broker host that runs an older nodkey ([#277](https://github.com/code6x/nodkey/issues/277)) ([ea9dbc3](https://github.com/code6x/nodkey/commit/ea9dbc3e785e78c6727e6e67f9b28e25c2498c98)), closes [#256](https://github.com/code6x/nodkey/issues/256)
+
+
+### Bug Fixes
+
+* preserve standing renewals across broker restarts ([#291](https://github.com/code6x/nodkey/issues/291)) ([fa2ad31](https://github.com/code6x/nodkey/commit/fa2ad31f14b3f83007e979d752b3b97d3b279e3c)), closes [#285](https://github.com/code6x/nodkey/issues/285)
+* restore the first broker config after a failed health check ([#290](https://github.com/code6x/nodkey/issues/290)) ([47ae5aa](https://github.com/code6x/nodkey/commit/47ae5aa0ae645299b6df26c7fc32896d792b60f0)), closes [#284](https://github.com/code6x/nodkey/issues/284)
+* **store:** keep the 1Password client alive through item reads ([#288](https://github.com/code6x/nodkey/issues/288)) ([d16d44c](https://github.com/code6x/nodkey/commit/d16d44cd7fc537790b514142c97d187c83fd4575)), closes [#282](https://github.com/code6x/nodkey/issues/282)
+* **telegram:** fit multipart decisions in the final edit ([#294](https://github.com/code6x/nodkey/issues/294)) ([ed97511](https://github.com/code6x/nodkey/commit/ed97511787b1bd6d61b9e662e2b6cc827484114f)), closes [#287](https://github.com/code6x/nodkey/issues/287)
+* **telegram:** recover when update IDs restart after a quiet week ([#289](https://github.com/code6x/nodkey/issues/289)) ([800e08e](https://github.com/code6x/nodkey/commit/800e08e64589b471363a74311c3143d0b6a10fff)), closes [#283](https://github.com/code6x/nodkey/issues/283)
+* **telegram:** show the standing grant scope after Renew ([#293](https://github.com/code6x/nodkey/issues/293)) ([8f21f7e](https://github.com/code6x/nodkey/commit/8f21f7e4b5bc769a33cf7be16a4e6dfa627eb168))
+
 ## [0.13.0](https://github.com/code6x/nodkey/compare/v0.12.0...v0.13.0) (2026-12-18)
 
 
