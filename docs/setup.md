@@ -1899,7 +1899,7 @@ narrowing gets the sign too. Read every such line before you apply the
 change. An example:
 
 ```text
-⚠ client "build-1": new client
+⚠ client "build-1": new client, pin sha256:...
 ⚠ secret "mail-password": new secret in store "main", item …3f9a1c2e, ask = "always"
 ⚠ secret "github-token": item changed from …1111aaaa to …2222bbbb
 ⚠ secret "backup-token": new rule: never ask (ask changed from "always" to "never")
@@ -1921,7 +1921,22 @@ its own line with NO tap:
 ```
 
 A row that changes to `"never"` gets the NO tap line and the line of the
-rule change (`new rule: never ask ...`).
+rule change (`new rule: never ask ...`). When the block of a new row has
+`approvers` or `required_approvals`, the line also says who approves and
+how many taps it needs, such as `by "Bea" (222), 1 tap`. The number is the
+Telegram user ID: a name can go to another person. Without this part,
+every approver can approve with one tap.
+
+Check what a new section stands for, not only its name:
+
+- a new client: its pin is the one that `nodkey keygen` printed there;
+- a new SSH key: its `file` is the key that you mean. One key file can
+  get a new name;
+- a new host in `known_hosts`: its host key. The line says when that key
+  had another name before;
+- a removed `[secret.*]` with `⚠`: when its item is in a `[project.*]`,
+  the rule of the project applies to it now. A removed `[logins.*]`, or
+  a removed item rule in it, works the same way.
 
 A line about a new or changed secret, `[project.*]` or `[logins.*]`
 names what it reads in the store: the item ID (or the project ID or
@@ -2426,14 +2441,15 @@ One `pullgate bootstrap --recipe` command sets up one or both
 ([Install](#install)). The scripts of the broker config instance:
 
 - `check.sh` runs as the check user, before the question. Both files
-  must be plain files (no symlinks). It runs `nodkey broker check
+  must be plain files (no symlinks), and `known_hosts` and `audit_log`
+  must each be one plain line at the top. It runs `nodkey broker check
   --files` on the commit. A commit may not change the parts of the gate
   itself (see "What stays a step on the host"). A commit that fails gets
   no question, only a notice.
 - `summary.sh` runs as the check user. Its output is the change list in
   the question: `nodkey broker config-diff --short --max-chars 1200` from
-  the applied commit (on the first apply, from the live config in
-  `/etc/nodkey`). When a reload cannot take the change, its first line
+  the live config in `/etc/nodkey`: these are the files that Apply
+  replaces. When a reload cannot take the change, its first line
   is `⚠ needs a broker restart: short grants end`.
 - `apply.sh` runs as root after your tap. It checks the new files again,
   with the names of the credentials, and the parts of the gate again, and
@@ -2485,15 +2501,23 @@ commit that changes them could send a credential to another server, or
 approve its own requests.
 
 - `listen`, `tls_key`, and the paths of `known_hosts` and `audit_log`;
-- `[telegram]` and `[ntfy]`: the approver, the bot, the server, the
-  topics, the token file and the timeouts;
-- a new or changed `[store.*]` (a removed store is allowed);
+- `[telegram]` and `[ntfy]`: the approvers and their names, the bot, the
+  server, the topics, the token file and the timeouts;
+- a new or changed `[store.*]` (a removed store is allowed,
+  but only the first apply can bring it back by itself. Later, when the
+  health check of that commit fails, put the store back on the host, as
+  root);
 - a new credential name, such as a new SSH key file
   ([Encrypted credentials](#encrypted-credentials)), and a change of
   the unit. A new **value** for a name that the unit loads can come
   from the repo ([Credentials from the config repo](#credentials-from-the-config-repo));
 - a new version of nodkey or of the recipe, unless the host instance
   runs ([The host instance](#the-host-instance)).
+
+The scripts also refuse a change that they do not know, and one whose
+line in `nodkey broker config-diff` is too long to show in full (it says
+`[hidden: too long]`, or ends with `…`). Shorten the value, or split the
+change into more commits.
 
 Make such a change by hand (see the way back below), then commit the
 same files to the repo.
@@ -2601,7 +2625,9 @@ tap **Apply**:
   ID, such as `item …3f9a1c2e`. Check that it is the item you made
   ([See what a config change means](#see-what-a-config-change-means)).
 - `⚠ the live config in /etc/nodkey is not the applied commit`: someone
-  changed `/etc/nodkey` by hand. Find out why before you apply.
+  changed `/etc/nodkey` by hand. The list also shows what the commit takes
+  back of that change. Find out why before you apply. A change by hand
+  after the question was sent is not in it: pause the instance first.
 - **The change list must be complete.** pullgate lists the commits and
   the changed files before the summary, and cuts a long message from
   the end. If the question has no "Summary:" block, or says that lines

@@ -132,7 +132,7 @@ func TestBlockApproversReload(t *testing.T) {
 	for _, c := range Diff(old, next) {
 		lines = append(lines, c.String())
 	}
-	want := `⚠ secret "team-token" client "backup-box": approvers changed from "Ana", "Bea" to "Cem" (access "server-team")`
+	want := `⚠ secret "team-token" client "backup-box": approvers changed from "Ana" (111), "Bea" (222) to "Cem" (333) (access "server-team")`
 	if len(lines) != 1 || lines[0] != want {
 		t.Errorf("diff:\n%s\nwant:\n%s", strings.Join(lines, "\n"), want)
 	}

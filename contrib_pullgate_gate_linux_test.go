@@ -1,0 +1,231 @@
+package nodkey
+
+import (
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/code6x/nodkey/internal/config"
+)
+
+// The section that the edits of these tests replace.
+const pgTelegramSection = "[telegram]\ntoken_file = \"${CREDENTIALS_DIRECTORY}/telegram-token\"\nuser_id = 123456789\n"
+
+// pgTwoApprovers and pgAnaOnly are a config with two approvers and a
+// block that only Ana approves.
+var (
+	pgTwoApprovers = [2]string{"user_id = 123456789", "user_ids = [111, 222]\nnames = [\"Ana\", \"Bea\"]\nnotice_chat_id = -100123"}
+	pgAnaOnly      = [2]string{"clients = [\"laptop\"]\nask = \"always\"",
+		"access = [\"a\"]\n\n[access.a]\nclients = [\"laptop\"]\nask = \"always\"\napprovers = [\"Ana\"]"}
+)
+
+func pgNtfy(server, token string) [2]string {
+	return [2]string{pgTelegramSection, "[ntfy]\nserver = \"" + server + "\"\nrequest_topic = \"requests\"\n" +
+		"answer_topic = \"answers\"\ntoken_file = \"${CREDENTIALS_DIRECTORY}/" + token + "\"\n"}
+}
+
+// refused fails the test unless check.sh and apply.sh both refuse the
+// config, and nothing changed on the host.
+func (e *pgEnv) refused(t *testing.T, cfg, knownHosts string) {
+	t.Helper()
+	before, calls := e.liveSum(t), e.calls(t)
+	tree := e.pgTree(t, "refused", cfg)
+	pgWrite(t, filepath.Join(tree, "known_hosts"), knownHosts)
+	for _, script := range []string{"check.sh", "apply.sh"} {
+		if code, out := e.run(t, script, tree, ""); code == 0 {
+			t.Errorf("%s took the commit:\n%.2000s", script, out)
+		}
+	}
+	if e.liveSum(t) != before || e.calls(t) != calls {
+		t.Errorf("the live config changed, or the broker was reloaded: calls %q", e.calls(t))
+	}
+}
+
+// TestPullgateGateRefuses: a commit that changes the gate is refused by
+// check.sh and by apply.sh, also when its line in config-diff is hidden,
+// cut, or not marked.
+func TestPullgateGateRefuses(t *testing.T) {
+	long := strings.Repeat("a", 65<<10)
+	store := "token_file = \"${CREDENTIALS_DIRECTORY}/bws-token\""
+	for _, c := range []struct {
+		name  string
+		edits [][2]string // on top of the live config
+	}{
+		{"ntfy", [][2]string{pgNtfy("https://ntfy.example.com", "bws-token")}},
+		{"ntfy, a very long path", [][2]string{pgNtfy("https://ntfy.example.com/"+long, "bws-token")}},
+		{"ntfy, many slashes", [][2]string{pgNtfy("https://ntfy.example.com"+strings.Repeat("/", 65<<10), "bws-token")}},
+		{"ntfy, a line break", [][2]string{pgNtfy(`https://ntfy.example.com/\n  secret \"a\": removed`, "bws-token")}},
+		{"a very long listen path", [][2]string{{"/broker-tls-key", "/" + long}}},
+		{"a very long audit_log", [][2]string{{"/audit.jsonl", "/" + long}}},
+		{"a line break in tls_key", [][2]string{{"/broker-tls-key", `/x\n  secret \"a\": removed`}}},
+		{"a very long token file", [][2]string{{"/telegram-token", "/" + long}}},
+		{"a very long store program", [][2]string{{"/usr/local/bin/bws", "/" + long}}},
+		{"a very long store file", [][2]string{{store, "token_file = \"/" + long + "\""}}},
+		{"a new store", [][2]string{{"[secret.github-token]", "[store.other]\ntype = \"bws\"\nprogram = \"/usr/local/bin/bws\"\n" +
+			store + "\n\n[secret.github-token]"}}},
+		{"swapped names", [][2]string{{`names = ["Ana", "Bea"]`, `names = ["Bea", "Ana"]`}}},
+		{"another name", [][2]string{{`names = ["Ana", "Bea"]`, `names = ["Ana", "Eva"]`}}},
+		{"a removed approver", [][2]string{{"[111, 222]\nnames = [\"Ana\", \"Bea\"]", "[111]\nnames = [\"Ana\"]"}}},
+		{"another order of the approvers", [][2]string{{"[111, 222]\nnames = [\"Ana\", \"Bea\"]", "[222, 111]\nnames = [\"Bea\", \"Ana\"]"}}},
+		{"another notice chat", [][2]string{{"-100123", "-100124"}}},
+		{"a shorter timeout", [][2]string{{"notice_chat_id = -100123", "notice_chat_id = -100123\ntimeout = \"60s\""}}},
+		{"a store removed and made again", [][2]string{{"[store.main]", "[store.other]"}, {`store = "main"`, `store = "other"`}}},
+		{"known_hosts with an escape", [][2]string{{`known_hosts = "/`, `known_hosts = "\u002f`}}},
+		{"audit_log with an escape", [][2]string{{`audit_log = "/`, `audit_log = "\u002f`}}},
+		{"an unknown section", [][2]string{{"[client.laptop]", "[gate]\nopen = true\n\n[client.laptop]"}}},
+		{"a second section of the same name", [][2]string{{"[client.laptop]", "[telegram]\nuser_id = 333\n\n[client.laptop]"}}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newPGEnv(t)
+			live := [][2]string{pgTwoApprovers, pgAnaOnly}
+			if strings.HasPrefix(c.name, "ntfy") {
+				live = nil // the edit replaces [telegram]
+			}
+			pgWrite(t, filepath.Join(e.etc, "broker.toml"), e.pgConfig(t, live...))
+			e.refused(t, e.pgConfig(t, append(live, c.edits...)...), "")
+		})
+	}
+}
+
+// TestPullgateGateLines runs nkp_host_parts on each kind of line, with a
+// fake config-diff: only a line that it knows passes.
+func TestPullgateGateLines(t *testing.T) {
+	const deny, allow = false, true
+	bin := pgTestDir(t)
+	pgScript(t, filepath.Join(bin, "nodkey"), "printf '%s\\n' \"$FAKE_DIFF\"\nexit \"$FAKE_CODE\"\n")
+	lib, err := filepath.Abs("contrib/pullgate/lib.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		line string
+		pass bool
+	}{
+		{`⚠ client "build-1": new client`, allow},
+		{`  client "build-1": removed`, allow},
+		{`⚠ secret "a": new secret in store "main", item …3f9a1c2e, ask = "always"`, allow},
+		{`⚠ secret "a" client "desktop": notify changed from true to false`, allow},
+		{`  secret "a" client "laptop": now through access "laptop" (was the old form)`, allow},
+		{`⚠ logins "web" item …3f9a1c2e client "laptop": window changed from 5m to 10m`, allow},
+		{`⚠ logins "web" item "short": has its own rule now, in place of the collection's: ask = "always"`, allow},
+		{`⚠ project "ci": client "laptop" may now ask for its secrets`, allow},
+		{`⚠ SSH key "deploy": new host "web-2"`, allow},
+		{`⚠ known_hosts: new host "web-9"`, allow},
+		{`⚠ known_hosts: new host "web-9", host key SHA256:abc`, allow},
+		{`⚠ known_hosts: host "web-9" has a new host key SHA256:abc`, allow},
+		{`  known_hosts: host "web-9" removed`, allow},
+		{`  known_hosts: host "web-9": host key SHA256:abc removed`, allow},
+		{`  store "old": removed`, allow},
+		{`⚠ [updates] check: changed from true to false`, allow},
+		{`⚠ [preapprove] max_uses: changed from 5 to 10`, allow},
+		{`⚠ [standing]: new: standing grants are allowed`, allow},
+		{`  [standing] warn_days: changed from 3 to 7`, allow},
+
+		{`⚠ [hidden: too long]`, deny},
+		{`  [hidden: too long]`, deny},
+		{`⚠ secret "a": now another item: path changed from "/" to "/…`, deny},
+		{`⚠ a change that config-diff does not know; read the two configs`, deny},
+		{`⚠ listen: changed from "a" to "b"`, deny},
+		{`⚠ known_hosts: changed from "/a" to "/b"`, deny},
+		{`⚠ the approval channel: changed from [telegram] to [ntfy] (server "https://ntfy.example.com")`, deny},
+		{`  [telegram] names: approver 111 is shown as "Bea", not "Ana"`, deny},
+		{`  [telegram] timeout: changed from 2m to 1m`, deny},
+		{`  [ntfy] timeout: changed from 2m to 1m`, deny},
+		{`⚠ store "main": new store of type "bws"`, deny},
+		{`⚠ store "main": program changed from "/a" to "/b"`, deny},
+		{`  store "main": something new`, deny},
+		{`⚠ [new_section] key: changed from 1 to 2`, deny},
+		{`⚠ [standing] new_key: changed from 1 to 2`, deny},
+		{`secret "a": removed`, deny},
+		{`x secret "a": removed`, deny},
+		{``, deny},
+	} {
+		for _, before := range []string{"", "⚠ client \"build-1\": new client\n"} {
+			if c.line == "" && before != "" {
+				continue // the shell drops an empty line at the end
+			}
+			code, out := runShell(t, `. "$1"; nkp_host_parts a b`, lib, []string{"PATH=" + bin + ":/usr/bin:/bin",
+				"FAKE_CODE=1", "FAKE_DIFF=" + before + c.line})
+			if (code == 0) != c.pass {
+				t.Errorf("%q after %q: exit %d, want pass %t:\n%s", c.line, before, code, c.pass, out)
+			}
+		}
+	}
+	// A compare that failed, and a grep that does.
+	pgScript(t, filepath.Join(bin, "grep"), "exit 2\n")
+	for _, env := range [][]string{{"FAKE_CODE=2", "FAKE_DIFF=x"}, {"FAKE_CODE=1", `FAKE_DIFF=⚠ client "a": new client`}} {
+		if code, _ := runShell(t, `. "$1"; nkp_host_parts a b`, lib, append(env, "PATH="+bin+":/usr/bin:/bin")); code == 0 {
+			t.Errorf("%q: passed", env)
+		}
+	}
+}
+
+// TestPullgateGateNormal: normal changes, with the config shapes of
+// docs/setup.md, still pass both scripts.
+func TestPullgateGateNormal(t *testing.T) {
+	const hostKey = "web-9 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\n"
+	before := "[secret.github-token]"
+	add := func(text string) [2]string { return [2]string{before, text + "\n" + before} }
+	for _, c := range []struct {
+		name       string
+		live       [][2]string
+		edits      [][2]string
+		knownHosts string
+	}{
+		{name: "a new client", edits: [][2]string{add("[client.build-1]\npin = \"" + config.Pin{2}.String() + "\"\n")}},
+		{name: "a new secret", edits: [][2]string{pgReloadSafe}},
+		{name: "never ask", edits: [][2]string{{`ask = "always"`, "ask = \"never\"\nnotify = true\nmax_per_day = 3\nhours = \"02:00-04:00\""}}},
+		{name: "a new SSH key and its host", edits: [][2]string{add("[key.deploy]\nfile = \"${CREDENTIALS_DIRECTORY}/ssh-deploy\"\n" +
+			"clients = [\"laptop\"]\nhosts = [\"web-9\"]\nask = \"window\"\nwindow = \"15m\"\n")}, knownHosts: hostKey},
+		{name: "access blocks", edits: [][2]string{{"clients = [\"laptop\"]\nask = \"always\"",
+			"access = [\"a\", \"b\"]\n\n[access.a]\nclients = [\"laptop\"]\nask = \"always\"\n\n" +
+				"[access.b]\nclients = [\"desktop\"]\nask = \"never\"\nhours = \"03:00-03:20\"\nmax_per_day = 1"},
+			add("[client.desktop]\npin = \"" + config.Pin{2}.String() + "\"\n")}},
+		{name: "other approvers of a block", live: [][2]string{pgTwoApprovers, pgAnaOnly},
+			edits: [][2]string{{`approvers = ["Ana"]`, "approvers = [\"Ana\", \"Bea\"]\nrequired_approvals = 2"}}},
+		{name: "limits", edits: [][2]string{{"[client.laptop]", "[updates]\ncheck = false\n\n[preapprove]\nmax_uses = 5\n\n" +
+			"[standing]\nmax_days = 30\n\n[client.laptop]"}}},
+		{name: "a project", edits: [][2]string{add("[project.ci]\nstore = \"main\"\n" +
+			"project = \"00000000-0000-4000-8000-0000aaaabbbb\"\nclients = [\"laptop\"]\nask = \"always\"\n")}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newPGEnv(t)
+			live := e.pgConfig(t, c.live...)
+			pgWrite(t, filepath.Join(e.etc, "broker.toml"), live)
+			cfg := e.pgConfig(t, append(c.live, c.edits...)...)
+			// Not the first apply: that one keeps a copy until health.sh passes.
+			old := e.pgTree(t, "old", live)
+			// Both ways: a rollback takes the change back.
+			for _, step := range []struct{ cfg, kh string }{{cfg, c.knownHosts}, {live, ""}} {
+				tree := e.pgTree(t, "normal", step.cfg)
+				pgWrite(t, filepath.Join(tree, "known_hosts"), step.kh)
+				for _, script := range []string{"check.sh", "apply.sh"} {
+					if code, out := e.run(t, script, tree, old); code != 0 {
+						t.Fatalf("%s: exit %d:\n%s", script, code, out)
+					}
+				}
+				got, err := os.ReadFile(filepath.Join(e.etc, "broker.toml"))
+				if err != nil || string(got) != step.cfg {
+					t.Fatalf("the live config is not the new one (%v)", err)
+				}
+			}
+		})
+	}
+}
+
+// runShell runs a line of /bin/sh with $1 = arg and only the environment
+// env, and returns the exit code and the output.
+func runShell(t *testing.T, line, arg string, env []string) (int, string) {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", line, "sh", arg) //nolint:gosec // G204: a line of the test.
+	cmd.Env = env
+	out, err := cmd.CombinedOutput()
+	var ee *exec.ExitError
+	if err != nil && !errors.As(err, &ee) {
+		t.Fatal(err)
+	}
+	return cmd.ProcessState.ExitCode(), string(out)
+}

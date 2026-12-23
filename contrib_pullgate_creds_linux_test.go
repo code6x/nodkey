@@ -262,6 +262,8 @@ func TestPullgateCredsCheck(t *testing.T) {
 			"for 2 recipients"},
 		{"not armor", map[string]string{"telegram-token.age": "age-encryption.org/v1\n"}, nil, "not in age armor"},
 		{"too large", map[string]string{"telegram-token.age": e.encrypt(t, strings.Repeat("x", 16*1024))}, nil, "larger than 16384 bytes"},
+		{"a second recipient after 8192 bytes", map[string]string{"recipient.txt": e.recipient + "\n" + strings.Repeat("\n", 8192) +
+			other.Recipient().String() + "\n"}, nil, "credentials/recipient.txt is larger than 8192 bytes"},
 		{"another recipient.txt", map[string]string{"recipient.txt": other.Recipient().String() + "\n"}, nil,
 			"credentials/recipient.txt is not the recipient of this host"},
 		{"a signature with no file", map[string]string{"bws-token.age.sig": "x"}, nil, "there is no credentials/bws-token.age"},

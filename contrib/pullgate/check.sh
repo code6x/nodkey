@@ -26,14 +26,19 @@ if [ "$kh" != "$NKP_ETC/known_hosts" ]; then
 	exit 1
 fi
 
+nkp_paths_plain "$new" || exit 1
+
 # A commit may not change the parts of the gate itself (lib.sh,
 # nkp_host_parts), such as the approval channel or a store, or the paths
 # of known_hosts and the audit log: apply.sh installs known_hosts in
-# $NKP_ETC, and health.sh reads the status file next to the audit log.
+# $NKP_ETC, and health.sh reads the status file next to the audit log. A
+# change that is not in the list of nkp_host_parts is refused too.
 if ! nkp_host_parts "$NKP_ETC" "$new"; then
 	echo "Refused: a commit may not change listen, tls_key, the paths of known_hosts or audit_log,"
-	echo "[telegram], [ntfy] or a [store.*] (or the compare with $NKP_ETC failed)."
-	echo "Fix: make such a change on the host, as root (docs/setup.md, \"What stays a step on the host\"),"
+	echo "[telegram], [ntfy] or a [store.*], or make a change that this check does not know"
+	echo "or that is too long to show (or the compare with $NKP_ETC failed)."
+	echo "Fix: for a line above that says [hidden: too long] or ends with …, shorten the value or split the commit."
+	echo "Make any other such change on the host, as root (docs/setup.md, \"What stays a step on the host\"),"
 	echo "then commit the same files. The check user must be able to read $NKP_ETC/broker.toml and known_hosts."
 	exit 1
 fi

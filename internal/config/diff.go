@@ -81,15 +81,20 @@ type differ struct {
 	oldTG, newTG Telegram
 }
 
-// approverText is the approvers of a row, by name: "every approver"
-// for nil.
+// approverText is the approvers of a row, each as "NAME" (USER ID), or
+// only the user ID without a name: "every approver" for nil. The ID is
+// what counts; a name can go to another ID.
 func approverText(t Telegram, ids []int64) string {
 	if ids == nil {
 		return "every approver"
 	}
 	names := make([]string, 0, len(ids))
 	for _, id := range ids {
-		names = append(names, q(t.ApproverName(id)))
+		s := strconv.FormatInt(id, 10)
+		if name := t.ApproverName(id); name != s {
+			s = q(name) + " (" + s + ")"
+		}
+		names = append(names, s)
 	}
 	return strings.Join(names, ", ")
 }
@@ -132,7 +137,8 @@ func (d *differ) top(old, next *Broker) {
 	os, ns := old.Standing, next.Standing
 	switch {
 	case !os.Enabled && ns.Enabled:
-		d.add("broker", "", true, "[standing]: new: standing grants are allowed")
+		d.add("broker", "", true, "[standing]: new: standing grants are allowed, max_days %d, max_window %s, max_uses %d, "+
+			"max_grants %d", ns.MaxDays, dur(ns.MaxWindow), ns.MaxUses, ns.MaxGrants)
 	case os.Enabled && !ns.Enabled:
 		d.add("broker", "", false, "[standing]: removed: no standing grants")
 	case os.Enabled:
@@ -264,7 +270,7 @@ func (d *differ) clients(old, next *Broker) {
 		sec := q(sectionName("client", name))
 		switch {
 		case !inOld:
-			d.add("client", name, true, "client %s: new client", q(name))
+			d.add("client", name, true, "client %s: new client, pin %s", q(name), n.Pin)
 		case !inNew:
 			d.add("client", name, false, "client %s: removed", q(name))
 		case o.Pin != n.Pin:
@@ -320,6 +326,10 @@ func (d *differ) secrets(old, next *Broker) {
 			}
 			continue
 		case !inNew:
+			if old.projectRuleNext(next, o) {
+				d.add("secret", name, true, "%s: removed; when its item is in a [project.*], the project's rule, or the rule of its one other entry, applies to it now", what)
+				continue
+			}
 			d.add("secret", name, false, "%s: removed", what)
 			continue
 		}
@@ -330,6 +340,11 @@ func (d *differ) secrets(old, next *Broker) {
 		if o.ID != n.ID {
 			a, b := idPair(o.ID, n.ID)
 			d.add("secret", name, true, "%s: item changed from %s to %s", what, a, b)
+		}
+		if o.Store != n.Store || !strings.EqualFold(o.ID, n.ID) {
+			if old.projectRuleNext(next, o) {
+				d.add("secret", name, true, "%s: when the old item is in a [project.*], the project's rule applies to it now", what)
+			}
 		}
 		if o.Project != n.Project {
 			a, b := idPair(o.Project, n.Project)
@@ -354,7 +369,7 @@ func (d *differ) secrets(old, next *Broker) {
 			d.rows("secret", name, what, "ask for it", o.Rows(), n.Rows())
 			continue
 		}
-		d.clientList("secret", name, what, "ask for it", o.Clients, n.Clients)
+		d.clientList("secret", name, what, "ask for it", o.Clients, n.Clients, n.Rule)
 		d.rule("secret", name, what, o.Rule, n.Rule)
 	}
 }
@@ -397,7 +412,7 @@ func (d *differ) projects(old, next *Broker) {
 			d.rows("project", name, what, "ask for its secrets", o.Rows(), n.Rows())
 			continue
 		}
-		d.clientList("project", name, what, "ask for its secrets", o.Clients, n.Clients)
+		d.clientList("project", name, what, "ask for its secrets", o.Clients, n.Clients, n.Rule)
 		d.rule("project", name, what, o.Rule, n.Rule)
 	}
 }
@@ -428,10 +443,17 @@ func (d *differ) logins(old, next *Broker) {
 				d.add("logins", name, true, "%s: client %s may now ask for a login", what, q(c))
 			}
 			for _, id := range items {
-				d.add("logins", name, true, "%s: item %s has its own rule: %s", what, itemText(id, items), ruleText(n.Items[id].Rule))
+				d.add("logins", name, true, "%s: item %s has its own rule: %s, for %s", what, itemText(id, items),
+					ruleText(n.Items[id].Rule), clientsText(n.Items[id].Clients))
 			}
 			continue
 		case !inNew:
+			if len(next.Logins) > 0 {
+				// An item in two collections of the config is denied, so
+				// without this section the other one can open it.
+				d.add("logins", name, true, "%s: removed; an item that is also in the collection of another [logins.*] gets the rule of that one now", what)
+				continue
+			}
 			d.add("logins", name, false, "%s: removed", what)
 			continue
 		}
@@ -455,11 +477,22 @@ func (d *differ) logins(old, next *Broker) {
 				if it, ok := n.Items[id]; ok {
 					nrows = it.Rows()
 				}
-				d.rows("logins", name, what+" item "+itemText(id, items), "ask for it", orows, nrows)
+				iw := what + " item " + itemText(id, items)
+				// The rows can be the same, but an item's rule also denies
+				// the item in the collection of another [logins.*].
+				_, inO := o.Items[id]
+				_, inN := n.Items[id]
+				switch {
+				case inO && !inN:
+					d.add("logins", name, true, "%s: its own rule is removed; the rule of its collection, also of another [logins.*], applies now", iw)
+				case !inO && inN:
+					d.add("logins", name, true, "%s: has its own rule now, in place of the collection's", iw)
+				}
+				d.rows("logins", name, iw, "ask for it", orows, nrows)
 			}
 			continue
 		}
-		d.clientList("logins", name, what, "ask for a login", o.Clients, n.Clients)
+		d.clientList("logins", name, what, "ask for a login", o.Clients, n.Clients, n.Rule)
 		d.rule("logins", name, what, o.Rule, n.Rule)
 		for _, id := range items {
 			oi, inO := o.Items[id]
@@ -472,10 +505,10 @@ func (d *differ) logins(old, next *Broker) {
 					d.add("logins", name, !slices.Contains(o.Clients, c), "%s: client %s may ask for it", iw, q(c))
 				}
 			case !inN:
-				d.add("logins", name, true, "%s: its own rule is removed; the collection's rule applies now: %s",
-					iw, ruleText(n.Rule))
+				d.add("logins", name, true, "%s: its own rule is removed; the collection's rule applies now: %s, for %s",
+					iw, ruleText(n.Rule), clientsText(n.Clients))
 			default:
-				d.clientList("logins", name, iw, "ask for it", oi.Clients, ni.Clients)
+				d.clientList("logins", name, iw, "ask for it", oi.Clients, ni.Clients, ni.Rule)
 				d.rule("logins", name, iw, oi.Rule, ni.Rule)
 			}
 		}
@@ -490,11 +523,11 @@ func (d *differ) keys(old, next *Broker) {
 		switch {
 		case !inOld:
 			if len(n.Access) > 0 {
-				d.add("key", name, true, "%s: new key, %s", what, hostsText(n.Hosts))
+				d.add("key", name, true, "%s: new key, file %s, %s", what, q(n.File), hostsText(n.Hosts))
 				d.rows("key", name, what, "use it", nil, n.Rows())
 				continue
 			}
-			d.add("key", name, true, "%s: new key, %s, %s", what, hostsText(n.Hosts), ruleText(n.Rule))
+			d.add("key", name, true, "%s: new key, file %s, %s, %s", what, q(n.File), hostsText(n.Hosts), ruleText(n.Rule))
 			for _, c := range n.Clients {
 				d.add("key", name, true, "%s: client %s may now use it", what, q(c))
 			}
@@ -508,7 +541,7 @@ func (d *differ) keys(old, next *Broker) {
 		}
 		blocks := len(o.Access) > 0 || len(n.Access) > 0
 		if !blocks {
-			d.clientList("key", name, what, "use it", o.Clients, n.Clients)
+			d.clientList("key", name, what, "use it", o.Clients, n.Clients, n.Rule)
 		}
 		switch {
 		case len(o.Hosts) > 0 && len(n.Hosts) == 0:
@@ -574,7 +607,23 @@ func (d *differ) rows(group, name, what, verb string, old, next map[string]Row) 
 		n, inNew := next[c]
 		switch {
 		case !inOld:
-			d.add(group, name, true, "%s: client %s may now %s (%s), %s", what, q(c), verb, blockText(n), ruleText(n.Rule))
+			who := ""
+			if n.Approvers != nil || n.Need() > 1 {
+				// Who approves the new row: one approver of a block can be
+				// another person than the one who reads this list. A "never"
+				// rule asks them too, outside its hours. Without this part,
+				// every approver can, with one tap.
+				taps := "1 tap"
+				if n.Need() > 1 {
+					taps = strconv.Itoa(n.Need()) + " taps"
+				}
+				who = fmt.Sprintf(", by %s, %s", approverText(d.newTG, n.Approvers), taps)
+			}
+			rule := "ask = " + q(string(n.Rule.Ask)) // the next line has the rest of a "never" rule
+			if n.Rule.Ask != AskNever {
+				rule = ruleText(n.Rule)
+			}
+			d.add(group, name, true, "%s: client %s may now %s (%s), %s%s", what, q(c), verb, blockText(n), rule, who)
 			if n.Rule.Ask == AskNever {
 				d.add(group, name, true, "%s: client %s gets it with NO tap (%s)%s", what, q(c), blockText(n),
 					neverText(n.Rule))
@@ -695,11 +744,16 @@ func hostsText(hosts []string) string {
 }
 
 // clientList compares the clients of a secret or a key. verb is "ask
-// for it" or "use it".
-func (d *differ) clientList(group, name, what, verb string, old, next []string) {
+// for it" or "use it", and r is the new rule: with "never", a new client
+// does not ask, it gets it.
+func (d *differ) clientList(group, name, what, verb string, old, next []string, r Rule) {
 	for _, c := range next {
 		if !slices.Contains(old, c) {
-			d.add(group, name, true, "%s: client %s may now %s", what, q(c), verb)
+			noTap := ""
+			if r.Ask == AskNever {
+				noTap = ", with NO tap"
+			}
+			d.add(group, name, true, "%s: client %s may now %s%s", what, q(c), verb, noTap)
 		}
 	}
 	for _, c := range old {
@@ -735,7 +789,43 @@ func ruleText(r Rule) string {
 	if r.Standing {
 		s += ", standing = true"
 	}
+	if r.Ask == AskNever {
+		s += neverText(r)
+	}
 	return s
+}
+
+// clientsText names clients: "client \"a\", client \"b\"".
+func clientsText(names []string) string {
+	if len(names) == 0 {
+		return "no client"
+	}
+	out := make([]string, 0, len(names))
+	for _, n := range names {
+		out = append(out, "client "+q(n))
+	}
+	return strings.Join(out, ", ")
+}
+
+// projectRuleNext reports whether the item of the entry s of b, which
+// next no longer has under this name, may fall back to the rule of a
+// project in next, or to another entry (RuleFor). The config does not say
+// which items a project holds, so any [project.*] counts. It is false when
+// the item only has its one entry under a new name: Diff lists that entry.
+// With two entries for the item, RuleFor denied it before.
+func (b *Broker) projectRuleNext(next *Broker, s Secret) bool {
+	if len(next.Projects) == 0 || b.Stores[s.Store].Type != StoreBWS {
+		return false
+	}
+	entries := func(c *Broker) (n int) {
+		for _, o := range c.Secrets {
+			if c.Stores[o.Store].Type == StoreBWS && strings.EqualFold(o.ID, s.ID) {
+				n++
+			}
+		}
+		return n
+	}
+	return entries(next) == 0 || entries(b) > 1
 }
 
 // rule compares the rules of a secret or a key.
@@ -828,12 +918,25 @@ func (d *differ) knownHosts(old, next *KnownHosts) {
 		return k.byName
 	}
 	o, n := names(old), names(next)
+	// before names the other host that had the key k in the old file.
+	before := func(host, k string) string {
+		for _, other := range slices.Sorted(maps.Keys(o)) {
+			if other != host && keySet(o[other])[k] {
+				return ", the host key of " + q(other) + " before"
+			}
+		}
+		return ""
+	}
 	for _, host := range sortedUnion(o, n) {
 		ok := keySet(o[host])
 		nk := keySet(n[host])
 		switch {
 		case len(ok) == 0:
-			d.add("known_hosts", host, true, "known_hosts: new host %s", q(host))
+			// The name is what a message shows as verified, so say which
+			// key it stands for, and whose name that key had before.
+			for _, k := range slices.Sorted(maps.Keys(nk)) {
+				d.add("known_hosts", host, true, "known_hosts: new host %s, host key %s%s", q(host), k, before(host, k))
+			}
 			continue
 		case len(nk) == 0:
 			d.add("known_hosts", host, false, "known_hosts: host %s removed", q(host))
@@ -841,7 +944,7 @@ func (d *differ) knownHosts(old, next *KnownHosts) {
 		}
 		for _, k := range slices.Sorted(maps.Keys(nk)) {
 			if !ok[k] {
-				d.add("known_hosts", host, true, "known_hosts: host %s has a new host key %s", q(host), k)
+				d.add("known_hosts", host, true, "known_hosts: host %s has a new host key %s%s", q(host), k, before(host, k))
 			}
 		}
 		for _, k := range slices.Sorted(maps.Keys(ok)) {

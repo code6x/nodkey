@@ -73,20 +73,37 @@ nkp_action() {
 # listen address, the paths of known_hosts and the audit log, and the
 # stores with their programs and credentials. A commit that changes them
 # could send a credential to another server, or approve its own requests.
+#
+# This is a list of the lines of config-diff that a commit may cause, never
+# of the ones that it may not: any other line is refused, with or without
+# ⚠. So a new part of the config is refused until it is added here, and so
+# is a line that config-diff hides ("[hidden: too long]") or cuts (it ends
+# with "…"): nobody can read what it changes.
 nkp_host_parts() {
 	nkp_diff=$(nodkey broker config-diff "$1" "$2" 2>&1)
 	case $? in
 	0) return 0 ;;
 	1) ;;
 	*)
-		printf '%s
-' "$nkp_diff"
+		printf '%s\n' "$nkp_diff"
 		return 1
 		;;
 	esac
-	! printf '%s
-' "$nkp_diff" | LC_ALL=C grep -E \
-		'^⚠ ((listen|tls_key|audit_log|known_hosts): changed|\[(telegram|ntfy)\]|the approval channel|store ")'
+	nkp_n='"[^"\\]+"'
+	nkp_ok="^(⚠ |  )(client $nkp_n: "
+	nkp_ok="$nkp_ok|(secret|project|logins|SSH key) $nkp_n( item (…[A-Za-z0-9_-]+|$nkp_n))?( client $nkp_n)?: "
+	nkp_ok="$nkp_ok|known_hosts: (new )?host $nkp_n( |: |, |\$)"
+	nkp_ok="$nkp_ok|\\[updates\\] check: changed "
+	nkp_ok="$nkp_ok|\\[preapprove\\] (max_ahead|max_open|max_uses|max_grants): changed "
+	nkp_ok="$nkp_ok|\\[standing\\]: (new|removed): "
+	nkp_ok="$nkp_ok|\\[standing\\] (max_days|max_window|max_uses|max_grants|warn_days|summary): changed )"
+	nkp_ok="$nkp_ok|^  store $nkp_n: removed\$"
+	# grep -v exits with 1 only when every line is in the list, and grep
+	# with 1 only when no line is cut. Any other exit is a refusal.
+	printf '%s\n' "$nkp_diff" | LC_ALL=C grep -Ev "$nkp_ok"
+	[ $? -eq 1 ] || return 1
+	printf '%s\n' "$nkp_diff" | LC_ALL=C grep '…$'
+	[ $? -eq 1 ]
 }
 
 # nkp_top_key FILE KEY prints the string value of the top-level KEY of the
@@ -111,6 +128,19 @@ nkp_top_key() {
 		}
 		END { if (bad || n != 1) exit 1; print val }
 	' "$1"
+}
+
+# nkp_paths_plain DIR: broker.toml in DIR names known_hosts and audit_log
+# at its top, each on one plain line. The scripts read these lines, and a
+# config that hides them (such as an escape in the string) would mean the
+# same to nodkey, and stop health.sh, the rollback and each later commit.
+nkp_paths_plain() {
+	for k in known_hosts audit_log; do
+		nkp_top_key "$1/broker.toml" "$k" >/dev/null || {
+			echo "broker.toml needs $k = \"...\" before its first [section], once, as one plain line with no escapes. Fix: write it as in the live config"
+			return 1
+		}
+	done
 }
 
 # nkp_run ACTION reloads or restarts the broker.
@@ -351,6 +381,13 @@ nkp_creds_check() {
 		fi
 		case $b in
 		recipient.txt)
+			# The whole file: a second recipient could stand after the part
+			# that is compared, and age would encrypt to it too.
+			if [ "$(wc -c <"$p")" -gt 8192 ]; then
+				echo "credentials/recipient.txt is larger than 8192 bytes. Fix: put only the line that nodkey broker age-recipient prints on the host into it"
+				nkp_bad=1
+				continue
+			fi
 			got=$(head -c 8192 "$p" | tr -d ' \t\r\n')
 			if [ "${2:-}" = root ]; then
 				want=$(nodkey broker age-recipient --identity "$NKP_IDENTITY" 2>&1) || {
@@ -446,7 +483,8 @@ nkp_creds_removed() {
 }
 
 # nkp_cred_role NAME prints what the credential NAME is to the live
-# config, such as " (the approval bot)", or nothing. It reads
+# config, such as " (the approval bot)", or that the role
+# is unknown. It reads
 # $NKP_ETC/broker.toml, whose parts of the gate a commit cannot change.
 nkp_cred_role() {
 	r=$(awk -v p="\${CREDENTIALS_DIRECTORY}/$1" '
@@ -478,7 +516,9 @@ nkp_cred_role() {
 		broker-tls-key) r="the TLS key of the broker: its pin changes" ;;
 		esac
 	fi
-	[ -z "$r" ] || printf ' (%s)' "$r"
+	# The config names it in a form that this does not read, or not at all.
+	[ -n "$r" ] || r="role unknown: look for $1 in $NKP_ETC/broker.toml"
+	printf ' (%s)' "$r"
 }
 
 # nkp_creds_summary TREE prints one ⚠ line per change of a credential,

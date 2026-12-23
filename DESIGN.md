@@ -4364,7 +4364,21 @@ not compare by name is still compared (`unknown` in
 `internal/config/diff.go`), and its change is marked as "a change that
 config-diff does not know". A test fails when a field is in neither
 list. Text from a config is quoted and each line cleaned with
-`claim.Line`.
+`claim.Line`. A line about the approvers of a row names each as
+`"NAME" (USER ID)`, because a name can go to another ID.
+
+The lines of a new section say what decides about the access: the pin of
+a client, the file of an SSH key, the host key of a host (and the name
+that this key had before), the limits of `[standing]`, the clients of an
+item rule of `[logins.*]`, the whole `"never"` rule, and the `approvers`
+and `required_approvals` of a new row, when its block has them. A
+removed `[secret.*]` of a `bws` store, or one that gets another item, is
+marked with `⚠` when the new config has a `[project.*]`: the entry's rule
+was in place of the project's, and the config does not say which items a
+project holds. The same holds for an item rule of `[logins.*]` that comes
+or goes, also with the same rows, and for a removed `[logins.*]` while
+another one stays: an item in two sections is denied, so the other
+section can open it afterwards.
 
 **Rows.** When a section lists `[access.*]` blocks in OLD or in NEW
 (section 8, "Access blocks"), config-diff compares the rows of the
@@ -5524,9 +5538,18 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
   of the gate (`nkp_host_parts` in `lib.sh`: `listen`, `tls_key`, the
   paths of `known_hosts` and `audit_log`, `[telegram]`, `[ntfy]`, a new
   or changed `[store.*]`); `apply.sh` checks this again as root, also in
-  a rollback. `summary.sh` (check user):
-  `nodkey broker config-diff --short --max-chars 1200` from the applied
-  commit, or from the live config on the first apply, with
+  a rollback. The rule is a list of the `config-diff` lines that a commit
+  may cause: a client, secret, project, logins or SSH key, a host of
+  `known_hosts`, a removed store, `[updates] check`, and the limits of
+  `[preapprove]` and `[standing]`. Any other line is refused, with or
+  without `⚠`: a line that the scripts do not know, one that is hidden
+  (`[hidden: too long]`), and one that is cut (it ends with `…`).
+  `known_hosts` and `audit_log` must be plain lines at the top of the new
+  file too (`nkp_paths_plain`): the health check, the rollback and the
+  next commit read them there.
+  `summary.sh` (check user):
+  `nodkey broker config-diff --short --max-chars 1200` from the live
+  config, the files that an apply replaces, with
   `⚠ needs a broker restart: short grants end` first when needed, and a
   `⚠` line when the live config is not the applied commit. `apply.sh`
   (root): checks the files again with the credential names, refuses to
@@ -5579,7 +5602,7 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
     unit list; `nodkey broker age-check` (armor, the header parses,
     exactly one `mlkem768x25519` stanza; which recipient only the
     identity can tell); `recipient.txt`, if there, is the host's
-    recipient; with `credential_signers`, `ssh-keygen -Y verify` of
+    recipient and nothing else (at most 8 KiB); with `credential_signers`, `ssh-keygen -Y verify` of
     `NAME.age.sig` with namespace `nodkey-credential:NAME` by one of the
     keys.
   - The record `/etc/nodkey/pullgate-credentials` (0644, no secret):
