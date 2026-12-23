@@ -270,9 +270,12 @@ func (c *Core) renew(a Answer) error {
 	n.origin.NotBefore = now.wall.UTC().Truncate(time.Second).Format(time.RFC3339)
 	n.origin.NotAfter = end.UTC().Format(time.RFC3339)
 	loc := c.clock.Wall().Location()
+	// As the message of g: each secret with its block or project rule, and
+	// the secrets of every part.
+	shown := wholePrompt(g.prompt)
 	n.prompt = Prompt{RequestID: reqID, ShortCode: g.code, Kind: audit.KindStanding, Client: g.client,
-		Secrets: slices.Clone(n.origin.Secrets), Key: n.origin.Key, Hosts: slices.Clone(n.origin.Hosts),
-		RemoteUser: n.origin.RemoteUser, Uses: g.perWindow, From: now.wall.In(loc), Until: end.In(loc),
+		Secrets: slices.Clone(shown.Secrets), Key: n.origin.Key, Hosts: slices.Clone(n.origin.Hosts),
+		RemoteUser: n.origin.RemoteUser, Access: shown.Access, Uses: g.perWindow, From: now.wall.In(loc), Until: end.In(loc),
 		Windows: slices.Clone(g.origin.Windows)}
 	ev := audit.Decision{Subject: n.origin, UserID: a.UserID, Channel: c.channel(), Answer: audit.AnswerRenew, RenewOf: g.id,
 		MessageID: string(g.warnMsg)}

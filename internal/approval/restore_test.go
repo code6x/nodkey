@@ -316,6 +316,53 @@ func TestRestoreRenewal(t *testing.T) {
 	})
 }
 
+// TestRenewedPromptNamesTheBlock: the message of a renewed grant names the
+// block of its secret, as the message of the request did, also when the
+// broker restarted before the Renew.
+func TestRenewedPromptNamesTheBlock(t *testing.T) {
+	block := config.Access{Name: "night", Clients: []string{"laptop"}, Rule: config.Rule{Ask: config.AskAlways, Standing: true}}
+	edit := func(cfg *config.Broker) {
+		cfg.Access = map[string]config.Access{block.Name: block}
+		cfg.Secrets["crm"] = config.Secret{Name: "crm", Access: []config.Access{block}}
+	}
+	check := func(t *testing.T, e *env) {
+		t.Helper()
+		e.core.OnRenewed(func(audit.Decision) error { return nil })
+		w := e.warning()
+		if err := e.renewTap(w); err != nil {
+			t.Fatalf("Renew: %v", err)
+		}
+		synctest.Wait()
+		for _, u := range e.fake.Ended() {
+			if u.Message == w.Message {
+				if got := u.Prompt.Secrets; len(got) != 1 || got[0] != "crm (access night)" {
+					t.Errorf("the renewed message names %q, want the secret with its block", got)
+				}
+				return
+			}
+		}
+		t.Error("the warning did not become the message of the new grant")
+	}
+	synctest.Test(t, func(t *testing.T) {
+		e := standEnv(t, edit)
+		log := &recordLog{clock: e.clock}
+		res := e.grant(standReq("laptop", newToken(t), "crm"), 1)
+		head := log.add(res.Events()...)
+		e.pass(23*day + time.Minute)
+		check(t, e)
+		e.stop()
+
+		e2 := standEnv(t, edit)
+		defer e2.stop()
+		e2.pass(22 * day)
+		if open, dropped, err := e2.core.Restore(log.recs, head); err != nil || len(open) != 1 {
+			t.Fatalf("Restore = %+v, %+v, %v; want the grant", open, dropped, err)
+		}
+		e2.pass(day + time.Minute)
+		check(t, e2)
+	})
+}
+
 // TestRestoreInLocalZone runs the restore tests with a clock that is not
 // in UTC. The log holds UTC times, and the windows are in the clock's
 // zone: a use must count in its own window after a restart.
