@@ -49,6 +49,7 @@ type Approver struct {
 	answer    func(approval.Answer) error // set while Run runs
 	asked     []Asked
 	ended     []Ended
+	kept      []approval.MessageID
 	notices   []approval.Prompt
 	alarms    []approval.Alarm
 	summaries [][]approval.GrantInfo
@@ -114,6 +115,26 @@ func (a *Approver) Ask(ctx context.Context, p approval.Prompt) (approval.Shown, 
 		go func() { _ = a.Tap(p.RequestID, action) }() // as the person; the result shows in the core
 	}
 	return shown, nil
+}
+
+// KeepMessage reports whether m has the form of a message ID of Ask or
+// Warn: its messages keep their buttons after a restart, as those of
+// Telegram do.
+func (a *Approver) KeepMessage(m approval.MessageID, _ int64, _ string) bool {
+	if !strings.HasPrefix(string(m), "message-") {
+		return false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.kept = append(a.kept, m)
+	return true
+}
+
+// Kept returns the messages that KeepMessage took.
+func (a *Approver) Kept() []approval.MessageID {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.Clone(a.kept)
 }
 
 // End keeps the update, and returns the error that FailEnd set.

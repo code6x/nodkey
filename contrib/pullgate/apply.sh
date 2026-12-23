@@ -20,23 +20,36 @@ stage=$NKP_ETC/pullgate-new
 keep=$NKP_ETC/pullgate-old
 
 # moved is set once the new files are in $NKP_ETC. Before that, a failure
-# removes the stage and the copy: the live files did not change.
+# removes the stage and the copy: the live files did not change. The notes
+# of this apply go too: it installed nothing that a rollback could take back.
 moved=
 fail() {
 	echo "nodkey apply: $*"
-	[ -n "$moved" ] || rm -rf "$stage" "$keep" "$NKP_CRED_NEW"
+	if [ -z "$moved" ]; then
+		rm -rf "$stage" "$keep" "$NKP_CRED_NEW"
+		[ "${PULLGATE_ROLLBACK:-}" = 1 ] || empty_notes
+	fi
 	exit 1
 }
 
 # pullgate asks about a held commit again only after --ask-again.
 again="pullgate status ${PULLGATE_INSTANCE:-nodkey-broker} --resume --ask-again"
 
-# The rollback of this apply may change the approvers only with a note of
-# this apply (lib.sh, nkp_may_change_approvers): never with an older one.
+# The rollback of this apply may change the approvers, or bring back a
+# store, only with a note of this apply (lib.sh, nkp_may_change_approvers
+# and nkp_goes_back): never with an older one.
+empty_notes() {
+	for note in "$NKP_GO_BACK" "$NKP_FILES_BACK"; do
+		[ ! -e "$note" ] || printf '' >"$note" || {
+			echo "nodkey apply: cannot empty $note; read the error above, and check the space in $NKP_ETC"
+			return 1
+		}
+	done
+}
 no_go_back() {
-	[ ! -e "$NKP_GO_BACK" ] || printf '' >"$NKP_GO_BACK" || {
+	empty_notes || {
 		moved=1
-		fail "cannot empty $NKP_GO_BACK; read the error above, and check the space in $NKP_ETC"
+		fail "stopped, because a rollback must not use an old note"
 	}
 }
 [ "${PULLGATE_ROLLBACK:-}" = 1 ] || no_go_back
@@ -123,8 +136,15 @@ echo "nodkey apply: the change needs a $action"
 # shellcheck disable=SC2086 # NKP_FILES is a list of names.
 sums=$(cd "$stage" && sha256sum -- $NKP_FILES) || fail "cannot read the files in $stage; read the error above"
 
-# The note for a rollback of this apply: the approvers that go away now are
-# those of the last applied commit.
+# The notes for a rollback of this apply: which files it installs over which
+# ones, and that the approvers that go away now are those of the last
+# applied commit.
+if [ "${PULLGATE_ROLLBACK:-}" != 1 ]; then
+	was=$(nkp_files_sum "$keep") || fail "cannot read the files in $keep; read the error above"
+	now=$(nkp_files_sum "$stage") || fail "cannot read the files in $stage; read the error above"
+	printf '%s %s %s\n' "${PULLGATE_SHA:-}" "$was" "$now" >"$NKP_FILES_BACK" ||
+		fail "cannot write $NKP_FILES_BACK; read the error above, and check the space in $NKP_ETC"
+fi
 if [ "${PULLGATE_ROLLBACK:-}" != 1 ] && [ -n "${PULLGATE_OLD_TREE:-}" ] &&
 	nkp_approvers_same "$NKP_ETC" "$PULLGATE_OLD_TREE"; then
 	go=$(nkp_sha "$stage/broker.toml") || fail "cannot read $stage/broker.toml; read the error above"

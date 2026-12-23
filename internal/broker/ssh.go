@@ -117,7 +117,7 @@ func (rq *request) sign(ctx context.Context, r *http.Request) {
 	if tok, rotated := res.NewToken(); rotated {
 		ans.GrantToken = api.HiddenToken(tok.Reveal())
 	}
-	if !rq.handOut(rc, audit.Signed{Subject: rq.sub}) {
+	if !rq.handOut(rc, audit.Signed{Subject: rq.usedSubject(res)}) {
 		return
 	}
 	handed = true

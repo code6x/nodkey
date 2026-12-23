@@ -255,6 +255,137 @@ func TestPullgateGateNormal(t *testing.T) {
 	}
 }
 
+// TestPullgateRemovedStoreRollback: a rollback brings a store back that
+// the failed commit removed, but only when it takes back this very commit,
+// over the very files that it installed, to the very files that were live
+// before it. Any other new store stays refused, also in a rollback.
+func TestPullgateRemovedStoreRollback(t *testing.T) {
+	const (
+		commit  = "1111111111111111111111111111111111111111" // PULLGATE_SHA of each apply (run)
+		file    = "token_file = \"${CREDENTIALS_DIRECTORY}/bws-token\"\n"
+		program = "program = \"/usr/local/bin/bws\"\n"
+		hostKey = "web-9 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\n"
+	)
+	store := "[store.spare]\ntype = \"bws\"\n" + program + file + "\n"
+	spare := [2]string{"[secret.github-token]", store + "[secret.github-token]"}
+	other := [2]string{"[secret.github-token]", strings.Replace(store, "bin/bws", "bin/other", 1) + "[secret.github-token]"}
+	live := func(e *pgEnv) string { return filepath.Join(e.etc, "broker.toml") }
+	note := func(e *pgEnv) string { return filepath.Join(e.etc, "pullgate-files-go-back") }
+	for _, c := range []struct {
+		name string
+		// before and after change the host before and after the apply of
+		// the commit that removes the store.
+		before, after func(t *testing.T, e *pgEnv)
+		back          [2]string // the store in the config of the rollback
+		failed        string    // PULLGATE_OLD_SHA, the commit that failed
+		hosts         string    // the known_hosts of the rollback
+		normal        bool      // not a rollback, but a new commit
+		ok            bool
+	}{
+		{name: "the rollback", back: spare, failed: commit, ok: true},
+		{name: "a new commit", back: spare, failed: commit, normal: true},
+		{name: "another store than before", back: other, failed: commit},
+		{name: "another known_hosts than before", back: spare, failed: commit, hosts: hostKey},
+		{name: "another commit failed", back: spare, failed: strings.Repeat("2", 40)},
+		{name: "no failed commit", back: spare},
+		{name: "root changed the config before the apply", back: spare, failed: commit, before: func(t *testing.T, e *pgEnv) {
+			t.Helper()
+			pgWrite(t, live(e), e.pgConfig(t, spare)+"# by hand\n")
+		}},
+		{name: "root changed the config after the apply", back: spare, failed: commit, after: func(t *testing.T, e *pgEnv) {
+			t.Helper()
+			pgWrite(t, live(e), e.pgConfig(t)+"# by hand\n")
+		}},
+		{name: "root changed known_hosts after the apply", back: spare, failed: commit, after: func(t *testing.T, e *pgEnv) {
+			t.Helper()
+			pgWrite(t, filepath.Join(e.etc, "known_hosts"), hostKey)
+		}},
+		{name: "no note", back: spare, failed: commit, after: func(t *testing.T, e *pgEnv) {
+			t.Helper()
+			if err := os.Remove(note(e)); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "a second rollback", back: spare, failed: commit, after: func(t *testing.T, e *pgEnv) {
+			t.Helper()
+			e.rollback = true
+			if code, out := e.run(t, "apply.sh", e.pgTree(t, "back", e.pgConfig(t, spare)), ""); code != 0 {
+				t.Fatalf("the first rollback: exit %d:\n%s", code, out)
+			}
+			// Then root removes the store by hand.
+			pgWrite(t, live(e), e.pgConfig(t))
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newPGEnv(t)
+			pgWrite(t, live(e), e.pgConfig(t, spare))
+			if c.before != nil {
+				c.before(t, e)
+			}
+			old := e.pgTree(t, "old", e.pgConfig(t, spare))
+			if code, out := e.run(t, "apply.sh", e.pgTree(t, "new", e.pgConfig(t)), old); code != 0 {
+				t.Fatalf("the commit that removes the store: exit %d:\n%s", code, out)
+			}
+			e.extra = []string{"PULLGATE_OLD_SHA=" + c.failed}
+			if c.after != nil {
+				c.after(t, e)
+			}
+			tree := e.pgTree(t, "back", e.pgConfig(t, c.back))
+			pgWrite(t, filepath.Join(tree, "known_hosts"), c.hosts)
+			scripts := []string{"apply.sh"}
+			if c.normal {
+				scripts = []string{"check.sh", "apply.sh"} // a rollback runs no check
+			}
+			before := e.liveSum(t)
+			e.rollback = !c.normal
+			for _, script := range scripts {
+				code, out := e.run(t, script, tree, old)
+				if (code == 0) != c.ok || (e.liveSum(t) != before) != c.ok {
+					t.Errorf("%s: exit %d, want it to work: %t:\n%s", script, code, c.ok, out)
+				}
+				if !c.ok && !strings.Contains(out, `store "spare": new store`) {
+					t.Errorf("%s: the refusal does not name the store:\n%s", script, out)
+				}
+			}
+			if c.ok {
+				if code, out := e.run(t, "health.sh", old, ""); code != 0 {
+					t.Errorf("health.sh: exit %d:\n%s", code, out)
+				}
+			}
+		})
+	}
+
+	// An apply that fails puts the old files back itself, and leaves no
+	// note.
+	e := newPGEnv(t)
+	pgWrite(t, live(e), e.pgConfig(t, spare))
+	pgWrite(t, filepath.Join(e.fake, "restart-fails"), "1\n")
+	code, out := e.run(t, "apply.sh", e.pgTree(t, "new", e.pgConfig(t)), e.pgTree(t, "old", e.pgConfig(t, spare)))
+	if data, err := os.ReadFile(note(e)); code == 0 || err != nil || len(data) != 0 {
+		t.Errorf("a failed apply: exit %d, note %q (%v):\n%s", code, data, err, out)
+	}
+
+	// Root installs the very files of the commit by hand while its apply
+	// runs. The apply installs nothing, so the rollback has nothing to take
+	// back, and the change by hand stays.
+	e = newPGEnv(t)
+	pgWrite(t, live(e), e.pgConfig(t, spare))
+	next, last := e.pgTree(t, "new", e.pgConfig(t)), e.pgTree(t, "old", e.pgConfig(t, spare))
+	fake := filepath.Join(e.bin, "systemctl")
+	if err := os.Rename(fake, fake+".real"); err != nil {
+		t.Fatal(err)
+	}
+	pgScript(t, fake, "[ \"$1\" != is-active ] || cat '"+next+"/broker.toml' >'"+live(e)+"'\nexec '"+fake+".real' \"$@\"\n")
+	if code, out := e.run(t, "apply.sh", next, last); code == 0 || !strings.Contains(out, "changed while this apply ran") {
+		t.Fatalf("a change during the apply: exit %d:\n%s", code, out)
+	}
+	e.rollback, e.extra = true, []string{"PULLGATE_OLD_SHA=" + commit}
+	before := e.liveSum(t)
+	if code, out := e.run(t, "apply.sh", last, next); code == 0 || e.liveSum(t) != before {
+		t.Errorf("a rollback of an apply that installed nothing brought the store back: exit %d:\n%s", code, out)
+	}
+}
+
 // runShell runs a line of /bin/sh with $1 = arg and only the environment
 // env, and returns the exit code and the output.
 func runShell(t *testing.T, line, arg string, env []string) (int, string) {

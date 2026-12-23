@@ -208,7 +208,8 @@ the broker never edits a message while its request waits (T6). A Deny
 there still counts: a Deny is safe whatever the message shows. A second
 tap does not change the result that a message shows, and after a
 restart, the broker only removes the buttons of an old message and keeps
-its text.
+its text. The message of a grant that opened again is different: it keeps
+or gets its **Revoke** button, and shows the end of the grant (T59).
 Risk that remains: none known.
 
 **T5. Someone else presses the button.**
@@ -1955,6 +1956,13 @@ What nodkey does:
   rollback. Else a commit could point the channel at its own server, or
   a token file at another credential that the broker holds, and approve
   its own requests. These changes stay a step on the host, as root.
+  One exception: a rollback may bring back a store that the failed commit
+  removed. A note of root on the host proves it: the rollback takes back
+  the commit of the last apply, the live files are the ones that it
+  installed, and `broker.toml` and `known_hosts` of the rollback are the
+  ones that were live before it, byte for byte. So it opens nothing that
+  the host did not have before this apply, and with a change by hand of
+  one of the two files, the store stays refused.
   A commit may change `timeout` and `ssh_timeout` of the channel (issue
   #295): how long a request waits, from 15 seconds to 10 minutes (110
   seconds for an SSH login). They name no approver and no place that a
@@ -2059,8 +2067,11 @@ What nodkey does:
   so the new nodkey checks the live config before a restart; a new
   version comes alone in its commit. The question says
   `⚠ broker restart: short grants end` first for every change that makes
-  the role restart the broker (a new version or unit, a change of the
-  SSH keys), and `⚠ new SSH keys made on the broker` for a new key. For a new version the apply
+  the role restart the broker (a new version or unit, a change of its
+  drop-ins on the host), `⚠ SSH keys that the broker loses at the
+  restart` for each key of the drop-in that nothing loads after the
+  Apply, and
+  `⚠ new SSH keys for the broker` for a new key. For a new version the apply
   checks the Ansible recipe (SHA-256 and attestation, with a gh pinned
   by SHA-256) and the pullgate recipe before any change, and moves both
   instances to the new recipe only after the playbook passed: a script
@@ -2482,17 +2493,27 @@ would be open again.
   the phone or updates a message. A crash before that leaves the grant
   open, and the phone shows no answer to the tap. The notice after the
   start lists the grant.
-- **A use needs its proof.** A use counts only with a `secret_sent` or
-  `signed` entry after it, so a crash gives no extra use.
+- **Uses.** A use of a scheduled grant counts with its `grant_used`
+  entry, also when nothing was sent for it. A use of a standing grant
+  counts only with a `secret_sent` or `signed` entry after it: a crash
+  before that entry gives this one use back, because the client got no
+  secret and no new token.
 - **The approvers of now.** A person who left `user_ids` or the
   `approvers` of a block, or a higher `required_approvals`, while the
   broker was stopped: a grant opens only when the approvals in the log
   are still enough for the config of now. A grant of a request in parts
   opens only when every part was approved.
-- **A cut right after a use** (a gap, issue 246). `secret_sent` and
-  `signed` do not move the head, so a log that is cut right after the
-  `grant_used` of the last use matches it, and gives that one use back.
-  It needs write access to the log.
+- **A cut right after a use.** The `secret_sent` or `signed` entry of a
+  use of a scheduled or standing grant moves the head, so a log that is
+  cut between it and its `grant_used` does not match the head file.
+- **The Revoke button of a grant from before.** It works from the message
+  that the `decision` names. The message must be in the private chat
+  of an approver of now, or in the group chat of its block, and the tap
+  must pass every check of section 7 of DESIGN.md. Someone who can write
+  to the log and the head file can name another message: then the button
+  fails, and the broker writes the end of the grant on that other message
+  of its own, over its buttons. That takes no right from the person:
+  `nodkey revoke --all` still ends every grant.
 - **A name that means something else now** (a gap, issue 246). The log
   holds names, not store items or key fingerprints. When `[secret.NAME]`,
   a key file or a host key changes while the broker is stopped, a grant

@@ -255,3 +255,36 @@ func TestBrokerRefusesBadLogAtStart(t *testing.T) {
 		})
 	}
 }
+
+// TestBrokerRevokeButtonAfterRestart: the Revoke button on the message of
+// a grant from before a restart ends the grant.
+func TestBrokerRevokeButtonAfterRestart(t *testing.T) {
+	t.Parallel()
+	e := startListening(t, brokerOptions{preapprove: true})
+	e.stderr.wait(t, lineListening)
+	c := e.httpClient()
+	mustStatus(t, e.approve(c, api.PathPreapprove, api.PreapproveRequest{
+		Secrets: []string{"github-token"}, Uses: 2, Reason: "job nightly-backup",
+		From:  time.Now().Add(-time.Minute).UTC().Format(time.RFC3339),
+		Until: time.Now().Add(time.Hour).UTC().Format(time.RFC3339),
+	}), http.StatusOK)
+	msgID, requestID := e.tg.waitAsk(1)
+
+	e.restart()
+	// Telegram sends the Approve again, or the person taps twice: the
+	// button of the open grant stays.
+	calls := strings.Count(e.tg.bodies(), `"inline_keyboard":[]`)
+	e.tg.waitTapAnswer(e.tg.tap(msgID, "o:"+requestID))
+	if n := strings.Count(e.tg.bodies(), `"inline_keyboard":[]`); n != calls {
+		t.Error("a late Approve removed the Revoke button of an open grant")
+	}
+	if got := e.tg.waitTapAnswer(e.tg.tap(msgID, "r:"+requestID)); got != "Revoked." {
+		t.Fatalf("the phone shows %q, want %q", got, "Revoked.")
+	}
+	e.mustAskAndDeny(e.httpClient())
+	e.signal(syscall.SIGTERM)
+	e.mustExit(exitOK)
+	if got := eventNames(e.auditEntries()); !slices.Contains(got, "grant_ended:revoked") {
+		t.Errorf("no grant_ended:revoked entry in %q", got)
+	}
+}

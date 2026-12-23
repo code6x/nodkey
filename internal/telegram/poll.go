@@ -51,6 +51,9 @@ const (
 	tapCountedRenew   = "Renewed."
 	tapTooEarly       = "Not ready yet. Tap again in a moment."
 	tapEnded          = "This request has ended."
+	// tapGrantOpen: a button of a request whose grant is open, after a
+	// restart (sentMessage.kept).
+	tapGrantOpen = "This request was approved. To end its grant, tap Revoke."
 	// tapPartApproved: the tap approved one part of a request in parts.
 	tapPartApproved  = "Approved. The request waits for its other parts."
 	tapExpired       = "This request has expired."
@@ -516,7 +519,12 @@ func (a *Approver) changed(ctx context.Context, q *callbackQuery, ans approval.A
 	if ans.Action == audit.AnswerRenew && known && sent.held {
 		// A Renew made this message the message of the new grant, with its
 		// Revoke button: a second Renew is a late tap.
-		a.answerTap(ctx, q, tapEnded)
+		if sent.kept && sent.final == "" {
+			a.answerTap(ctx, q, tapGrantOpen)
+			a.showRevoke(ctx, q.Message)
+		} else {
+			a.answerTap(ctx, q, tapEnded)
+		}
 		a.report(ctx, q, audit.TapUnknownRequest)
 		return true, false
 	}
@@ -531,7 +539,12 @@ func (a *Approver) changed(ctx context.Context, q *callbackQuery, ans approval.A
 			a.alertChanged(ctx, q)
 			return true, false
 		}
-		a.answerTap(ctx, q, lateText(sent, q))
+		if sent.kept {
+			a.answerTap(ctx, q, tapGrantOpen)
+			a.showRevoke(ctx, q.Message)
+		} else {
+			a.answerTap(ctx, q, lateText(sent, q))
+		}
 		a.report(ctx, q, audit.TapUnknownRequest)
 		return true, false
 	}
@@ -554,6 +567,24 @@ func (a *Approver) changed(ctx context.Context, q *callbackQuery, ans approval.A
 	a.report(ctx, q, audit.TapUnknownRequest)
 	a.ended(ctx, q.Message)
 	return true, false
+}
+
+// showRevoke gives the message m, of a grant from before a restart, its
+// Revoke button: the broker stopped before End did it. The text stays. It
+// does nothing when the grant ended since.
+func (a *Approver) showRevoke(ctx context.Context, m *message) {
+	a.editMu.Lock()
+	defer a.editMu.Unlock()
+	sent, known := a.lookup(messageID(m.Chat.ID, m.MessageID))
+	if !known || !sent.held || sent.final != "" {
+		return
+	}
+	err := a.api.call(ctx, "editMessageReplyMarkup", editMessageReplyMarkupParams{
+		ChatID: m.Chat.ID, MessageID: m.MessageID, ReplyMarkup: inlineKeyboard{InlineKeyboard: revokeData(sent.heldID)},
+	}, nil)
+	if err != nil && !errors.Is(err, errNotModified) {
+		a.log.LogAttrs(ctx, slog.LevelWarn, "telegram: cannot show the Revoke button of a message", slog.String("error", err.Error()))
+	}
 }
 
 // lateText is the popup of a late tap on the message sent: "already

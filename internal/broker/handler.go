@@ -512,6 +512,16 @@ func (rq *request) handOut(rc receipt, ev audit.Event) bool {
 	return true
 }
 
+// usedSubject returns the subject for the secret_sent or signed entry of a
+// request that res allowed: with the ID of the scheduled or standing grant
+// that allowed it, if one did. The head file then names that entry
+// (DESIGN.md section 9, "The head file").
+func (rq *request) usedSubject(res *approval.Result) audit.Subject {
+	s := rq.sub
+	s.GrantID = res.UsedGrantID()
+	return s
+}
+
 // clearValues clears the fetched values.
 func (rq *request) clearValues() {
 	for _, v := range rq.values {
