@@ -291,7 +291,7 @@ func (c *Core) dispatch(cs *clientState, now moment) {
 // of p, ends the client's grants for them, and denies the client's queued
 // requests for them. seq is the number of this decision. Core.mu must be
 // held.
-func (c *Core) deny(cs *clientState, p *pending, res *Result, now moment, seq uint64) {
+func (c *Core) deny(cs *clientState, p *pending, now moment, seq uint64) {
 	for _, it := range p.items {
 		cs.paused[it.ref] = now.mono.Add(DenyPause)
 		cs.denied[it.ref] = seq
@@ -299,9 +299,11 @@ func (c *Core) deny(cs *clientState, p *pending, res *Result, now moment, seq ui
 	// A Deny says that something looks wrong, so it ends the grants of
 	// this client for these secrets and keys: for a key, at every host key
 	// and for every remote user, as wide as the pause.
-	// A scheduled grant ends too, also one that has not started yet; its
-	// entry follows the entries of res.
-	res.ended = append(res.ended, c.endWhere(func(g *grant) audit.EndCause {
+	// A scheduled grant ends too, also one that has not started yet. Its
+	// entry does not wait for those of res, which come after the messages
+	// are updated: Answer hands it out at once, so that a crash in between
+	// does not bring the grant back at the next start.
+	c.queueEnded(c.endWhere(func(g *grant) audit.EndCause {
 		// A standing grant stays: it lasts for weeks, and a Deny at noon
 		// must not break the night job. Only Revoke, an alarm, a renewal
 		// and its end date end it (DESIGN.md section 8).
@@ -309,7 +311,7 @@ func (c *Core) deny(cs *clientState, p *pending, res *Result, now moment, seq ui
 			return audit.EndDenied
 		}
 		return ""
-	})...)
+	}))
 	// The queued requests for them came before the Deny, but their
 	// messages would come after it.
 	cs.queue = slices.DeleteFunc(cs.queue, func(q *pending) bool {

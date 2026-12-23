@@ -64,6 +64,7 @@ func TestHeadFile(t *testing.T) {
 	// A scheduled or standing use, the end of such a grant, and a renew
 	// move the head, so an older copy of the log does not match it.
 	for _, ev := range []Event{
+		GrantStarted{Subject: preapproveSubject()},
 		GrantUsed{Subject: preapproveSubject(), Via: ViaScheduled},
 		GrantEnded{Subject: preapproveSubject(), Cause: EndRevoked},
 		Denied{Subject: preapproveSubject(), Cause: CauseLimit},

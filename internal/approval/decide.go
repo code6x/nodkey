@@ -478,6 +478,9 @@ func (c *Core) ask(ctx context.Context, p *pending) *Result {
 	if res = c.afterAsk(ctx, p, prompts, shown, errs); res == nil {
 		res = c.wait(ctx, p)
 	}
+	// The entries of the grants that a Deny ended come first: the messages
+	// must not say "Denied" while a crash can still bring a grant back.
+	c.deliverEnded()
 	c.endAll(ctx, p, res)
 	res.asked = p.parts[0].msg
 	if first := p.parts[0]; first.msg != "" && res.plan != nil {
@@ -698,6 +701,17 @@ func (c *Core) Answer(a Answer) error {
 	if a.Action == audit.AnswerRenew {
 		return c.renew(a) // it writes an entry, so it takes the lock itself
 	}
+	err := c.answer(a)
+	if a.Action == audit.AnswerDeny || a.Action == audit.AnswerRevoke {
+		// The grants that it ended: their entries are written before the
+		// phone gets its answer.
+		c.deliverEnded()
+	}
+	return err
+}
+
+// answer is Answer for every button but Renew.
+func (c *Core) answer(a Answer) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.stopped {
@@ -818,7 +832,7 @@ func (c *Core) Answer(a Answer) error {
 	cs.releaseN(p.places())
 	c.finish(p, res)
 	if a.Action == audit.AnswerDeny {
-		c.deny(cs, p, res, now, res.seq)
+		c.deny(cs, p, now, res.seq)
 	}
 	c.dispatch(cs, now)
 	close(p.done)

@@ -245,6 +245,8 @@ func eventName(ev audit.Event) string {
 		return "decision:" + string(e.Answer)
 	case audit.GrantUsed:
 		return "grant_used:" + string(e.Via)
+	case audit.GrantStarted:
+		return "grant_started"
 	case audit.GrantEnded:
 		return "grant_ended:" + string(e.Cause)
 	case audit.SecretSent:
@@ -282,6 +284,8 @@ func subjectOf(ev audit.Event) audit.Subject {
 	case audit.Decision:
 		return e.Subject
 	case audit.GrantUsed:
+		return e.Subject
+	case audit.GrantStarted:
 		return e.Subject
 	case audit.GrantEnded:
 		return e.Subject

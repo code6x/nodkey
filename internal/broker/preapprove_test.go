@@ -77,7 +77,7 @@ func TestPreapprove(t *testing.T) {
 	if err != nil || len(ans.ID) != 22 || ans.From != "2026-10-14T13:00:00Z" || ans.Until != "2026-10-14T14:00:00Z" {
 		t.Fatalf("the answer: %+v, %v", ans, err)
 	}
-	mustEvents(t, requestEvents(e.audit.all(), pr.RequestID), "request decision:approve_once")
+	mustEvents(t, requestEvents(e.audit.all(), pr.RequestID), "request decision:approve_once grant_started")
 	if n := e.main.fetched(); n != 0 {
 		t.Errorf("a pre-approval fetched %d values", n)
 	}
@@ -87,10 +87,10 @@ func TestPreapprove(t *testing.T) {
 	e.waitAsked(2)
 	early.cancel()
 	early.wait(t)
-	e.audit.waitFor(t, 4) // the pre-approval and the cancelled request
+	e.audit.waitFor(t, 5) // the pre-approval and the cancelled request
 	e.clock.Advance(time.Hour)
 	for i := range 2 {
-		before := 4 + 3*i
+		before := 5 + 3*i
 		secrets := e.post(t.Context(), c, api.PathSecrets, secretsRequest("GH_TOKEN", "github-token"))
 		got := secretsOf(t, secrets)
 		if got["GH_TOKEN"] != e.values["github-token"] {
@@ -130,7 +130,7 @@ func TestPreapproveKey(t *testing.T) {
 	}, 1)
 	res := e.post(t.Context(), c, api.PathSign, e.signRequest(t, "web", "web-1", "deploy"))
 	mustStatus(t, res, http.StatusOK)
-	events := e.audit.waitFor(t, 6)[2:]
+	events := e.audit.waitFor(t, 7)[3:]
 	mustEvents(t, events, "request grant_used:scheduled grant_ended:used_up signed")
 	if events[1].(audit.GrantUsed).GrantID != ans.ID {
 		t.Error("grant_used does not name the grant")
@@ -418,8 +418,8 @@ func TestPreapproveAnswerNotWritten(t *testing.T) {
 	id := e.waitAsked(1)[0].Prompt.RequestID
 	e.tap(id, audit.AnswerApproveOnce)
 	p.wait(t)
-	events := e.audit.waitFor(t, 3)
-	mustEvents(t, events, "request decision:approve_once grant_ended:cancelled")
+	events := e.audit.waitFor(t, 4)
+	mustEvents(t, events, "request decision:approve_once grant_started grant_ended:cancelled")
 	e.clock.Advance(time.Hour)
 	use := e.start(c, api.PathSecrets, secretsRequest("GH_TOKEN", "github-token"))
 	e.waitAsked(2)
@@ -508,9 +508,9 @@ func TestPreapproveFlush(t *testing.T) {
 		events string
 	}{
 		"flush fails": {func(w http.ResponseWriter) http.ResponseWriter { return flushErrWriter{w} },
-			"request decision:approve_once grant_ended:cancelled"},
+			"request decision:approve_once grant_started grant_ended:cancelled"},
 		"no flush": {func(w http.ResponseWriter) http.ResponseWriter { return noFlushWriter{w} },
-			"request decision:approve_once"},
+			"request decision:approve_once grant_started"},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -530,7 +530,7 @@ func TestPreapproveFlush(t *testing.T) {
 			events := e.audit.waitFor(t, len(strings.Fields(tc.events)))
 			mustEvents(t, events, tc.events)
 			e.clock.Advance(time.Hour)
-			if tc.events == "request decision:approve_once" {
+			if tc.events == "request decision:approve_once grant_started" {
 				mustStatus(t, res, http.StatusOK)
 				secretsOf(t, e.post(t.Context(), c, api.PathSecrets, secretsRequest("GH_TOKEN", "github-token")))
 				return
@@ -540,5 +540,25 @@ func TestPreapproveFlush(t *testing.T) {
 			use.cancel()
 			use.wait(t)
 		})
+	}
+}
+
+// TestPreapproveStartNotRecorded: the grant_started entry cannot be
+// written. The client is refused, and no grant is left.
+func TestPreapproveStartNotRecorded(t *testing.T) {
+	e := newEnv(t, envOptions{config: preapproveOn})
+	e.audit.setFail(func(ev audit.Event) error {
+		if _, ok := ev.(audit.GrantStarted); ok {
+			return errors.New("made-up: no space left on the disk")
+		}
+		return nil
+	})
+	c := e.httpClient("laptop")
+	p := e.start(c, api.PathPreapprove, preReq(1, "github-token"))
+	id := e.waitAsked(1)[0].Prompt.RequestID
+	e.tap(id, audit.AnswerApproveOnce)
+	mustStatus(t, p.wait(t), http.StatusServiceUnavailable)
+	if n, err := e.svc.RevokeAll("a test"); n != 0 {
+		t.Errorf("RevokeAll ended %d grants (%v), want none left", n, err)
 	}
 }

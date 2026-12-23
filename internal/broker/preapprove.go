@@ -132,6 +132,15 @@ func (rq *request) startedGrant(ctx context.Context, res *approval.Result, stand
 		rq.answer(http.StatusForbidden)
 		return false
 	}
+	// After a restart, only a grant with this entry opens again. A login
+	// pre-approval never does.
+	if rq.sub.Logins == "" {
+		if _, err := rq.s.append(audit.GrantStarted{Subject: rq.sub}); err != nil {
+			rq.dropGrant(res.GrantID)
+			rq.answer(http.StatusServiceUnavailable)
+			return false
+		}
+	}
 	rq.answered = true
 	ans := api.PreapproveAnswer{
 		ID: res.GrantID, From: res.GrantFrom.Format(time.RFC3339), Until: res.GrantUntil.Format(time.RFC3339),
