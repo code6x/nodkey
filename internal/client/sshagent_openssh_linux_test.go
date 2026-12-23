@@ -447,7 +447,7 @@ func sshUserName(t *testing.T) string {
 // test, with the host key hostKey, and userKey in its authorized_keys. It
 // returns the address. It skips the test (see skipOrFail) when sshd
 // cannot start.
-func startSSHD(t *testing.T, sshdPath, dir string, hostKey any, userKey ssh.PublicKey) string {
+func startSSHD(t *testing.T, sshdPath, dir string, hostKey any, userKey ssh.PublicKey, firstAddr string) string {
 	t.Helper()
 	block, err := ssh.MarshalPrivateKey(hostKey, "")
 	if err != nil {
@@ -461,12 +461,28 @@ func startSSHD(t *testing.T, sshdPath, dir string, hostKey any, userKey ssh.Publ
 	if err := os.WriteFile(authorizedKeys, ssh.MarshalAuthorizedKey(userKey), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	addr := firstAddr
+	for range 4 {
+		if addr == "" {
+			ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			addr = ln.Addr().String()
+			_ = ln.Close()
+		}
+		if trySSHD(t, sshdPath, dir, hostKeyFile, authorizedKeys, addr) {
+			return addr
+		}
+		addr = ""
 	}
-	addr := ln.Addr().String()
-	_ = ln.Close()
+	t.Fatal("all four sshd ports were in use; retry the test")
+	return ""
+}
+
+// trySSHD returns false only when another process took the port.
+func trySSHD(t *testing.T, sshdPath, dir, hostKeyFile, authorizedKeys, addr string) bool {
+	t.Helper()
 	_, port, _ := net.SplitHostPort(addr)
 	cfg := strings.Join([]string{
 		"ListenAddress 127.0.0.1",
@@ -509,18 +525,36 @@ func startSSHD(t *testing.T, sshdPath, dir string, hostKey any, userKey ssh.Publ
 	for time.Now().Before(deadline) {
 		select {
 		case <-done:
+			if strings.Contains(log.String(), "Address already in use") {
+				cancel()
+				return false
+			}
 			skipOrFail(t, "sshd stopped at once:\n%s", log.String())
 		default:
 		}
-		c, err := (&net.Dialer{Timeout: time.Second}).DialContext(t.Context(), "tcp", addr)
-		if err == nil {
-			_ = c.Close()
-			return addr
+		// A TCP probe could reach the process that took the port.
+		if strings.Contains(log.String(), "Server listening on ") {
+			return true
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
 	skipOrFail(t, "sshd does not listen after 10 seconds:\n%s", log.String())
-	return ""
+	return false
+}
+
+func TestSSHDPortInUse(t *testing.T) {
+	t.Parallel()
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	_, hostPriv := newSSHKey(t)
+	userKey, _ := newSSHKey(t)
+	busy := ln.Addr().String()
+	if startSSHD(t, requireSSHD(t), shortTempDir(t), hostPriv, userKey.PublicKey(), busy) == busy {
+		t.Fatal("sshd reported ready on the occupied port")
+	}
 }
 
 // TestOpenSSHLoginToSSHD logs in with the real ssh to the real sshd
@@ -534,7 +568,7 @@ func TestOpenSSHLoginToSSHD(t *testing.T) {
 	host, hostPriv := newSSHKey(t)
 	sb := newSSHBroker(t, map[string]ssh.PublicKey{"web-1": host.PublicKey()})
 	dir := shortTempDir(t)
-	addr := startSSHD(t, sshdPath, dir, hostPriv, sb.user.PublicKey())
+	addr := startSSHD(t, sshdPath, dir, hostPriv, sb.user.PublicKey(), "")
 	au := startAgent(t, sb.client(t), agentOptions{proc: &procFS{root: procDir}})
 	sb.approver.Auto(audit.AnswerApproveOnce)
 	out, err := runSSH(t, sshPath, sshArgs(t, addr, name, host.PublicKey(), dir), sshEnv(au.socket, dir))
