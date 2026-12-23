@@ -14,6 +14,18 @@ Please read these first. They are the rules the code must follow:
 Everyone who takes part follows the
 [code of conduct](CODE_OF_CONDUCT.md).
 
+## How this project is made
+
+AI agents write most of the code of nodkey, and other agents review it. A
+person decides what is built and released, and answers for it.
+
+You may use AI tools too. You answer for what you send:
+
+- Understand it. You can explain each line in your own words.
+- Run it, and run the tests.
+- Keep it small.
+- If a tool wrote a big part, say in the pull request which one.
+
 ## Report a bug or ask for a feature
 
 Open an [issue](https://github.com/code6x/nodkey/issues/new/choose) and
@@ -39,6 +51,22 @@ go test -race ./...
 go vet ./...
 golangci-lint run --build-tags e2e
 ```
+
+**Run the tests as a normal user, not as root.** Some tests check what
+happens when a normal user may not read or write a file. Root may, so as
+root some of these tests fail and others are skipped. In many containers
+the default user is root. Make a normal user there first, for example:
+
+```sh
+docker run --rm -v "$PWD":/src:ro golang:1.26 sh -c '
+  useradd -m dev && cp -r /src /home/dev/src && chown -R dev /home/dev/src &&
+  su dev -c "umask 022 && cd ~/src && PATH=$PATH go test ./..."'
+```
+
+Many tests need a directory where group and others cannot write, mostly
+`$XDG_RUNTIME_DIR` or `~/.cache`. That is why the example sets `umask 022`.
+Without such a directory, or without a program that a test needs, such as
+`sshd`, some tests are skipped and others fail.
 
 The end-to-end test runs `sshd` in a container. It needs Docker, `ssh`
 and `git` ([DESIGN.md section 17](DESIGN.md#17-testing)):

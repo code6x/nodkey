@@ -312,6 +312,13 @@ and Bitwarden accounts and of the broker host
 check of the audit log
 ([section 12](docs/setup.md#12-check-the-audit-log)).
 
+## How this project is made
+
+AI agents write most of the code of nodkey, and other agents review it. A
+person decides what is built and released, and answers for it. If you want
+to help, read [CONTRIBUTING.md](CONTRIBUTING.md). You may use AI tools; you
+answer for what you send.
+
 ## Read more
 
 - [docs/setup.md](docs/setup.md): the full setup of the broker, the
