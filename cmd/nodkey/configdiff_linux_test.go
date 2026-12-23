@@ -136,7 +136,8 @@ func TestConfigDiff(t *testing.T) {
 // TestConfigDiffUsage: wrong usage exits 64 with one line.
 func TestConfigDiffUsage(t *testing.T) {
 	t.Setenv("CREDENTIALS_DIRECTORY", "")
-	for _, args := range [][]string{{}, {"a"}, {"a", "b", "c"}, {"--nope", "a", "b"}, {"--max-chars", "10", "a", "b"}} {
+	for _, args := range [][]string{{}, {"a"}, {"a", "b", "c"}, {"--nope", "a", "b"}, {"--max-chars", "10", "a", "b"},
+		{"--reload", "a"}, {"--reload", "--short", "a", "b"}, {"--reload", "--max-chars", "3500", "a", "b"}} {
 		code, out, errOut := runDiff(t, args...)
 		if code != exitUsage || out != "" || strings.Count(errOut, "\n") != 1 ||
 			!strings.HasPrefix(errOut, "nodkey broker config-diff: ") {
@@ -227,5 +228,38 @@ func TestConfigDiffShortItem(t *testing.T) {
 	if code != exitFailure || errOut != "" || len(lines) != 2 || lines[0] != want ||
 		!strings.HasPrefix(lines[1], "  secret \"db-password\"") {
 		t.Fatalf("exit %d, stdout %q, stderr %q; want the first line %q", code, out, errOut, want)
+	}
+}
+
+// TestConfigDiffReload: --reload exits 0 only when a reload can take the
+// change, and else names the part that needs a restart. A config that
+// cannot be read is no yes.
+func TestConfigDiffReload(t *testing.T) {
+	t.Setenv("CREDENTIALS_DIRECTORY", "")
+	if os.Getuid() == 0 {
+		t.Skip("runs as root; this test is for a user that is not root")
+	}
+	oldDir, newDir := diffDirs(t, newBrokerEnv(t, brokerOptions{}))
+	cfg := filepath.Join(newDir, "broker.toml")
+	data, err := os.ReadFile(cfg) //nolint:gosec // G304: the test's own file.
+	if err != nil {
+		t.Fatal(err)
+	}
+	const yes = "a reload can take the change\n"
+	if code, out, errOut := runDiff(t, "--reload", oldDir, newDir); code != exitOK || out != yes || errOut != "" {
+		t.Errorf("no change: exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	writeTestFile(t, cfg, bytes.Replace(data, []byte("[secret.db-password]"), []byte("[secret.gone]"), 1), 0o600)
+	if code, out, errOut := runDiff(t, "--reload", oldDir, newDir); code != exitOK || out != yes || errOut != "" {
+		t.Errorf("another secret: exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	writeTestFile(t, cfg, append(slices.Clone(data), "\n[updates]\ncheck = false\n"...), 0o600)
+	if code, out, errOut := runDiff(t, "--reload", newDir, oldDir); code != exitFailure ||
+		!strings.HasPrefix(out, "[updates]: is changed") || strings.Count(out, "\n") != 1 || errOut != "" {
+		t.Errorf("[updates]: exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	writeTestFile(t, cfg, append(slices.Clone(data), "\n[client.bad]\npin = \"not-a-pin\"\n"...), 0o600)
+	if code, out, errOut := runDiff(t, "--reload", oldDir, newDir); code != exitDiffUnreadable || out != "" || errOut == "" {
+		t.Errorf("an invalid NEW: exit %d, stdout %q, stderr %q", code, out, errOut)
 	}
 }

@@ -108,6 +108,7 @@ const brokerUsage = `Usage: nodkey broker [--config FILE]
        nodkey broker reload [--config FILE] [--timeout DURATION]
        nodkey broker check [--config FILE] [--files DIR] [--credentials DIR]
        nodkey broker config-diff [--short] [--max-chars N] OLD NEW
+       nodkey broker config-diff --reload OLD NEW
        nodkey broker config-migrate [--config FILE]
        nodkey broker age-keygen|age-recipient|age-check|age-to-cred ...
 

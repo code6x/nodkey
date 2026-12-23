@@ -31,40 +31,26 @@ nkp_files_ok() {
 # from the config in the directory OLD to the one in NEW with a reload,
 # and "restart" when it cannot. This is the one place that decides it.
 #
-# It reads the full list of nodkey broker config-diff. A reload can change
-# the clients, the secrets, the projects, the SSH keys, the host keys in
-# known_hosts, and timeout and ssh_timeout of the approval channel
-# (DESIGN.md section 14, "Reload"). So each line must name one of them; any
-# other line, or a failed compare, means a restart. A new
-# SSH key, or a key with another file, also needs a restart: systemd
-# loads the credentials only at the start.
+# nodkey broker config-diff --reload answers with the check that the broker
+# itself runs on a reload (DESIGN.md section 14, "Reload"): also for a
+# change that the list of config-diff does not show, such as a new order of
+# a list in [logins.*]. It takes OLD for the config that the broker runs.
+# Any other answer than a yes means a restart: also a failed compare, and a
+# nodkey that is too old to know --reload. A new SSH key, or a key with
+# another file, needs a restart too: systemd loads the credentials only at
+# the start. So does a line that config-diff hides: it could be such a key.
 nkp_action() {
 	nkp_diff=$(nodkey broker config-diff "$1" "$2" 2>/dev/null)
-	case $? in
-	0)
-		# The same meaning. But the reload compares [logins.*] by its exact
-		# form, so a new order of a list there needs a restart.
-		if ! cmp -s "$1/broker.toml" "$2/broker.toml" && LC_ALL=C grep -q '^[[:space:]]*\[[[:space:]]*logins\.' "$2/broker.toml"; then
-			echo restart
-		else
+	if [ $? -le 1 ]; then
+		printf '%s\n' "$nkp_diff" |
+			LC_ALL=C grep -Eq '^(⚠ |  )(SSH key ".*": (new key|file changed)|\[hidden: )'
+		# grep exits with 1 only when there is no such line.
+		if [ $? -eq 1 ] && nodkey broker config-diff --reload "$1" "$2" >/dev/null 2>&1; then
 			echo reload
+			return 0
 		fi
-		return 0
-		;;
-	1) ;;
-	*)
-		echo restart
-		return 0
-		;;
-	esac
-	if printf '%s\n' "$nkp_diff" | LC_ALL=C grep -Eq '^(⚠ |  )SSH key ".*": (new key|file changed)'; then
-		echo restart
-	elif printf '%s\n' "$nkp_diff" |
-		LC_ALL=C grep -Evq '^(⚠ |  )((client|secret|project|SSH key) "|known_hosts: (new host|host) "|\[(telegram|ntfy)\] (ssh_)?timeout: changed )'; then
-		echo restart
-	else
-		echo reload
 	fi
+	echo restart
 }
 
 # nkp_host_parts LIVE NEW prints the changes from the live config in the

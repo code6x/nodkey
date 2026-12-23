@@ -2421,6 +2421,17 @@ it, and says so.
 A new key file in `${CREDENTIALS_DIRECTORY}` also needs a restart, because
 systemd loads the credentials only at the start.
 
+To ask before you change the live config whether a reload can take a new
+one, run:
+
+```sh
+nodkey broker config-diff --reload /etc/nodkey ./broker-config
+```
+
+It exits 0 when a reload can take it, and 1 with the part that needs a
+restart. It compares only the two configs: it does not check for new
+key files, and it takes `/etc/nodkey` for the config that the broker runs.
+
 The broker writes the result of each reload to `reload-status.json`, next
 to the audit log (`/var/lib/nodkey/reload-status.json`). Each reload that
 the broker took has a `config_reloaded` entry in the audit log
@@ -2482,11 +2493,14 @@ One `pullgate bootstrap --recipe` command sets up one or both
   credentials, do the same with `/etc/nodkey/credentials/pullgate-old`.
   Then run `pullgate status nodkey-broker --resume --ask-again`.
 - `lib.sh` holds the one rule for "reload or restart" that the scripts
-  share. Only changes of `[client.*]`, `[secret.*]`, `[project.*]`,
-  `[key.*]` (but not a new key or a new key file), the host keys in
-  `known_hosts`, and `timeout` and `ssh_timeout` of the approval channel
-  are done with a reload. Any other change, or a failed
-  compare, means a restart.
+  share. It asks `nodkey broker config-diff --reload`, which uses the
+  check of the broker itself: what a reload can change is in
+  [Change the config without a restart](#change-the-config-without-a-restart).
+  A new SSH key or a new key file, any other change, or a failed compare
+  means a restart. A new order of a list in `[logins.*]` needs a restart
+  too, but the change list has no line for it: it means the same. A
+  nodkey that is older than the recipe may not know `--reload`: then each
+  commit restarts the broker.
 - `setup.sh` runs once, as root, when `pullgate bootstrap --recipe`
   sets up an instance, before it writes the instance config. It checks
   what were steps by hand: the installed nodkey is the version of the
