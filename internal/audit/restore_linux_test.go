@@ -111,6 +111,16 @@ func TestReadForRestoreRefuses(t *testing.T) {
 			_ = l2.Close()
 			writeFile(t, path, old)
 		}},
+		{name: "cut right after a use", cause: ResetHead, edit: func(t *testing.T, path string, l *testLog) {
+			l2 := reopen(t, path, l)
+			use := secretsSubject()
+			use.GrantID = testRequestID(7)
+			mustAppend(t, l2, GrantUsed{Subject: use, Via: ViaStanding, NewTokenHash: strings.Repeat("cd", 32)})
+			old, _ := os.ReadFile(path) //nolint:gosec // G304: the test reads the log it made in its own temporary directory.
+			mustAppend(t, l2, SecretSent{Subject: use})
+			_ = l2.Close()
+			writeFile(t, path, old)
+		}},
 		{name: "other log", cause: ResetHead, edit: func(t *testing.T, path string, _ *testLog) {
 			// A log with another line 1, and the same entries after it.
 			other := filepath.Join(t.TempDir(), "audit.jsonl")

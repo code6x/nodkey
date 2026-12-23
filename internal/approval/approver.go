@@ -60,6 +60,18 @@ type Approver interface {
 	Run(ctx context.Context, answer func(Answer) error) error
 }
 
+// MessageKeeper is an approver whose messages keep working after a restart
+// of the broker, because their IDs and buttons hold no value that only the
+// approver of before knew: Telegram.
+type MessageKeeper interface {
+	// KeepMessage takes m, from the audit log, as the message of an open
+	// grant with a Revoke button for the request id, as after End with
+	// Ending.Revoke. It reports false, and does nothing, when m cannot be a
+	// message that this approver sent to one of its users (chat 0) or to
+	// the group chat chat.
+	KeepMessage(m MessageID, chat int64, id string) bool
+}
+
 // ErrLimit says that a limit of the approver itself stopped a notice, such
 // as the notices per minute that Telegram allows. Notify may return it, or
 // an error that wraps it, only when it sent nothing. The core then denies

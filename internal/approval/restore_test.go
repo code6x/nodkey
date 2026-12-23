@@ -54,8 +54,8 @@ func (l *recordLog) addGrant(res *approval.Result) uint64 {
 
 // restoreEnv runs a broker that makes a scheduled grant for 3 uses of
 // github-token, from noon to two hours later, and uses it once. A second
-// use has its grant_used but no secret_sent: the broker stopped before it
-// sent the secret. It returns the log and the grant ID.
+// use has its grant_used but no secret_sent, such as after a failed store.
+// It returns the log and the grant ID.
 func restoreEnv(t *testing.T) (*recordLog, string) {
 	t.Helper()
 	e := preEnv(t)
@@ -73,7 +73,8 @@ func restoreEnv(t *testing.T) (*recordLog, string) {
 }
 
 // TestRestoreScheduled: after a restart the grant has the same end and
-// the same uses left. A use without its secret_sent does not count.
+// the same uses left. A use without its secret_sent counts, as in the
+// running broker: no use comes back, also when the log is cut there.
 func TestRestoreScheduled(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		log, id := restoreEnv(t)
@@ -81,10 +82,9 @@ func TestRestoreScheduled(t *testing.T) {
 		defer e.stop()
 		e.clock.Advance(time.Hour)
 		open, dropped, err := e.core.Restore(log.recs, log.seqOf(t, isStarted))
-		if err != nil || len(open) != 1 || len(dropped) != 0 || open[0].UsesLeft != 2 || open[0].Subject.GrantID != id {
-			t.Fatalf("Restore = %+v, %+v, %v; want one grant with 2 uses left", open, dropped, err)
+		if err != nil || len(open) != 1 || len(dropped) != 0 || open[0].UsesLeft != 1 || open[0].Subject.GrantID != id {
+			t.Fatalf("Restore = %+v, %+v, %v; want one grant with 1 use left", open, dropped, err)
 		}
-		e.uses(secretsReq("laptop", "github-token"), id)
 		e.uses(secretsReq("laptop", "github-token"), id)
 		ch := e.decide(secretsReq("laptop", "github-token"))
 		mustWait(t, ch) // no use is left: the person is asked
@@ -667,4 +667,136 @@ func TestRestoreNotStarted(t *testing.T) {
 			})
 		}
 	}
+}
+
+// TestRestoreRevokeButton: the Revoke button of the message from before the
+// restart ends the grant, and the message then says so. A message ID that
+// the approver cannot have sent, or one of another chat, gives the grant
+// no message: the tap is refused.
+func TestRestoreRevokeButton(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		standing bool
+		edit     func(*audit.Decision)
+		want     error
+	}{
+		{name: "scheduled"},
+		{name: "standing", standing: true},
+		{name: "not of this approver", edit: func(d *audit.Decision) { d.MessageID = "other-1" }, want: approval.ErrWrongMessage},
+		{name: "no message ID", edit: func(d *audit.Decision) { d.MessageID = "" }, want: approval.ErrWrongMessage},
+		{name: "another chat", edit: func(d *audit.Decision) { d.ChatID = -1001234567890 }, want: approval.ErrWrongMessage},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				mk, r := preEnv, preSecrets("laptop", 3, 0, 2*time.Hour, "github-token")
+				if tc.standing {
+					mk, r = standEnv, standReq("laptop", newToken(t), "github-token")
+				}
+				e := mk(t)
+				log := &recordLog{clock: e.clock}
+				res := e.grant(r, 1)
+				head := log.addGrant(res)
+				message := e.fake.Asked()[0].Message
+				e.stop()
+				for i, rec := range log.recs {
+					if d, ok := rec.Event.(audit.Decision); ok && tc.edit != nil {
+						tc.edit(&d)
+						log.recs[i].Event = d
+					}
+				}
+				e = mk(t)
+				defer e.stop()
+				var ends endedRecorder
+				e.core.OnGrantEnded(ends.add)
+				if open, dropped, err := e.core.Restore(log.recs, head); err != nil || len(open) != 1 {
+					t.Fatalf("Restore = %+v, %+v, %v; want the grant", open, dropped, err)
+				}
+				tap := approval.Answer{RequestID: res.RequestID, Message: message, UserID: approverID, Action: audit.AnswerRevoke}
+				if err := e.fake.Answer(tap); !errors.Is(err, tc.want) {
+					t.Fatalf("Revoke: %v, want %v", err, tc.want)
+				}
+				synctest.Wait()
+				got, updates := ends.all(), e.fake.Ended()
+				if tc.want != nil {
+					if len(got) != 0 || len(updates) != 0 {
+						t.Errorf("a refused Revoke ended %+v, and updated %d messages", got, len(updates))
+					}
+					return
+				}
+				if len(got) != 1 || got[0].Cause != audit.EndRevoked || got[0].GrantID != res.GrantID {
+					t.Errorf("ended %+v, want the grant with cause revoked", got)
+				}
+				if len(updates) != 1 || updates[0].Message != message || updates[0].Ending.GrantEnd != audit.EndRevoked {
+					t.Errorf("updates %+v, want the message of the grant with its end", updates)
+				}
+			})
+		})
+	}
+}
+
+// TestRestoreMaxGrantsKeepsNoMessage: a grant that is dropped because the
+// client has max_grants open ones now does not keep its message: a tap on
+// its old button must remove the button.
+func TestRestoreMaxGrantsKeepsNoMessage(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := preEnv(t)
+		log := &recordLog{clock: e.clock}
+		var head uint64
+		for i := range 2 {
+			head = log.addGrant(e.grant(preSecrets("laptop", 1, 0, 2*time.Hour, "npm-token"), i+1))
+		}
+		first := e.fake.Asked()[0].Message
+		e.stop()
+		e = preEnv(t, func(c *config.Broker) { c.Preapprove.MaxGrants = 1 })
+		defer e.stop()
+		open, dropped, err := e.core.Restore(log.recs, head)
+		if err != nil || len(open) != 1 || len(dropped) != 1 {
+			t.Fatalf("Restore = %+v, %+v, %v; want one of the two grants", open, dropped, err)
+		}
+		if kept := e.fake.Kept(); len(kept) != 1 || kept[0] != first {
+			t.Errorf("kept the messages %q, want only %q", kept, first)
+		}
+	})
+}
+
+// TestRestoreRevokeButtonOfARenewal: the warning, and so the message of the
+// renewed grant, is in a private chat, also when requests for the block go
+// to a group chat. Its Revoke button works after a restart.
+func TestRestoreRevokeButtonOfARenewal(t *testing.T) {
+	group := func(cfg *config.Broker) {
+		s := cfg.Secrets["github-token"]
+		s.Access = []config.Access{{Name: "night", Clients: []string{"laptop"}, Rule: s.Rule, RequestChatID: -1001234567890}}
+		s.Clients, s.Rule = nil, config.Rule{}
+		cfg.Secrets["github-token"] = s
+	}
+	synctest.Test(t, func(t *testing.T) {
+		e, _, old, rec, _ := renewEnv(t, group)
+		log := &recordLog{clock: e.clock}
+		log.addGrant(old)
+		e.pass(23*day + time.Minute)
+		w := e.warning()
+		if err := e.renewTap(w); err != nil {
+			t.Fatalf("Renew: %v", err)
+		}
+		synctest.Wait()
+		renew := rec.all()[0]
+		head := log.add(renew)
+		e.stop()
+
+		e = standEnv(t, group)
+		defer e.stop()
+		var ends endedRecorder
+		e.core.OnGrantEnded(ends.add)
+		e.pass(31*day + time.Hour) // the old grant ended: the renewal took over
+		if open, dropped, err := e.core.Restore(log.recs, head); err != nil || len(open) != 1 {
+			t.Fatalf("Restore = %+v, %+v, %v; want the renewal", open, dropped, err)
+		}
+		tap := approval.Answer{RequestID: renew.RequestID, Message: w.Message, UserID: approverID, Action: audit.AnswerRevoke}
+		if err := e.fake.Answer(tap); err != nil {
+			t.Fatalf("Revoke: %v", err)
+		}
+		if got := ends.all(); len(got) != 1 || got[0].GrantID != renew.GrantID || got[0].Cause != audit.EndRevoked {
+			t.Errorf("ended %+v, want the renewal with cause revoked", got)
+		}
+	})
 }
