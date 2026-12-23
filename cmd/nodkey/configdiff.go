@@ -16,6 +16,7 @@ import (
 )
 
 const configDiffUsage = `Usage: nodkey broker config-diff [--short] [--max-chars N] OLD NEW
+       nodkey broker config-diff --reload OLD NEW
 
 List the changes from the broker config OLD to NEW by what they mean:
 who gets which secret or SSH key, and with or without a tap. Comments,
@@ -32,9 +33,15 @@ credential, needs no root, and uses no network.
                  changes that widen access first, then the rest, cut with
                  "and N more"
   --max-chars N  the most characters of the short form (default 3500)
+  --reload       list no change; say whether a reload can take a broker
+                 that runs OLD to NEW, or the part that needs a restart.
+                 It reads only the configs: a new credential, such as the
+                 file of a new SSH key, needs a restart too, and the
+                 broker can still refuse NEW for its other checks
 
 Exit codes: 0 the configs mean the same, 1 they differ, 2 a file cannot
-be read or is not a valid config, 64 wrong usage.
+be read or is not a valid config, 64 wrong usage. With --reload: 0 a
+reload can take the change, 1 it needs a restart.
 `
 
 // exitDiffUnreadable is the exit code of nodkey broker config-diff when
@@ -47,6 +54,7 @@ func runConfigDiff(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(io.Discard)
 	short := fs.Bool("short", false, "the short form")
 	maxChars := fs.Int("max-chars", 3500, "the most characters of the short form")
+	reload := fs.Bool("reload", false, "say whether a reload can take the change")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			_, _ = io.WriteString(stdout, configDiffUsage)
@@ -60,6 +68,11 @@ func runConfigDiff(args []string, stdout, stderr io.Writer) int {
 	}
 	if *maxChars < minShortChars || *maxChars > 100000 {
 		return usageFail(stderr, "broker config-diff", fmt.Sprintf("--max-chars must be from %d to 100000", minShortChars))
+	}
+	listOption := false
+	fs.Visit(func(f *flag.Flag) { listOption = listOption || f.Name == "short" || f.Name == "max-chars" })
+	if *reload && listOption {
+		return usageFail(stderr, "broker config-diff", "--reload prints no list; leave out --short and --max-chars")
 	}
 	// ${CREDENTIALS_DIRECTORY} stands for the directory of the unit. No
 	// file in it is read; only the paths are compared.
@@ -76,6 +89,14 @@ func runConfigDiff(args []string, stdout, stderr io.Writer) int {
 			return exitDiffUnreadable
 		}
 		cfgs[i] = cfg
+	}
+	if *reload {
+		if err := cfgs[0].ReloadFixed(cfgs[1]); err != nil {
+			_, _ = fmt.Fprintln(stdout, claim.Line(err.Error(), checkLineMax))
+			return exitFailure
+		}
+		_, _ = io.WriteString(stdout, "a reload can take the change\n")
+		return exitOK
 	}
 	changes := config.Diff(cfgs[0], cfgs[1])
 	if len(changes) == 0 {

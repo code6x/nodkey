@@ -4172,6 +4172,7 @@ nodkey broker [--config FILE]
 nodkey broker reload [--config FILE] [--timeout DURATION]
 nodkey broker check [--config FILE] [--files DIR] [--credentials DIR]
 nodkey broker config-diff [--short] [--max-chars N] OLD NEW
+nodkey broker config-diff --reload OLD NEW
 nodkey revoke --all [--config FILE] [--timeout DURATION]
 nodkey broker config-migrate [--config FILE]
 nodkey broker age-keygen --with-key KEY [--identity FILE]
@@ -4408,6 +4409,17 @@ project holds. The same holds for an item rule of `[logins.*]` that comes
 or goes, also with the same rows, and for a removed `[logins.*]` while
 another one stays: an item in two sections is denied, so the other
 section can open it afterwards.
+
+`--reload` prints no list. It answers whether a reload can take the
+broker from OLD to NEW, with `config.Broker.ReloadFixed`, the check that
+the broker runs on a reload (section 14, "Reload"): it exits 0 when it
+can, and 1 with the part that needs a restart when it cannot. The list
+cannot answer this: a new order of a list in `[logins.*]` means the same,
+so it has no line, but a reload refuses it. The answer is about
+the configs only, for a broker that runs OLD with this version of nodkey.
+The broker can still refuse the reload for its other checks, such as the
+modes of the files. And a new credential, such as the file of a new SSH key, also
+needs a restart, because systemd loads the credentials only at the start.
 
 **Rows.** When a section lists `[access.*]` blocks in OLD or in NEW
 (section 8, "Access blocks"), config-diff compares the rows of the
@@ -5620,11 +5632,10 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
   restores both before restarting, but only when the live files still have
   these sums: a change that root made after the apply stays. The host
   check with `--binary` leaves this copy alone. The one rule for "reload or
-  restart" is in `lib.sh`: a reload only when every line of the full
-  `config-diff` is about a client, secret, project, SSH key (not a new
-  key or file: credentials load only at the start), a host key of
-  `known_hosts`, or `timeout` and `ssh_timeout` of the approval channel;
-  anything else, or a failed compare, is a restart. Its
+  restart" is in `lib.sh`: a reload only when `config-diff --reload` says that the
+  broker takes it, and the list has no new SSH key and no new key file
+  (credentials load only at the start); anything else, or a failed
+  compare, is a restart. Its
   tests (`contrib_pullgate_linux_test.go`) run the scripts with `/bin/sh`
   against a fake `systemctl` and a fake `nodkey broker reload`, with the
   real `nodkey` for the check and the diff. CI runs shellcheck on them.

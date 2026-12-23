@@ -522,6 +522,108 @@ func TestPullgateApply(t *testing.T) {
 	}
 }
 
+// pgLogins is a [logins.web] section with two clients, and pgLoginsOrder
+// the same access with the two in another order.
+var (
+	pgLogins = [2]string{"[store.main]", "[client.desktop]\npin = \"" + config.Pin{2}.String() + "\"\n\n" +
+		"[store.vault]\ntype = \"bw\"\nprogram = \"/usr/local/bin/bw\"\n" +
+		"password_file = \"${CREDENTIALS_DIRECTORY}/bw-password\"\n\n" +
+		"[logins.web]\nstore = \"vault\"\ncollection = \"00000000-0000-4000-8000-0000aaaabbbb\"\n" +
+		"clients = [\"laptop\", \"desktop\"]\nask = \"always\"\n\n[store.main]"}
+	pgLoginsOrder = [2]string{`clients = ["laptop", "desktop"]`, `clients = ["desktop", "laptop"]`}
+	pgComment     = [2]string{"[client.laptop]", "# A comment.\n[client.laptop]"}
+)
+
+// TestPullgateLoginsAction: with [logins.*] in the config, the recipe
+// restarts exactly when the broker refuses a reload, also for a new order
+// of a list there, which config-diff does not list (issue #297). The
+// summary says it in the same cases. When the answer cannot be had, such
+// as from an older nodkey, both say restart.
+func TestPullgateLoginsAction(t *testing.T) {
+	const restart = "⚠ needs a broker restart: short grants end\n"
+	for _, c := range []struct {
+		name  string
+		edits [][2]string
+		noAsk bool // nodkey does not know config-diff --reload
+		// rollback sets PULLGATE_ROLLBACK=1.
+		rollback bool
+		want     string
+	}{
+		{name: "a secret", edits: [][2]string{pgReloadSafe}, want: "reload"},
+		{name: "a comment", edits: [][2]string{pgComment}, want: "reload"},
+		{name: "a new order", edits: [][2]string{pgLoginsOrder}, want: "restart"},
+		{name: "a secret and a new order", edits: [][2]string{pgReloadSafe, pgLoginsOrder}, want: "restart"},
+		{name: "a rollback of a secret and a new order", edits: [][2]string{pgReloadSafe, pgLoginsOrder}, rollback: true, want: "restart"},
+		{name: "a secret, an older nodkey", edits: [][2]string{pgReloadSafe}, noAsk: true, want: "restart"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newPGEnv(t)
+			live := e.pgConfig(t, pgLogins)
+			pgWrite(t, filepath.Join(e.etc, "broker.toml"), live)
+			e.runFake(t, "status", "started")
+			if c.noAsk {
+				fake := filepath.Join(e.bin, "nodkey")
+				if err := os.Rename(fake, fake+"-new"); err != nil {
+					t.Fatal(err)
+				}
+				pgScript(t, fake, `[ "$3" != --reload ] || exit 64
+exec '`+fake+`-new' "$@"
+`)
+			}
+			cfg := e.pgConfig(t, append([][2]string{pgLogins}, c.edits...)...)
+			tree, old := e.pgTree(t, "new", cfg), e.pgTree(t, "old", live)
+			if c.name == "a secret and a new order" {
+				// The reason is the order, not an error of the compare.
+				out, err := exec.CommandContext(t.Context(), pgNodkey(t), "broker", "config-diff", "--reload", old, tree).CombinedOutput() //nolint:gosec // G204: the test's own build.
+				if err == nil || !strings.HasPrefix(string(out), "[logins.*]: is changed") {
+					t.Errorf("config-diff --reload: %v: %s", err, out)
+				}
+			}
+			e.rollback = c.rollback
+			code, out := e.run(t, "summary.sh", tree, old)
+			if code != 0 || strings.Contains(out, restart) != (c.want == "restart") {
+				t.Errorf("summary.sh: exit %d, want a %s:\n%s", code, c.want, out)
+			}
+			code, out = e.run(t, "apply.sh", tree, old)
+			if code != 0 || e.calls(t) != c.want {
+				t.Fatalf("apply.sh: exit %d, calls %q, want %q:\n%s", code, e.calls(t), c.want, out)
+			}
+			if want := sha256.Sum256([]byte(cfg)); e.liveSum(t) != hex.EncodeToString(want[:]) {
+				t.Errorf("the live config is not the new one:\n%s", out)
+			}
+			if code, out := e.run(t, "health.sh", tree, old); code != 0 {
+				t.Errorf("health.sh: exit %d:\n%s", code, out)
+			}
+		})
+	}
+}
+
+// TestPullgateActionUnclear: nkp_action says reload only when it knows that
+// no SSH key needs a new credential: not with a line that config-diff
+// hides, and not when grep fails.
+func TestPullgateActionUnclear(t *testing.T) {
+	lib, err := filepath.Abs(filepath.Join("contrib", "pullgate", "lib.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ name, line, grep, want string }{
+		{"a secret", `⚠ secret "a": new secret`, "", "reload"},
+		{"a new key", `⚠ SSH key "a": new key, file "/k"`, "", "restart"},
+		{"a hidden line", "⚠ [hidden: too long]", "", "restart"},
+		{"grep fails", `⚠ secret "a": new secret`, "grep() { return 2; }", "restart"},
+	} {
+		// The fake says yes to --reload, and gives the line as the list.
+		script := `. "$1"; ` + "\n" + c.grep + `
+nodkey() { [ "$3" = --reload ] && return 0; printf '%s\n' "$LINE"; return 1; }
+nkp_action old new`
+		cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", script, "sh", lib) //nolint:gosec // G204: the test's own script.
+		cmd.Env = []string{"PATH=/usr/bin:/bin", "LINE=" + c.line}
+		if out, err := cmd.CombinedOutput(); err != nil || string(out) != c.want+"\n" {
+			t.Errorf("%s: %v, %q, want %q", c.name, err, out, c.want)
+		}
+	}
+}
+
 // TestPullgateApplyRefusesBadFiles: apply.sh installs nothing when a file
 // of the commit is a symlink, or nodkey broker check refuses the config.
 func TestPullgateApplyRefusesBadFiles(t *testing.T) {
