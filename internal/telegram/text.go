@@ -692,13 +692,17 @@ func approversText(pi approval.PartInfo) string {
 
 // partLines are the lines of the end of a request in parts: who decided
 // each part. byName names the user who approved a part, for the viewer.
-func partLines(p approval.Prompt, e approval.Ending, byName func(int64) string) string {
+func partLines(p approval.Prompt, e approval.Ending, byName func(int64) string, compact bool) string {
 	if e.Parts == nil || p.Part == 0 {
 		return ""
 	}
 	var lines []string
 	for i, pi := range *e.Parts {
-		line := "part " + strconv.Itoa(i+1) + " (" + strings.Join(pi.Secrets, ", ") + "): "
+		line := "part " + strconv.Itoa(i+1)
+		if !compact {
+			line += " (" + strings.Join(pi.Secrets, ", ") + ")"
+		}
+		line += ": "
 		by := byName(pi.By)
 		if pi.Need > 1 {
 			by = joinNames(pi.ApprovedBy, byName)
@@ -833,22 +837,28 @@ func promptMessage(p approval.Prompt) (*text, inlineKeyboard, error) {
 // endingText returns the text of the message of p after its request
 // ended: the lines of the message, with the result instead of the expiry.
 func endingText(p approval.Prompt, e approval.Ending) *text {
-	return endingTextBy(p, e, "you", "you")
+	return endingTextBy(p, e, "you", "you", "")
 }
 
 // endingTextBy is endingText with who answered (by) and who revoked
 // (endedBy): "you", or the name of another approver.
-func endingTextBy(p approval.Prompt, e approval.Ending, by, endedBy string) *text {
-	var t *text
+func endingTextBy(p approval.Prompt, e approval.Ending, by, endedBy, extra string) *text {
+	result := "\n" + resultLineBy(p, e, by, endedBy) + extra
+	t := &text{}
 	if checkPromptBody(p, false) == nil {
-		t, _ = fitBody(p, false, bodyLimit(p))
-	}
-	if t == nil {
+		fitted, err := fitBody(p, false, min(bodyLimit(p), maxTextUnits-utf16Len(result)))
+		if err == nil {
+			t = fitted
+		} else {
+			// The body does not fit with all the decisions. Keep the title,
+			// so that the approver sees which request it was.
+			t.write(title(p, false) + "\nThis request has ended.")
+		}
+	} else {
 		// Ask could not have sent a message for p. Show the result anyway.
-		t = &text{}
 		t.write("This request has ended.")
 	}
-	t.write("\n" + resultLineBy(p, e, by, endedBy))
+	t.write(result)
 	return t
 }
 

@@ -606,13 +606,23 @@ func (a *Approver) End(ctx context.Context, m approval.MessageID, p approval.Pro
 			// N of M approvals: every approver who approved (issue #266).
 			by = joinNames(*e.ApprovedBy, name)
 		}
-		t := endingTextBy(p, e, by, name(e.EndedBy))
+		var extra string
 		approved := e.Answer == audit.AnswerApproveOnce || e.Answer == audit.AnswerApproveWindow
 		if e.ApprovedBy != nil && e.Need > 1 && len(*e.ApprovedBy) > 0 && !approved {
 			// Not approved: who approved before it ended.
-			t.write("\napprovals: " + approvedCount(*e.ApprovedBy, e.Need, name))
+			extra = "\napprovals: " + approvedCount(*e.ApprovedBy, e.Need, name)
 		}
-		t.write(partLines(p, e, name))
+		t := endingTextBy(p, e, by, name(e.EndedBy), extra)
+		parts := partLines(p, e, name, false)
+		if t.units()+utf16Len(parts) > maxTextUnits {
+			// The body, when it fits, already names every secret.
+			parts = partLines(p, e, name, true)
+		}
+		if t.units()+utf16Len(parts) <= maxTextUnits {
+			t.write(parts)
+		} else {
+			t = endingTextBy(p, e, by, name(e.EndedBy), extra+parts)
+		}
 		texts[i] = t.html.String()
 	}
 	if group {

@@ -185,7 +185,10 @@ denies the request if one is not. The Telegram code cleans each claimed
 field once more and escapes all text it shows. It cuts claimed fields so
 that a message fits in one Telegram message, but it never cuts a verified
 line: if the verified lines alone do not fit, no message is sent and the
-request is denied.
+request is denied. After a decision, the broker may omit repeated names
+or the request body (all but its title) to fit the result and all part
+decisions. This
+does not change what anyone sees before they approve.
 Risk that remains: low.
 
 **T4. An old or repeated tap approves something new.**
