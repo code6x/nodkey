@@ -15,6 +15,30 @@ From 2026-11-17 on, the release notes list such a change under
 ([docs/releasing.md](releasing.md#changes-in-behavior-for-callers)).
 Older releases listed it as a normal feature.
 
+## Updating from 0.14.0 or older
+
+**What changed (#300).** `nodkey broker config-diff` has other texts for a
+change of the approvers, such as `new approver "Bea" (223456789); this
+person can approve every request` in place of `approver ... added`, and
+marks more of them with `⚠`: a removed approver, another first one, and a
+first name or no name any more. With Telegram, the bot now answers `/id` in
+a private chat with the user ID of the person who sends it. With
+`user_ids`, the broker also asks Telegram after its start whether the bot
+can write to each approver, and tells the others when it cannot.
+
+**Who is affected.** A script that reads the lines of `config-diff` about
+`[telegram]`. The exit codes are the same. With the pullgate recipe, a
+commit still cannot change the approvers, unless you turn that on
+([Approvers from the config repo](setup.md#approvers-from-the-config-repo)).
+
+**What to do.** Change such a script to the new texts. With the pullgate
+recipe, update nodkey first, then the recipe. To see the new lines,
+compare the live config with a copy that has one more approver:
+
+```sh
+nodkey broker config-diff /etc/nodkey DIR
+```
+
 ## Updating from 0.13.0 or older
 
 **What changed (#111, #232).** A broker restart no longer ends scheduled
