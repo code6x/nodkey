@@ -2078,7 +2078,15 @@ What nodkey does:
   all grants end`. A broker that runs an older binary than the file on
   disk (an update by hand with no restart) is restarted by the role,
   and fails `health.sh --binary`; the role never restarts a broker that
-  runs the file on disk with no other change. The playbook runs
+  runs the file on disk with no other change. On a **new host** with no
+  nodkey, the setup of the host instance installs nodkey with no tap:
+  root runs the bootstrap on the host, as with `install.sh` by hand. The
+  code is the checked Ansible recipe of the same version, and its
+  `install.sh` checks the release. No value from the data repo is used.
+  The setup writes no broker config and no credential, starts no broker,
+  and installs nothing on a host where `nodkey.service` runs, or where a
+  broker config, broker state or another unit is there: so it cannot put
+  an older nodkey under a broker that lost its binary. The playbook runs
   outside the tree, with its own `ansible.cfg`. Both applies take one
   lock, so they never restart the broker at the same time.
 What nodkey does not do:

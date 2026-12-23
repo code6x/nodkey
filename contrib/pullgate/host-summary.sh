@@ -101,6 +101,19 @@ unitdata_changed=${unitdata%%
 *}
 keys_new=$(printf '%s\n' "$keys" | sed -n 2p)
 
+# A new host: the owner wrote credentials.conf by hand. The role writes it
+# again, with its comment lines, also when its settings are the same: that
+# restarts the broker too.
+dropin=$NKH_UNIT_FILE.d/credentials.conf
+if [ -e "$dropin" ] && nkh_new_host_mark "$inst" >/dev/null &&
+	! grep -q '^# Written by the nodkey role' "$dropin" 2>/dev/null; then
+	unitdata_changed=changed
+fi
+# A new host whose broker state cannot be seen here: host-apply.sh stops
+# when the broker does not run.
+if nkh_new_host_mark "$inst" >/dev/null && ! nkh_broker_state >/dev/null; then
+	echo "⚠ a new host: Apply stops with no change if you did not start the broker yet"
+fi
 # A held commit: its apply stopped part way. The role may have a restart
 # due, and the next apply does it. So this line comes first, on every
 # commit while a commit is held.

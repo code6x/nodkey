@@ -86,7 +86,7 @@ jobs:
           # The scripts of the pullgate recipe source lib.sh from their own
           # directory.
           (cd contrib/pullgate && "$dir/shellcheck-${SHELLCHECK_VERSION}/shellcheck" --shell=sh -x -- *.sh)
-          "$dir/shellcheck-${SHELLCHECK_VERSION}/shellcheck" --shell=sh contrib/pullgate/test/ci.sh contrib/pullgate/test/inside.sh contrib/pullgate/test/takeover.sh
+          "$dir/shellcheck-${SHELLCHECK_VERSION}/shellcheck" --shell=sh contrib/pullgate/test/ci.sh contrib/pullgate/test/inside.sh contrib/pullgate/test/takeover.sh contrib/pullgate/test/newhost.sh
           "$dir/shellcheck-${SHELLCHECK_VERSION}/shellcheck" --shell=sh contrib/ansible/build.sh contrib/ansible/test/ci.sh contrib/ansible/test/sign-setup.sh
           # The release build and the checks of the Release check workflow.
           "$dir/shellcheck-${SHELLCHECK_VERSION}/shellcheck" --shell=sh scripts/build-release.sh scripts/verify-release.sh scripts/release-check/*.sh
@@ -221,6 +221,32 @@ jobs:
         env:
           OLD: ${{ matrix.old }}
         run: sh contrib/pullgate/test/ci.sh "${RUNNER_TEMP}/dist" "$TAKEOVER_NEW" "$OLD"
+
+  pullgate-new-host:
+    name: pullgate recipe on a new host
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # A published release: the setup of the host instance installs it
+      # from GitHub with the install.sh of the role. The scripts and the
+      # Ansible recipe are those of a test build with its version. Update
+      # it by hand after a release, as TAKEOVER_NEW.
+      NEW_HOST_VERSION: 0.14.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Build a test release with the version of a published release
+        run: sh scripts/build-release.sh "$NEW_HOST_VERSION" "${RUNNER_TEMP}/dist"
+      - name: A host with no nodkey, in a Debian container with systemd
+        # contrib/pullgate/test/ci.sh with new-host (newhost.sh): pullgate
+        # bootstrap --recipe of the host instance installs nodkey; no
+        # question before the broker runs; then the first commit is
+        # applied, and the broker config instance is added.
+        run: sh contrib/pullgate/test/ci.sh "${RUNNER_TEMP}/dist" "$NEW_HOST_VERSION" new-host
 
   vuln:
     runs-on: ubuntu-latest
