@@ -30,7 +30,8 @@
     msg: >-
       nodkey: the binary, the unit or its SSH keys changed, and
       nodkey_restart is false. If the broker runs, restart it as root when it suits you:
-      systemctl restart nodkey. The restart ends the grants of an Approve tap; standing and scheduled grants come back.
+      systemctl restart nodkey. The restart ends the grants of an Approve tap; standing and scheduled grants come back,
+      but not when the broker still runs nodkey 0.14.0 or older: then all grants end.
   when:
     - nodkey_side == 'broker'
     - not (nodkey_restart | bool)

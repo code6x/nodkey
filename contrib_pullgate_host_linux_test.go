@@ -355,6 +355,9 @@ func TestPullgateHostSummary(t *testing.T) {
 		{"a new version while a commit is held", e.tree(t, hostYML(hostNew)), old, failed,
 			[]string{"⚠ the last apply failed part way: a broker restart may be due", "⚠ broker restart: short grants end"},
 			"nodkey update --version " + hostNew},
+		{"an update from 0.14.0 that did not finish", e.tree(t, hostYML(hostOld)), e.tree(t, hostYML("0.14.0")), failed,
+			[]string{"⚠ the last apply failed part way: a broker restart may be due", "⚠ broker restart: all grants end"},
+			"The last apply did not finish after nodkey " + hostOld + " was installed"},
 		{"the first apply", e.tree(t, hostYML(hostOld)), "", "",
 			[]string{"First apply: the values in host.yml."}, "  nodkey_version: " + hostOld},
 		{"a new SSH key", e.tree(t, hostYML(hostOld, "nodkey_ssh_keys:\n  - name: deploy\n")), old, "",
@@ -362,7 +365,7 @@ func TestPullgateHostSummary(t *testing.T) {
 		{"an SSH key on the first apply", e.tree(t, hostYML(hostOld, "nodkey_ssh_keys:\n  - name: deploy\n")), "", "",
 			[]string{"⚠ broker restart: short grants end", "⚠ new SSH keys for the broker: deploy (made now, unless their file is on the host)"}, "First apply"},
 		{"an SSH key change without a restart", e.tree(t, hostYML(hostOld, "nodkey_restart: false\nnodkey_ssh_keys:\n  - name: deploy\n")), e.tree(t, hostYML(hostOld, "nodkey_restart: false\n")), "",
-			[]string{"⚠ a broker restart is due, but nodkey_restart is false: the broker runs as before until you restart it by hand (short grants end then)"}, "deploy"},
+			[]string{"⚠ a broker restart is due, but nodkey_restart is false: the broker runs as before until you restart it by hand; then short grants end"}, "deploy"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			code, out := e.run(t, "host-summary.sh", hostRun{tree: c.tree, old: c.old, failed: c.failed})
@@ -1043,7 +1046,7 @@ func TestPullgateHostUnitData(t *testing.T) {
 			first: []string{"⚠ broker restart: short grants end", "⚠ SSH keys that the broker loses at the restart: spare (their files stay on the host)"},
 			has:   []string{"Apply writes the drop-in ssh-keys.conf.", "host.yml: no key changed."}, hasNot: []string{"new SSH keys"}},
 		{name: "SSH keys lost, a restart by hand", sshKeys: sshDropIn(t, "example"), tree: "nodkey_restart: false\n", old: "-",
-			first: []string{"⚠ a broker restart is due, but nodkey_restart is false: the broker runs as before until you restart it by hand (short grants end then)",
+			first: []string{"⚠ a broker restart is due, but nodkey_restart is false: the broker runs as before until you restart it by hand; then short grants end",
 				"⚠ SSH keys that the broker loses at the restart: example (their files stay on the host)"}},
 		{name: "SSH keys that the drop-in has, the first apply", sshKeys: sshDropIn(t, "example", "spare"), tree: "nodkey_ssh_keys:\n  - name: example\n  - name: spare\n", old: "-",
 			first: []string{"SSH keys that the drop-in ssh-keys.conf has already: example spare. Apply makes a new key only when the file of a key is gone, and that needs a broker restart too.",

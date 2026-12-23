@@ -5717,7 +5717,9 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
   `summary.sh` (check user):
   `nodkey broker config-diff --short --max-chars 1200` from the live
   config, the files that an apply replaces, with
-  `⚠ needs a broker restart: short grants end` first when needed, and a
+  `⚠ needs a broker restart: short grants end` first when needed (the
+  next line says that all grants end if the broker still runs nodkey
+  0.14.0 or older), and a
   `⚠` line when the live config is not the applied commit. `apply.sh`
   (root): checks the files again with the credential names, refuses to
   run while a copy of the old files from an earlier apply is
@@ -5844,7 +5846,8 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
   first (a held commit: `⚠ the last apply failed part way: a broker
   restart may be due`; a new version, a new unit, or a drop-in of the
   role (`credentials.conf`, `ssh-keys.conf`) whose lines are not the ones
-  of the new data: `⚠ broker restart: short grants end`; SSH keys that
+  of the new data: `⚠ broker restart: short grants end`, or `all grants
+  end` when the last applied version is 0.14.0 or older; SSH keys that
   `ssh-keys.conf` on the host loads and the new data does not list, also
   when no commit ever listed them: `⚠ SSH keys that the broker loses at
   the restart`; an `ssh-keys.conf` or a drop-in directory that the check
@@ -5895,7 +5898,12 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
   starts with `⚠ nodkey A → B: Apply updates nodkey and restarts the
   broker; all grants end` (with `nodkey_restart: false`:
   `⚠ nodkey A → B: Apply updates nodkey` and the line of the restart by
-  hand). `setup.sh broker` still needs the version of the recipe: the
+  hand). With an A newer than 0.14.0, these texts say `short grants end`:
+  the log of such an A shows which grants started, so the new broker opens
+  the scheduled and standing grants again (section 8, "Grants after a
+  restart"). When the broker may run an older binary than A, they add
+  `all grants if the broker still runs nodkey 0.14.0 or older`.
+  `setup.sh broker` still needs the version of the recipe: the
   host instance comes first.
 - A **new host** (#254): nodkey is not installed (no file and no link at
   `/usr/local/bin/nodkey`). The manifest does not name `nodkey` in

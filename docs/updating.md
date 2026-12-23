@@ -40,6 +40,8 @@ standing grant again only when the audit log shows that it started: the
 new entry `grant_started`, which follows the `decision`. A log of 0.14.0
 or older has no such entry, so the first start after the update drops
 every grant from before, once. The notice after the start lists them.
+The question of the pullgate recipe of 0.14.0 for this update says
+`short grants end`. That is not true for this one update: all grants end.
 
 **Who is affected.** Each client with a scheduled or standing grant, and
 a program that reads the entries of the audit log.

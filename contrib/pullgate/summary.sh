@@ -35,6 +35,7 @@ if nkp_creds_used "$new"; then
 fi
 if [ -n "$credrestart" ] || [ "$(nkp_action "$NKP_ETC" "$new")" = restart ]; then
 	echo "⚠ needs a broker restart: short grants end"
+	echo "All grants end if the broker still runs nodkey 0.14.0 or older."
 fi
 [ -z "$creds" ] || printf '%s\n' "$creds"
 if [ -z "$old" ]; then

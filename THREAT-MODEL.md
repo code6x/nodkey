@@ -2066,7 +2066,8 @@ What nodkey does:
   the question); `nodkey_broker_config` must be `/etc/nodkey/broker.toml`,
   so the new nodkey checks the live config before a restart; a new
   version comes alone in its commit. The question says
-  `⚠ broker restart: short grants end` first for every change that makes
+  `⚠ broker restart: short grants end` (`all grants end` when the last
+  applied version is 0.14.0 or older) first for every change that makes
   the role restart the broker (a new version or unit, a change of its
   drop-ins on the host), `⚠ SSH keys that the broker loses at the
   restart` for each key of the drop-in that nothing loads after the
@@ -2083,7 +2084,7 @@ What nodkey does:
   as any update does, and checks the config with the new binary before a
   restart. Until then `nodkey_version` must be B, and the first question
   says `⚠ nodkey A → B: Apply updates nodkey and restarts the broker;
-  all grants end`. A broker that runs an older binary than the file on
+  all grants end` (`short grants end` when A is newer than 0.14.0). A broker that runs an older binary than the file on
   disk (an update by hand with no restart) is restarted by the role,
   and fails `health.sh --binary`; the role never restarts a broker that
   runs the file on disk with no other change. On a **new host** with no

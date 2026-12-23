@@ -48,6 +48,8 @@ prev=$inst
 if [ -n "$oldfile" ]; then
 	prev=$(nkh_version "$oldfile" 2>/dev/null) || prev=$inst
 fi
+# Which grants end at a restart of the role: the broker may still run prev.
+ends=$(nkh_restart_ends "$prev")
 # The unit of the Ansible recipe of this version; a different one on the
 # host is replaced, and that restarts the broker too. Only known when the
 # recipe is here already.
@@ -96,15 +98,15 @@ fi
 if [ -n "$takeover" ]; then
 	if [ "$restart" = false ]; then
 		echo "⚠ nodkey $inst → $want: Apply updates nodkey"
-		echo "⚠ a broker restart is due, but nodkey_restart is false: the broker runs as before until you restart it by hand (all grants end then)"
+		echo "⚠ a broker restart is due, but nodkey_restart is false: the broker runs as before until you restart it by hand; then $(nkh_restart_ends "$inst")"
 	else
-		echo "⚠ nodkey $inst → $want: Apply updates nodkey and restarts the broker; all grants end"
+		echo "⚠ nodkey $inst → $want: Apply updates nodkey and restarts the broker; $(nkh_restart_ends "$inst")"
 	fi
 elif [ "$want" != "$inst" ] || [ "$prev" != "$inst" ] || [ "$unit" = new ] || [ "$unitdata_changed" = changed ] || [ -n "$stale" ]; then
 	if [ "$restart" = false ]; then
-		echo "⚠ a broker restart is due, but nodkey_restart is false: the broker runs as before until you restart it by hand (short grants end then)"
+		echo "⚠ a broker restart is due, but nodkey_restart is false: the broker runs as before until you restart it by hand; then $ends"
 	else
-		echo "⚠ broker restart: short grants end"
+		echo "⚠ broker restart: $ends"
 	fi
 fi
 printf '%s\n' "$unitdata" | sed -n '2,$p' | grep '^⚠' || :
@@ -119,9 +121,9 @@ if [ -n "$stale" ]; then
 	echo "The broker started before $NKH_NODKEY changed: it may run an older binary, so the restart is due."
 elif [ -n "$unsure" ]; then
 	if [ "$restart" = false ]; then
-		echo "This question cannot tell whether the broker runs $NKH_NODKEY: if it does not, a restart is due, but nodkey_restart is false: restart it by hand (short grants end then)."
+		echo "This question cannot tell whether the broker runs $NKH_NODKEY: if it does not, a restart is due, but nodkey_restart is false: restart it by hand; then $ends."
 	else
-		echo "This question cannot tell whether the broker runs $NKH_NODKEY: if it does not, Apply restarts it (short grants end)."
+		echo "This question cannot tell whether the broker runs $NKH_NODKEY: if it does not, Apply restarts it ($ends)."
 	fi
 fi
 printf '%s\n' "$unitdata" | sed -n '2,$p' | grep -v '^⚠' || :

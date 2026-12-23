@@ -135,17 +135,36 @@ func TestPullgateHostTakeoverCheck(t *testing.T) {
 // starts with the ⚠ line of the update and the restart.
 func TestPullgateHostTakeoverSummary(t *testing.T) {
 	for _, c := range []struct {
-		name, more string
-		first      []string
+		name, more, inst string
+		first            []string
 	}{
-		{"a restart", "", []string{"⚠ nodkey " + takeoverOldest + " → " + hostNew + ": Apply updates nodkey and restarts the broker; all grants end"}},
-		{"no restart", "nodkey_restart: false\n", []string{
+		{"a restart", "", takeoverOldest, []string{"⚠ nodkey " + takeoverOldest + " → " + hostNew + ": Apply updates nodkey and restarts the broker; all grants end"}},
+		{"a restart, the last version whose grants all end", "", "0.14.0", []string{"⚠ nodkey 0.14.0 → " + hostNew + ": Apply updates nodkey and restarts the broker; all grants end"}},
+		{"a restart, a later version", "", "0.14.1", []string{"⚠ nodkey 0.14.1 → " + hostNew + ": Apply updates nodkey and restarts the broker; short grants end"}},
+		{"a stale broker", "", "1.0.0", []string{"⚠ nodkey 1.0.0 → " + hostNew + ": Apply updates nodkey and restarts the broker; short grants end; all grants if the broker still runs nodkey 0.14.0 or older"}},
+		{"a stale broker, no restart", "nodkey_restart: false\n", "1.0.0", []string{
+			"⚠ nodkey 1.0.0 → " + hostNew + ": Apply updates nodkey",
+			"⚠ a broker restart is due, but nodkey_restart is false: the broker runs as before until you restart it by hand; then short grants end; all grants if the broker still runs nodkey 0.14.0 or older",
+		}},
+		{"no systemd", "", "1.0.0", []string{"⚠ nodkey 1.0.0 → " + hostNew + ": Apply updates nodkey and restarts the broker; short grants end; all grants if the broker still runs nodkey 0.14.0 or older"}},
+		{"no restart, a later version", "nodkey_restart: false\n", "1.0.0", []string{
+			"⚠ nodkey 1.0.0 → " + hostNew + ": Apply updates nodkey",
+			"⚠ a broker restart is due, but nodkey_restart is false: the broker runs as before until you restart it by hand; then short grants end",
+		}},
+		{"no restart", "nodkey_restart: false\n", takeoverOldest, []string{
 			"⚠ nodkey " + takeoverOldest + " → " + hostNew + ": Apply updates nodkey",
-			"⚠ a broker restart is due, but nodkey_restart is false: the broker runs as before until you restart it by hand (all grants end then)",
+			"⚠ a broker restart is due, but nodkey_restart is false: the broker runs as before until you restart it by hand; then all grants end",
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			e, dir := newTakeoverEnv(t, takeoverOldest)
+			e, dir := newTakeoverEnv(t, c.inst)
+			switch {
+			case strings.HasPrefix(c.name, "a stale broker"):
+				pgWrite(t, filepath.Join(e.fake, "mainpid"), "4242\n")
+				pgWrite(t, filepath.Join(e.fake, "started"), "Thu 2026-01-01 00:00:00 UTC\n")
+			case c.name == "no systemd":
+				pgWrite(t, filepath.Join(e.fake, "systemctl-fails"), "")
+			}
 			code, out := e.run(t, "host-summary.sh", hostRun{dir: dir, tree: e.tree(t, hostYML(hostNew, c.more))})
 			lines := strings.Split(out, "\n")
 			if code != 0 || len(lines) < len(c.first) {
@@ -268,9 +287,17 @@ func TestPullgateSetupTakeover(t *testing.T) {
 	// The live unit is the stock unit of the releases from 0.8.0 on.
 	stock := readFile(t, filepath.Join("contrib", "systemd", "nodkey.service"))
 	pgWrite(t, filepath.Join(e.dir, "nodkey.service"), string(stock))
-	for _, inst := range []string{takeoverOldest, "0.12.0"} {
+	for _, c := range []struct{ inst, started, ends string }{
+		{takeoverOldest, "@9999999999", "all grants end"},
+		{"0.12.0", "@9999999999", "all grants end"},
+		{"0.15.0", "@9999999999", "short grants end"},
+		// The broker started before the installed file changed.
+		{"0.15.0", "@1767225600", "short grants end; all grants if the broker still runs nodkey 0.14.0 or older"},
+	} {
+		inst, ends := c.inst, c.ends
+		pgWrite(t, filepath.Join(pg.fake, "started"), c.started+"\n")
 		code, out := run(t, "host", inst)
-		if code != 0 || !strings.Contains(out, "ok: nodkey "+inst+" is installed; the first Apply updates it to "+hostNew+" (the broker restarts, all grants end)") ||
+		if code != 0 || !strings.Contains(out, "ok: nodkey "+inst+" is installed; the first Apply updates it to "+hostNew+" (the broker restarts, "+ends+")") ||
 			!strings.Contains(out, "the Ansible recipe of nodkey "+hostNew+" is checked") ||
 			!strings.Contains(out, "is the stock unit of a release; the first Apply replaces it with the unit of nodkey "+hostNew) ||
 			!strings.Contains(out, "every check passed") {
@@ -307,11 +334,11 @@ func TestPullgateHostSummaryReplacedBinary(t *testing.T) {
 		name, started, more string
 		first               string // "" means no ⚠ line
 	}{
-		{"started before the change", "Thu 2026-01-01 00:00:00 UTC", "", "⚠ broker restart: short grants end"},
-		{"started before the change, in seconds", "@1767225600", "", "⚠ broker restart: short grants end"},
+		{"started before the change", "Thu 2026-01-01 00:00:00 UTC", "", "⚠ broker restart: short grants end; all grants if the broker still runs nodkey 0.14.0 or older"},
+		{"started before the change, in seconds", "@1767225600", "", "⚠ broker restart: short grants end; all grants if the broker still runs nodkey 0.14.0 or older"},
 		{"a start time that cannot be read", "not a date", "", ""},
 		{"started before the change, no restart", "Thu 2026-01-01 00:00:00 UTC", "nodkey_restart: false\n",
-			"⚠ a broker restart is due, but nodkey_restart is false: the broker runs as before until you restart it by hand (short grants end then)"},
+			"⚠ a broker restart is due, but nodkey_restart is false: the broker runs as before until you restart it by hand; then short grants end; all grants if the broker still runs nodkey 0.14.0 or older"},
 		{"started after the change", time.Now().Add(time.Hour).UTC().Format("Mon 2006-01-02 15:04:05 MST"), "", ""},
 		// A chmod or chown changes the ctime, not the mtime: no restart line.
 		{"a chmod after the start", time.Now().Add(-time.Hour).UTC().Format("Mon 2006-01-02 15:04:05 MST"), "", ""},
@@ -348,9 +375,9 @@ func TestPullgateHostSummaryReplacedBinary(t *testing.T) {
 			if c.first == "" {
 				unsure := "This question cannot tell whether the broker runs " + filepath.Join(e.bin, "nodkey") + ": if it does not, "
 				if c.more == "" {
-					unsure += "Apply restarts it (short grants end)."
+					unsure += "Apply restarts it (short grants end; all grants if the broker still runs nodkey 0.14.0 or older)."
 				} else {
-					unsure += "a restart is due, but nodkey_restart is false: restart it by hand (short grants end then)."
+					unsure += "a restart is due, but nodkey_restart is false: restart it by hand; then short grants end; all grants if the broker still runs nodkey 0.14.0 or older."
 				}
 				if strings.Contains(out, "⚠") || strings.Contains(out, note) || (c.started == "not a date" || strings.HasPrefix(c.name, "no systemd")) != strings.Contains(out, unsure) {
 					t.Errorf("output:\n%s", out)
@@ -362,6 +389,18 @@ func TestPullgateHostSummaryReplacedBinary(t *testing.T) {
 			}
 		})
 	}
+
+	// A new version, while the broker still runs an older binary: the
+	// line of the restart says so too.
+	t.Run("a new version", func(t *testing.T) {
+		e := newHostEnv(t)
+		pgWrite(t, filepath.Join(e.fake, "mainpid"), "4242\n")
+		pgWrite(t, filepath.Join(e.fake, "started"), "Thu 2026-01-01 00:00:00 UTC\n")
+		code, out := e.run(t, "host-summary.sh", hostRun{tree: e.tree(t, hostYML(hostNew)), old: e.tree(t, hostYML(hostOld))})
+		if want := "⚠ broker restart: short grants end; all grants if the broker still runs nodkey 0.14.0 or older\n"; code != 0 || !strings.HasPrefix(out, want) {
+			t.Errorf("exit %d, want the first line %q; output:\n%s", code, want, out)
+		}
+	})
 }
 
 // TestPullgateHealthBinary: health.sh --binary (the host instance) fails,
@@ -429,7 +468,7 @@ func TestPullgateHealthBinary(t *testing.T) {
 		replace(t, start(t, e))
 		code, out := e.run(t, "health.sh", e.dir, "")
 		if code != 1 || !strings.Contains(out, "runs a nodkey file that was replaced or removed since it started") ||
-			!strings.Contains(out, "Fix: as root, run systemctl restart nodkey.service (short grants end), then pullgate status nodkey-broker --resume") {
+			!strings.Contains(out, "Fix: as root, run systemctl restart nodkey.service (short grants end; all grants if it runs nodkey 0.14.0 or older), then pullgate status nodkey-broker --resume") {
 			t.Errorf("exit %d:\n%s", code, out)
 		}
 		// Without --binary, as for the broker config instance: it passes.
