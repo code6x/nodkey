@@ -26,7 +26,7 @@ config from git with pullgate" and "The host instance".
 | `apply.sh` | root | broker config: installs the two files, and the changed credentials of `credentials/`, and reloads or restarts the broker; puts the old files back on a failure |
 | `health.sh` | root | both: waits for the broker to say that it runs the new config; with `--binary` (host), also that it runs the installed nodkey file. After a failed first apply, the broker instance puts the old config files back |
 | `lib.sh` | - | broker config: the shared part, such as the one rule for "reload or restart", and the credentials from `credentials/NAME.age` |
-| `settings.default.toml` | - | the default host settings of the broker config instance (`credential_signers`, `credential_with_key`); `setup.sh` writes them once |
+| `settings.default.toml` | - | the default host settings of the broker config instance (`credential_signers`, `credential_with_key`, `approvers_from_repo`); `setup.sh` writes them once |
 | `host-check.sh` | check user | host: `check-data` on `host.yml`, only the files of the data repo layout, the rules of the host |
 | `host-summary.sh` | check user | host: the `⚠` lines first, then the changed keys |
 | `host-apply.sh` | root | host: the recipes of a new version first, then `broker-host.yml`, then `pullgate recipe use` |

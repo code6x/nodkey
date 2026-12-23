@@ -220,16 +220,26 @@ approver, each request goes to each approver's private chat, not to a
 group: a group can get new members, and every member reads every
 request. Only a block with `request_chat_id` sends its part of a request
 to a group; see T58.
-The bot also reads text messages, for the command `/grants` only
-(DESIGN.md section 8). It answers only the text `/grants` (or `/grants@`
+The bot also reads text messages, for two commands only (DESIGN.md
+sections 7 and 8). It answers the text `/grants` (or `/grants@`
 and a name) from an approver, in the private chat with that
 approver, at most 3 times in any 60 seconds for each approver, and only
 in that chat. The
 answer lists the standing grants that approver may act on: the machine, the secrets, the windows,
-the last use and the end. It never has a token or a hash. Any other text,
-and any text from another user or chat, is ignored without an answer, so
-nobody else learns of the grants, and nobody can make the bot send many
-messages. A command can approve, renew or end nothing.
+the last use and the end. It never has a token or a hash.
+The other command is `/id`, and anyone may send it in their private chat
+with the bot. The answer is that person's own Telegram user ID: it says
+nothing about nodkey, the approvers or the grants. A stranger learns
+only that a program answers, and all people together get at most 3
+answers in any 60 seconds, one at a time and in the background, so no
+tap waits for them. Someone who sends `/id` again and again can keep a
+new approver from an answer as long as they do that, no more. An ID gives
+no right: only the owner puts it in the config. The person must give it to the owner in person or on a
+call: a message with an ID can be from somebody else.
+Any other text, and `/grants` from another user or chat, is ignored
+without an answer, so nobody else learns of the grants, and nobody can
+make the bot send many messages. A command can approve, renew or end
+nothing.
 Risk that remains: see T7. Someone who can use the approver's account
 can read the list. With more than one approver and no `approvers` on
 the `[access.*]` blocks, **any listed approver can approve any request**
@@ -1924,7 +1934,7 @@ What nodkey does:
   these lines come first in the summary. A line about a secret names its store item by
   the last 8 characters of its ID, so a commit cannot point a trusted
   name at another item unseen. A change that needs a restart says so
-  first, because it ends every grant. The list is from the live config,
+  before them, because it ends the short grants. The list is from the live config,
   which the apply replaces. A live config that differs from the applied
   commit (a change by hand) is a `⚠` line too, and the list shows what
   the commit takes back of it. A new section shows what decides about its
@@ -1952,12 +1962,42 @@ What nodkey does:
   before anyone read it, and unlike a Deny, that starts no pause, so the
   agent can ask again at once (the limit of 6 new messages in a minute
   stays). Its line has no `⚠`. A change of a wait time together with any
-  other key of the channel is refused.
+  other key of the channel is refused (but for the approvers, when root
+  lets commits change them, see below).
   The rule is a list of the changes that a commit may make, not of the
   ones that it may not: a line of `config-diff` that the scripts do not
   know is refused, with or without `⚠`, and so is a line that is too
   long to show in full. The `server` of `[ntfy]` has at most 256
   bytes.
+  **The approvers, only when root turns it on** (issue #300). With
+  `approvers_from_repo = true` in the host settings, a commit may add
+  and remove approvers of `[telegram]`. This is for an owner who has no
+  easy login on the broker host. What it costs: the gate no longer stops
+  a commit that adds its own writer as an approver; only the reading of the question
+  does. So **whoever can tap Apply on this repo decides who approves
+  every request**, and one careless tap can give all secrets away. What
+  stays: the setting is a file of root on the host, which no commit of
+  this repo can write; at least one approver must stay (the config check);
+  each added and removed person, and another first one, is a `⚠` line
+  with the name and the user ID, which the owner compares with the ID
+  that the person told them. These lines are in the head of the question,
+  which pullgate never cuts, and a commit with more than 10 of them is
+  refused. The name of a person who stays never changes, and in one
+  commit a name never goes to another person, so a
+  block that names its approvers keeps the same people. **Only the ID
+  counts**: names can look alike, such as with a letter of another
+  alphabet. The token, the notice chat, the channel and the stores stay a
+  step on the host, also in the same commit. After a change by hand,
+  no commit and no rollback changes the approvers until a commit has the
+  same ones as the host: so nothing brings back a person whom root had
+  removed, but a tap on a question that names this person: its first
+  lines are the changes since the last applied commit. A person who left keeps
+  what they can read in the notice chat and in a request group until
+  somebody removes them there; when the notices go to their private chat,
+  a `⚠` line says so. A restart ends short grants, and a grant that the
+  approvers of now did not give does not open again. A commit can also remove
+  the owner: then the owner fixes it with the next commit and Apply,
+  because pullgate has its own list of approvers.
   One exception, by design: a commit may bring a new **value** for a
   credential that the unit loads, such as the bot token or the TLS key,
   as `credentials/NAME.age` (T56). That is a `⚠` line that names the
@@ -1982,11 +2022,14 @@ What nodkey does:
   with the names of the credentials, before it installs them. The broker
   checks the config a third time when it loads it (fail closed). On a
   failed reload or restart, the old files go back, and pullgate rolls
-  back to the last good commit; if that fails too, it pauses and says
-  so. The first apply has no rollback commit. The config health check
+  back to the last good commit; if that fails too, it says that the
+  instance is broken, and asks only about a newer commit. The first
+  apply has no rollback commit. The config health check
   restores the saved files on timeout and still reports failure. It never
   restores over a `broker.toml` or `known_hosts` that root changed after
-  the apply (for example a client that root removed). A retry cannot
+  the apply (for example a client that root removed), and `apply.sh`
+  neither installs nor restores over a change that root made while it
+  ran. A retry cannot
   discard the saved files.
 - The repo holds no plain secret value: the config names secrets only by
   credential paths and item IDs. A credential value may be in the repo

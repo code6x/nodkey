@@ -97,6 +97,7 @@ type apiError struct {
 	code       int           // Telegram's error code or the HTTP status; 0 if no answer came
 	retryAfter time.Duration // for code 429: how long Telegram asks to wait
 	temporary  bool          // another try may work, and is safe
+	refused    bool          // Telegram itself said no, in an answer that is good JSON
 	err        error         // a sentinel of this package or a context error; never an error of net/http
 }
 
@@ -373,7 +374,8 @@ func decodeAnswer(method string, status int, data []byte, result any) *apiError 
 // code. Telegram's description picks a reason in a few known cases, but
 // it never goes into the error, because it can quote the message text.
 func refused(method string, code int, r apiResponse) *apiError {
-	e := &apiError{method: method, code: code}
+	// The page of a proxy can be JSON too, but has no error code.
+	e := &apiError{method: method, code: code, refused: r.ErrorCode != 0}
 	desc := strings.ToLower(r.Description)
 	switch {
 	case code == http.StatusTooManyRequests:
@@ -469,6 +471,11 @@ type (
 		ChatID int64 `json:"chat_id"`
 	}
 
+	chatActionParams struct {
+		ChatID int64  `json:"chat_id"`
+		Action string `json:"action"`
+	}
+
 	answerCallbackQueryParams struct {
 		CallbackQueryID string `json:"callback_query_id"`
 		Text            string `json:"text,omitempty"`
@@ -501,12 +508,12 @@ func emptyKeyboard() inlineKeyboard {
 // The parts of updates that this package reads. Other fields are ignored.
 type (
 	// update is one update from getUpdates. Button presses
-	// (callback_query) and messages (for /grants) are asked for.
+	// (callback_query) and messages (for /grants and /id) are asked for.
 	update struct {
 		UpdateID      int64          `json:"update_id"`
 		CallbackQuery *callbackQuery `json:"callback_query"`
-		// Message is a message to the bot. Only the command /grants is
-		// read from it.
+		// Message is a message to the bot. Only the commands /grants and
+		// /id are read from it.
 		Message *message `json:"message"`
 		// malformed: the update does not have the expected form. Only its
 		// ID is kept.
@@ -534,7 +541,7 @@ type (
 	message struct {
 		MessageID int64 `json:"message_id"`
 		Chat      chat  `json:"chat"`
-		// From and Text are read only for the command /grants.
+		// From and Text are read only for the commands /grants and /id.
 		From user   `json:"from"`
 		Text string `json:"text"`
 		// EditDate is set when the message was edited. The broker edits a

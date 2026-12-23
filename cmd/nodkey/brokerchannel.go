@@ -30,6 +30,9 @@ type channel struct {
 	// checkChats checks the request chats of [access.*] blocks with
 	// Telegram (getChat). It is nil for ntfy, which has none.
 	checkChats func(ctx context.Context, chats map[string]int64) error
+	// unreached returns the approvers to whom the bot cannot write. It is
+	// nil for ntfy, which has no user IDs.
+	unreached func(ctx context.Context) []int64
 	// setChats tells Telegram the request chats of the config in use. It
 	// is nil for ntfy.
 	setChats func(chats map[string]int64)
@@ -76,7 +79,7 @@ func newChannel(cfg *config.Broker, log *slog.Logger, foreignTap func(audit.Fore
 			return nil, err
 		}
 		return &channel{approver: tg, alert: tg.Alert, inform: tg.Inform, loud: tg.InformLoud,
-			checkChats: tg.CheckChats, setChats: tg.SetChats}, nil
+			checkChats: tg.CheckChats, setChats: tg.SetChats, unreached: tg.Unreached}, nil
 	}
 	n := cfg.Ntfy
 	data, err := config.ReadPrivateFile(n.TokenFile)

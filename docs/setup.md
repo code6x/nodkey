@@ -465,8 +465,13 @@ who must approve, and check each account as in
 
 1. **Each person sends `/start` to the bot.** Each person opens the bot
    in Telegram and taps **Start**. A bot cannot write to a person who did
-   not. Then find each user ID with the `getUpdates` command of step 4
-   above: one `"from":{"id":...` for each person.
+   not. Then find each user ID. When the broker runs, the person sends
+   `/id` to the bot, and the bot answers with the ID of that person (a
+   broker newer than 0.14.0; at most 3 answers in a minute). Before the
+   first start of the broker, use the `getUpdates` command of step 4
+   above: one `"from":{"id":...` for each person. **Take the ID from the
+   person in person or on a call**, not from a message: whoever has the
+   ID in your list can approve your requests.
 2. **Make a chat for notices.** With two or more people, `notice_chat_id`
    is required, so that each notice is one message. Make a group with
    only these people in it, add the bot, and find its ID as in step 5.
@@ -493,7 +498,9 @@ it marks an added person with ⚠. Alerts, such as a stolen bot token, go
 to each person. If a message cannot reach one person (for example, that
 person did not send `/start`, or blocked the bot), the request still
 goes to the others, and the audit log gets an `error` entry with that
-user ID. If it reaches nobody, the request is denied.
+user ID. If it reaches nobody, the request is denied. After each start,
+the broker also asks Telegram whether the bot can write to each person of
+`user_ids`, and sends an alert to the others when it cannot.
 
 ### Approvers of a block
 
@@ -2452,8 +2459,9 @@ One `pullgate bootstrap --recipe` command sets up one or both
 - `summary.sh` runs as the check user. Its output is the change list in
   the question: `nodkey broker config-diff --short --max-chars 1200` from
   the live config in `/etc/nodkey`: these are the files that Apply
-  replaces. When a reload cannot take the change, its first line
-  is `⚠ needs a broker restart: short grants end`.
+  replaces. When a reload cannot take the change, the line
+  `⚠ needs a broker restart: short grants end` comes before the list. The
+  changes of the approvers are also at the top of the question.
 - `apply.sh` runs as root after your tap. It checks the new files again,
   with the names of the credentials, and the parts of the gate again, and
   installs both in `/etc/nodkey`.
@@ -2505,11 +2513,13 @@ commit that changes them could send a credential to another server, or
 approve its own requests.
 
 - `listen`, `tls_key`, and the paths of `known_hosts` and `audit_log`;
-- `[telegram]` and `[ntfy]`: the approvers and their names, the bot, the
-  server, the topics and the token file. Only `timeout` and `ssh_timeout`
+- `[telegram]` and `[ntfy]`: the approvers and their names (but see
+  [Approvers from the config repo](#approvers-from-the-config-repo)), the
+  bot, the notice chat, the server, the topics and the token file. Only `timeout` and `ssh_timeout`
   may come from a commit: they say how long a request waits, not who may
   approve it. A commit that changes one of them and another key of the
-  section is refused. The broker that runs must be as new as the recipe:
+  section is refused (but for the approvers, when you let commits change
+  them). The broker that runs must be as new as the recipe:
   an older one refuses the reload, and the old files go back
   (`nodkey_restart: false` can leave an old one running: restart it
   first);
@@ -2531,6 +2541,78 @@ change into more commits.
 
 Make such a change by hand (see the way back below), then commit the
 same files to the repo.
+
+#### Approvers from the config repo
+
+By default, only root on the broker host can add or remove an approver.
+You can let commits do it. **Then whoever can tap Apply decides who
+approves every request**, and only your reading of the question stops a
+commit that adds a wrong person. Turn it on only if each person who can
+tap Apply may decide that.
+
+1. Update nodkey first, then the recipe, both to a version that has this
+   (newer than 0.14.0). An older recipe takes the line below for an
+   error, so remove the line before you go back to one. With an older
+   nodkey, the recipe refuses a change of the approvers.
+2. As root on the broker host, add this line to
+   `/etc/pullgate-recipes/nodkey-broker/settings.toml` (owned by root,
+   mode 0644). No commit of the config repo can change this file:
+
+   ```toml
+   approvers_from_repo = true
+   ```
+
+To add a person:
+
+1. The person opens the broker's bot, taps **Start** and sends `/id`. They
+   tell you the number in person or on a call.
+2. Commit the new ID in `user_ids` and the new name in `names`.
+3. In the question, compare the name and the number of the `⚠` line with
+   what the person told you, then tap **Apply**:
+
+   ```text
+   ⚠ [telegram] user_ids: new approver "Bea" (223456789); this person can approve every request
+   ```
+
+   When blocks name other `approvers`, the line says so: `, but not of
+   access "ana-laptop"`. A person whom you did not expect: tap **Skip**.
+   **Only the number counts**: two names can look the same.
+
+To remove a person, commit the list without them. A commit can remove
+anyone, also the first person of the list and yourself, but at least one
+approver must stay: the list may not be empty. When the first person
+changes, the question says who can end all grants with one tap now. Then
+also remove the person from the notice group and from each group of a
+`request_chat_id`: a member reads every message there. When the notices
+go to the private chat of that person, a `⚠` line says so; change
+`notice_chat_id` on the host.
+
+What a commit still cannot do:
+
+- change or remove the name of a person who stays, or give the name of a
+  person who left to a new one in the same commit: a block can name its
+  `approvers` by these names. To rename a person, remove them with one
+  commit and add them with the next one. A name with two spaces in a row,
+  or with a letter that does not show, is refused too. When the host has
+  such a name, change it there first;
+- change `notice_chat_id`, the token file or the channel. A broker with
+  one approver needs `notice_chat_id` before a second one: set it once,
+  on the host, commit the same change and tap **Apply**. The next commit
+  can add a person. Without it, the notices go to the one approver. A commit
+  can then replace that person only with `notice_chat_id` set to their
+  user ID, so that person still gets the notices until you change it on
+  the host;
+- make more than 10 changes of the approvers at once: the question could
+  not show them all.
+
+When you change the approvers by hand on the host, wait until no apply
+runs, and commit the same change next. The question for it lists the
+change too. Until then, every commit with other approvers than the host is
+refused, also one whose question is already open: so no tap brings back a
+person whom you removed. When such a commit is refused after your tap, or the
+commit of your change fails, the way back is refused too, and pullgate
+says that the instance is broken. The broker goes on with the files of
+the host. Push a new commit that has the approvers of the host.
 
 #### The config repo
 
@@ -2653,7 +2735,8 @@ tap **Apply**:
   Read it as any other `⚠` line.
 
 pullgate reports each apply, rollback and failure on its bot. After a
-failed rollback, the instance is paused: the broker host needs root.
+failed rollback, the instance is broken: look at the broker host as root.
+pullgate then asks only about a newer commit that fixes it.
 The way back by hand: `pullgate status nodkey-broker --pause` first, so
 that pullgate does not undo the edit; then edit `/etc/nodkey` and run
 `nodkey broker reload` or `systemctl restart nodkey`; then commit the
@@ -2703,7 +2786,9 @@ in the git history for good. Older age versions do not know it.
    wrote it with the defaults. `credential_with_key` is the
    `--with-key` of each new `.cred` (`host+tpm2` or `host`, see
    [Encrypted credentials](#encrypted-credentials)). `credential_signers`
-   is below. The repo can never change this file.
+   is below, and `approvers_from_repo` is in
+   [Approvers from the config repo](#approvers-from-the-config-repo). The
+   repo can never change this file.
 
 The names are the names of the `LoadCredentialEncrypted=NAME:` lines of
 the unit (or a drop-in) whose file is `/etc/nodkey/credentials/NAME.cred`,

@@ -315,6 +315,9 @@ type brokerParts struct {
 	// the senders of the alerts read it.
 	alertsDone chan struct{}
 	alertsStop chan struct{}
+	// reachDone is closed when tellUnreached ended, and stopReach stops it.
+	reachDone chan struct{}
+	stopReach context.CancelFunc
 
 	// started is true once the broker_started entry is on disk.
 	started bool
@@ -493,6 +496,7 @@ func (b *brokerParts) start(ctx context.Context, path string) error {
 	b.started = true
 	b.startRun(core)
 	b.sendAlerts(ch.alert)
+	b.tellUnreached(ch)
 	b.startCheck(ch.inform, ch.loud)
 	b.serve(srv, ln)
 	b.log.Info("nodkey broker: listening; the broker is ready", slog.String("address", ln.Addr().String()))
@@ -629,6 +633,55 @@ func (b *brokerParts) startCheck(notice, loud broker.NoticeFunc) {
 		"and then every 24 hours")
 }
 
+// tellUnreached asks Telegram, once after the start, whether the bot can
+// write to each approver of [telegram] user_ids. If not, the others get an
+// alert: a new approver who never sent /start to the bot would else get no
+// request in the private chat, and nobody would know. When nobody can be
+// reached, the notice chat gets it, without names and IDs: a person who is
+// no approver now can still read there. It runs on its own and delays nothing. With
+// user_id, there is nobody else to tell.
+func (b *brokerParts) tellUnreached(ch *channel) {
+	tg := b.cfg.Telegram
+	if ch.unreached == nil || tg.List == nil {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	b.stopReach = cancel
+	b.reachDone = make(chan struct{})
+	go func() {
+		defer close(b.reachDone)
+		defer func() {
+			if recover() != nil {
+				b.log.Error("nodkey broker: the check of the approvers panicked; the panic value is not logged; " +
+					"the broker goes on without it")
+			}
+		}()
+		ids := ch.unreached(ctx)
+		if len(ids) == 0 {
+			return
+		}
+		who := make([]string, len(ids))
+		for i, id := range ids {
+			who[i] = strconv.FormatInt(id, 10)
+			if name := tg.ApproverName(id); name != who[i] {
+				who[i] = name + " (" + who[i] + ")"
+			}
+		}
+		msg := "Telegram refused a test: the bot cannot write to approver " + strings.Join(who, ", ") + " in the private chat, so no request and no alert arrives there. " +
+			"Fix: this person opens the bot in Telegram and sends /start, or unblocks it."
+		err := ch.alert(ctx, msg)
+		if err != nil {
+			err = ch.loud(ctx, "nodkey: Telegram refused a test: the bot cannot write to one or more approvers in the private chat, "+
+				"so no request and no alert arrives there. Fix: each approver opens the bot in Telegram and sends /start, or "+
+				"unblocks it. The log of the broker has their user IDs.")
+		}
+		if err != nil {
+			b.log.Warn("nodkey broker: cannot tell anyone that the bot cannot write to an approver",
+				slog.String("error", err.Error()))
+		}
+	}()
+}
+
 // sendAlerts sends the alert messages that waited for the approver with
 // send, each in a goroutine of its own. So their tries run at the same
 // time: a slow try of one alert does not delay the others, and the stop
@@ -762,7 +815,7 @@ func errText(err error) string {
 }
 
 // stop ends the parts that start made, in this order (DESIGN.md section
-// 15): the check for a newer release; the approver's Run, so the polling
+// 15): the check of the approvers; the check for a newer release; the approver's Run, so the polling
 // stops and its connection is closed; the service, which ends the
 // requests in progress and waits for them; the server; the alert messages
 // of the start; the stores; and last the broker_stopped entry and the
@@ -776,6 +829,12 @@ func (b *brokerParts) stop(deadline time.Time) (runErr error, clean bool) {
 	clean = true
 	if b.alertsStop != nil {
 		close(b.alertsStop) // no more tries again of an alert of the start
+	}
+	if b.stopReach != nil {
+		b.stopReach() // a call to Telegram that runs now is cancelled
+		if !waitUntil(b.reachDone, deadline) {
+			return nil, b.late("the check of the approvers")
+		}
 	}
 	if b.stopCheck != nil {
 		b.stopCheck() // the wait, a lookup or a notice that runs now is cancelled

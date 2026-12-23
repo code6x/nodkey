@@ -654,3 +654,44 @@ func TestTeamUnknownMessageLosesButtons(t *testing.T) {
 	default:
 	}
 }
+
+// TestUnreached: the approvers to whom Telegram says the bot cannot write
+// are in the list, in the order of the config. A limit, an error of
+// Telegram and a good answer are not. No message goes out.
+func TestUnreached(t *testing.T) {
+	forbidden := fakeReply{http.StatusForbidden, `{"ok":false,"error_code":403,"description":"Forbidden: bot can't initiate conversation with a user"}`}
+	notFound := fakeReply{http.StatusBadRequest, `{"ok":false,"error_code":400,"description":"Bad Request: chat not found"}`}
+	limited := fakeReply{http.StatusTooManyRequests, `{"ok":false,"error_code":429,"description":"Too Many Requests: retry after 1","parameters":{"retry_after":1}}`}
+	page400 := fakeReply{http.StatusBadRequest, "<html>400</html>"}
+	page403 := fakeReply{http.StatusForbidden, "<html>403</html>"}
+	down := fakeReply{http.StatusBadGateway, `{"ok":false,"error_code":502,"description":"Bad Gateway"}`}
+	for _, c := range []struct {
+		name    string
+		replies map[int64]fakeReply
+		want    []int64
+	}{
+		{"all reached", nil, nil},
+		{"one never sent /start", map[int64]fakeReply{secondID: forbidden}, []int64{secondID}},
+		{"nobody", map[int64]fakeReply{approverID: notFound, secondID: forbidden, cemID: forbidden}, []int64{approverID, secondID, cemID}},
+		{"no clear answer", map[int64]fakeReply{approverID: limited, secondID: down, cemID: forbidden}, []int64{cemID}},
+		{"a page that is not from Telegram", map[int64]fakeReply{approverID: page400, secondID: page403}, nil},
+		{"an answer without a code", map[int64]fakeReply{approverID: {http.StatusForbidden, "{}"}, secondID: {http.StatusForbidden, `{"ok":false}`}, cemID: {http.StatusForbidden, "null"}}, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFake(t)
+			e := newEnvWithConfig(t, f, threeNamed())
+			f.mu.Lock()
+			f.chatReplies = c.replies
+			f.mu.Unlock()
+			if got := e.a.Unreached(context.Background()); !slices.Equal(got, c.want) {
+				t.Errorf("unreached %v, want %v", got, c.want)
+			}
+			if n, m := len(f.callsOf("sendChatAction")), len(f.callsOf("sendMessage")); n != 3 || m != 0 {
+				t.Errorf("%d chat actions and %d messages, want 3 and 0", n, m)
+			}
+			if strings.Contains(e.logs.String(), f.token) {
+				t.Error("the token leaked")
+			}
+		})
+	}
+}

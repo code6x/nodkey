@@ -28,14 +28,20 @@ func pgNtfy(server, token string) [2]string {
 }
 
 // refused fails the test unless check.sh and apply.sh both refuse the
-// config, and nothing changed on the host.
+// config, and nothing changed on the host. The last applied commit is the
+// live config.
 func (e *pgEnv) refused(t *testing.T, cfg, knownHosts string) {
 	t.Helper()
 	before, calls := e.liveSum(t), e.calls(t)
+	live, err := os.ReadFile(filepath.Join(e.etc, "broker.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := e.pgTree(t, "refused-old", string(live))
 	tree := e.pgTree(t, "refused", cfg)
 	pgWrite(t, filepath.Join(tree, "known_hosts"), knownHosts)
 	for _, script := range []string{"check.sh", "apply.sh"} {
-		if code, out := e.run(t, script, tree, ""); code == 0 {
+		if code, out := e.run(t, script, tree, old); code == 0 {
 			t.Errorf("%s took the commit:\n%.2000s", script, out)
 		}
 	}
@@ -151,6 +157,7 @@ func TestPullgateGateLines(t *testing.T) {
 		{`⚠ the approval channel: changed from [telegram] to [ntfy] (server "https://ntfy.example.com")`, deny},
 		{`  [telegram] names: approver 111 is shown as "Bea", not "Ana"`, deny},
 		{`⚠ [telegram] user_ids: approver 333 added; this person can approve every request`, deny},
+		{`⚠ [telegram] user_ids: new approver 333; this person can approve every request`, deny},
 		{`⚠ [telegram] token_file: changed from "/a" to "/b"`, deny},
 		{`⚠ [ntfy] server: changed from "https://a.example.com" to "https://b.example.com"`, deny},
 		{`⚠ [telegram] timeout: new`, deny},

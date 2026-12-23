@@ -42,6 +42,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"net/http"
 	"os"
 	"slices"
 	"strings"
@@ -90,6 +91,9 @@ const refusedTapsPerMinute = 20
 const (
 	// alertTimeout bounds Alert, also when its context has no deadline.
 	alertTimeout = 30 * time.Second
+	// reachTimeout bounds the call to Telegram for one approver in
+	// Unreached.
+	reachTimeout = 10 * time.Second
 	// changedAlertEvery is the shortest time between two alerts about a
 	// message that someone else changed.
 	changedAlertEvery = 10 * time.Minute
@@ -187,6 +191,12 @@ type Approver struct {
 	// (SetGrantSource).
 	listed map[int64][]time.Time
 	source func() []approval.GrantInfo
+	// ids holds when the newest answers to /id were sent, to anyone.
+	ids []time.Time
+	// idBusy is true while an answer to /id is on its way, and idWait
+	// waits for it.
+	idBusy atomic.Bool
+	idWait sync.WaitGroup
 	// allKey is the random value in the Revoke all button of the newest
 	// answer to /grants, and allMsg is that answer. "" when no such
 	// button counts: a new answer, or a tap that counted, ends the old
@@ -773,6 +783,36 @@ func (a *Approver) Alarm(ctx context.Context, al approval.Alarm) error {
 		ParseMode:          "HTML",
 		LinkPreviewOptions: noPreview,
 	}, nil)
+}
+
+// Unreached returns the approvers to whom the bot cannot write, in the
+// order of the config: Telegram says that the person never sent /start to
+// the bot, or blocked it. It asks with the chat action "typing" to each
+// (sendChatAction): that sends no message, and getChat does not say it,
+// because it also finds a person whom the bot knows only from a group. An
+// approver about whom Telegram gives no clear answer, such as when it is
+// down, is not in the list; the log says so.
+func (a *Approver) Unreached(ctx context.Context) []int64 {
+	errs := make([]*apiError, len(a.approvers))
+	var wg sync.WaitGroup
+	for i, user := range a.approvers {
+		wg.Go(func() {
+			errs[i] = a.api.callOnce(ctx, "sendChatAction", chatActionParams{ChatID: user, Action: "typing"}, nil, reachTimeout)
+		})
+	}
+	wg.Wait()
+	var out []int64
+	for i, e := range errs {
+		if e == nil {
+			continue
+		}
+		a.log.LogAttrs(ctx, slog.LevelWarn, "telegram: the bot may not be able to write to one approver",
+			slog.Int64("user_id", a.approvers[i]), slog.String("error", e.Error()))
+		if e.refused && (e.code == http.StatusBadRequest || e.code == http.StatusForbidden) {
+			out = append(out, a.approvers[i])
+		}
+	}
+	return out
 }
 
 // Alert sends msg to the approver's private chat, with a sound, for a

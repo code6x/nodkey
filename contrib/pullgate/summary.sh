@@ -12,6 +12,14 @@ set -u
 new=${PULLGATE_TREE:?PULLGATE_TREE is not set; pullgate sets it}
 old=${PULLGATE_OLD_TREE:-}
 
+# The changes of the approvers, for the head of the question: the list
+# below can be cut. They are from the last applied commit: apply.sh takes a
+# commit only when the live approvers are the ones of that commit or of the
+# new one. So these lines are right for both, also when root changes the
+# approvers by hand while the question is open.
+nkp_approver_lines "${old:-$NKP_ETC}" "$new" ||
+	echo "WARN: cannot list the changes of the approvers since the last applied commit; read [telegram] in the commit"
+
 # The credentials, by name only (lib.sh, nkp_creds_summary). A new
 # value needs a restart: systemd loads a credential only at the start.
 creds=

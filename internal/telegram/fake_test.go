@@ -233,7 +233,7 @@ func (f *fakeTelegram) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if q := f.replies[method]; len(q) > 0 {
 		reply = &q[0]
 		f.replies[method] = q[1:]
-	} else if r, ok := f.chatReplies[call.num("chat_id")]; ok && method == "sendMessage" {
+	} else if r, ok := f.chatReplies[call.num("chat_id")]; ok && (method == "sendMessage" || method == "sendChatAction") {
 		reply = &r
 	} else {
 		// Telegram has the message, or the edit, even when its answer
@@ -277,7 +277,7 @@ func (f *fakeTelegram) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"text": "the text",
 		})
 		writeBody(w, http.StatusOK, `{"ok":true,"result":`+string(msg)+`}`)
-	case "answerCallbackQuery":
+	case "answerCallbackQuery", "sendChatAction":
 		writeBody(w, http.StatusOK, `{"ok":true,"result":true}`)
 	case "getChat":
 		// A supergroup by default; a test can answer otherwise with reply.
