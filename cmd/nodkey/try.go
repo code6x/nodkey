@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -26,10 +27,16 @@ import (
 	"github.com/code6x/nodkey/internal/transport"
 )
 
-// tryDirName is the directory of the trial, in $XDG_RUNTIME_DIR or else
-// in the user's cache directory. Its path is fixed, so that nodkey try run
-// finds the trial without a flag or a variable.
-const tryDirName = "nodkey-try"
+// tryDirName is the directory of the trial, in $XDG_RUNTIME_DIR or in the
+// user's cache directory. In the home directory it is tryHomeDirName. See
+// tryDir.
+const (
+	tryDirName     = "nodkey-try"
+	tryHomeDirName = ".nodkey-try"
+)
+
+// tryRuntimeVar is the variable with the first place for the trial.
+const tryRuntimeVar = "XDG_RUNTIME_DIR"
 
 // The files in the directory of the trial.
 const (
@@ -65,8 +72,10 @@ nodkey try starts a trial broker on 127.0.0.1, with a test store of three
 fake secrets: demo-token, demo-password and demo-api-key. Their values are
 random and start with TRY-. It asks for each request in its own terminal:
 Approve once, Approve N min, or Deny. A request with no answer expires and
-is denied. Its files are in a new directory, $XDG_RUNTIME_DIR/nodkey-try
-(or the cache directory of the user), and Ctrl-C removes them.
+is denied. Its files are in a new directory, and Ctrl-C removes them. It is
+the first of these that only you can write to: $XDG_RUNTIME_DIR/nodkey-try,
+~/.cache/nodkey-try (or in $XDG_CACHE_HOME), ~/.nodkey-try. Use the same
+XDG_RUNTIME_DIR in both terminals.
 
 nodkey try run is nodkey run with the client config of the trial. Run it
 in a second terminal while nodkey try runs. It never reads
@@ -147,21 +156,71 @@ func (t *tryLines) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// tryDir returns the path of the directory of the trial. Its parent must
-// exist: nodkey try makes nothing outside of it.
+// tryDir returns the path of the directory of the trial: in
+// $XDG_RUNTIME_DIR, in the user's cache directory, or in the home
+// directory. It takes only a place that exists and passes the check of the
+// directories of a key file (config.CheckParentDirs): nodkey try makes
+// nothing outside of its directory, and changes no mode.
+//
+// $XDG_RUNTIME_DIR is always used when it passes. Of the other two, the one
+// that holds the directory of a trial comes first. So nodkey try run finds
+// the trial also when another program made ~/.cache after the start.
 func tryDir() (string, error) {
-	base := os.Getenv("XDG_RUNTIME_DIR")
-	if base == "" {
-		d, err := os.UserCacheDir()
-		if err != nil {
-			return "", errors.New("neither XDG_RUNTIME_DIR nor the cache directory of the user is known")
+	cache, cacheErr := os.UserCacheDir()
+	home, homeErr := os.UserHomeDir()
+	first := ""
+	var refused []string
+	for _, p := range []struct {
+		what, base, name string
+		err              error
+	}{
+		{tryRuntimeVar, os.Getenv(tryRuntimeVar), tryDirName, nil},
+		{"the cache directory", cache, tryDirName, cacheErr},
+		{"the home directory", home, tryHomeDirName, homeErr},
+	} {
+		dir := filepath.Join(p.base, p.name)
+		err := p.err
+		if err == nil {
+			err = checkTryBase(p.base, dir)
 		}
-		base = d
+		if err != nil {
+			refused = append(refused, fmt.Sprintf("%s: %s", p.what, err))
+			continue
+		}
+		if p.what == tryRuntimeVar {
+			return dir, nil
+		}
+		if _, err := os.Lstat(dir); err == nil {
+			return dir, nil
+		}
+		if first == "" {
+			first = dir
+		}
+	}
+	if first == "" {
+		return "", fmt.Errorf("no private directory for the files of the trial (%s); fix one of these, or set XDG_RUNTIME_DIR, "+
+			"in both terminals, to a directory of yours where group and others cannot write, also not in a directory above it",
+			strings.Join(refused, "; "))
+	}
+	return first, nil
+}
+
+// checkTryBase checks that base can hold dir, the directory of the trial.
+func checkTryBase(base, dir string) error {
+	if base == "" {
+		return errors.New("is not set")
 	}
 	if !filepath.IsAbs(base) {
-		return "", errors.New("the directory for the trial is not an absolute path")
+		return errors.New("is not an absolute path")
 	}
-	return filepath.Join(base, tryDirName), nil
+	if err := config.CheckParentDirs(dir); err != nil {
+		return err
+	}
+	const writeAndSearch = 0x2 | 0x1 // W_OK and X_OK
+	if err := syscall.Access(base, writeAndSearch); err != nil {
+		return fmt.Errorf("%s: you cannot write to it: %w", base, err)
+	}
+	return nil
 }
 
 // trial is a running trial.

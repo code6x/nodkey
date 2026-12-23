@@ -4680,10 +4680,18 @@ that this machine does not have is 77. A job should ask when it is
 planned, not when it runs.
 
 `nodkey try` is a trial on one machine, as a normal user: no root, no
-systemd, no config file and no store account. It makes the directory
-`$XDG_RUNTIME_DIR/nodkey-try` (or `nodkey-try` in the cache directory of
-the user, when `XDG_RUNTIME_DIR` is not set), mode 0700. The parent must
-exist; nodkey try writes nothing outside of this directory. The
+systemd, no config file and no store account. It makes one directory,
+mode 0700: `nodkey-try` in `$XDG_RUNTIME_DIR`, else `nodkey-try` in the
+cache directory of the user, else `.nodkey-try` in the home directory. It
+takes the first of these places that exists, that the user can write to,
+and that passes the check of the directories of a key file (section 14),
+so group and others cannot write there. Of the cache and the home
+directory, one that already holds the directory of a trial comes first,
+so `nodkey try run` still finds the trial when another program makes the
+cache directory after the start. Both terminals need the same
+`XDG_RUNTIME_DIR`. If no place passes, it exits with 1, and says why for each one.
+nodkey try writes nothing outside of its directory, and never makes or
+changes the directory that holds it. The
 directory holds a lock file, the broker's and the client's TLS keys, the
 client config, the audit log and the broker's log. The broker config is
 made in memory, not read from a file. Then nodkey try runs the real

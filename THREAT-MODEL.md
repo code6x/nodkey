@@ -1444,7 +1444,8 @@ must never take answers from a terminal.
   client cannot reach the trial broker: the trial knows only its own
   client key.
 - Its files are in one directory, mode 0700, that it removes when it
-  stops. Each message of `nodkey try` says `TRY MODE`, and each line that
+  stops. It makes this directory only where group and others cannot
+  write, and otherwise does not start. Each message of `nodkey try` says `TRY MODE`, and each line that
   `nodkey try run` prints starts with `TRY MODE`, so a person does not take
   the trial for a setup. The trial allows no scheduled and no standing grant.
 
