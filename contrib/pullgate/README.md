@@ -20,7 +20,7 @@ config from git with pullgate" and "The host instance".
 | `pullgate-recipe.toml` | - | the manifest: the two instances, their templates and their setup; the build writes the version |
 | `nodkey-broker.toml.in` | - | the template of `/etc/pullgate/nodkey-broker.toml` |
 | `nodkey-host.toml.in` | - | the template of `/etc/pullgate/nodkey-host.toml` |
-| `setup.sh` | root | the setup of an instance at the bootstrap: the checks that were steps by hand |
+| `setup.sh` | root | the setup of an instance at the bootstrap: the checks that were steps by hand; for the host instance on a host with no nodkey, the install of nodkey |
 | `check.sh` | check user | broker config: checks a new commit |
 | `summary.sh` | check user | broker config: the change list in the question |
 | `apply.sh` | root | broker config: installs the two files, and the changed credentials of `credentials/`, and reloads or restarts the broker; puts the old files back on a failure |
@@ -38,6 +38,20 @@ Both `apply` commands take one lock, so the two instances never restart
 the broker at the same time. A new version moves both instances to the
 recipe of that version only after its playbook passed.
 
+**A new host.** On a host with no nodkey, the setup of the host instance
+installs nodkey: it gets and checks the Ansible recipe of its own version
+(`host-get-recipe.sh`), runs `broker-host.yml` with no broker config, and
+checks the version and the unit. It does not start the broker. The
+credentials, the first `broker.toml` and the first start stay steps by
+hand. Until the broker runs, `host-check.sh` fails each commit, so no
+question comes. When the check cannot ask systemd, the question says what
+Apply needs, and `host-apply.sh` stops before any change. The order: the
+host instance alone, the broker by hand, the first Apply, then the broker
+config instance with `--add` (docs/setup.md, "Set up a new host"). The setup of the broker config
+instance refuses a host with no nodkey. So `pullgate-recipe.toml` does not
+name `nodkey` in `requires`: pullgate checks the programs of all instances
+before any setup runs.
+
 **A takeover.** The host instance also sets up on a host whose nodkey A
 is older than the recipe B, from 0.8.0 on (never a newer one). Until its
 first Apply updates nodkey to B, its scripts run `check-data` of the
@@ -49,7 +63,8 @@ instance, which needs the recipe of the installed version (docs/setup.md,
 "Take over a host with an older nodkey").
 
 Tests: `contrib_pullgate_linux_test.go`,
-`contrib_pullgate_host_linux_test.go` and
+`contrib_pullgate_host_linux_test.go`,
+`contrib_pullgate_newhost_linux_test.go` and
 `contrib_pullgate_takeover_linux_test.go` at the root of the module, and
 `test/ci.sh`: `pullgate bootstrap --recipe` of a pinned pullgate
 release on a test build, in a Debian 13 container with systemd, with a
@@ -69,4 +84,13 @@ OLD: the first Apply gets it from GitHub with `nodkey update` of OLD.
 ```sh
 sh scripts/build-release.sh 0.13.0 /tmp/dist
 sh contrib/pullgate/test/ci.sh /tmp/dist 0.13.0 0.8.0
+```
+
+With `new-host` as the third argument, it runs `test/newhost.sh`: a host
+with no nodkey. The version must be a published release here too: the
+setup installs it from GitHub.
+
+```sh
+sh scripts/build-release.sh 0.14.0 /tmp/dist
+sh contrib/pullgate/test/ci.sh /tmp/dist 0.14.0 new-host
 ```
