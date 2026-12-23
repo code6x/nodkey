@@ -208,7 +208,8 @@ the broker never edits a message while its request waits (T6). A Deny
 there still counts: a Deny is safe whatever the message shows. A second
 tap does not change the result that a message shows, and after a
 restart, the broker only removes the buttons of an old message and keeps
-its text.
+its text. The message of a grant that opened again is different: it keeps
+or gets its **Revoke** button, and shows the end of the grant (T59).
 Risk that remains: none known.
 
 **T5. Someone else presses the button.**
@@ -2478,17 +2479,27 @@ would be open again.
   the phone or updates a message. A crash before that leaves the grant
   open, and the phone shows no answer to the tap. The notice after the
   start lists the grant.
-- **A use needs its proof.** A use counts only with a `secret_sent` or
-  `signed` entry after it, so a crash gives no extra use.
+- **Uses.** A use of a scheduled grant counts with its `grant_used`
+  entry, also when nothing was sent for it. A use of a standing grant
+  counts only with a `secret_sent` or `signed` entry after it: a crash
+  before that entry gives this one use back, because the client got no
+  secret and no new token.
 - **The approvers of now.** A person who left `user_ids` or the
   `approvers` of a block, or a higher `required_approvals`, while the
   broker was stopped: a grant opens only when the approvals in the log
   are still enough for the config of now. A grant of a request in parts
   opens only when every part was approved.
-- **A cut right after a use** (a gap, issue 246). `secret_sent` and
-  `signed` do not move the head, so a log that is cut right after the
-  `grant_used` of the last use matches it, and gives that one use back.
-  It needs write access to the log.
+- **A cut right after a use.** The `secret_sent` or `signed` entry of a
+  use of a scheduled or standing grant moves the head, so a log that is
+  cut between it and its `grant_used` does not match the head file.
+- **The Revoke button of a grant from before.** It works from the message
+  that the `decision` names. The message must be in the private chat
+  of an approver of now, or in the group chat of its block, and the tap
+  must pass every check of section 7 of DESIGN.md. Someone who can write
+  to the log and the head file can name another message: then the button
+  fails, and the broker writes the end of the grant on that other message
+  of its own, over its buttons. That takes no right from the person:
+  `nodkey revoke --all` still ends every grant.
 - **A name that means something else now** (a gap, issue 246). The log
   holds names, not store items or key fingerprints. When `[secret.NAME]`,
   a key file or a host key changes while the broker is stopped, a grant

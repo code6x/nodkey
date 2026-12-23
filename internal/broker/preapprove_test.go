@@ -107,6 +107,9 @@ func TestPreapprove(t *testing.T) {
 		if used := events[1].(audit.GrantUsed); used.GrantID != ans.ID {
 			t.Errorf("grant_used names the grant %q, want %q", used.GrantID, ans.ID)
 		}
+		if sent := events[len(events)-1].(audit.SecretSent); sent.GrantID != ans.ID {
+			t.Errorf("secret_sent names the grant %q, want %q", sent.GrantID, ans.ID)
+		}
 		if n := len(e.approver.Notices()); n != i+1 {
 			t.Errorf("%d notices, want %d", n, i+1)
 		}
@@ -134,6 +137,9 @@ func TestPreapproveKey(t *testing.T) {
 	mustEvents(t, events, "request grant_used:scheduled grant_ended:used_up signed")
 	if events[1].(audit.GrantUsed).GrantID != ans.ID {
 		t.Error("grant_used does not name the grant")
+	}
+	if events[3].(audit.Signed).GrantID != ans.ID {
+		t.Error("signed does not name the grant")
 	}
 	p := e.start(c, api.PathSign, e.signRequest(t, "web", "web-1", "deploy"))
 	e.waitAsked(2)

@@ -39,7 +39,8 @@ func (h Head) String() string { return h.Anchor.String() + " " + h.LogID.String(
 
 // makesGrant reports whether ev moves the head: an approving or renewing
 // decision of kind preapprove or standing, the start of its grant, a use of a scheduled or
-// standing grant (a standing use makes its next token), the end of such a
+// standing grant (a standing use makes its next token), the secret_sent or
+// signed entry of that use, which proves it, the end of such a
 // grant, a denied entry of such a request, or a grants_reset barrier. A use and an end move it too, so that
 // an older copy of the log, from before a revoke or a use, no longer
 // matches the head (THREAT-MODEL.md T59).
@@ -51,6 +52,10 @@ func makesGrant(ev Event) bool {
 		return e.Via == ViaStanding || e.Via == ViaScheduled
 	case GrantStarted:
 		return true
+	case SecretSent:
+		return e.GrantID != ""
+	case Signed:
+		return e.GrantID != ""
 	case GrantEnded:
 		return e.Kind.IsPreapprove()
 	case Denied:

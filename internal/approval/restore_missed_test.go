@@ -125,7 +125,7 @@ func TestRestoreNotUsed(t *testing.T) {
 			t.Fatalf("%d not used notices, want 1", len(got))
 		}
 		n := got[0]
-		if n.GrantID != id || n.UsesLeft != 2 || n.Uses != 3 || n.Client != "laptop" || n.Kind != audit.KindPreapprove ||
+		if n.GrantID != id || n.UsesLeft != 1 || n.Uses != 3 || n.Client != "laptop" || n.Kind != audit.KindPreapprove ||
 			n.ShortCode == "" || n.Once || !n.Expires.IsZero() || len(n.Secrets) != 1 || n.Secrets[0] != "github-token" ||
 			!n.From.Equal(noon) || !n.Until.Equal(noon.Add(2*time.Hour)) || n.Claim != (approval.Claim{}) {
 			t.Errorf("notice %+v", n)
@@ -176,9 +176,9 @@ func TestRestoreNotUsedLater(t *testing.T) {
 		e.clock.Advance(2*time.Hour + time.Second)
 		synctest.Wait()
 		n := e.fake.Notices()
-		if len(n) != 1 || n[0].GrantID != id || n[0].UsesLeft != 2 || n[0].Client != "laptop" ||
+		if len(n) != 1 || n[0].GrantID != id || n[0].UsesLeft != 1 || n[0].Client != "laptop" ||
 			len(n[0].Secrets) != 1 || n[0].Claim.Reason != "" {
-			t.Errorf("notices %+v; want one for the grant, with 2 uses left", n)
+			t.Errorf("notices %+v; want one for the grant, with 1 use left", n)
 		}
 	})
 }
