@@ -5,10 +5,12 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
+	"errors"
 	"log/slog"
 	"strconv"
 	"strings"
 
+	"github.com/code6x/nodkey/internal/approval"
 	"github.com/code6x/nodkey/internal/audit"
 )
 
@@ -25,6 +27,10 @@ const (
 	// tapRevokeAllFailed is shown when the broker could not end the
 	// grants. The broker's log and alert say why.
 	tapRevokeAllFailed = "Cannot end the grants. Run nodkey revoke --all on the broker host, as root."
+	// tapRevokeAllNotRecorded is shown when the grants ended, but the
+	// audit log does not have it (approval.ErrNotRecorded).
+	tapRevokeAllNotRecorded = "The grants ended, but the audit log could not record it. A restart may open them again. " +
+		"The alert says what to do."
 )
 
 // newAllKey returns a new random value for the Revoke all button, in the
@@ -97,9 +103,13 @@ func (a *Approver) revokeAllTap(ctx, tctx context.Context, q *callbackQuery) {
 	}
 	n, err := a.revokeAll()
 	if err != nil {
-		a.log.LogAttrs(ctx, slog.LevelError, "telegram: the Revoke all button could not end the grants",
+		a.log.LogAttrs(ctx, slog.LevelError, "telegram: the Revoke all button failed",
 			slog.String("error", err.Error()))
-		a.answerTap(tctx, q, tapRevokeAllFailed)
+		text := tapRevokeAllFailed
+		if errors.Is(err, approval.ErrNotRecorded) {
+			text = tapRevokeAllNotRecorded
+		}
+		a.answerTap(tctx, q, text)
 		return
 	}
 	a.answerTap(tctx, q, "Every grant ended: "+strconv.Itoa(n)+".")

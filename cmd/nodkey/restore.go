@@ -121,6 +121,8 @@ func resetText(c audit.ResetCause) string {
 		return "does not match its head file (it was cut, replaced, or an older copy was put back)"
 	case audit.ResetClock:
 		return "has entries later than the clock of this host (set the clock right)"
+	case audit.ResetBroken:
+		return "could not be written before this start, so the end of a grant may be missing in it (check the disk)"
 	case audit.ResetFormat:
 		return "has an entry that this version of nodkey cannot read"
 	}

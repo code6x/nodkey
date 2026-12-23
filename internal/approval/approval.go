@@ -119,6 +119,10 @@ type Core struct {
 	// watchGrants hands them to onEnded.
 	endedQueue []audit.GrantEnded
 	onEnded    func(audit.GrantEnded)
+	// endedMu is held while deliverEnded hands entries out, so that a
+	// second call returns only when the entries of the first are written
+	// too. Take it before mu.
+	endedMu sync.Mutex
 	// alarmQueue holds the missed-window alarms, until watchGrants writes
 	// and sends them.
 	alarmQueue []missedAlarm
@@ -135,6 +139,7 @@ type Core struct {
 	msgQueue  []msgUpdate
 	grantWake chan struct{} // wakes watchGrants; it has room for one
 	decisions uint64        // counts the answers that counted
+	revokedAt uint64        // decisions at the last RevokeAll: no approval up to it starts a grant
 	running   bool          // Run has started
 	stopped   bool          // Run has returned: no answer can come any more
 	restored  bool          // Restore has run

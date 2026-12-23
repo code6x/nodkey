@@ -148,8 +148,9 @@ type fakeAudit struct {
 	events  []audit.Event
 	failOn  func(audit.Event) error // if set, Append fails with its error
 	broken  error
-	gate    chan struct{} // if set, Append waits until it is closed
-	gated   chan struct{} // gets a value when an Append starts to wait at the gate
+	gate    chan struct{}          // if set, Append waits until it is closed
+	gateFor func(audit.Event) bool // if set, only these events wait at the gate
+	gated   chan struct{}          // gets a value when an Append starts to wait at the gate
 	panicOn func(audit.Event) bool
 	changed chan struct{}
 }
@@ -161,6 +162,9 @@ func newFakeAudit() *fakeAudit {
 func (f *fakeAudit) Append(ev audit.Event) (audit.Anchor, error) {
 	f.mu.Lock()
 	gate := f.gate
+	if f.gateFor != nil && !f.gateFor(ev) {
+		gate = nil
+	}
 	f.mu.Unlock()
 	if gate != nil {
 		select {
@@ -233,6 +237,8 @@ func (f *fakeAudit) waitFor(t testing.TB, n int) []audit.Event {
 // eventName returns the name of an event, as in the "event" field.
 func eventName(ev audit.Event) string {
 	switch e := ev.(type) {
+	case audit.GrantsReset:
+		return "grants_reset"
 	case audit.Request:
 		return "request"
 	case audit.Decision:

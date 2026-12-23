@@ -190,6 +190,9 @@ func (rq *request) grant(ctx context.Context, r *http.Request) {
 		rq.cancelled()
 		return
 	}
+	if rq.s.startHook != nil {
+		rq.s.startHook("before")
+	}
 	res.StartGrants()
 	if res.SkippedByReload() {
 		// A reload came after the checks: no grant started (DESIGN.md
@@ -198,6 +201,13 @@ func (rq *request) grant(ctx context.Context, r *http.Request) {
 		return
 	}
 	rq.ended = true
+	if !res.GrantStarted() {
+		// The end came, or a Deny or a RevokeAll came after the tap: the
+		// tap made no grant.
+		_, _ = rq.s.append(audit.Denied{Subject: rq.sub, Cause: audit.CauseLimit})
+		rq.answer(statusFor(audit.CauseLimit))
+		return
+	}
 	rq.answerJSON(api.GrantAnswer{Minutes: res.WindowMinutes})
 }
 
