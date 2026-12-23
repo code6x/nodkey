@@ -447,6 +447,10 @@ func TestPullgateHealthBinary(t *testing.T) {
 		}
 	})
 	t.Run("a replaced file with nodkey_restart false", func(t *testing.T) {
+		// health.sh reads nodkey_restart with PyYAML, and refuses without it.
+		if err := exec.CommandContext(t.Context(), "python3", "-I", "-c", "import yaml").Run(); err != nil {
+			skipOrFail(t, "python3 with PyYAML is missing: %v", err)
+		}
 		e := newPGEnv(t)
 		replace(t, start(t, e))
 		tree := filepath.Join(e.dir, "tree")
