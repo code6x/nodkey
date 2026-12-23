@@ -2465,7 +2465,7 @@ before the new grant exists; if it cannot be written, the Renew does not
 count. The warning message then becomes the message of the new grant, with
 its Revoke button. It shows the machine, the secrets or SSH key, the
 windows, the uses per window and the new dates. The new grant has no token.
-The next use of the old
+The next use of the old token gets the token of the new grant, and the
 old grant ends with cause
 `renewed`. If the old grant reaches its end first, it ends with cause
 `renewed` then, and its token passes to the new grant. If this happens
