@@ -6,11 +6,14 @@ package telegram
 
 import (
 	"context"
+	"fmt"
+	"html"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/code6x/nodkey/internal/api"
 	"github.com/code6x/nodkey/internal/approval"
 	"github.com/code6x/nodkey/internal/approval/approvaltest"
 	"github.com/code6x/nodkey/internal/audit"
@@ -241,5 +244,60 @@ func TestBlockWarnAndSummary(t *testing.T) {
 	calls = f.callsOf("sendMessage")[before:]
 	if len(calls) != 1 || calls[0].num("chat_id") != threeNamed().NoticeChatID {
 		t.Errorf("summary calls %d; want one to the notice chat", len(calls))
+	}
+}
+
+func TestLargePartsEnd(t *testing.T) {
+	for _, tc := range []struct {
+		answer audit.Answer
+		cause  audit.Cause
+		want   string
+	}{
+		{audit.AnswerApproveOnce, "", "approved once by"},
+		{audit.AnswerApproveWindow, "", "approved for 15 min by"},
+		{audit.AnswerDeny, "", "denied by"},
+		{"", audit.CauseExpired, "expired"},
+		{"", audit.CauseCancelled, "cancelled"},
+		{"", audit.CauseError, "broker stopped"},
+	} {
+		t.Run(tc.want, func(t *testing.T) {
+			f := newFake(t)
+			cfg := threeNamed()
+			for id := range cfg.List.Names {
+				cfg.List.Names[id] = strings.Repeat("A", 16)
+			}
+			env := newEnvWithConfig(t, f, cfg)
+			p := secretsPrompt()
+			p.Claim.Command = strings.Repeat("🚀", 500)
+			p.Parts = make([]approval.PartInfo, approval.MaxParts)
+			for i := range api.MaxSecrets {
+				part := &p.Parts[i%len(p.Parts)]
+				part.By, part.Answer, part.WindowMinutes = secondID, tc.answer, 15
+				part.Secrets = append(part.Secrets, fmt.Sprintf("%02d%s", i, strings.Repeat("a", config.MaxNameLen-2)))
+			}
+			for i, part := range p.Parts {
+				p.Part = i + 1
+				p.RequestID = testID(byte(i + 1))
+				p.Secrets = part.Secrets
+				shown, err := env.a.Ask(t.Context(), p)
+				if err != nil {
+					t.Fatal(err)
+				}
+				end := approval.Ending{Answer: tc.answer, Cause: tc.cause, By: approverID, At: noon, WindowMinutes: 15, Parts: &p.Parts}
+				if err := env.a.End(t.Context(), shown.ID, p, end); err != nil {
+					t.Fatal(err)
+				}
+			}
+			edits := f.callsOf("editMessageText")
+			if len(edits) != approval.MaxParts*len(cfg.List.UserIDs) {
+				t.Fatalf("got %d edits", len(edits))
+			}
+			for _, edit := range edits {
+				plain := html.UnescapeString(strings.NewReplacer("<code>", "", "</code>", "").Replace(edit.str("text")))
+				if utf16Len(plain) > maxTextUnits || !strings.Contains(plain, tc.want) || !strings.Contains(plain, "part 5:") || edit.field("reply_markup") != `{"inline_keyboard":[]}` {
+					t.Errorf("missing result, buttons remain or too long (%d units)", utf16Len(plain))
+				}
+			}
+		})
 	}
 }
