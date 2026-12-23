@@ -2539,7 +2539,8 @@ long grants.
     after the head is dropped. Other entries after the head, such as a
     use or an end, still count, so they can only take a grant away.
   - A `grants_reset` entry (section 9) is a barrier. Only the entries
-    after the last one are read.
+    after the last one count. An entry before it that does not decode
+    raises no alarm, but the chain must verify there too.
   - A use counts only when its `grant_used` is followed by a `secret_sent`
     or `signed` entry with the same `request_id`. So a crash right after a
     use gives no extra use.
@@ -2568,13 +2569,17 @@ long grants.
   approvals are not enough for the approvers of now; its client is gone; it is a renewal whose old grant ended without a
   handover, and the log has no end for it (cause `stopped`); the log does
   not verify or does not match the head file; the
-  wall clock is earlier than the time of the last entry; or an entry does
-  not decode (a format change). The last four drop every grant, the
+  wall clock is earlier than the time of the last entry, or of the last one
+  before the `log_recovered` and `broker_started` entries at the end of the
+  log; or an entry after the last
+  `grants_reset` does not decode (a format change). The last four drop every grant, the
   broker sends an alarm, and it writes `grants_reset` so the next start
   does not trust the bad log again.
 - **Windows missed while stopped** raise the missed-window alarm for a
   standing grant and the "not used" notice for a scheduled grant, so a gap
-  is seen. The stop time is the time of the last entry. A rebuilt standing
+  is seen. The stop time is the time of the last entry that is not
+  `log_recovered`: the start after a crash writes that one, with its own
+  time, before the rebuild. A rebuilt standing
   grant is scanned for missed windows from then, with the uses of the log,
   so a window used before the stop raises nothing. A scheduled grant whose
   end passed while the broker was stopped, with uses left, gets the "not
@@ -2669,7 +2674,8 @@ and the alarm comes. Run the job as its own system user (see
 **The log is an input at start.** Since issue 111 the broker reads the log
 at start to rebuild standing and scheduled grants (section 8, "Grants
 after a restart"). It reads it with a strict decoder: an unknown field or
-a bad value is an error, and that error drops every grant.
+a bad value in an entry after the last `grants_reset` is an error, and
+that error drops every grant.
 
 **The head file.** `audit.jsonl.head` is next to the log, mode `0600`. It
 holds the log ID, the `seq` and the hash of the last grant-making entry:

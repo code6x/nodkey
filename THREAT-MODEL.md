@@ -2445,7 +2445,10 @@ would be open again.
   alarm and writes `grants_reset`. Later starts read only after it, so the
   bad log is not trusted at the next start.
 - **Clock.** A wall clock earlier than the last entry rebuilds nothing, so
-  a clock set back does not make a grant last longer.
+  a clock set back does not make a grant last longer. After a crash with a
+  torn line, or a start that stopped early, the last entry before the
+  `log_recovered` and `broker_started` entries counts too: a start writes
+  these with its own clock.
 - **A use needs its proof.** A use counts only with a `secret_sent` or
   `signed` entry after it, so a crash gives no extra use.
 - **The approvers of now.** A person who left `user_ids` or the
@@ -2463,7 +2466,8 @@ would be open again.
   from before opens for the new one; a reload ends it. Only who can write
   the config of the broker host can do this. Run `nodkey revoke --all`
   before such a restart.
-- **Strict decoder.** An entry that does not decode drops every grant.
+- **Strict decoder.** An entry after the last `grants_reset` that does not
+  decode drops every grant.
   Claimed text never changes what is rebuilt.
 - **Emergency stop.** A restart no longer ends all grants. `nodkey revoke
   --all` and the **Revoke all** button end every grant, each with a
@@ -2479,7 +2483,8 @@ would be open again.
   scheduled grant whose end passed with uses left gets the "not used"
   notice. That notice has no claimed reason, as the log keeps none for
   it, and a rebuilt grant gets a new short code. The scan starts at the
-  last entry of the log, also an entry after the head. A forged last
+  last entry of the log that is not `log_recovered`, also an entry after
+  the head. A forged last
   entry can so hide a missed-window alarm, but it gives no use: a use
   still needs the rebuilt grant and its token. A scheduled grant whose
   end passed and whose client is gone from the config is dropped with
