@@ -4159,7 +4159,10 @@ the grants that the new config takes away.
    of `audit_log`: its process ID and start time, a count of reloads, the
    result (`started`, `loaded` or `refused`), the reason of a refusal, and
    the SHA-256 of the config file that it uses. It writes the file at the
-   start too. The file is written to a new name and then renamed, mode
+   start too, just before it logs `nodkey broker: listening; the broker
+   is ready`. So after this line, `nodkey broker reload` finds the file
+   of this start. When the broker cannot write the file, it logs an error
+   and goes on. The file is written to a new name and then renamed, mode
    0600.
 
 A reload never changes the limits of grants that exist: `[preapprove]`
@@ -4299,7 +4302,8 @@ it started before.
       network error or an answer that is not valid. A lookup that fails
       sends no notice.
 11. Only then does it read the connections on the `listen` address and
-    take requests.
+    take requests. Then it writes `reload-status.json`, and last it logs
+    that it is ready (section 14, "Reload").
 
 SIGHUP never stops it, also not during the start: once it is ready, a
 SIGHUP reloads the config (section 14, "Reload").
