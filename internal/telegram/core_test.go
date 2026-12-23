@@ -13,6 +13,7 @@ import (
 	"github.com/code6x/nodkey/internal/audit"
 	"github.com/code6x/nodkey/internal/claim"
 	"github.com/code6x/nodkey/internal/config"
+	"github.com/code6x/nodkey/internal/grantkey"
 )
 
 // These tests run the real approval core with the Telegram approver and a
@@ -56,12 +57,17 @@ func coreConfig() *config.Broker {
 // newCoreEnv starts a core with a Telegram approver for the fake f.
 func newCoreEnv(t *testing.T, f *fakeTelegram) *coreEnv {
 	t.Helper()
+	return newCoreEnvWithConfig(t, f, coreConfig())
+}
+
+func newCoreEnvWithConfig(t *testing.T, f *fakeTelegram, cfg *config.Broker) *coreEnv {
+	t.Helper()
 	e := newEnvFor(t, f)
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close) // after the cleanup below has stopped the core
 	e.a.api.base = srv.URL
 	clock := approvaltest.NewClock(noon)
-	core, err := approval.New(coreConfig(), e.a, approval.Options{Clock: clock})
+	core, err := approval.New(cfg, e.a, approval.Options{Clock: clock})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -610,5 +616,77 @@ func TestCoreGlobalNoticeLimit(t *testing.T) {
 	<-done
 	if asked.num("chat_id") != approverID || !asked.has("reply_markup") {
 		t.Errorf("the next use did not ask the person: %s", asked.Raw)
+	}
+}
+
+func TestCoreRenewedMessage(t *testing.T) {
+	cfg := coreConfig()
+	cfg.Standing = config.DefaultStanding()
+	s := cfg.Secrets["github-token"]
+	s.Rule.Standing = true
+	cfg.Secrets["github-token"] = s
+	f := newFake(t)
+	ce := newCoreEnvWithConfig(t, f, cfg)
+	ce.core.OnRenewed(func(audit.Decision) error { return nil })
+	token, err := grantkey.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch := ce.decide(&approval.Request{
+		Client: "laptop", Kind: audit.KindStanding, Secrets: []string{"github-token"},
+		Uses: 1, Windows: []approval.WindowSpec{{From: 3 * time.Hour, To: 5 * time.Hour}},
+		NotBefore: noon, NotAfter: noon.Add(8 * 24 * time.Hour), TokenHash: grantkey.Hash(token),
+	})
+	id, msg := ce.asked(t, 1)
+	f.tap(goodTap(msg, dataOnce+id))
+	r := waitResult(t, ch)
+	if !r.Allowed {
+		t.Fatal("standing grant was denied")
+	}
+	r.StartGrants()
+	ce.waitTimers(t, 1)
+	ce.clock.Advance(24*time.Hour + time.Minute)
+	var warning int64
+	f.waitFor("Renew button", func() bool {
+		for _, c := range f.callsOfLocked("sendMessage") {
+			if data := c.buttonData(); len(data) == 1 && data[0] == dataRenew+id {
+				warning = c.MsgID
+				return true
+			}
+		}
+		return false
+	})
+	// The grant watcher sets its next timer after recording the warning.
+	ce.waitTimers(t, 1)
+	f.tap(goodTap(warning, dataRenew+id))
+	var edit fakeCall
+	f.waitFor("edit of the warning", func() bool {
+		for _, c := range f.callsOfLocked("editMessageText") {
+			if c.num("message_id") == warning {
+				edit = c
+				return true
+			}
+		}
+		return false
+	})
+	for _, want := range []string{"machine: laptop", "secrets: github-token", "window: daily 03:00-05:00", "approved by you"} {
+		if !strings.Contains(edit.str("text"), want) {
+			t.Errorf("renewed message lacks %q", want)
+		}
+	}
+	if data := edit.buttonData(); len(data) != 1 || !strings.HasPrefix(data[0], dataRevoke) || data[0] == dataRevoke+id {
+		t.Error("expected Revoke for the new grant")
+	}
+}
+
+func TestRenewalStillChecksScope(t *testing.T) {
+	p := standingPrompt()
+	p.Once, p.Expires, p.TimeLeft = false, time.Time{}, 0
+	if checkPrompt(p, false) == nil {
+		t.Error("Ask accepted a renewal without buttons or expiry")
+	}
+	p.Windows[0] = "invalid"
+	if !strings.HasPrefix(endingText(p, approval.Ending{}).plain.String(), "This request has ended.") {
+		t.Error("ending showed an invalid window")
 	}
 }
