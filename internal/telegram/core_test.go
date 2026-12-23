@@ -638,13 +638,16 @@ func TestCoreRenewedMessage(t *testing.T) {
 		NotBefore: noon, NotAfter: noon.Add(8 * 24 * time.Hour), TokenHash: grantkey.Hash(token),
 	})
 	id, msg := ce.asked(t, 1)
+	// Standing grants also start a weekly summary timer. Wait for the
+	// request or grant timer in addition to that timer throughout.
+	ce.waitTimers(t, 2)
 	f.tap(goodTap(msg, dataOnce+id))
 	r := waitResult(t, ch)
 	if !r.Allowed {
 		t.Fatal("standing grant was denied")
 	}
 	r.StartGrants()
-	ce.waitTimers(t, 1)
+	ce.waitTimers(t, 2)
 	ce.clock.Advance(24*time.Hour + time.Minute)
 	var warning int64
 	f.waitFor("Renew button", func() bool {
@@ -657,7 +660,7 @@ func TestCoreRenewedMessage(t *testing.T) {
 		return false
 	})
 	// The grant watcher sets its next timer after recording the warning.
-	ce.waitTimers(t, 1)
+	ce.waitTimers(t, 2)
 	f.tap(goodTap(warning, dataRenew+id))
 	var edit fakeCall
 	f.waitFor("edit of the warning", func() bool {
