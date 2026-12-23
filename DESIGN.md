@@ -5854,6 +5854,41 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
   `⚠ nodkey A → B: Apply updates nodkey` and the line of the restart by
   hand). `setup.sh broker` still needs the version of the recipe: the
   host instance comes first.
+- A **new host** (#254): nodkey is not installed (no file and no link at
+  `/usr/local/bin/nodkey`). The manifest does not name `nodkey` in
+  `requires`, because pullgate checks the programs of all instances
+  before any setup runs; `setup.sh` checks nodkey itself. `setup.sh
+  broker` refuses such a host and names the host instance. `setup.sh host`
+  installs the version of the recipe: `host-get-recipe.sh` gets and checks
+  the Ansible recipe, then the same playbook run as in `host-apply.sh`
+  (`nkh_playbook` in `host-lib.sh`), with a data file that names that
+  version and `nodkey_broker_config: ""`. There is no tap for it: root
+  started the bootstrap on the host. It installs nothing when someone
+  other than root can change the folders of the binary; when
+  `nodkey.service` is in another state than `inactive` or `failed`, or
+  systemd cannot be asked; when `broker.toml`, `known_hosts` or
+  `/var/lib/nodkey` is there (a broker host that lost its binary: a person
+  picks the version); or when another unit file, or a drop-in that the
+  role would remove, is there. After the playbook the version must be
+  the one of the recipe, and the unit the one of the role (`cmp`). It
+  starts no broker. The mark `/etc/pullgate-recipes/NAME/new-host`
+  (`installing X.Y.Z`, then `installed X.Y.Z`; only root can write it)
+  lets the next bootstrap go on after a cut install. While the mark is
+  there and the broker does not run, setup accepts that both config files
+  are missing, and does not run `health.sh`; `host-check.sh` fails a commit
+  while the config is missing or the broker does not run. When it cannot
+  ask systemd, the question starts with `⚠ a new host: Apply stops with no
+  change if you did not start the broker yet`, and `host-apply.sh` does so,
+  as root, before any change. A broker that systemd starts again and again
+  does not count as running. While the mark is there, both scripts also
+  refuse a `host.yml` with no `nodkey_credentials` when the drop-in
+  `credentials.conf`, written by hand, sets credentials: the role would
+  remove it, and the broker could fail to start. The role writes that
+  drop-in again with its own comment lines, so the question shows the
+  restart. The first Apply whose playbook passed removes the mark. A host
+  with nodkey and no mark goes through every check. A mark of another
+  version, while the broker does not run, makes setup name the recipe of
+  that version.
 - **The broker runs the installed binary.** The role, as root, reads
   `/proc/MAINPID/exe` of `nodkey.service`: when it ends in ` (deleted)`,
   or its device and inode are not those of `/usr/local/bin/nodkey`, it
