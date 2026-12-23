@@ -45,7 +45,6 @@ func TestBrokerRequestChat(t *testing.T) {
 	if !e.stderr.waitOrEnd(t, lineListening) {
 		t.Fatalf("the broker did not start with a good request chat; log:\n%s", e.stderr.text())
 	}
-	e.waitReloadStatus(t)
 
 	write(string(orig) + requestChatBlock("-1009999999999"))
 	code, _, errOut := runReload(e)
