@@ -56,6 +56,8 @@ type fakeTelegram struct {
 	connects    []proxyRequest            // what the proxy was asked to connect to, and by which start
 	changed     chan struct{}             // closed and made new on each change
 	newestTag   string                    // the tag of the newest release at the fake GitHub
+	unreached   []int64                   // the users to whom the bot cannot write
+	holdReach   bool                      // sendChatAction gets no answer until the client goes away
 	security    bool                      // the newest release at the fake GitHub is a security release
 	github      []http.Header             // the headers of each call to the fake GitHub
 }
@@ -322,12 +324,21 @@ func (f *fakeTelegram) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	f.calls = append(f.calls, call)
 	refusePolls, hold := f.refusePolls, f.hold
+	unreached, holdReach := slices.Contains(f.unreached, p.ChatID), f.holdReach
 	f.notifyLocked()
 	f.mu.Unlock()
 
 	message := func(id int64) string {
 		return fmt.Sprintf(`{"ok":true,"result":{"message_id":%d,"date":1,"chat":{"id":%d,"type":"private"},`+
 			`"text":"the text"}}`, id, p.ChatID)
+	}
+	if holdReach && method == "sendChatAction" {
+		<-r.Context().Done()
+		return
+	}
+	if unreached && (method == "sendMessage" || method == "sendChatAction") {
+		writeTelegram(w, http.StatusForbidden, `{"ok":false,"error_code":403,"description":"Forbidden: bot can't initiate conversation with a user"}`)
+		return
 	}
 	switch method {
 	case "getUpdates":
@@ -350,7 +361,7 @@ func (f *fakeTelegram) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeTelegram(w, http.StatusOK, message(call.msgID))
 	case "editMessageText", "editMessageReplyMarkup":
 		writeTelegram(w, http.StatusOK, message(p.MessageID))
-	case "answerCallbackQuery":
+	case "answerCallbackQuery", "sendChatAction":
 		writeTelegram(w, http.StatusOK, `{"ok":true,"result":true}`)
 	case "getChat":
 		// Every chat is a supergroup, except missingChat, which the bot

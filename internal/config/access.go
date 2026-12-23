@@ -228,11 +228,8 @@ func (b *Broker) Table() []TableRow {
 // broker logs them at start and at reload; nodkey doctor shows them.
 func (b *Broker) Warnings() []string {
 	var w []string
-	used := make(map[string]bool)
+	used := b.usedAccess()
 	old := func(section string, blocks []Access) {
-		for _, a := range blocks {
-			used[a.Name] = true
-		}
 		if len(blocks) == 0 {
 			w = append(w, section+": clients and the rule keys on the section are deprecated; "+
 				`move them to an [access.*] block, and list it with access = [...]; "nodkey broker config-migrate" `+
@@ -262,6 +259,33 @@ func (b *Broker) Warnings() []string {
 		}
 	}
 	return w
+}
+
+// usedAccess returns the names of the [access.*] blocks that a section or
+// an item of [logins.*] lists. Another block gives and limits nothing.
+func (b *Broker) usedAccess() map[string]bool {
+	used := make(map[string]bool)
+	add := func(blocks []Access) {
+		for _, a := range blocks {
+			used[a.Name] = true
+		}
+	}
+	for _, s := range b.Secrets {
+		add(s.Access)
+	}
+	for _, k := range b.Keys {
+		add(k.Access)
+	}
+	for _, p := range b.Projects {
+		add(p.Access)
+	}
+	for _, l := range b.Logins {
+		add(l.Access)
+		for _, it := range l.Items {
+			add(it.Access)
+		}
+	}
+	return used
 }
 
 // addAccess checks the [access.*] sections and adds them to b.Access.

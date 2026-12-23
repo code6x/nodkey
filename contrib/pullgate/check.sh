@@ -38,8 +38,17 @@ if ! nkp_host_parts "$NKP_ETC" "$new"; then
 	echo "[telegram] or [ntfy] (but for timeout and ssh_timeout), or a [store.*], or make a change that this check does not know"
 	echo "or that is too long to show (or the compare with $NKP_ETC failed)."
 	echo "Fix: for a line above that says [hidden: too long] or ends with …, shorten the value or split the commit."
+	echo "For user_ids and names of [telegram]: root can let commits add and remove approvers, with approvers_from_repo = true"
+	echo "in $NKP_SETTINGS (docs/setup.md, \"Approvers from the config repo\"); a name never goes to another person."
 	echo "Make any other such change on the host, as root (docs/setup.md, \"What stays a step on the host\"),"
 	echo "then commit the same files. The check user must be able to read $NKP_ETC/broker.toml and known_hosts."
+	exit 1
+fi
+# The owner must see each change of the approvers: with approvers_from_repo,
+# the question is the only thing that stops a wrong person.
+if ! nkp_approvers_fit "$NKP_ETC" "$new"; then
+	echo "Refused: the question cannot show every change of the approvers: more than 10, or the list failed."
+	echo "Fix: split the commit, so that each one adds or removes fewer people."
 	exit 1
 fi
 echo "The config passed nodkey broker check."

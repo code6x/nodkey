@@ -110,6 +110,10 @@ func (a *Approver) Run(ctx context.Context, answer func(approval.Answer) error) 
 		return errors.New("telegram: Run is running already; only one may poll with a bot token")
 	}
 	defer a.running.Store(false)
+	// An answer to /id that is on its way ends with Run.
+	ctx, cancel := context.WithCancel(ctx)
+	defer a.idWait.Wait()
+	defer cancel()
 	defer func() {
 		if r := recover(); r != nil {
 			err = errPanic

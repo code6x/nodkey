@@ -2,6 +2,7 @@ package telegram
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -77,6 +78,17 @@ func (f *fakeTelegram) message(from, chatID int64, chatType, txt string) {
 	}})
 }
 
+// bot is an update with a message from another bot, in its private chat.
+func (f *fakeTelegram) bot(from int64, txt string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.addUpdateLocked(map[string]any{"message": map[string]any{
+		"message_id": 5, "text": txt,
+		"from": map[string]any{"id": from, "is_bot": true},
+		"chat": map[string]any{"id": from, "type": "private"},
+	}})
+}
+
 // TestGrantsCommand: /grants from the approver in the private chat gets the
 // list, and stays private. Strangers, other chats, other text and no source
 // get no answer, and the command is limited per minute.
@@ -124,6 +136,117 @@ func TestGrantsCommand(t *testing.T) {
 		t.Errorf("%d answers, want %d", n, GrantsPerMinute)
 	}
 	_ = stop()
+}
+
+// TestIDCommand: /id in a private chat gets the ID of the person who asks,
+// also from a stranger, and nothing about the bot or its approvers. A
+// group, another chat, a bot and other text get no answer. All people
+// together have one limit, which leaves /grants alone.
+func TestIDCommand(t *testing.T) {
+	const stranger = approverID + 1
+	e := newEnv(t)
+	core := &stubCore{}
+	e.a.SetGrantSource(testGrants)
+	stop := e.run(t, core.answer)
+	// Updates go in order: after the tap, all before it were handled.
+	taps := 0
+	handled := func() {
+		t.Helper()
+		taps++
+		e.f.tap(goodTap(1, "x"))
+		e.f.waitFor("handled", func() bool { return len(e.f.callsOfLocked("answerCallbackQuery")) >= taps })
+	}
+	// The answers go out in the background, one at a time.
+	idle := func() {
+		t.Helper()
+		e.f.waitFor("no answer on its way", func() bool { return !e.a.idBusy.Load() })
+	}
+	e.f.message(stranger, noticeChatID, "group", "/id")
+	e.f.message(stranger, approverID, "private", "/id") // a stranger in the chat
+	e.f.message(-stranger, -stranger, "private", "/id")
+	e.f.message(stranger, stranger, "private", "/id 5")
+	e.f.message(stranger, stranger, "private", "/ids")
+	e.f.message(stranger, stranger, "private", "id")
+	e.f.message(stranger, stranger, "private", "/start")
+	e.f.bot(stranger, "/id")
+	handled()
+	if calls := e.f.callsOf("sendMessage"); len(calls) != 0 {
+		t.Fatalf("%d answers, want none: %s", len(calls), calls[0].Raw)
+	}
+
+	e.f.message(stranger, stranger, "private", "/id")
+	e.f.waitCalls("sendMessage", 1)
+	idle()
+	e.f.message(approverID, approverID, "private", "/id@somebot")
+	e.f.waitCalls("sendMessage", 2)
+	idle()
+	calls := e.f.callsOf("sendMessage")
+	if len(calls) != 2 {
+		t.Fatalf("%d answers, want 2", len(calls))
+	}
+	for i, id := range []int64{stranger, approverID} {
+		want := "Your Telegram user ID is " + strconv.FormatInt(id, 10) + ".\nGive it to the owner of this bot in person or on a call."
+		if calls[i].num("chat_id") != id || calls[i].str("text") != want {
+			t.Errorf("answer %d: %s\nwant to %d: %q", i+1, calls[i].Raw, id, want)
+		}
+	}
+
+	// More than IDsPerMinute in a minute, from many people.
+	for i := range int64(5) {
+		e.f.message(stranger+i, stranger+i, "private", "/id")
+		handled()
+		idle()
+	}
+	if n := len(e.f.callsOf("sendMessage")); n != IDsPerMinute {
+		t.Errorf("%d answers, want %d", n, IDsPerMinute)
+	}
+	e.f.message(approverID, approverID, "private", "/grants")
+	handled()
+	if n := len(e.f.callsOf("sendMessage")); n != IDsPerMinute+1 {
+		t.Errorf("%d answers after /grants, want %d", n, IDsPerMinute+1)
+	}
+	_ = stop()
+}
+
+// TestIDCommandOneTry: an answer to /id that fails, or that Telegram does
+// not take, has no second try and holds up no tap: anyone can send /id.
+// While one is on its way, another /id gets no answer. The end of Run
+// ends it.
+func TestIDCommandOneTry(t *testing.T) {
+	t.Parallel()
+	for _, slow := range []bool{false, true} {
+		e := newEnv(t)
+		core := &stubCore{}
+		stop := e.run(t, core.answer)
+		release := func() {}
+		if slow {
+			release = e.f.hold("sendMessage")
+		} else {
+			for range 5 {
+				e.f.reply("sendMessage", 502, `{"ok":false,"error_code":502,"description":"Bad Gateway"}`)
+			}
+		}
+		start := time.Now()
+		e.f.message(approverID+1, approverID+1, "private", "/id")
+		e.f.waitCalls("sendMessage", 1)
+		if slow {
+			e.f.message(approverID+2, approverID+2, "private", "/id")
+		}
+		e.f.tap(goodTap(1, "x"))
+		e.f.waitFor("the tap after /id", func() bool { return len(e.f.callsOfLocked("answerCallbackQuery")) >= 1 })
+		if took := time.Since(start); took > idTimeout-time.Second {
+			t.Errorf("slow %t: the tap waited %s", slow, took)
+		}
+		if n := len(e.f.callsOf("sendMessage")); n != 1 {
+			t.Errorf("slow %t: %d tries, want 1", slow, n)
+		}
+		start = time.Now()
+		_ = stop()
+		if took := time.Since(start); took > idTimeout-time.Second {
+			t.Errorf("slow %t: the end of Run waited %s", slow, took)
+		}
+		release()
+	}
 }
 
 // TestSummary: the summary goes to the notice chat; an empty list says so.

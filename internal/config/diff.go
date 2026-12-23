@@ -2,14 +2,18 @@ package config
 
 import (
 	"fmt"
+	"html"
 	"maps"
 	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	"golang.org/x/crypto/ssh"
+
+	"github.com/code6x/nodkey/internal/claim"
 )
 
 // The diff of two broker configs by meaning (nodkey broker config-diff,
@@ -214,7 +218,7 @@ func (d *differ) channel(old, next *Broker) {
 	if o.TokenFile != n.TokenFile {
 		d.add("broker", "", true, "[telegram] token_file: changed from %s to %s", q(o.TokenFile), q(n.TokenFile))
 	}
-	d.approvers(o, n)
+	d.approvers(o, n, next)
 	if o.NoticeChatID != n.NoticeChatID {
 		d.add("broker", "", true, "[telegram] notice_chat_id: the notices go to %d, not %d", n.NoticeChatID, o.NoticeChatID)
 	}
@@ -223,9 +227,16 @@ func (d *differ) channel(old, next *Broker) {
 
 // approvers compares the approvers of [telegram]. With one approver in
 // both configs, it is the user_id line as before. An added approver
-// widens: that person can approve every request of the broker. A removed
-// one narrows. A new name changes only what a message shows.
-func (d *differ) approvers(o, n Telegram) {
+// widens: that person can approve every request of the broker, but those
+// of a block of access that names other approvers. A removed one is marked
+// too: that person no longer sees the requests, and can no longer deny
+// one. A new name changes only what a message shows, but the pullgate
+// recipe refuses it (contrib/pullgate/lib.sh): a block can name its
+// approvers by these names. Its list of lines must fit the texts here. The
+// texts of a new approver and of another order differ from those of 0.14.0
+// and older, whose lines say less: so the recipe refuses them when the
+// nodkey of the host is older than the recipe.
+func (d *differ) approvers(o, n Telegram, next *Broker) {
 	oa, na := o.Approvers(), n.Approvers()
 	if len(oa) == 1 && len(na) == 1 {
 		key := "user_id"
@@ -234,33 +245,118 @@ func (d *differ) approvers(o, n Telegram) {
 		}
 		switch {
 		case oa[0] != na[0]:
-			d.add("broker", "", true, "[telegram] %s: the approver changed from %d to %d", key, oa[0], na[0])
+			line := fmt.Sprintf("[telegram] %s: the approver changed from %s to %s; this person can approve every request",
+				key, approverText(o, oa), approverText(n, na))
+			d.add("broker", "", true, "%s%s", line, butNotOf(next, na[0], line))
 		case (o.List == nil) != (n.List == nil):
 			d.add("broker", "", false, "[telegram] user_ids: the same approver, written as user_id or user_ids")
 		}
 	} else {
-		for _, id := range na {
+		for i, id := range na {
 			if !slices.Contains(oa, id) {
-				d.add("broker", "", true, "[telegram] user_ids: approver %d added; this person can approve every request", id)
+				line := fmt.Sprintf("[telegram] user_ids: new approver %s; this person can approve every request",
+					approverText(n, na[i:i+1]))
+				d.add("broker", "", true, "%s%s", line, butNotOf(next, id, line))
 			}
 		}
-		for _, id := range oa {
+		for i, id := range oa {
 			if !slices.Contains(na, id) {
-				d.add("broker", "", false, "[telegram] user_ids: approver %d removed", id)
+				d.add("broker", "", true, "[telegram] user_ids: approver %s removed", approverText(o, oa[i:i+1]))
 			}
 		}
-		if len(oa) == len(na) && !slices.Equal(oa, na) && !slices.ContainsFunc(na, func(id int64) bool {
+		if len(oa) > 0 && len(na) > 0 && oa[0] != na[0] {
+			// Only the first approver has the Revoke all button (DESIGN.md
+			// section 7).
+			d.add("broker", "", true, "[telegram] user_ids: the first approver is now %s, not %s; only the first can end "+
+				"all grants with one tap", approverText(n, na[:1]), approverText(o, oa[:1]))
+		} else if len(oa) == len(na) && !slices.Equal(oa, na) && !slices.ContainsFunc(na, func(id int64) bool {
 			return !slices.Contains(oa, id)
 		}) {
-			d.add("broker", "", false, "[telegram] user_ids: the same approvers in a new order")
+			d.add("broker", "", false, "[telegram] user_ids: the same approvers in another order; the first one stays")
 		}
 	}
+	if id := o.NoticeChatID; id == n.NoticeChatID && slices.Contains(oa, id) && !slices.Contains(na, id) {
+		// The notices go to the private chat of a person who left.
+		d.add("broker", "", true, "[telegram] notice_chat_id: the notices still go to %s, who is no approver now",
+			approverText(o, []int64{id}))
+	}
+	d.approverNames(o, n)
+}
+
+// approverNames compares the names of [telegram] names. A name for each
+// approver, where there was none, and no names any more are lines of their
+// own: they give the name of one person to nobody else. The name of a
+// person who left, on a new person, is marked: messages and blocks would
+// go on with the same name for somebody else. So is a name that a message
+// does not show as it is written, when the approvers change: it could look
+// like the name of another one, old or new. Letters that only look alike
+// pass; the user ID in each line tells.
+func (d *differ) approverNames(o, n Telegram) {
+	oa, na := o.Approvers(), n.Approvers()
+	named := func(t Telegram) bool { return t.List != nil && t.List.Names != nil }
+	shown := func(t Telegram, id int64) string { return claim.Line(t.ApproverName(id), 100) }
 	for _, id := range na {
-		if o.ApproverName(id) != n.ApproverName(id) && slices.Contains(oa, id) {
-			d.add("broker", "", false, "[telegram] names: approver %d is shown as %s, not %s", id,
-				q(n.ApproverName(id)), q(o.ApproverName(id)))
+		was, now := q(o.ApproverName(id)), q(n.ApproverName(id))
+		if (was != now || !slices.Equal(oa, na)) && shown(n, id) != n.ApproverName(id) {
+			d.add("broker", "", true, "[telegram] names: the name of approver %d has spaces or letters that do not show", id)
+		}
+		switch {
+		case !slices.Contains(oa, id):
+			if !named(n) {
+				continue
+			}
+			for _, left := range oa {
+				if named(o) && strings.EqualFold(shown(o, left), shown(n, id)) && !slices.Contains(na, left) {
+					d.add("broker", "", true, "[telegram] names: %s is now approver %d, not %d", now, id, left)
+				}
+			}
+		case was == now:
+		case !named(o):
+			d.add("broker", "", true, "[telegram] names: approver %d gets the name %s", id, now)
+		case !named(n):
+			d.add("broker", "", true, "[telegram] names: approver %d has no name now (was %s)", id, was)
+		default:
+			d.add("broker", "", false, "[telegram] names: approver %d is shown as %s, not %s", id, now, was)
 		}
 	}
+}
+
+// maxButNotOf is the most blocks that butNotOf names, and maxShownLine the
+// most room of its whole line: pullgate cuts a line in the head of its
+// question at 220 UTF-16 units, after the escape for HTML and with about
+// 15 of its own (contrib/pullgate/lib.sh, nkp_approver_lines).
+const (
+	maxButNotOf  = 3
+	maxShownLine = 200
+)
+
+// butNotOf names the blocks of b whose approvers are others than id: the
+// requests that this approver cannot approve. A block that no section
+// lists keeps nobody out, so it is not named. The text goes after line,
+// with as many names as fit there, and the number of the others.
+func butNotOf(b *Broker, id int64, line string) string {
+	var out []string
+	for _, name := range slices.Sorted(maps.Keys(b.usedAccess())) {
+		if a := b.Access[name].Approvers; a != nil && !slices.Contains(a, id) {
+			out = append(out, q(name))
+		}
+	}
+	for n := min(len(out), maxButNotOf); n > 0; n-- {
+		s := ", but not of access " + strings.Join(out[:n], ", ")
+		if len(out) > n {
+			s += fmt.Sprintf(" and %d more", len(out)-n)
+		}
+		if len(utf16.Encode([]rune(html.EscapeString(line+s)))) <= maxShownLine {
+			return s
+		}
+	}
+	switch len(out) {
+	case 0:
+		return ""
+	case 1:
+		return ", but not of 1 access block"
+	}
+	return fmt.Sprintf(", but not of %d access blocks", len(out))
 }
 
 func (d *differ) clients(old, next *Broker) {

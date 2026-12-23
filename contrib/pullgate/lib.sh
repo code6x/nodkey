@@ -77,6 +77,16 @@ nkp_action() {
 # Two keys of the channel are not the gate: timeout and ssh_timeout say how
 # long a request waits, never who may approve it or where it goes.
 #
+# The approvers of [telegram] (user_ids and names) are the gate too, but
+# root may let commits change them: approvers_from_repo = true in the host
+# settings (docs/setup.md, "Approvers from the config repo"). Then a commit
+# may add and remove a person. It may never change the name of a person
+# who stays, or give a name to another person: a block can name its
+# approvers by these names. Only a rollback may take all names away: the
+# commit that it takes back gave them. No file, a file that is not good and
+# no such key all mean false. The setting is not enough when somebody
+# changed the approvers by hand on the host (nkp_may_change_approvers).
+#
 # This is a list of the lines of config-diff that a commit may cause, never
 # of the ones that it may not: any other line is refused, with or without
 # ⚠. So a new part of the config is refused until it is added here, and so
@@ -102,12 +112,80 @@ nkp_host_parts() {
 	nkp_ok="$nkp_ok|\\[standing\\]: (new|removed): "
 	nkp_ok="$nkp_ok|\\[standing\\] (max_days|max_window|max_uses|max_grants|warn_days|summary): changed )"
 	nkp_ok="$nkp_ok|^  store $nkp_n: removed\$"
+	if printf '%s\n' "$nkp_diff" | LC_ALL=C grep -Eq '^(⚠ |  )\[telegram\] (user_ids?|names): ' &&
+		nkp_settings_load && [ "$NKP_APPROVERS" = true ] && nkp_may_change_approvers; then
+		nkp_who="($nkp_n \\([0-9]+\\)|[0-9]+)"
+		nkp_can="this person can approve every request(, but not of (access $nkp_n(, $nkp_n){0,2}( and [1-9][0-9]* more)?|[1-9][0-9]* access blocks?))?"
+		nkp_ok="$nkp_ok|^⚠ \\[telegram\\] user_ids?: the approver changed from $nkp_who to $nkp_who; $nkp_can\$"
+		nkp_ok="$nkp_ok|^⚠ \\[telegram\\] user_ids: (new approver $nkp_who; $nkp_can|approver $nkp_who removed)\$"
+		nkp_ok="$nkp_ok|^⚠ \\[telegram\\] user_ids: the first approver is now $nkp_who, not $nkp_who; only the first can end all grants with one tap\$"
+		nkp_ok="$nkp_ok|^  \\[telegram\\] user_ids: the same (approvers in another order; the first one stays|approver, written as user_id or user_ids)\$"
+		nkp_ok="$nkp_ok|^⚠ \\[telegram\\] notice_chat_id: the notices still go to $nkp_who, who is no approver now\$"
+		nkp_ok="$nkp_ok|^⚠ \\[telegram\\] names: approver [0-9]+ gets the name $nkp_n\$"
+		[ "${PULLGATE_ROLLBACK:-}" != 1 ] ||
+			nkp_ok="$nkp_ok|^⚠ \\[telegram\\] names: (approver [0-9]+ has no name now \\(was $nkp_n\\)|the name of approver [0-9]+ has spaces or letters that do not show)\$"
+	fi
 	# grep -v exits with 1 only when every line is in the list, and grep
 	# with 1 only when no line is cut. Any other exit is a refusal.
 	printf '%s\n' "$nkp_diff" | LC_ALL=C grep -Ev "$nkp_ok"
 	[ $? -eq 1 ] || return 1
 	printf '%s\n' "$nkp_diff" | LC_ALL=C grep '…$'
 	[ $? -eq 1 ]
+}
+
+# nkp_may_change_approvers: a commit may change the approvers only when the
+# live ones are those of the last applied commit. Otherwise somebody
+# changed them by hand, such as to remove a person whose account was
+# stolen, and a commit without that change would undo it: also one whose
+# question was sent before the change, and so says nothing about it.
+#
+# A rollback goes to the last applied commit, so it needs a proof that the
+# live approvers come from the apply that it takes back: NKP_GO_BACK holds
+# the SHA-256 of the broker.toml that apply.sh installed over the approvers
+# of the last applied commit. No note, an empty one, such as after an apply
+# that stopped early, and a live file that somebody changed after the apply
+# all mean no.
+NKP_GO_BACK=$NKP_ETC/pullgate-approvers-go-back
+nkp_may_change_approvers() {
+	if [ "${PULLGATE_ROLLBACK:-}" = 1 ]; then
+		nkp_live=$(nkp_sha "$NKP_ETC/broker.toml") && [ -n "$nkp_live" ] && [ -f "$NKP_GO_BACK" ] &&
+			[ "$(cat "$NKP_GO_BACK")" = "$nkp_live" ] && return 0
+		echo "A rollback may not change the approvers here: they were changed by hand, or the apply stopped before it changed them."
+		return 1
+	fi
+	[ -n "${PULLGATE_OLD_TREE:-}" ] && nkp_approvers_same "$NKP_ETC" "$PULLGATE_OLD_TREE" && return 0
+	echo "The approvers in $NKP_ETC are not those of the last applied commit (a change by hand, or no commit yet)."
+	echo "Commit the approvers of the host first. The next commit can change them."
+	return 1
+}
+
+# nkp_approvers_same A B: the configs in the directories A and B have the
+# same approvers, names and notice chat. A compare that fails is a no.
+nkp_approvers_same() {
+	nkp_same=$(nodkey broker config-diff "$1" "$2" 2>&1)
+	[ $? -le 1 ] || return 1
+	# grep exits with 1 only when there is no such line.
+	printf '%s\n' "$nkp_same" |
+		LC_ALL=C grep -Eq '^(⚠ |  )(\[telegram\] (user_ids?|names|notice_chat_id): |the approval channel: )'
+	[ $? -eq 1 ]
+}
+
+# nkp_approver_lines LIVE NEW prints the lines of config-diff about the
+# approvers of [telegram], each with "WARN: " in place of the mark:
+# pullgate shows such a line in the head of the question, which it never
+# cuts, but at most 10 of them (nkp_approvers_fit).
+nkp_approver_lines() {
+	nkp_all=$(nodkey broker config-diff "$1" "$2" 2>&1)
+	[ $? -le 1 ] || return 1
+	printf '%s\n' "$nkp_all" |
+		LC_ALL=C sed -n -E 's/^(⚠ |  )(\[telegram\] (user_ids?|names|notice_chat_id): )/WARN: \2/p'
+}
+
+# nkp_approvers_fit LIVE NEW: the question can show every change of the
+# approvers. A list that cannot be made is a no.
+nkp_approvers_fit() {
+	nkp_lines=$(nkp_approver_lines "$1" "$2") || return 1
+	nkp_count=$(printf '%s\n' "$nkp_lines" | wc -l) && [ "$nkp_count" -le 10 ]
 }
 
 # nkp_top_key FILE KEY prints the string value of the top-level KEY of the
@@ -213,7 +291,14 @@ nkp_root_file() {
 			echo "$p is not owned by root"
 			return 1
 		}
-		[ $((0$(stat -c %a "$p") & 022)) -eq 0 ] || {
+		m=$(stat -c %a "$p") || return 1
+		case $m in
+		'' | *[!0-7]*)
+			echo "cannot read the mode of $p"
+			return 1
+			;;
+		esac
+		[ $((0$m & 022)) -eq 0 ] || {
 			echo "$p can be written by a group or others"
 			return 1
 		}
@@ -225,11 +310,14 @@ nkp_root_file() {
 }
 
 # nkp_settings_load reads the host settings into NKP_SIGNERS (one
-# "TYPE KEY" per line) and NKP_WITH_KEY. No file means the defaults: no
-# signers, and the --with-key that systemd-creds chooses.
+# "TYPE KEY" per line), NKP_WITH_KEY and NKP_APPROVERS ("true" when a
+# commit may change the approvers). No file means the defaults: no
+# signers, the --with-key that systemd-creds chooses, and no approvers
+# from a commit. All three stay empty when the file is not good.
 nkp_settings_load() {
 	NKP_SIGNERS=
 	NKP_WITH_KEY=
+	NKP_APPROVERS=
 	[ -e "$NKP_SETTINGS" ] || [ -L "$NKP_SETTINGS" ] || return 0
 	nkp_root_file "$NKP_SETTINGS" || return 1
 	nkp_set=$(awk '
@@ -252,6 +340,9 @@ nkp_settings_load() {
 				if (substr(val, RLENGTH + 1) !~ /^[ \t]*(#.*)?$/) { bad("text after the value"); next }
 				if (w !~ /^(host|tpm2|host\+tpm2)$/) { bad("credential_with_key must be \"host+tpm2\", \"host\" or \"tpm2\""); next }
 				out = out "with_key " w "\n"
+			} else if (key == "approvers_from_repo") {
+				if (!match(val, /^(true|false)/) || substr(val, RLENGTH + 1) !~ /^[ \t]*(#.*)?$/) { bad("approvers_from_repo must be true or false"); next }
+				out = out "approvers " substr(val, 1, 4) "\n"
 			} else if (key == "credential_signers") {
 				if (substr(val, 1, 1) != "[") { bad("credential_signers must be a list on one line: [\"ssh-ed25519 AAAA...\"]"); next }
 				rest = substr(val, 2)
@@ -275,7 +366,7 @@ nkp_settings_load() {
 				if (rest !~ /^[ \t]*(#.*)?$/) { bad("text after the list"); next }
 				out = out keys
 			} else {
-				bad("unknown key " key "; the keys are credential_signers and credential_with_key")
+				bad("unknown key " key "; the keys are approvers_from_repo, credential_signers and credential_with_key")
 			}
 		}
 		END { if (err) exit 1; printf "%s", out }
@@ -285,6 +376,7 @@ nkp_settings_load() {
 	}
 	NKP_SIGNERS=$(printf '%s\n' "$nkp_set" | sed -n 's/^signer //p')
 	NKP_WITH_KEY=$(printf '%s\n' "$nkp_set" | sed -n 's/^with_key //p')
+	NKP_APPROVERS=$(printf '%s\n' "$nkp_set" | sed -n 's/^approvers true$/true/p')
 }
 
 # nkp_unit_creds prints the names of the credentials that the unit loads

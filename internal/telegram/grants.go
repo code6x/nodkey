@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/code6x/nodkey/internal/approval"
 )
@@ -14,6 +15,13 @@ import (
 // GrantsPerMinute is the most answers to /grants that the approver sends
 // to one approver in one minute. More commands in that minute get no answer.
 const GrantsPerMinute = 3
+
+// IDsPerMinute is the most answers to /id that the bot sends in one
+// minute, to all people together. More commands get no answer.
+const IDsPerMinute = 3
+
+// idTimeout bounds the answer to /id: one try.
+const idTimeout = 3 * time.Second
 
 // dateLayout is how the list shows the end date and the last use.
 const dateLayout = "2006-01-02 15:04"
@@ -26,20 +34,26 @@ func (a *Approver) SetGrantSource(f func() []approval.GrantInfo) {
 	a.source = f
 }
 
-// isGrantsCommand reports whether s is the command /grants, also as
-// /grants@botname, with nothing after it.
-func isGrantsCommand(s string) bool {
+// isCommand reports whether s is the command name, such as /grants, also
+// as /grants@botname, with nothing after it.
+func isCommand(s, name string) bool {
 	s = strings.TrimSpace(s)
-	return s == "/grants" || strings.HasPrefix(s, "/grants@") && !strings.ContainsAny(s, " \t\n")
+	return s == name || strings.HasPrefix(s, name+"@") && !strings.ContainsAny(s, " \t\n")
 }
 
-// command handles a message to the bot. Only /grants from an approver in
-// the private chat with that approver gets an answer, in that chat; every
-// other message is ignored, and so is a command over the limit of that
-// approver. Nothing is said to others.
+// command handles a message to the bot. Two commands get an answer, each
+// only in the private chat with the person who sent it: /id from anyone
+// (tellID), and /grants from an approver. Every other message is ignored,
+// and so is a command over its limit. Nothing else is said to others.
 func (a *Approver) command(ctx context.Context, m *message) {
-	if !a.isApprover(m.From.ID) || m.Chat.Type != "private" || m.Chat.ID != m.From.ID ||
-		!isGrantsCommand(m.Text) {
+	if m.Chat.Type != "private" || m.Chat.ID != m.From.ID || m.From.ID <= 0 || m.From.IsBot {
+		return
+	}
+	if isCommand(m.Text, "/id") {
+		a.tellID(ctx, m.From.ID)
+		return
+	}
+	if !a.isApprover(m.From.ID) || !isCommand(m.Text, "/grants") {
 		return
 	}
 	a.mu.Lock()
@@ -212,4 +226,39 @@ func (a *Approver) privateSummaries(ctx context.Context, grants []approval.Grant
 	}
 	// The caller logs it: a person who got no summary must be seen.
 	return errors.Join(errs...)
+}
+
+// tellID answers /id: it tells the person user their own Telegram user
+// ID, so that the owner can add them to [telegram] user_ids without a stop
+// of the broker (docs/setup.md, "More than one approver"). Anyone may
+// ask. So the answer has only what Telegram already knows of that person:
+// it does not say what the bot is for, or who the approvers are. It goes
+// out in the background, one at a time: the taps never wait for it. A
+// command that comes while one is on its way gets no answer.
+func (a *Approver) tellID(ctx context.Context, user int64) {
+	if !a.idBusy.CompareAndSwap(false, true) {
+		return
+	}
+	if !a.take(&a.ids, IDsPerMinute) {
+		a.idBusy.Store(false)
+		return
+	}
+	a.idWait.Go(func() {
+		defer a.idBusy.Store(false)
+		defer func() {
+			if recover() != nil {
+				a.log.LogAttrs(ctx, slog.LevelError, "telegram: the answer to /id panicked; the panic value is not logged")
+			}
+		}()
+		var t text
+		t.write("Your Telegram user ID is " + strconv.FormatInt(user, 10) + ".\nGive it to the owner of this bot in person or on a call.")
+		if e := a.api.callOnce(ctx, "sendMessage", sendMessageParams{
+			ChatID:             user,
+			Text:               t.html.String(),
+			ParseMode:          "HTML",
+			LinkPreviewOptions: noPreview,
+		}, nil, idTimeout); e != nil {
+			a.log.LogAttrs(ctx, slog.LevelWarn, "telegram: cannot answer /id", slog.String("error", e.Error()))
+		}
+	})
 }

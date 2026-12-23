@@ -4,6 +4,8 @@ package config
 // #249). All IDs are made up.
 
 import (
+	"fmt"
+	"html"
 	"slices"
 	"strings"
 	"testing"
@@ -101,28 +103,74 @@ func TestLoadBrokerApproverErrors(t *testing.T) {
 	}
 }
 
-// TestDiffApprovers: config-diff marks an added approver with ⚠ (it
-// widens access); a removed approver and a new name do not widen. One
-// approver keeps its line.
+// TestDiffApprovers: config-diff marks an added approver (it widens
+// access), a removed one and another first one with ⚠, each with the name
+// and the user ID; a new name does not widen. One approver keeps its
+// line. The pullgate recipe knows these lines (contrib/pullgate/lib.sh).
 func TestDiffApprovers(t *testing.T) {
 	two := edit{oneApprover, "user_ids = [123456789, 223456789]\nnotice_chat_id = -1001234567890"}
+	named := edit{oneApprover, "user_ids = [123456789, 223456789]\nnames = [\"Ana\", \"Bea\"]\nnotice_chat_id = -1001234567890"}
+	oneNamed := edit{oneApprover, "user_ids = [123456789]\nnames = [\"Ana\"]\nnotice_chat_id = -1001234567890"}
+	const ids, names = "[123456789, 223456789]", `["Ana", "Bea"]`
 	for _, tc := range []struct {
 		c      diffCase
 		widens bool
 	}{
 		{diffCase{name: "added", old: []edit{{oneApprover, oneApprover + "\nnotice_chat_id = -1001234567890"}},
 			new:  []edit{{oneApprover, "user_ids = [123456789, 223456789]"}},
-			want: "[telegram] user_ids: approver 223456789 added; this person can approve every request"}, true},
+			want: "[telegram] user_ids: new approver 223456789; this person can approve every request"}, true},
 		{diffCase{name: "added to two", old: []edit{two},
 			new:  []edit{{"223456789]", "223456789, 323456789]"}},
-			want: "[telegram] user_ids: approver 323456789 added"}, true},
+			want: "[telegram] user_ids: new approver 323456789"}, true},
 		{diffCase{name: "removed", old: []edit{two},
-			new: []edit{{"[123456789, 223456789]", "[223456789]"}}, want: "[telegram] user_ids: approver 123456789 removed"}, false},
+			new: []edit{{"[123456789, 223456789]", "[223456789]"}}, want: "[telegram] user_ids: approver 123456789 removed"}, true},
+		{diffCase{name: "the first removed", old: []edit{named},
+			new: []edit{{ids, "[223456789]"}, {names, `["Bea"]`}},
+			want: `[telegram] user_ids: the first approver is now "Bea" (223456789), not "Ana" (123456789); ` +
+				"only the first can end all grants with one tap"}, true},
+		{diffCase{name: "added with a name", old: []edit{named},
+			new:  []edit{{ids, "[123456789, 223456789, 323456789]"}, {names, `["Ana", "Bea", "Eva"]`}},
+			want: `[telegram] user_ids: new approver "Eva" (323456789); this person can approve every request`}, true},
+		{diffCase{name: "removed with a name", old: []edit{named},
+			new:  []edit{{ids, "[123456789]"}, {names, `["Ana"]`}},
+			want: `[telegram] user_ids: approver "Bea" (223456789) removed`}, true},
+		{diffCase{name: "one changed with a name", old: []edit{oneNamed},
+			new: []edit{{"[123456789]", "[223456789]"}, {`["Ana"]`, `["Bea"]`}},
+			want: `[telegram] user_ids: the approver changed from "Ana" (123456789) to "Bea" (223456789); ` +
+				"this person can approve every request"}, true},
+		{diffCase{name: "renamed", old: []edit{named}, new: []edit{{names, `["Ana", "Eva"]`}},
+			want: `[telegram] names: approver 223456789 is shown as "Eva", not "Bea"`}, false},
+		{diffCase{name: "no names any more", old: []edit{named}, new: []edit{{"names = " + names + "\n", ""}},
+			want: `[telegram] names: approver 223456789 has no name now (was "Bea")`}, true},
+		{diffCase{name: "the name of a person who left", old: []edit{named},
+			new:  []edit{{ids, "[123456789, 323456789]"}, {names, `["Ana", "bea"]`}},
+			want: `[telegram] names: "bea" is now approver 323456789, not 223456789`}, true},
+		{diffCase{name: "an invisible letter", old: []edit{named},
+			new:  []edit{{ids, "[123456789, 223456789, 323456789]"}, {names, "[\"Ana\", \"Bea\", \"Bea\u3164a\"]"}},
+			want: "[telegram] names: the name of approver 323456789 has spaces or letters that do not show"}, true},
+		{diffCase{name: "two spaces", old: []edit{named}, new: []edit{{names, `["Ana", "Bea  B"]`}},
+			want: "[telegram] names: the name of approver 223456789 has spaces or letters that do not show"}, true},
+		{diffCase{name: "an old name with two spaces, next to the same one with one",
+			old:  []edit{named, {names, `["Ana", "Bea  B"]`}},
+			new:  []edit{{ids, "[123456789, 223456789, 323456789]"}, {`"Bea  B"]`, `"Bea  B", "Bea B"]`}},
+			want: "[telegram] names: the name of approver 223456789 has spaces or letters that do not show"}, true},
+		{diffCase{name: "the name of a person who left, with two spaces", old: []edit{named, {names, `["Ana", "Bea  B"]`}},
+			new:  []edit{{ids, "[123456789, 323456789]"}, {`"Bea  B"`, `"Bea B"`}},
+			want: `[telegram] names: "Bea B" is now approver 323456789, not 223456789`}, true},
+		{diffCase{name: "the notices still go to a person who left", old: []edit{named, {"-1001234567890", "223456789"}},
+			new:  []edit{{ids, "[123456789]"}, {names, `["Ana"]`}},
+			want: `[telegram] notice_chat_id: the notices still go to "Bea" (223456789), who is no approver now`}, true},
+		{diffCase{name: "the name of the only approver", old: []edit{oneNamed}, new: []edit{{"[123456789]", "[223456789]"}},
+			want: `[telegram] names: "Ana" is now approver 223456789, not 123456789`}, true},
 		{diffCase{name: "named", old: []edit{two},
 			new:  []edit{{"notice_chat_id", "names = [\"Ana\", \"Bea\"]\nnotice_chat_id"}},
-			want: `[telegram] names: approver 223456789 is shown as "Bea", not "223456789"`}, false},
-		{diffCase{name: "new order", old: []edit{two},
-			new: []edit{{"[123456789, 223456789]", "[223456789, 123456789]"}}, want: "[telegram] user_ids: the same approvers in a new order"}, false},
+			want: `[telegram] names: approver 223456789 gets the name "Bea"`}, true},
+		{diffCase{name: "another first one", old: []edit{two},
+			new:  []edit{{ids, "[223456789, 123456789]"}},
+			want: "[telegram] user_ids: the first approver is now 223456789, not 123456789"}, true},
+		{diffCase{name: "new order", old: []edit{two, {"223456789]", "223456789, 323456789]"}},
+			new:  []edit{{"223456789, 323456789]", "323456789, 223456789]"}},
+			want: "[telegram] user_ids: the same approvers in another order; the first one stays"}, false},
 		{diffCase{name: "same one, other key", new: []edit{{oneApprover, "user_ids = [123456789]"}},
 			want: "[telegram] user_ids: the same approver, written as user_id or user_ids"}, false},
 		{diffCase{name: "one changed", new: []edit{{oneApprover, "user_ids = [223456789]"}},
@@ -139,8 +187,77 @@ func TestDiffApprovers(t *testing.T) {
 			}
 		})
 	}
+	// A new person cannot approve what a block keeps for others: the line
+	// names the blocks, at most 3.
+	block := func(name, client string) string {
+		return "\n[access." + name + "]\nclients = [\"" + client + "\"]\nask = \"always\"\napprovers = [\"Ana\"]\n"
+	}
+	clients := ""
+	for i := range byte(4) {
+		clients += fmt.Sprintf("[client.c%d]\npin = %q\n\n", i+1, Pin{i + 50})
+	}
+	uses := func(list string) string {
+		return "\n[secret.blocks]\nstore = \"main\"\nid = \"00000000-0000-4000-8000-0000aaaabbbb\"\naccess = [" + list + "]\n\n"
+	}
+	add := []edit{{ids, "[123456789, 223456789, 323456789]"}, {names, `["Ana", "Bea", "Eva"]`}}
+	addAlso := append(slices.Clone(add), edit{`approvers = ["Ana"]`, `approvers = ["Ana", "Eva"]`})
+	for _, tc := range []struct {
+		name, blocks string
+		new          []edit
+		want         string
+	}{
+		{"one block", block("one", "laptop") + uses(`"one"`), add, `every request, but not of access "one"`},
+		{"many blocks", block("a", "laptop") + block("b", "c1") + block("c", "c2") + block("d", "c3") + block("e", "c4") +
+			uses(`"a", "b", "c", "d", "e"`), add, `every request, but not of access "a", "b", "c" and 2 more`},
+		// A block that no section lists keeps nobody out.
+		{"a block that is not used", block("one", "laptop"), add, "this person can approve every request"},
+		// The same commit lets the new person approve the block.
+		{"the block changes too", block("one", "laptop") + uses(`"one"`), addAlso, "this person can approve every request"},
+	} {
+		changes := (diffCase{name: tc.name, old: []edit{named, {"[client.laptop]", tc.blocks + clients + "[client.laptop]"}}, new: tc.new}).run(t)
+		got, ok := findChange(changes, `[telegram] user_ids: new approver "Eva" (323456789)`)
+		if !ok || !strings.HasSuffix(got.Text, tc.want) {
+			t.Errorf("%s: changes:\n%s\nwant a line that ends with %q", tc.name, diffText(changes), tc.want)
+		}
+	}
 	// The same list in the same order is no change.
 	if changes := (diffCase{name: "same", old: []edit{two}}).run(t); len(changes) != 0 {
 		t.Errorf("changes %s, want none", diffText(changes))
+	}
+}
+
+// TestButNotOf: the line of a new approver fits in the head of a pullgate
+// question, however long the names of the blocks are, and always has the
+// right number of blocks.
+func TestButNotOf(t *testing.T) {
+	const line = `[telegram] user_ids: new approver "Bea-Beatrice-Be" (2234567890); this person can approve every request`
+	long := func(c string) string { return strings.Repeat(c, MaxNameLen) }
+	for _, tc := range []struct {
+		blocks []string
+		want   string
+	}{
+		{nil, ""},
+		{[]string{"a"}, `, but not of access "a"`},
+		{[]string{"a", "b", "c"}, `, but not of access "a", "b", "c"`},
+		{[]string{"a", "b", "c", "d"}, `, but not of access "a", "b", "c" and 1 more`},
+		{[]string{"ana-laptop-home", "ana-phone-home", "ana-server-home"}, `, but not of access "ana-laptop-home", "ana-phone-home" and 1 more`},
+		{[]string{"a", long("b"), long("c")}, `, but not of access "a" and 2 more`},
+		{[]string{long("a")}, ", but not of 1 access block"},
+		{[]string{long("a"), long("b")}, ", but not of 2 access blocks"},
+	} {
+		b := &Broker{Access: map[string]Access{}}
+		var used []Access
+		for _, name := range tc.blocks {
+			b.Access[name] = Access{Name: name, Approvers: []int64{1}}
+			used = append(used, b.Access[name])
+		}
+		b.Secrets = map[string]Secret{"s": {Access: used}}
+		got := butNotOf(b, 2, line)
+		if got != tc.want {
+			t.Errorf("%q: %q, want %q", tc.blocks, got, tc.want)
+		}
+		if n := len(html.EscapeString(line + got)); n > 205 {
+			t.Errorf("%q: %d characters, too many for the question", tc.blocks, n)
+		}
 	}
 }

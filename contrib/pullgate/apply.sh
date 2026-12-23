@@ -31,6 +31,16 @@ fail() {
 # pullgate asks about a held commit again only after --ask-again.
 again="pullgate status ${PULLGATE_INSTANCE:-nodkey-broker} --resume --ask-again"
 
+# The rollback of this apply may change the approvers only with a note of
+# this apply (lib.sh, nkp_may_change_approvers): never with an older one.
+no_go_back() {
+	[ ! -e "$NKP_GO_BACK" ] || printf '' >"$NKP_GO_BACK" || {
+		moved=1
+		fail "cannot empty $NKP_GO_BACK; read the error above, and check the space in $NKP_ETC"
+	}
+}
+[ "${PULLGATE_ROLLBACK:-}" = 1 ] || no_go_back
+
 # Even an invalid retry must preserve an earlier backup.
 if [ -e "$keep" ]; then
 	moved=1
@@ -74,6 +84,12 @@ why=$(nkp_paths_plain "$stage") || fail "$why"
 nkp_host_parts "$NKP_ETC" "$stage" ||
 	fail "refused: the commit changes a part that only root on the host may change, or has a change that this check does not know or that is too long to show (docs/setup.md, \"What stays a step on the host\")"
 
+# The owner must have seen each change of the approvers (check.sh).
+if [ "${PULLGATE_ROLLBACK:-}" != 1 ]; then
+	nkp_approvers_fit "$NKP_ETC" "$stage" ||
+		fail "refused: the question cannot show every change of the approvers (more than 10, or the list failed); split the commit"
+fi
+
 # The credentials (lib.sh): the rules of check.sh again, as root, also in
 # a rollback, and credentials/recipient.txt against the identity itself.
 # Then each NAME.age that is not the one in use is decrypted, in memory,
@@ -107,10 +123,28 @@ echo "nodkey apply: the change needs a $action"
 # shellcheck disable=SC2086 # NKP_FILES is a list of names.
 sums=$(cd "$stage" && sha256sum -- $NKP_FILES) || fail "cannot read the files in $stage; read the error above"
 
+# The note for a rollback of this apply: the approvers that go away now are
+# those of the last applied commit.
+if [ "${PULLGATE_ROLLBACK:-}" != 1 ] && [ -n "${PULLGATE_OLD_TREE:-}" ] &&
+	nkp_approvers_same "$NKP_ETC" "$PULLGATE_OLD_TREE"; then
+	go=$(nkp_sha "$stage/broker.toml") || fail "cannot read $stage/broker.toml; read the error above"
+	printf '%s\n' "$go" >"$NKP_GO_BACK" ||
+		fail "cannot write $NKP_GO_BACK; read the error above, and check the space in $NKP_ETC"
+fi
+
+# Root can change the live files while this script runs, such as to remove
+# an approver. The checks above did not see that, and the move would undo it.
+for f in $NKP_FILES; do
+	cmp -s "$NKP_ETC/$f" "$keep/$f" ||
+		fail "$NKP_ETC/$f changed while this apply ran; nothing was installed, but a rollback may replace the change. Read the live files, commit the change, then try again"
+done
+
 moved=1
 for f in $NKP_FILES; do
 	mv -f "$stage/$f" "$NKP_ETC/$f" || fail "cannot move $stage/$f to $NKP_ETC; the old files are in $keep"
 done
+# The rollback is done with the note. A later one needs its own.
+[ "${PULLGATE_ROLLBACK:-}" != 1 ] || no_go_back
 rmdir "$stage"
 credok=1
 if [ -n "$changed$removed" ] && ! nkp_creds_install "$new" "$changed" "$removed"; then
@@ -157,6 +191,11 @@ if [ "${PULLGATE_ROLLBACK:-}" = 1 ] && [ -n "$credok" ]; then
 fi
 
 echo "nodkey apply: the $action failed; the old files go back"
+# But not over a change by hand that came after the move.
+# shellcheck disable=SC2086 # NKP_FILES is a list of names.
+[ "$(cd "$NKP_ETC" && sha256sum -- $NKP_FILES)" = "$sums" ] ||
+	fail "the files in $NKP_ETC changed after this apply installed them, so they stay; the old files are in $keep. Put right what is wrong as root, remove the copy, then run $again"
+no_go_back
 for f in $NKP_FILES; do
 	mv -f "$keep/$f" "$NKP_ETC/$f" || fail "cannot put $keep/$f back; put it in $NKP_ETC by hand, as root"
 done

@@ -4,6 +4,13 @@
 # Only root may change it, and the config repo never can. The check user
 # reads it: no secret here. An unknown key is an error.
 
+# Who decides about the approvers. Without this line, or with false, a
+# commit cannot change user_ids and names of [telegram]: that is a step on
+# the host. With true, a commit can add and remove approvers, and the
+# question shows each one. Then whoever can tap Apply decides who approves
+# requests (docs/setup.md, "Approvers from the config repo").
+# approvers_from_repo = true
+
 # Who may change a credential. Empty: anyone whose commit you apply.
 # With keys here, each credentials/NAME.age needs credentials/NAME.age.sig,
 # made with: ssh-keygen -Y sign -f KEY -n nodkey-credential:NAME NAME.age

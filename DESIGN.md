@@ -1312,12 +1312,17 @@ Not masked, for example:
   A non-empty reply that leaves the offset unchanged gets the same
   growing wait as a network error.
 - The broker asks only for `callback_query` and `message` updates. A
-  `message` is read only for the command `/grants` (section 8): the text
-  `/grants`, or `/grants@` and a name, with no space inside, from an
-  approver in the private chat with that approver, at most 3 answers to
-  each approver in any 60 seconds. The answer goes to the chat of the
-  person who asked. Every other text sent to the bot is ignored, without an
-  answer.
+  `message` is read only for two commands. Each is the text alone, such as
+  `/grants`, or `/grants@` and a name, with no space inside, in the
+  private chat with the person who sent it, and the answer goes to that
+  chat. `/grants` (section 8) counts only from an approver, with at most
+  3 answers to each approver in any 60 seconds. `/id` counts from any
+  person, not from a bot: the answer is that person's own Telegram user
+  ID and nothing about the bot. All people together get at most 3 answers
+  in any 60 seconds, one at a time, each in one try of at most 3 seconds.
+  The answer goes out in the background, so no tap waits for it. So a new
+  approver can tell the owner their ID while the broker runs (issue
+  #300). Every other text sent to the bot is ignored, without an answer.
 - If `getUpdates` fails with a conflict (another program polls with the same
   token, or a webhook was set), the broker logs an alert and sends a
   message: the bot token may be stolen. Then the Telegram code stops
@@ -1523,8 +1528,20 @@ the same messages, the same checks, the same audit entries.
   the weakest Telegram account among them decides how safe the broker
   is (THREAT-MODEL.md, T5). With `approvers`, see below.
 - A change of the list needs a restart, as every `[telegram]` change but
-  the two wait times (section 14, "Reload"). `nodkey broker config-diff` marks an added
-  approver with ⚠, because it widens who can approve.
+  the two wait times (section 14, "Reload"). `nodkey broker config-diff`
+  marks an added approver with ⚠, because it widens who can approve, and
+  names the blocks in use that this person cannot approve. A removed
+  approver, another first one, and notices that still go to a person who
+  left get ⚠ too.
+- After a start with `user_ids`, the broker asks Telegram once whether
+  the bot can write to each approver (`sendChatAction`, which sends no
+  message). When Telegram says no (400 or 403: the person never sent
+  `/start`, or blocked the bot), the others get an alert that names the
+  person and the fix. When nobody can be reached, the notice chat gets
+  it, without a name or a user ID: a person who is no approver now may
+  still read there. This delays nothing, and the broker runs in both cases
+  (issue #300). A person who approves only in a request group can still
+  do that.
 - Why private chats by default, and not a group chat: a group can get
   new members, and every member reads every request. Each approver's
   chat stays private, and the private-chat check stays as it is. A
@@ -2484,8 +2501,9 @@ approver shows the same list. The list never shows a token or a hash.
 With no standing grant, the weekly message says so, and `/grants` does too.
 For `/grants` the bot also asks Telegram for `message` updates. Only the
 text `/grants` (or `/grants@` and a name) from the approver in the
-private chat with the approver gets an answer, at most 3 in a minute. A message from anyone or anywhere
-else is ignored without an answer.
+private chat with the approver gets this answer, at most 3 in a minute. From anyone or anywhere
+else it is ignored without an answer. (The only other command is `/id`:
+section 7.)
 
 **Missed window.** When a window of a live grant ends with no use in it,
 the broker sends the alarm `missed_window`. The grant stays. A window that
@@ -4256,6 +4274,9 @@ it started before.
    alert is out or the broker stops. Each alert has its own tries. Each
    failed try gets one log line, with the number of the alert, such as
    `alert=2` for the second one that waited.
+   With `user_ids`, it also asks Telegram whether the bot can write to
+   each approver, and tells the others when it cannot (section 7, "More
+   than one approver"). This runs on its own too.
 10. It starts the check for a newer release, unless `[updates]` says
     `check = false` (section 14) or the broker is a build from the
     source. The log says whether it runs. The check runs on its own: it
@@ -4359,7 +4380,10 @@ are compared only between two `never` rules; a move to `never` shows
 them on its line); more hosts,
 or every host, for a key; `preapprove` or `standing` turned on; a new
 `[standing]` or a higher limit in it or in `[preapprove]`; fewer
-`warn_days`; any change of the approver, the notice chat, the channel,
+`warn_days`; an added or a removed approver, or another first one; a
+first name or no name any more for an approver, a name that a message
+does not show as it is written, and the name of an approver who left on
+another person; notices that still go to an approver who left; any change of the notice chat, the channel,
 the store's program, server or files, the item of a secret, the file of
 a key, `listen`, `tls_key`, `audit_log`, the `known_hosts` path, the
 `[standing]` summary time, or `[updates] check` turned off; a longer
@@ -4446,11 +4470,12 @@ not ignore SIGPIPE: an ignored signal stays ignored in a program that
 the broker starts, such as a store program, and a caught one does not.
 It stops in this order:
 
-1. The check for a newer release: its wait, a lookup or a notice that
-   is still running is cancelled, also the dial of a lookup. After this
-   step, it sends no request and no notice.
+1. The check of the approvers, with its alert, and the check for a newer
+   release: a wait, a call or a notice that is still running is
+   cancelled, also the dial of a lookup. After this step, they send no
+   request and no notice.
 2. The polling: the `getUpdates` call that waits is cancelled and its
-   connection closed (section 7). With ntfy, the subscription is
+   connection closed (section 7), and so is an answer to `/id`. With ntfy, the subscription is
    cancelled. From now on no answer counts: every
    request that waits for the person is denied. The scheduled grants are
    dropped, with their `grant_ended` entries and the edits of their
@@ -5548,7 +5573,29 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
   may cause: a client, secret, project, logins or SSH key, a host of
   `known_hosts`, a removed store, `[updates] check`, the limits of
   `[preapprove]` and `[standing]`, and `timeout` and `ssh_timeout` of the
-  approval channel. Any other line is refused, with or
+  approval channel. With `approvers_from_repo = true` in the host
+  settings (below; off by default, issue #300), it also has the lines of
+  `user_ids` and `user_id`, and of `names` when a list without names gets
+  them. A new name or no name for a person who stays, the name of a
+  person who left on a new person, and a name with letters or spaces that
+  do not show are refused: a block can name its approvers by these names,
+  and messages show them. Only a rollback may take all names away again.
+  A commit changes the approvers only when the live ones are those of the
+  last applied commit. Otherwise somebody changed them by hand, such as
+  to remove a person whose account was stolen, and a commit without that
+  change would bring the person back: also one whose question was sent
+  before the change. A rollback goes to the last applied commit, so it
+  needs a proof: `apply.sh` writes the SHA-256 of the new `broker.toml`
+  to `/etc/nodkey/pullgate-approvers-go-back`, just before it installs
+  that file over the approvers of the last applied commit, and empties
+  the note at its start, after a rollback, and when it puts the old files
+  back itself. The rollback changes the approvers only when
+  this very file is live. So after an apply that stopped early or never
+  ran, or a change by hand after it, it is refused. `summary.sh` prints each line about the
+  approvers since the last applied commit first, with `WARN: `, so that pullgate shows it in the head
+  of the question, which it never cuts; more than 10 of them are refused.
+  The lines of a nodkey older than the recipe are refused too: they say
+  less. Any other line is refused, with or
   without `⚠`: a line that the scripts do not know, one that is hidden
   (`[hidden: too long]`), and one that is cut (it ends with `…`).
   `known_hosts` and `audit_log` must be plain lines at the top of the new
@@ -5563,7 +5610,8 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
   run while a copy of the old files from an earlier apply is
   left (`/etc/nodkey/pullgate-old`), installs
   them with the owner and mode of the live files, then reloads or
-  restarts; on a failure it puts the old files back, reloads or restarts
+  restarts; on a failure it puts the old files back, but not over a change
+  that root made meanwhile, reloads or restarts
   again, and fails. `health.sh` (root): waits until `reload-status.json`
   names the unit's main process, a result of `started` or `loaded`, and
   the SHA-256 of the live `broker.toml`. On the first apply, the old
@@ -5603,8 +5651,10 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
     defaults from `settings.default.toml`): `credential_signers`, a
     list of public SSH keys, and `credential_with_key` (`host+tpm2`,
     `host` or `tpm2`; setup writes `host+tpm2` when `systemd-creds
-    has-tpm2` passes). An unknown key is an error. The repo never sets
-    them.
+    has-tpm2` passes), and `approvers_from_repo` (`true` or `false`; not
+    there means `false`). An unknown key is an error, and a file with an
+    error, or that a group or others can write, turns nothing on. The
+    repo never sets them.
   - `check.sh` (check user, no key): only `NAME.age`, `NAME.age.sig`,
     `recipient.txt` and `README.md`, as plain files; each name in the
     unit list; `nodkey broker age-check` (armor, the header parses,
