@@ -5793,7 +5793,8 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
   `ssh-keys.conf` on the host loads and the new data does not list, also
   when no commit ever listed them: `⚠ SSH keys that the broker loses at
   the restart`; an `ssh-keys.conf` or a drop-in directory that the check
-  user cannot read; a new SSH key name: `⚠ new SSH keys made on the broker`; credentials that the broker
+  user cannot read; an SSH key that the drop-in, changed by hand, loads
+  from another file; a new SSH key name: `⚠ new SSH keys for the broker`; credentials that the broker
   loads now and the new data drops; a size of a unit changed by hand that
   goes back to `1G`), then the changed keys, old → new. `host-unit.py`
   (run by `host-check.sh`, `host-summary.sh` and `setup.sh`) reads the

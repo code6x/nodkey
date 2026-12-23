@@ -2059,7 +2059,7 @@ What nodkey does:
   drop-ins on the host), `⚠ SSH keys that the broker loses at the
   restart` for each key of the drop-in that nothing loads after the
   Apply, and
-  `⚠ new SSH keys made on the broker` for a new key. For a new version the apply
+  `⚠ new SSH keys for the broker` for a new key. For a new version the apply
   checks the Ansible recipe (SHA-256 and attestation, with a gh pinned
   by SHA-256) and the pullgate recipe before any change, and moves both
   instances to the new recipe only after the playbook passed: a script

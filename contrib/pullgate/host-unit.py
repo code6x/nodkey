@@ -28,6 +28,7 @@ import hashlib
 
 import os
 import re
+import stat
 import sys
 
 import yaml
@@ -54,7 +55,8 @@ SSH_HEAD = """# Written by the nodkey role: one line for each key of nodkey_ssh_
 # another drop-in, such as local.conf (contrib/ansible/README.md).
 [Service]
 """
-SSH_LINE = "LoadCredentialEncrypted=ssh-%s:/etc/nodkey/credentials/ssh-%s.cred"
+CRED_FILE = "/etc/nodkey/credentials/ssh-%s.cred"
+SSH_LINE = "LoadCredentialEncrypted=ssh-%s:" + CRED_FILE
 
 
 def plain(name):
@@ -70,9 +72,21 @@ def read(path):
 
 
 def lines(text):
-    """The lines as systemd reads them: a line that ends in a backslash
-    goes on in the next one."""
-    return [ln.strip() for ln in (text or "").replace("\\\r\n", " ").replace("\\\n", " ").splitlines()]
+    """The lines as systemd reads them, with no comments: a line that ends
+    in a backslash goes on in the next line that is no comment. A comment
+    never goes on."""
+    out, start = [], ""
+    for ln in re.split(r"\r?\n", text or ""):
+        if ln.lstrip()[:1] in ("#", ";"):
+            continue
+        if ln.endswith("\\"):
+            start += ln[:-1] + " "
+            continue
+        out.append((start + ln).strip())
+        start = ""
+    if start:
+        out.append(start.strip())
+    return out
 
 
 def others(text):
@@ -96,6 +110,19 @@ def settings_of(text):
         if m:
             mem = m.group(1) or None
     return creds, mem, reset
+
+
+def loads(text):
+    """The credentials that one file loads: ID to path, "" for no path."""
+    out = {}
+    for ln in lines(text):
+        m = re.match(r"LoadCredentialEncrypted\s*=\s*(.*)$", ln)
+        if m and m.group(1) == "":
+            out = {}
+        elif m:
+            cred, _, path = m.group(1).partition(":")
+            out[cred] = path
+    return out
 
 
 def dropins(unit):
@@ -245,39 +272,59 @@ def ssh_names(data):
     return [k.get("name", "") for k in keys if isinstance(k, dict)]
 
 
+def role_mode(path):
+    """The file is a plain file of root with mode 0644, as the role writes
+    it: else the role changes it, and restarts the broker."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    if not stat.S_ISREG(st.st_mode) or stat.S_IMODE(st.st_mode) != 0o644:
+        return False
+    # Only the tests, which do not run as root, set NKH_ROOT_UID.
+    root = os.environ.get("NKH_ROOT_UID", "0")
+    return st.st_uid == st.st_gid == 0 or (root != "0" and str(st.st_uid) == root)
+
+
 def ssh_dropin(new, old, unit, drops):
     """The drop-in ssh-keys.conf: (changed, warn, info). The role writes or
     removes this file, and then restarts the broker, when it is not the one
     of the data. So the file on the host counts here, not the last commit:
-    it may hold keys that no commit ever listed. The last commit counts too
-    when an apply after it failed (the drop-in may be new already, and the
-    restart still due), and when the drop-ins cannot be listed."""
+    it may hold keys that no commit ever listed. The last commit counts
+    only when the drop-ins cannot be read. While a commit is held, the
+    first line of the question says that a restart may be due."""
     names, before = ssh_names(new), ssh_names(old)
     d = unit + ".d"
     there = any(n == "ssh-keys.conf" for n, _ in drops)
-    live = read_raw(os.path.join(d, "ssh-keys.conf")) if there else None
+    path = os.path.join(d, "ssh-keys.conf")
+    live = read_raw(path) if there else None
     want = SSH_HEAD + "".join(SSH_LINE % (n, n) + "\n" for n in names)
-    changed = differs = live != want if names else there
+    changed = differs = live != want or not role_mode(path) if names else there
     warn, info = [], []
     if hidden(unit):
         changed, differs = names != before, False
         warn.append(
             "⚠ cannot read the drop-ins in %s: Apply may restart the broker, which then may lose SSH keys that this"
-            " question cannot name. Fix: as root, run chmod 0755 %s" % (d, d)
+            " question cannot name. Fix: as root, look at its files (ls -la %s), then run chmod 0755 %s" % (d, d, d)
         )
     elif there and live is None:
         warn.append(
-            "⚠ cannot read %s/ssh-keys.conf: the broker may lose SSH keys at the restart that this question cannot name."
-            " Fix: as root, run chmod 0644 %s/ssh-keys.conf" % (d, d)
+            "⚠ cannot read %s: the broker may lose SSH keys at the restart that this question cannot name."
+            " Fix: as root, look at it (ls -l); it must be a plain file of root with mode 0644" % path
         )
-    elif held():
-        changed = changed or names != before
-    have = lines(live)
+    have = loads(live)
     fresh = [n for n in names if n not in before]
-    made = [n for n in fresh if SSH_LINE % (n, n) not in have]
-    kept = [n for n in fresh if n not in made]
+    kept = [n for n in fresh if have.get("ssh-" + n) == CRED_FILE % n]
+    # A drop-in changed by hand can load a listed key from another file.
+    moved = [n for n in names if have.get("ssh-" + n, CRED_FILE % n) != CRED_FILE % n]
+    made = [n for n in fresh if n not in kept and n not in moved]
     if made:
-        warn.append("⚠ new SSH keys made on the broker: %s" % " ".join(made))
+        warn.append("⚠ new SSH keys for the broker: %s (made now, unless their file is on the host)" % " ".join(made))
+    if moved:
+        warn.append(
+            "⚠ SSH keys that ssh-keys.conf, changed by hand, loads from another file now: %s."
+            " Apply goes back to the file of the role, or stops part way when that file is not there" % " ".join(moved)
+        )
     if kept:
         info.append(
             "SSH keys that the drop-in ssh-keys.conf has already: %s. Apply makes a new key only when the file of"
@@ -331,15 +378,21 @@ def analyze(new_yml, old_yml, unit, stock):
         after_drops.append(("ssh-keys.conf", "".join("LoadCredentialEncrypted=%s:x\n" % c for c in ssh)))
     after_drops.sort()
     after, _ = view(stock_text if stock_text is not None else live_text, after_drops)
-    ssh_lost = [c for c in own_ssh if c in live_creds]
-    if held() or hidden(unit) or any(n == "ssh-keys.conf" and t is None for n, t in drops):
-        ssh_lost += ["ssh-" + n for n in ssh_names(old)]
-    ssh_lost = [c for c in dict.fromkeys(ssh_lost) if c not in after]
+    ssh_lost = [c for c in dict.fromkeys(own_ssh) if c in live_creds and c not in after]
     if ssh_lost:
         warn.append(
             "⚠ SSH keys that the broker loses at the restart: %s (their files stay on the host)"
             % " ".join(plain(c[len("ssh-"):]) for c in ssh_lost)
         )
+    # The host does not say here what the broker loads now. The last
+    # applied commit does, but the failed apply may have restarted it.
+    if held() or hidden(unit) or any(n == "ssh-keys.conf" and t is None for n, t in drops):
+        maybe = [n for n in ssh_names(old) if "ssh-" + n not in after and "ssh-" + n not in ssh_lost]
+        if maybe:
+            warn.append(
+                "⚠ SSH keys of the last applied commit that the broker does not load after the next restart: %s"
+                " (their files stay on the host)" % " ".join(maybe)
+            )
     if live_text is not None:
         # The drop-in of the role on the host: the Apply changes it, and
         # restarts the broker, only when it differs from the data.
