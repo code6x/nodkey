@@ -58,6 +58,7 @@ type tryEnv struct {
 	log                      *lineLog
 	exited                   chan struct{}
 	waitErr                  error
+	noRuntime                bool // the children get no XDG_RUNTIME_DIR
 }
 
 // newTryEnv makes the directories of a trial, without starting it.
@@ -78,11 +79,14 @@ func newTryEnv(t *testing.T) *tryEnv {
 // env is the environment of a child process: only the directories of
 // the trial, and PATH for sh.
 func (e *tryEnv) env(mode string, extra ...string) []string {
-	env := []string{tryChildMode + "=" + mode, "HOME=" + e.home, "XDG_RUNTIME_DIR=" + e.runtime,
+	env := []string{tryChildMode + "=" + mode, "HOME=" + e.home,
 		"TMPDIR=" + e.tmp, "PATH=" + os.Getenv("PATH"),
 		// nodkey try and nodkey try run never read the client config
 		// variable: every trial runs with one that no client could use.
 		"NODKEY_CONFIG=not/absolute/client.toml"}
+	if !e.noRuntime {
+		env = append(env, "XDG_RUNTIME_DIR="+e.runtime)
+	}
 	for _, name := range []string{"GORACE", "GOCOVERDIR"} {
 		if v, ok := os.LookupEnv(name); ok {
 			env = append(env, name+"="+v)
@@ -440,9 +444,185 @@ func TestTryRemovesAStaleDirectory(t *testing.T) {
 func TestTryRunWithoutATrial(t *testing.T) {
 	e := newTryEnv(t)
 	code, stderr := e.run(e.demoArgs()...).wait(t)
-	if code != 69 || !strings.Contains(stderr, "no trial runs") {
+	if code != 69 || !strings.Contains(stderr, "no trial runs") || !strings.Contains(stderr, "the same XDG_RUNTIME_DIR") {
 		t.Fatalf("exit code %d, want 69 and \"no trial runs\"; stderr:\n%s", code, stderr)
 	}
 	checkClientLines(t, stderr)
 	e.checkClean()
+}
+
+// checkRunIn starts a trial and checks that its directory is dir, mode
+// 0700, and that nodkey try run finds it.
+func (e *tryEnv) checkRunIn(dir string) {
+	t := e.t
+	t.Helper()
+	e.start(time.Minute)
+	fi, err := os.Lstat(dir)
+	if err != nil {
+		t.Fatalf("the trial is not in %s: %v", dir, err)
+	}
+	if fi.Mode() != fs.ModeDir|0o700 {
+		t.Errorf("%s has mode %v, want a directory with 0700", dir, fi.Mode())
+	}
+	e.checkApprovedRun()
+}
+
+// checkApprovedRun checks that nodkey try run reaches the trial.
+func (e *tryEnv) checkApprovedRun() {
+	t := e.t
+	t.Helper()
+	r := e.run(e.demoArgs()...)
+	e.log.wait(t, "3 = Deny")
+	e.answer("1")
+	code, stderr := r.wait(t)
+	if code != 0 {
+		t.Fatalf("nodkey try run: exit code %d, want 0; stderr:\n%s", code, stderr)
+	}
+	e.checkValue(stderr)
+}
+
+// makeTestDir makes dir with exactly the mode perm.
+func makeTestDir(t *testing.T, dir string, perm os.FileMode) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, perm); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// checkUntouched checks that dir is empty and still has the mode perm.
+func checkUntouched(t *testing.T, dir string, perm os.FileMode) {
+	t.Helper()
+	if names := dirNames(t, dir); len(names) > 0 {
+		t.Errorf("%s holds %q, want nothing", dir, names)
+	}
+	if fi, err := os.Stat(dir); err != nil || fi.Mode().Perm() != perm {
+		t.Errorf("%s changed: %v, %v; want mode %04o", dir, fi, err, perm)
+	}
+}
+
+// Without XDG_RUNTIME_DIR and ~/.cache, as in a container, the trial is in
+// the home directory (issue #312).
+func TestTryWithoutACacheDirectory(t *testing.T) {
+	e := newTryEnv(t)
+	e.noRuntime = true
+	e.start(time.Minute)
+	// Another program makes ~/.cache while the trial runs: nodkey try run
+	// still finds the trial.
+	cache := filepath.Join(e.home, ".cache")
+	makeTestDir(t, cache, 0o700)
+	e.checkApprovedRun()
+	checkUntouched(t, cache, 0o700)
+	if err := os.Remove(cache); err != nil {
+		t.Fatal(err)
+	}
+	e.stopAndCheck(syscall.SIGINT)
+}
+
+// A place where group or others can write is never used, and its mode
+// stays: the trial takes the next place (issue #312).
+func TestTrySkipsADirectoryOthersCanWriteTo(t *testing.T) {
+	for _, perm := range []os.FileMode{0o775, 0o757} {
+		t.Run(perm.String(), func(t *testing.T) {
+			e := newTryEnv(t)
+			e.noRuntime = true
+			cache := filepath.Join(e.home, ".cache")
+			makeTestDir(t, cache, perm)
+			e.checkRunIn(filepath.Join(e.home, tryHomeDirName))
+			checkUntouched(t, cache, perm)
+			if err := os.Remove(cache); err != nil {
+				t.Fatal(err)
+			}
+			e.stopAndCheck(syscall.SIGINT)
+		})
+	}
+	t.Run("XDG_RUNTIME_DIR", func(t *testing.T) {
+		e := newTryEnv(t)
+		makeTestDir(t, e.runtime, 0o770)
+		e.checkRunIn(filepath.Join(e.home, tryHomeDirName))
+		checkUntouched(t, e.runtime, 0o770)
+		e.stopAndCheck(syscall.SIGINT)
+	})
+}
+
+// An XDG_RUNTIME_DIR that the user cannot write to, such as the one of
+// another user after su, is skipped too.
+func TestTrySkipsADirectoryItCannotWriteTo(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("runs as root, which can write to every directory; run the tests as a normal user")
+	}
+	e := newTryEnv(t)
+	makeTestDir(t, e.runtime, 0o500)
+	e.checkRunIn(filepath.Join(e.home, tryHomeDirName))
+	checkUntouched(t, e.runtime, 0o500)
+	e.stopAndCheck(syscall.SIGINT)
+}
+
+// A usable XDG_RUNTIME_DIR is always used, also when the home directory
+// holds the directory of another trial.
+func TestTryPrefersTheRuntimeDirectory(t *testing.T) {
+	e := newTryEnv(t)
+	other := filepath.Join(e.home, tryHomeDirName)
+	makeTestDir(t, other, 0o700)
+	e.checkRunIn(filepath.Join(e.runtime, tryDirName))
+	checkUntouched(t, other, 0o700)
+	if err := os.Remove(other); err != nil {
+		t.Fatal(err)
+	}
+	e.stopAndCheck(syscall.SIGINT)
+}
+
+// A private ~/.cache is still used without XDG_RUNTIME_DIR.
+func TestTryInTheCacheDirectory(t *testing.T) {
+	e := newTryEnv(t)
+	e.noRuntime = true
+	cache := filepath.Join(e.home, ".cache")
+	makeTestDir(t, cache, 0o755)
+	e.checkRunIn(filepath.Join(cache, tryDirName))
+	if err := e.cmd.Process.Signal(syscall.SIGINT); err != nil {
+		t.Fatal(err)
+	}
+	if code := e.exitCode(); code != exitOK {
+		t.Fatalf("exit code %d, want 0; output:\n%s", code, e.log.text())
+	}
+	checkUntouched(t, cache, 0o755)
+}
+
+// When every place fails the check, there is no trial, and the error says
+// why and what to do. A trial that someone else put there is not used.
+func TestTryWithoutAPrivateDirectory(t *testing.T) {
+	e := newTryEnv(t)
+	e.noRuntime = true
+	cache := filepath.Join(e.home, ".cache")
+	makeTestDir(t, cache, 0o775)
+	planted := filepath.Join(cache, tryDirName)
+	makeTestDir(t, planted, 0o700)
+	writeTestFile(t, filepath.Join(planted, tryClientConf), []byte(homeConfig), 0o600)
+	makeTestDir(t, e.home, 0o775)
+	want := []string{"no private directory for the files of the trial", "XDG_RUNTIME_DIR: is not set",
+		"the cache directory: " + e.home + ": group or others can write",
+		"the home directory: " + e.home + ": group or others can write", "set XDG_RUNTIME_DIR"}
+
+	e.startNoWait(time.Minute)
+	if code := e.exitCode(); code != exitFailure {
+		t.Errorf("nodkey try: exit code %d, want 1", code)
+	}
+	code, stderr := e.run(e.demoArgs()...).wait(t)
+	if code != 69 {
+		t.Errorf("nodkey try run: exit code %d, want 69", code)
+	}
+	checkClientLines(t, stderr)
+	for _, w := range want {
+		if !e.log.has(w) {
+			t.Errorf("nodkey try does not say %q:\n%s", w, e.log.text())
+		}
+		if !strings.Contains(stderr, w) {
+			t.Errorf("nodkey try run does not say %q:\n%s", w, stderr)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(e.home, tryHomeDirName)); err == nil {
+		t.Error("the trial made its directory in a home directory that the group can write to")
+	}
 }
