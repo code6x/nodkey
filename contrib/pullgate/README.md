@@ -57,7 +57,8 @@ is older than the recipe B, from 0.8.0 on (never a newer one). Until its
 first Apply updates nodkey to B, its scripts run `check-data` of the
 Ansible recipe of B with `--installed A`, take only `nodkey_version` B,
 and the first question starts with
-`⚠ nodkey A → B: Apply updates nodkey and restarts the broker; all grants end`.
+`⚠ nodkey A → B: Apply updates nodkey and restarts the broker; all grants end`
+(`short grants end` when A is newer than 0.14.0).
 The order: the host instance, its first Apply, then the broker config
 instance, which needs the recipe of the installed version (docs/setup.md,
 "Take over a host with an older nodkey").

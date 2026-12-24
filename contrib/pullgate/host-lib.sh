@@ -188,6 +188,27 @@ nkh_older() {
 	[ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -t . -k 1,1n -k 2,2n -k 3,3n | head -n 1)" = "$1" ]
 }
 
+# NKH_NO_START_ENTRY is the last release whose audit log does not say which
+# grants started: the first start after an update from it, or from an older
+# one, opens no grant from before (docs/updating.md). After a later
+# release, a restart ends only the short grants.
+NKH_NO_START_ENTRY=0.14.0
+
+# nkh_restart_ends A: which grants end at the restart that a person reads
+# about, when nodkey A is installed, or was at the last apply. The broker
+# may still run an older binary than A (nkh_started_before_binary).
+nkh_restart_ends() {
+	if ! nkh_older "$NKH_NO_START_ENTRY" "$1"; then
+		echo "all grants end"
+		return
+	fi
+	nkh_started_before_binary
+	case $? in
+	1) echo "short grants end" ;;
+	*) echo "short grants end; all grants if the broker still runs nodkey $NKH_NO_START_ENTRY or older" ;;
+	esac
+}
+
 # nkh_recipe_version prints the version of this pullgate recipe, from its
 # manifest next to the script (pullgate checked that it is the version of
 # the release).

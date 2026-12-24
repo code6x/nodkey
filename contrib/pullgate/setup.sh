@@ -202,7 +202,7 @@ if inst=$(nkh_installed); then
 	elif [ "$role" = host ] && nkh_older "$inst" "$recipe_v" && ! nkh_older "$inst" "$NKH_OLDEST"; then
 		takeover=1
 		target=$recipe_v
-		ok "nodkey $inst is installed; the first Apply updates it to $recipe_v (the broker restarts, all grants end)"
+		ok "nodkey $inst is installed; the first Apply updates it to $recipe_v (the broker restarts, $(nkh_restart_ends "$inst"))"
 	elif [ "$role" = host ] && nkh_older "$inst" "$recipe_v"; then
 		bad "nodkey $inst is installed, older than $NKH_OLDEST, the oldest nodkey that the host instance takes over. Fix: as root, update nodkey to $NKH_OLDEST or newer first (docs/setup.md section 13, \"Upgrades and key changes\")"
 	elif [ "$role" = host ]; then

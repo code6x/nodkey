@@ -2749,7 +2749,9 @@ tap **Apply**:
 - `⚠ needs a broker restart: short grants end`: the change needs a
   restart, so the grants of an "Approve N min" tap and the login
   pre-approvals end, and requests that wait for a tap are denied.
-  Standing and scheduled grants come back.
+  Standing and scheduled grants come back, but not when the broker still
+  runs nodkey 0.14.0 or older: then all grants end. The question says so
+  in the next line.
 - A line about a secret names its item by the last 8 characters of its
   ID, such as `item …3f9a1c2e`. Check that it is the item you made
   ([See what a config change means](#see-what-a-config-change-means)).
@@ -2857,6 +2859,7 @@ the host: add the line to the unit first.
 
    ```text
    ⚠ needs a broker restart: short grants end
+   All grants end if the broker still runs nodkey 0.14.0 or older.
    ⚠ credential "telegram-token" (the approval bot): changed
    ```
 
@@ -3020,7 +3023,10 @@ the setup: keep it in a drop-in, such as `local.conf`.
     of an "Approve N min" tap and the login pre-approvals end, and
     requests that wait for a tap are denied. With
     `nodkey_restart: false` the line says that the restart is due, and
-    you do it by hand. The line also comes when the broker started
+    you do it by hand. The line says `all grants end` when the last
+    applied version is 0.14.0 or older, and `short grants end; all grants
+    if the broker still runs nodkey 0.14.0 or older` when the broker may
+    run an older binary, or the check cannot ask systemd. The line also comes when the broker started
     before `/usr/local/bin/nodkey` last changed (such as after
     `nodkey update` by hand, with no restart): it may run an older
     binary. The question says so in a line of its own. When the check
@@ -3211,6 +3217,10 @@ The order:
    `--instance nodkey-host`. Its setup says
    `ok: nodkey A is installed; the first Apply updates it to B (the
    broker restarts, all grants end)`, and gets the Ansible recipe of B.
+   With an A newer than 0.14.0, this text and the question of step 2 say
+   `short grants end`: the broker opens the scheduled and standing grants
+   again. They add `all grants if the broker still runs nodkey 0.14.0 or
+   older` when the broker may run an older binary than A.
    It takes the stock unit of any release from 0.8.0 on, and says that
    the first Apply replaces it with the unit of B. A unit changed by hand
    follows the rules of
@@ -4107,7 +4117,9 @@ updates nodkey, then the broker config instance
 
 A restart ends the grants of an "Approve N min" tap and the login
 pre-approvals; standing and scheduled grants come back
-([section 8 of DESIGN.md](../DESIGN.md)). Rarely, right after a restart, Telegram
+([section 8 of DESIGN.md](../DESIGN.md)), but not at the first start after
+nodkey 0.14.0 or older: then all grants end
+([updating.md](updating.md)). Rarely, right after a restart, Telegram
 reports a polling conflict, and the broker stops with exit code 76: a
 poll of the old broker was still on its way
 ([DESIGN.md section 7](../DESIGN.md#telegram-details)). If no other

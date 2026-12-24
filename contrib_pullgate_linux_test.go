@@ -186,7 +186,12 @@ exec '`+real+`' "$@"
 `)
 	pgScript(t, filepath.Join(e.bin, "systemctl"), vars+pgFakeStatus+`case $1 in
 is-active) [ -f "$FAKE/active" ] ;;
-show) cat "$FAKE/pid" ;;
+show)
+	case $* in
+	*ExecMainStartTimestamp*) cat "$FAKE/started" 2>/dev/null || echo ;;
+	*) cat "$FAKE/pid" ;;
+	esac
+	;;
 restart)
 	echo restart >> "$FAKE/calls"
 	if fails restart-fails; then
