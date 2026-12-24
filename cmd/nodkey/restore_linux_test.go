@@ -89,6 +89,7 @@ func TestRestoredNotice(t *testing.T) {
 		approval.DropEnded:      "dropped: it ended while the broker was stopped",
 		approval.DropConfig:     "dropped: the config no longer allows it",
 		approval.DropClient:     "dropped: its client is gone from the config",
+		approval.DropScope:      "dropped: one of its names means something else now",
 		approval.DropNotStarted: "dropped: the audit log does not show that it started",
 		approval.DropHead:       "dropped: its last use is not proven by the audit log",
 	} {

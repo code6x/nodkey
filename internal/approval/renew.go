@@ -278,7 +278,7 @@ func (c *Core) renew(a Answer) error {
 		RemoteUser: n.origin.RemoteUser, Access: shown.Access, Uses: g.perWindow, From: now.wall.In(loc), Until: end.In(loc),
 		Windows: slices.Clone(g.origin.Windows)}
 	ev := audit.Decision{Subject: n.origin, UserID: a.UserID, Channel: c.channel(), Answer: audit.AnswerRenew, RenewOf: g.id,
-		MessageID: string(g.warnMsg)}
+		MessageID: string(g.warnMsg), ScopeSHA256: c.scopeDigest(c.conf(), g.client, g.refs, g.hostKeys)}
 	ev.Secrets = slices.Clone(n.origin.Secrets)
 	ev.Hosts = slices.Clone(n.origin.Hosts)
 	ev.Windows = slices.Clone(n.origin.Windows)

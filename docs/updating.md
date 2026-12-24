@@ -75,6 +75,28 @@ new text, compare the live config with a copy that has a new `[standing]`:
 nodkey broker config-diff /etc/nodkey DIR
 ```
 
+## Updating from 0.14.0 or older: a restart ends a grant whose config changed
+
+**What changed (#246).** A scheduled or standing grant does not open again
+after a restart when one of its names means something else now: another
+store item or SSH key, a new or added host key of a host of the grant, or
+a new TLS key of the client. Before, the grant followed the name. A reload
+already ends such a grant, but not for an added host key, or for one that
+moved to another host name that the key allows. The new
+field `scope_sha256` of a `decision` in the audit log holds the digest
+that the broker compares.
+
+**Who is affected.** A client with such a grant, when you change what a
+name means and restart the broker, and a program that reads the entries of
+the audit log.
+
+**What to do.** Ask for the grant again after such a change, for example:
+
+```sh
+nodkey preapprove --secret github-token --uses 1 \
+  --from 2027-01-10T03:00 --until 2027-01-10T04:00 --reason "job nightly-backup"
+```
+
 ## Updating from 0.14.0 or older
 
 **What changed (#300).** `nodkey broker config-diff` has other texts for a

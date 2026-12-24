@@ -230,6 +230,15 @@ func TestStandingEvents(t *testing.T) {
 	bad("an alarm with a cause that is not known", GrantAlarm{Subject: ok, Cause: "x"})
 	old := testRequestID(9)
 	good("a renew decision", Decision{Subject: ok, UserID: 1, Answer: AnswerRenew, RenewOf: old})
+	good("a renew decision with a scope", Decision{Subject: ok, UserID: 1, Answer: AnswerRenew, RenewOf: old, ScopeSHA256: h})
+	good("an approval with a scope", Decision{Subject: ok, UserID: 1, Answer: AnswerApproveOnce, ScopeSHA256: h})
+	bad("a scope that is not 64 hex digits", Decision{Subject: ok, UserID: 1, Answer: AnswerApproveOnce, ScopeSHA256: "ab"})
+	bad("a scope on a Deny", Decision{Subject: ok, UserID: 1, Answer: AnswerDeny, ScopeSHA256: h})
+	other := ok
+	other.Kind = KindSecrets
+	other.Windows, other.Uses, other.NotBefore, other.NotAfter, other.GrantID = nil, 0, "", "", ""
+	good("an approval of a normal request", Decision{Subject: other, UserID: 1, Answer: AnswerApproveOnce})
+	bad("a scope on a normal request", Decision{Subject: other, UserID: 1, Answer: AnswerApproveOnce, ScopeSHA256: h})
 	bad("a renew decision without renew_of", Decision{Subject: ok, UserID: 1, Answer: AnswerRenew})
 	bad("renew_of on an approval", Decision{Subject: ok, UserID: 1, Answer: AnswerApproveOnce, RenewOf: old})
 	bad("a renew decision of the same grant", Decision{Subject: ok, UserID: 1, Answer: AnswerRenew, RenewOf: ok.GrantID})

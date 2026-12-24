@@ -2,13 +2,19 @@ package main
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/pem"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/ssh"
 
 	"github.com/code6x/nodkey/internal/api"
 	"github.com/code6x/nodkey/internal/audit"
@@ -78,6 +84,58 @@ func TestBrokerScheduledGrantSurvivesRestart(t *testing.T) {
 	}
 	if strings.Contains(e.tg.bodies()+journal+e.stderr.text(), e.values["github-token"]) {
 		t.Error("the secret value is in the calls to Telegram or the journal")
+	}
+}
+
+// TestBrokerKeyGrantAcrossRestarts: a scheduled grant for an SSH key opens
+// again after a restart with the same key file, and not after one with
+// another key in the file.
+func TestBrokerKeyGrantAcrossRestarts(t *testing.T) {
+	t.Parallel()
+	e := newBrokerEnv(t, brokerOptions{preapprove: true})
+	replaceConfig(t, e, "[key.deploy]\n", "[key.deploy]\npreapprove = true\n")
+	e.start()
+	e.stderr.wait(t, lineListening)
+	grant := api.PreapproveRequest{
+		Key: "deploy", User: "git", Hosts: []string{"web-1"}, Uses: 2, Reason: "job nightly-backup",
+		From:  time.Now().Add(-time.Minute).UTC().Format(time.RFC3339),
+		Until: time.Now().Add(time.Hour).UTC().Format(time.RFC3339),
+	}
+	mustStatus(t, e.approve(e.httpClient(), api.PathPreapprove, grant), http.StatusOK)
+	asked := e.tg.asked()
+
+	e.restart()
+	sign, _ := e.signRequest("web-1", "git")
+	mustStatus(t, e.post(e.httpClient(), api.PathSign, sign), http.StatusOK)
+	if e.tg.asked() != asked {
+		t.Fatal("the person was asked for a use that the grant covers")
+	}
+
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, err := ssh.MarshalPrivateKey(priv, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.userKey, err = ssh.NewSignerFromSigner(priv); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(e.dir, "creds", "ssh-deploy"), pem.EncodeToMemory(block), 0o600)
+	e.restart()
+	sign, _ = e.signRequest("web-1", "git")
+	mustStatus(t, e.answerWith(e.httpClient(), api.PathSign, sign, "d:"), http.StatusForbidden)
+	e.signal(syscall.SIGTERM) // the stop waits for the alerts of the start
+	e.mustExit(exitOK)
+	if n := e.tg.alertCount("one of its names means something else now"); n != 1 {
+		t.Errorf("%d notices that the grant was dropped, want 1", n)
+	}
+	entries := e.auditEntries()
+	if !slices.ContainsFunc(entries, func(m map[string]any) bool {
+		return m["event"] == "grant_ended" && m["cause"] == string(audit.EndConfig)
+	}) {
+		t.Error("the audit log has no end of the grant with cause config_changed")
 	}
 }
 

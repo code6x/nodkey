@@ -92,6 +92,12 @@ type Options struct {
 	// Logger gets problems that do not change a decision, such as a
 	// message that could not be updated. The default drops them.
 	Logger *slog.Logger
+	// KeyFingerprint returns the fingerprint of the public key of the
+	// [key.*] section name, as the broker holds it now, or "" when it has
+	// none: the core cannot read key files. It must not call the core.
+	// Without it, no scheduled or standing grant for a key opens again
+	// after a restart.
+	KeyFingerprint func(name string) string
 }
 
 // Core decides requests. Make it with New, and call Run. It is safe for
@@ -101,7 +107,9 @@ type Core struct {
 	approver Approver
 	clock    Clock
 	logger   *slog.Logger
-	random   io.Reader // crypto/rand.Reader; tests of IDs replace it
+	// keyFingerprint is Options.KeyFingerprint; it may be nil.
+	keyFingerprint func(name string) string
+	random         io.Reader // crypto/rand.Reader; tests of IDs replace it
 
 	// stopCtx ends when Run returns: then no answer can come any more.
 	// The calls to the approver about a request end with it.
@@ -166,18 +174,20 @@ func New(cfg *config.Broker, a Approver, opts Options) (*Core, error) {
 	stopCtx, stopRuns := context.WithCancel(context.Background())
 	c := &Core{
 
-		approver:  a,
-		clock:     opts.Clock,
-		logger:    opts.Logger,
-		random:    rand.Reader,
-		stopCtx:   stopCtx,
-		stopRuns:  stopRuns,
-		ids:       make(map[string]*pending),
-		codes:     make(map[string]bool),
-		waiting:   make(map[string]*pending),
-		clients:   make(map[string]*clientState),
-		grantWake: make(chan struct{}, 1),
-		uses:      make(map[useKey]dayUses),
+		approver: a,
+		clock:    opts.Clock,
+		logger:   opts.Logger,
+
+		keyFingerprint: opts.KeyFingerprint,
+		random:         rand.Reader,
+		stopCtx:        stopCtx,
+		stopRuns:       stopRuns,
+		ids:            make(map[string]*pending),
+		codes:          make(map[string]bool),
+		waiting:        make(map[string]*pending),
+		clients:        make(map[string]*clientState),
+		grantWake:      make(chan struct{}, 1),
+		uses:           make(map[useKey]dayUses),
 	}
 	c.cfgp.Store(cfg)
 	if c.clock == nil {

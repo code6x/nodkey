@@ -977,6 +977,7 @@ func (c *Core) approvePlan(p *pending, res *Result) {
 		res.firstHash = g.tokenHash
 	}
 	res.GrantID = g.id
+	res.scope = c.scopeDigest(p.cfg, g.client, g.refs, g.hostKeys)
 	loc := c.clock.Wall().Location()
 	if g.loginOrigin != "" {
 		return // the end comes at the tap (startScheduled)

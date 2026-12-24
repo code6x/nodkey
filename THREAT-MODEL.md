@@ -2515,12 +2515,14 @@ would be open again.
   fails, and the broker writes the end of the grant on that other message
   of its own, over its buttons. That takes no right from the person:
   `nodkey revoke --all` still ends every grant.
-- **A name that means something else now** (a gap, issue 246). The log
-  holds names, not store items or key fingerprints. When `[secret.NAME]`,
-  a key file or a host key changes while the broker is stopped, a grant
-  from before opens for the new one; a reload ends it. Only who can write
-  the config of the broker host can do this. Run `nodkey revoke --all`
-  before such a restart.
+- **A name that means something else now.** The log holds names, and the
+  config can give a name another store item, key file, host key or client
+  TLS key while the broker is stopped. The person did not approve that.
+  So each approval has a digest of what the names mean (`scope_sha256`,
+  DESIGN.md section 8), and a grant whose digest is missing or different
+  does not open. The rest: the digest names the item, not its value. A new
+  value in the same item, or another account behind the same store
+  section, is not seen; a reload does not see a new value either.
 - **Strict decoder.** An entry after the last `grants_reset` that does not
   decode drops every grant.
   Claimed text never changes what is rebuilt.
