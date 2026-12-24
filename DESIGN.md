@@ -2581,16 +2581,30 @@ long grants.
     no approver of the row any more does not count. A grant that was
     approved on ntfy opens only with the same answer topic, and one from
     Telegram only on Telegram.
-  - A reload is stricter: any change of the row ends the grant. The log
-    holds only names, so a restart does not see that a name now means
-    another store item, SSH key or host key: the grant follows the name.
-    Run `nodkey revoke --all` before a restart that changes what a name
-    means, or use a reload (issue 246).
+  - Its names must mean the same as at the approval. The log holds only
+    names, so each `decision` that makes a grant, also a `renew`, has
+    `scope_sha256`: the SHA-256 of what the grant covers. That is the
+    client's name and TLS pin; for each secret, the type, vault and server
+    of its store and its item (the ID, field, `totp`, project,
+    environment, path and name, or the project and secret ID of a project
+    secret); for a key, the fingerprint of its public key; and the host
+    keys. A missing or different digest drops the grant. So a restart ends
+    a grant when an item, the key in a key file, a host key or a TLS pin
+    changed. The digest does not say where the credential of the store,
+    the program or the key file is: the owner may move them. It holds no
+    secret value.
+  - A reload has its own checks. It is stricter: any change of the row,
+    and another path of the key file, ends the grant. In two cases it is
+    not: a new host key that is added to a host of the grant, and a host
+    key of the grant that now has another name that the key section
+    allows. The running grant covers only the host keys that were
+    approved, so a reload keeps it. The log does not say which host keys
+    these were, so the next restart drops the grant.
   - The rebuild reads only the fields it needs, with a strict decoder.
     Claimed text in an entry never changes what is rebuilt.
 - **Drop checks.** A grant is dropped, with a reason, when: its end passed
   while the broker was stopped; it has no `grant_started` entry
-  (above); its secret, key or login item is gone from
+  (above); a name of it means something else now (above); its secret, key or login item is gone from
   the config, or its rule no longer allows that kind of grant; its
   approvals are not enough for the approvers of now; its client is gone; it is a renewal whose old grant ended without a
   handover, and the log has no end for it (cause `stopped`); the log does
@@ -2754,7 +2768,7 @@ The fields of each event, after `seq`, `time`, `event` and `prev`:
 | `grants_reset` | `cause`: why the broker refused to rebuild grants (`chain`, `head`, `clock`, `format`, or `broken`: a write to the log failed in the run before), or `revoked`: the person ended every grant (section 8, "Emergency stop"). Entries before it never make a grant again |
 | `config_reloaded` | `config_sha256`: the SHA-256 of the new config file, in hex; `grants_ended`: how many grants the reload ended, of every kind (section 14, "Reload") |
 | `request` | the request fields; `message`: the exact text the approver saw, if a message was sent |
-| `decision` | the request fields; `user_id`: the Telegram user that answered, or 0 with ntfy; `message_id`: the message of the request (for a request in parts, only in the entry of part 1). A rebuilt grant uses it for its Revoke button (section 8, "Revoke on the phone"). It is text, as the approver names the message (for Telegram the chat and the message number, `CHAT:NUMBER`), not the number of `foreign_tap`; `channel`: only with ntfy, `ntfy:` and the answer topic, such as `ntfy:nodkey-answers`; `answer`: `approve_once`, `approve_window`, `deny` or `renew`; `window_minutes` for `approve_window`; `chat_id`: only for an answer in a group chat of a block (section 7, "A group chat for a block"), the ID of that supergroup; `token_hash`: for an approved standing request (`approve_once`), the hash of its first token (in the entry of each part, for a request in parts); a `renew` has none, because the new grant keeps the token of the grant in `renew_of`; for `renew`, the fields of the new standing grant (a new `request_id` and `grant_id`, `not_before` the time of the tap) and `renew_of`, the ID of the grant it renews. For a request in parts (section 7, "Approvers of a block"): one entry for each part that was approved, and one for the Deny that decided it, each with `part` (from 1) and `parts` (the number of parts), and the secrets and `access` of its part only; the approvals of the parts are written also when the request then expired or ended in another way. For an approval of a request or a part that needs more than one approval (section 7, "N of M approvals"): `required_approvals`, the N, and `approved_by`, the user ID of every approver who approved, in order; `user_id` is the last of them, and `answer` and `window_minutes` are what all of them give |
+| `decision` | the request fields; `user_id`: the Telegram user that answered, or 0 with ntfy; `message_id`: the message of the request (for a request in parts, only in the entry of part 1). A rebuilt grant uses it for its Revoke button (section 8, "Revoke on the phone"). It is text, as the approver names the message (for Telegram the chat and the message number, `CHAT:NUMBER`), not the number of `foreign_tap`; `channel`: only with ntfy, `ntfy:` and the answer topic, such as `ntfy:nodkey-answers`; `answer`: `approve_once`, `approve_window`, `deny` or `renew`; `window_minutes` for `approve_window`; `chat_id`: only for an answer in a group chat of a block (section 7, "A group chat for a block"), the ID of that supergroup; `token_hash`: for an approved standing request (`approve_once`), the hash of its first token (in the entry of each part, for a request in parts); a `renew` has none, because the new grant keeps the token of the grant in `renew_of`; `scope_sha256`: on the `approve_once` of a `preapprove` or `standing` request and on a `renew`, the digest of what the names of the grant mean (section 8, "Grants after a restart"); not for a login pre-approval; for `renew`, the fields of the new standing grant (a new `request_id` and `grant_id`, `not_before` the time of the tap) and `renew_of`, the ID of the grant it renews. For a request in parts (section 7, "Approvers of a block"): one entry for each part that was approved, and one for the Deny that decided it, each with `part` (from 1) and `parts` (the number of parts), and the secrets and `access` of its part only; the approvals of the parts are written also when the request then expired or ended in another way. For an approval of a request or a part that needs more than one approval (section 7, "N of M approvals"): `required_approvals`, the N, and `approved_by`, the user ID of every approver who approved, in order; `user_id` is the last of them, and `answer` and `window_minutes` are what all of them give |
 | `approval` | Telegram only. One approval that counted on a request, or a part of one, that needs taps by more than one approver (section 7, "N of M approvals"), or one Renew tap of a standing grant that needs them: the request fields (for a Renew, those of the grant), `user_id`, `chat_id` for a group chat, `answer` (`approve_once`, `approve_window` or `renew`), `window_minutes`, `renew_of` for a Renew, `approval`: the number of this approval, from 1, `required_approvals`: N, and `part` and `parts` for a request in parts. The entries of a request come after its `request` entry and before its `decision`, also when it then expired or was denied. A Renew tap counts only once its entry is on disk |
 | `grant_used` | the request fields; `via`: `grant`, `never_rule`, `scheduled` or `standing` (then `grant_id` is in the request fields); for `standing` also `new_token_hash` |
 | `grant_started` | the request fields of the `preapprove` or `standing` request, with its `grant_id`: its grant started. Not for a login pre-approval |

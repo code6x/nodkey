@@ -3836,9 +3836,9 @@ Things to know:
   silent message. The list never shows a token.
 - A standing grant survives a broker restart, as a scheduled grant does:
   the same token, uses and end. It is dropped when the approvals that it
-  got are not enough for the approvers in the config of now. Before a
-  restart that gives a name another store item, SSH key or host key, run
-  `nodkey revoke --all`: the grant would follow the name. To end every
+  got are not enough for the approvers in the config of now, or when a
+  name of it means something else now: another store item or SSH key, a
+  new or added host key, or a new TLS key of the client. To end every
   grant at once, use `nodkey revoke --all`.
 
 ### One machine, two brokers

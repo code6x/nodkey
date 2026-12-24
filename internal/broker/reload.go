@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"reflect"
 
+	"golang.org/x/crypto/ssh"
+
 	"github.com/code6x/nodkey/internal/audit"
 	"github.com/code6x/nodkey/internal/config"
 	"github.com/code6x/nodkey/internal/sshauth"
@@ -86,6 +88,17 @@ func sameKey(old, next *view, name string) bool {
 	b, ok2 := next.keys[name]
 	return ok1 && ok2 && a.PublicKey() != nil && b.PublicKey() != nil &&
 		bytes.Equal(a.PublicKey().Marshal(), b.PublicKey().Marshal())
+}
+
+// KeyFingerprint returns the SHA-256 fingerprint of the public key of the
+// [key.*] section name, as the broker holds it now, or "" when it has none
+// (approval.Options.KeyFingerprint).
+func (s *Service) KeyFingerprint(name string) string {
+	k, ok := s.view().keys[name]
+	if !ok || k.PublicKey() == nil {
+		return ""
+	}
+	return ssh.FingerprintSHA256(k.PublicKey())
 }
 
 // stillAllowed checks, before a value is fetched or a login signed, and

@@ -345,15 +345,15 @@ func TestRenewedPromptNamesTheSecrets(t *testing.T) {
 		want     []string
 	}{
 		{"block", func(cfg *config.Broker) {
-			cfg.Secrets["crm"] = config.Secret{Name: "crm", Access: []config.Access{block("night")}}
+			cfg.Secrets["crm"] = config.Secret{Name: "crm", Store: "main", Access: []config.Access{block("night")}}
 		}, []string{"crm"}, nil, 1, []string{"crm (access night)"}},
 		{"parts", func(cfg *config.Broker) {
 			team(cfg)
-			cfg.Secrets["crm"] = config.Secret{Name: "crm", Access: []config.Access{block("night", ana)}}
-			cfg.Secrets["erp"] = config.Secret{Name: "erp", Access: []config.Access{block("day", ana, bea)}}
+			cfg.Secrets["crm"] = config.Secret{Name: "crm", Store: "main", Access: []config.Access{block("night", ana)}}
+			cfg.Secrets["erp"] = config.Secret{Name: "erp", Store: "main", Access: []config.Access{block("day", ana, bea)}}
 		}, []string{"crm", "erp"}, nil, 2, []string{"crm (access night)", "erp (access day)"}},
 		{"project", func(cfg *config.Broker) {
-			cfg.Projects = map[string]config.Project{"ci": {Name: "ci", Clients: []string{"laptop"}, Rule: rule}}
+			cfg.Projects = map[string]config.Project{"ci": {Name: "ci", Store: "main", Clients: []string{"laptop"}, Rule: rule}}
 		}, []string{"ci/DEPLOY"}, map[string]approval.ProjectSecret{"ci/DEPLOY": {Section: "ci", Key: "DEPLOY", ID: id}},
 			1, []string{"ci/DEPLOY (project rule, ID …5555abcd)"}},
 	} {

@@ -35,6 +35,10 @@ const (
 	// head: the broker stopped between the tap and the answer to the
 	// client, or the log is from a version without that entry.
 	DropNotStarted DropReason = "not_started"
+	// DropScope: a name of the grant means something else now: another
+	// store item, SSH key or host key, or the client has another TLS key
+	// (scopeDigest).
+	DropScope DropReason = "scope"
 )
 
 // RestoredGrant is a grant that Restore opened again, or dropped.
@@ -125,6 +129,8 @@ const (
 //   - The grant must pass the checks of a new request against the config
 //     of now, with the approval as the time of the check, and its end must
 //     not have passed.
+//   - Its names must mean the same as at the approval: the digest in each
+//     decision entry must be the one of the config of now (scopeDigest).
 //
 // It returns the grants that are open again and the ones it dropped.
 // Claimed text in an entry, such as a reason, never changes what it opens.
@@ -544,6 +550,9 @@ func (c *Core) rebuild(lg *logGrant, now moment, since time.Time) (*grant, DropR
 	if !ok {
 		return nil, DropConfig
 	}
+	if !c.sameScope(lg, g) {
+		return nil, DropScope
+	}
 	switch {
 	case g.standing() && c.standingCount(s.Client) >= cfg.Standing.MaxGrants,
 		!g.standing() && c.scheduledCount(s.Client) >= cfg.Preapprove.MaxGrants:
@@ -564,7 +573,7 @@ func (c *Core) rebuildRenewal(lg *logGrant, o *grant, now moment) *grant {
 		return nil
 	}
 	n, p, ok := c.checkAgain(r, lg, now, now.wall)
-	if !ok {
+	if !ok || !c.sameScope(lg, n) {
 		return nil
 	}
 	n.tokenHash, n.oldHashes = [32]byte{}, nil

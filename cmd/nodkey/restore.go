@@ -49,7 +49,7 @@ func endCauseOf(r approval.DropReason) audit.EndCause {
 		return audit.EndRenewed
 	case approval.DropEnded:
 		return audit.EndEnded
-	case approval.DropConfig, approval.DropClient:
+	case approval.DropConfig, approval.DropClient, approval.DropScope:
 		return audit.EndConfig
 	}
 	return audit.EndStopped
@@ -142,6 +142,8 @@ func dropText(r approval.DropReason) string {
 		return "the config no longer allows it"
 	case approval.DropClient:
 		return "its client is gone from the config"
+	case approval.DropScope:
+		return "one of its names means something else now: another store item, SSH key, host key or TLS key of the client"
 	case approval.DropNotStarted:
 		return "the audit log does not show that it started (the broker stopped right after the tap, or was 0.14.0 or older)"
 	}

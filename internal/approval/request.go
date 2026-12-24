@@ -180,6 +180,9 @@ type Result struct {
 	// spentID is the scheduled grant that lost a use to this denied
 	// request: its notice may have gone out (notify).
 	spentID string
+	// scope is the digest of what the approved scheduled or standing grant
+	// covers (scopeDigest), for its decision entries.
+	scope string
 	// firstSeq is the number of the oldest approval that an allowed
 	// request needed: RevokeAll after it stops a scheduled grant.
 	firstSeq uint64
@@ -261,6 +264,7 @@ func (r *Result) mainEvents() []audit.Event {
 		d := audit.Decision{
 			Subject: r.Subject, UserID: r.UserID, Channel: r.Channel, ChatID: r.ChatID, Answer: r.Answer,
 			WindowMinutes: r.WindowMinutes, MessageID: string(r.asked), TokenHash: r.firstTokenHash(),
+			ScopeSHA256: r.scope,
 		}
 		if r.Answer != audit.AnswerDeny && len(r.needs) == 1 && r.needs[0] > 1 {
 			d.RequiredApprovals, d.ApprovedBy = r.needs[0], tapUsers(r.counted[0])
@@ -491,7 +495,7 @@ func (r *Result) partDecisions() []audit.Event {
 			Part:          i + 1, Parts: len(r.parts),
 		}
 		if pt.Answer == audit.AnswerApproveOnce {
-			d.TokenHash = r.firstTokenHash()
+			d.TokenHash, d.ScopeSHA256 = r.firstTokenHash(), r.scope
 		}
 		if i == 0 {
 			d.MessageID = string(r.asked)
