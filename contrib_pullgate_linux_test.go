@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -33,6 +34,21 @@ var (
 	pgBinary   string
 	pgBuildErr error
 )
+
+// TestMain removes the folder of the build of pgNodkey. All the tests
+// share it, so no t.Cleanup can remove it. A test binary that panics or
+// times out ends before this.
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if pgBinary != "" {
+		if err := os.RemoveAll(filepath.Dir(pgBinary)); err != nil {
+			stderr := os.Stderr //nolint:forbidigo // TestMain reports on stderr, as the testing package does.
+			_, _ = fmt.Fprintln(stderr, "cannot remove the folder of the build of nodkey:", err)
+			code = 1
+		}
+	}
+	os.Exit(code)
+}
 
 // pgNodkey builds nodkey once for all the tests.
 func pgNodkey(t *testing.T) string {
