@@ -5847,14 +5847,16 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
   to remove a person whose account was stolen, and a commit without that
   change would bring the person back: also one whose question was sent
   before the change. A rollback goes to the last applied commit, so it
-  needs a proof: `apply.sh` writes the SHA-256 of the new `broker.toml`
+  needs a proof: `apply.sh` writes the commit of the apply and the
+  SHA-256 of the new `broker.toml`
   to `/etc/nodkey/pullgate-approvers-go-back`, just before it installs
   that file over the approvers of the last applied commit, and empties
   the note at its start, after a rollback, when it stops before it
   installs the files, and when it puts the old files back itself. The
-  rollback changes the approvers only when
-  this very file is live. So after an apply that stopped early or never
-  ran, or a change by hand after it, it is refused.
+  rollback changes the approvers only when it takes back the commit of
+  the note and this very file is live. In every other case it is refused:
+  such as after an apply that stopped early, after a change by hand, and
+  with a note of another commit or of none.
   A rollback may also bring back a store that the failed commit removed.
   The proof is `/etc/nodkey/pullgate-files-go-back`: the commit of the
   apply, and the sums of `broker.toml` and `known_hosts` before and after

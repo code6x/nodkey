@@ -363,6 +363,57 @@ func TestPullgateApproversByHand(t *testing.T) {
 	}
 }
 
+// TestPullgateApproversNoteCommit: the note of the approvers names its
+// commit. A rollback changes the approvers only with the note of the commit
+// that it takes back.
+func TestPullgateApproversNoteCommit(t *testing.T) {
+	const applying = "2222222222222222222222222222222222222222" // the commit of the apply
+	for _, c := range []struct {
+		name   string
+		failed string // PULLGATE_OLD_SHA, the commit that the rollback takes back
+		note   func(sum string) string
+		ok     bool
+	}{
+		{name: "the commit of the note", failed: applying, ok: true},
+		{name: "another commit", failed: pgCommit},
+		{name: "no commit to take back"},
+		{name: "a note without a commit", failed: applying, note: func(sum string) string { return sum + "\n" }},
+		{name: "a note with an empty commit", failed: applying, note: func(sum string) string { return " " + sum + "\n" }},
+		{name: "a note with an empty commit, and no commit to take back", note: func(sum string) string { return " " + sum + "\n" }},
+		{name: "a note with only the commit", failed: applying, note: func(string) string { return applying + "\n" }},
+		{name: "an empty note", failed: applying, note: func(string) string { return "" }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newPGEnv(t)
+			e.withSettings(t, pgApproversOn, 0o644)
+			applied := e.pgConfig(t, pgTwoApprovers)
+			pgWrite(t, filepath.Join(e.etc, "broker.toml"), applied)
+			old := e.pgTree(t, "applied", applied)
+			settings := e.extra
+			e.extra = append(settings[:len(settings):len(settings)], "PULLGATE_SHA="+applying)
+			if code, out := e.run(t, "apply.sh", e.pgTree(t, "next", e.pgConfig(t, pgTwoApprovers, [2]string{pgAnaBea, pgOnlyAna})), old); code != 0 {
+				t.Fatalf("exit %d:\n%s", code, out)
+			}
+			live := e.liveSum(t)
+			if data, err := os.ReadFile(filepath.Join(e.etc, "pullgate-approvers-go-back")); err != nil || string(data) != applying+" "+live+"\n" {
+				t.Errorf("the note is %q (%v), want the commit and the sum of the live file", data, err)
+			}
+			if c.note != nil {
+				pgWrite(t, filepath.Join(e.etc, "pullgate-approvers-go-back"), c.note(live))
+			}
+			e.extra = append(settings[:len(settings):len(settings)], "PULLGATE_OLD_SHA="+c.failed)
+			e.rollback = true
+			code, out := e.run(t, "apply.sh", old, "")
+			if (code == 0) != c.ok || (e.liveSum(t) != live) != c.ok {
+				t.Errorf("the rollback: exit %d, want it to work: %t:\n%s", code, c.ok, out)
+			}
+			if !c.ok && !strings.Contains(out, "may not change the approvers") {
+				t.Errorf("the refusal does not name the approvers:\n%s", out)
+			}
+		})
+	}
+}
+
 // TestPullgateApproversOldQuestion: root changed the approvers by hand
 // while a question was open. Its commit, and each other one that does not
 // have the change, is refused. After a commit of the change, commits can
