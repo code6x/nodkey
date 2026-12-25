@@ -154,16 +154,19 @@ nkp_files_sum() {
 #
 # A rollback goes to the last applied commit, so it needs a proof that the
 # live approvers come from the apply that it takes back: NKP_GO_BACK holds
-# the SHA-256 of the broker.toml that apply.sh installed over the approvers
-# of the last applied commit. No note, an empty one, such as after an apply
-# that stopped early, and a live file that somebody changed after the apply
-# all mean no.
+# the commit of that apply (pullgate gives the failed commit of a rollback
+# in PULLGATE_OLD_SHA), and the SHA-256 of the broker.toml that apply.sh
+# installed over the approvers of the last applied commit. No note, an empty
+# one, such as after an apply that stopped early, a note of another commit or
+# of none, and a live file that somebody changed after the apply all mean no.
 NKP_GO_BACK=$NKP_ETC/pullgate-approvers-go-back
 nkp_may_change_approvers() {
 	if [ "${PULLGATE_ROLLBACK:-}" = 1 ]; then
-		nkp_live=$(nkp_sha "$NKP_ETC/broker.toml") && [ -n "$nkp_live" ] && [ -f "$NKP_GO_BACK" ] &&
-			[ "$(cat "$NKP_GO_BACK")" = "$nkp_live" ] && return 0
-		echo "A rollback may not change the approvers here: they were changed by hand, or the apply stopped before it changed them."
+		[ -n "${PULLGATE_OLD_SHA:-}" ] && [ -f "$NKP_GO_BACK" ] &&
+			nkp_live=$(nkp_sha "$NKP_ETC/broker.toml") && [ -n "$nkp_live" ] &&
+			[ "$(cat "$NKP_GO_BACK")" = "$PULLGATE_OLD_SHA $nkp_live" ] && return 0
+		echo "A rollback may not change the approvers here: they were changed by hand, or the apply of the failed commit did not change them."
+		echo "Push a new commit that has the approvers of the host."
 		return 1
 	fi
 	[ -n "${PULLGATE_OLD_TREE:-}" ] && nkp_approvers_same "$NKP_ETC" "$PULLGATE_OLD_TREE" && return 0

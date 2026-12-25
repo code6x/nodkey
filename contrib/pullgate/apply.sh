@@ -138,7 +138,7 @@ sums=$(cd "$stage" && sha256sum -- $NKP_FILES) || fail "cannot read the files in
 
 # The notes for a rollback of this apply: which files it installs over which
 # ones, and that the approvers that go away now are those of the last
-# applied commit.
+# applied commit. Each note starts with the commit of this apply.
 if [ "${PULLGATE_ROLLBACK:-}" != 1 ]; then
 	was=$(nkp_files_sum "$keep") || fail "cannot read the files in $keep; read the error above"
 	now=$(nkp_files_sum "$stage") || fail "cannot read the files in $stage; read the error above"
@@ -148,7 +148,7 @@ fi
 if [ "${PULLGATE_ROLLBACK:-}" != 1 ] && [ -n "${PULLGATE_OLD_TREE:-}" ] &&
 	nkp_approvers_same "$NKP_ETC" "$PULLGATE_OLD_TREE"; then
 	go=$(nkp_sha "$stage/broker.toml") || fail "cannot read $stage/broker.toml; read the error above"
-	printf '%s\n' "$go" >"$NKP_GO_BACK" ||
+	printf '%s %s\n' "${PULLGATE_SHA:-}" "$go" >"$NKP_GO_BACK" ||
 		fail "cannot write $NKP_GO_BACK; read the error above, and check the space in $NKP_ETC"
 fi
 
