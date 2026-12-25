@@ -69,7 +69,7 @@ func TestPause(t *testing.T) {
 		t.Errorf("entries %s", got)
 	}
 	waitLog(t, e.alerts, "PAUSED. The broker refuses every request from now on. 1 waiting request(s) denied, 1 grant(s) ended. "+
-		"It stays paused after a restart. To end the pause, send /resume to this bot.")
+		"It stays paused after a restart. To end the pause, send /resume to this bot. Time: ")
 	if st, on := pause.Read(file); !on || st.By != approverID || st.Since.IsZero() {
 		t.Errorf("the pause file: %+v, %v", st, on)
 	}
@@ -97,7 +97,8 @@ func TestPause(t *testing.T) {
 		t.Errorf("Resume = %q", got)
 	}
 	mustEvents(t, e.audit.all()[n:], "requests_resumed")
-	waitLog(t, e.alerts, "RESUMED. The broker takes requests again. No grant from before the pause is open.")
+	waitLog(t, e.alerts, "RESUMED. The broker takes requests again. No grant from before the pause is open. "+
+		`"Never ask" rules work again. Time: `)
 	if _, on := pause.Read(file); on {
 		t.Error("the pause file is there after Resume")
 	}

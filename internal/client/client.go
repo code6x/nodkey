@@ -224,8 +224,8 @@ func (e *Error) Error() string { return e.text }
 
 // Denied reports whether the broker denied the request: 403 (by the
 // person, a check or a rule, or because nobody answered in time), 429
-// (by a limit) or 423 (an approver paused the broker). nodkey run exits with 77 then, and with 69 for every other
-// Error (DESIGN.md section 15).
+// (by a limit) or 423 (an approver paused the broker). nodkey run exits
+// with 77 then, and with 69 for every other Error (DESIGN.md section 15).
 func (e *Error) Denied() bool {
 	return e.Status == http.StatusForbidden || e.Status == http.StatusTooManyRequests ||
 		e.Status == http.StatusPreconditionRequired || e.Paused()
@@ -242,7 +242,7 @@ func (e *Error) NeedsTap() bool { return e.Status == http.StatusPreconditionRequ
 
 // pausedText is the text of a 423.
 const pausedText = "denied: an approver paused the broker, so it refuses every request; do not try again " +
-	"before the first approver resumes it with /resume in the Telegram chat with the bot"
+	"before the first approver resumes it with /resume in the Telegram chat with the bot (with ntfy: DESIGN.md section 8, \"The pause\")"
 
 // statusError returns the Error of a final answer with status, which is
 // not 200.

@@ -129,7 +129,7 @@ func (s *Service) Pause(user int64) string {
 	default:
 		msg += " It stays paused after a restart. " + s.resumeHow()
 	}
-	s.sendAlert(msg)
+	s.sendAlert(msg + alertTime(st.Since))
 	s.pauseChanged()
 	return ""
 }
@@ -182,7 +182,7 @@ func (s *Service) Resume(user int64) string {
 	p.recorded = false
 	s.log.Warn("broker: resumed, as an approver asked; it takes requests again", slog.Int64("user_id", user))
 	s.sendAlert("RESUMED" + s.byApprover(user) + ". The broker takes requests again. No grant from before the pause is open. " +
-		`"Never ask" rules work again.`)
+		`"Never ask" rules work again.` + alertTime(s.now()))
 	s.pauseChanged()
 	return "Resumed. The broker takes requests again."
 }
@@ -193,6 +193,13 @@ func (s *Service) pauseChanged() {
 	case s.pause.changed <- struct{}{}:
 	default: // it is awake already
 	}
+}
+
+// alertTime ends an alert about the pause with the time of the event: two
+// alerts can arrive in another order than they were sent, and a PAUSED that
+// comes after its RESUMED must not look like a new pause.
+func alertTime(t time.Time) string {
+	return " Time: " + t.Local().Format("2006-01-02 15:04:05 MST") + "."
 }
 
 // byApprover is " by NAME" for an alert to more than one approver, or ""

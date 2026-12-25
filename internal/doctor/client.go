@@ -69,7 +69,7 @@ func ClientChecks(ctx context.Context, env ClientEnv) []Check {
 				return "", &Problem{
 					What: "the broker answers, but it is paused",
 					Why:  "an approver paused it from the phone, so it refuses every request",
-					Fix:  "ask the first approver to send /resume to the bot in Telegram, once it is safe",
+					Fix:  "ask the first approver to send /resume to the bot in Telegram, once it is safe (with ntfy: put [telegram] back into the broker config first)",
 					Docs: "DESIGN.md section 8, \"The pause\"",
 				}
 			}

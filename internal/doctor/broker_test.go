@@ -298,8 +298,8 @@ func TestBrokerAccessWarning(t *testing.T) {
 	}
 }
 
-// A caller that does not read the pause file, such as the setup, gets no
-// check of the pause: never an answer that the broker is not paused.
+// A caller that does not read the pause file, such as a test of the setup,
+// gets no check of the pause: never an answer that the broker is not paused.
 func TestBrokerChecksWithoutPause(t *testing.T) {
 	for _, c := range BrokerChecks(BrokerEnv{}) {
 		if c.Name == "pause" {

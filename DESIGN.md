@@ -2697,8 +2697,8 @@ nothing more:
   `423`. That holds for "never ask" rules, for tokens of standing grants
   and for the list of keys too. No message goes out, and no request waits.
   A request from before the pause gets nothing when the pause comes before
-  its answer starts, also when the pause has ended by then: a value that the broker fetched is dropped, and
-  no grant starts. A login from before the pause gives no TOTP code after
+  its answer starts, also when the pause has ended by then: a value that
+  the broker fetched is dropped, and no grant starts. A login from before the pause gives no TOTP code after
   it.
 - **It stays.** The pause is a small file next to the audit log, with
   `.paused` after its name (`audit.jsonl.paused`): the time and the user
@@ -2710,8 +2710,8 @@ nothing more:
   on the **▶️ Resume** button of the answer (section 7). No request and no
   grant from before comes back. "Never ask" rules work again.
 - **Everyone is told.** Each approver gets an alert at the pause and at
-  its end, with the name of who did it when there is more than one. The
-  alert says how many requests and grants ended. `/grants`, `nodkey doctor
+  its end, with the time, and the name of who did it when there is more
+  than one approver. The alert says how many requests and grants ended. `/grants`, `nodkey doctor
   broker`, `reload-status.json` (`paused`, `paused_since`) and `nodkey
   doctor` on a client show the pause. A client says `denied: an approver
   paused the broker, so it refuses every request` and exits with 77.
@@ -2738,7 +2738,9 @@ an SSH login that is open stays open. It needs Telegram: without a
 connection, `/pause` arrives late, so stop the broker on its host. The
 file belongs to the audit log: a config with another `audit_log` starts
 without the pause. A nodkey from before the pause does not know the file,
-so do not go back to an older version while paused. See T60 in
+so do not go back to an older version while paused. After a pause that has
+ended, an older version cannot read its entries: it opens no grant from
+before, and gives an alarm. See T60 in
 THREAT-MODEL.md.
 
 ## 9. Audit log
