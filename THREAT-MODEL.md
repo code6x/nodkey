@@ -2599,6 +2599,92 @@ keeps, and an open SSH session goes on: change the secret, and end the
 session on its host. A config with another `audit_log`, and a nodkey from
 before the pause, do not see the file.
 
+**T62. The setup command shows, loses or changes a secret.**
+`nodkey setup broker` (DESIGN.md section 15) runs as root on the broker
+host. It trusts root, the system programs (`systemd-creds`, `systemctl`,
+`systemd-analyze`, `journalctl`, `nft`) from a fixed `PATH`, and the binary itself, which the
+installer checked. It never runs on an agent machine.
+
+- `--check` changes nothing. It opens each credential with `systemd-creds
+  decrypt` to see that it works. The value goes through a pipe into one
+  buffer of a process with no core dumps that is not dumpable, and the
+  buffer is cleared at once. Only the length is shown, and the pin of the
+  TLS key. The length of a token is no secret: it is fixed for most
+  tokens. For a master password it is a hint, and only root sees it.
+- The setup makes the TLS key in memory and gives it to `systemd-creds
+  encrypt` on stdin. The plain key is never in a file, an argument, the
+  environment or the output. The setup refuses to make it while the
+  machine has swap on a disk that is not encrypted.
+- Tokens are typed only on the broker host, on its console or from a
+  trusted computer (T32), with hidden input. A token goes from the terminal
+  into memory, and from there only to `systemd-creds encrypt` on stdin
+  and, for the check, to `bws`. `bws` takes a token only from its
+  environment or an argument, so it gets it in its environment, as in the
+  broker: it runs as the user `nodkey`, whose processes only root and that
+  user can look into. The setup refuses to ask while the machine has swap
+  on a disk that is not encrypted.
+- The check of a `bws` token asks for the list of the secrets. The answer
+  holds their values too. nodkey reads only the IDs and the names, and
+  clears the answer. A name comes from Bitwarden, so it is cleaned before
+  it is shown.
+- The approver decides everything later (T6), so a wrong user ID would be
+  the worst mistake of the setup. It takes only the sender of a random code
+  that only this terminal shows, in a private chat, and asks for a yes with
+  the name and the ID. The name is chosen by the sender, so it proves
+  nothing and is cleaned; the code is the proof.
+- The bot token is in the address of the calls to Telegram, as in the
+  broker. The rules are the same: no redirect, HTTP/1.1, TLS 1.2 or newer,
+  and no error with the address or a text of Telegram.
+- The setup never calls `getUpdates` while the service runs or starts, so
+  it is not the second reader that T6 warns of. A broker with the same bot
+  on another machine would stop with exit code 76, which fails closed.
+- The setup installs `bws` only after a yes, only from the release with
+  the version and the SHA-256 written in nodkey (T20), and never over a
+  file that is there.
+- It never replaces a key, a credential, the config or a folder. It
+  replaces a unit with other settings only with `--replace-unit`, and
+  keeps the old one, readable only by root. A file is there complete or
+  not at all.
+- A unit from the binary cannot come from another version or another
+  place: it is covered by the check of the release.
+- It names the settings of a unit that differ, never their values: a
+  proxy in `Environment=` can hold a password.
+- It starts `bws` only for its version, with no token, and only when
+  nobody but root can change the program or the way to it, also after
+  links.
+
+Risk that remains: `--check` opens every credential, where `nodkey doctor
+broker` opens none (T37). Root can do that in any case. The output holds
+names, paths, versions, lengths, the pin, errors of the config, which hold
+no value, and, when the service does not run, its last error lines, as in
+T37. Read it before you show it to others: it says a lot about the host.
+
+**T63. The seal recipe gives the value to the agent, or to a wrong key.**
+`contrib/seal/nodkey-seal` runs under `nodkey run` on the agent machine. It
+encrypts one value to age public keys, with `age` or `sops`.
+
+- It takes the value only from its environment, and removes it from there
+  before it starts another program. The value then goes only through
+  pipes: never into an argument, a file in clear or the output.
+- `age` and `sops` get an empty environment but for `PATH`, and their
+  messages are not shown, because they can repeat the input.
+- `sops` gets no `.sops.yaml` and no setting from the environment. Such a
+  setting could add a recipient or leave the value in clear.
+- It takes only age public keys, never shows a text that it refuses (it
+  can be a private key), and checks that the file has as many recipients
+  as it gave. The file gets its name only after that.
+
+Risk that remains: this helps against an agent that makes a mistake, not
+against a hostile one. The message shows the machine and the secret as
+verified, but the command only as claimed (section 5), and it hides the
+public keys as `***`, as all long random text. So a tap does not approve
+the keys: the README says to compare them after it. After a tap, a hostile agent can run another command, use
+its own public key, or put its own `age` first in the `PATH`. While the
+script starts, the value is in the environment of a process of the agent's
+user, who can read it there (`/proc/PID/environ`), also after the script
+removed it from its own variables. A value that must never be on an agent
+machine must be encrypted on a trusted computer.
+
 ## 7. Assumptions
 
 - The broker host is patched, has no agent on it, and only the owner has

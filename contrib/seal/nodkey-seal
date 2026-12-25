@@ -1,0 +1,169 @@
+#!/bin/sh
+# Encrypts one secret value to age public keys, without showing it
+# (contrib/seal/README.md). The value comes from the environment variable
+# SEAL_VALUE, which nodkey run sets, and from nowhere else. It goes
+# only through pipes: it is never an argument, a file in clear or output.
+#
+# "A && B || fail" is meant here: fail runs when A or B is not true.
+# shellcheck disable=SC2015
+
+# No trace and no export of what follows, also when the caller asked for it.
+set +aexv
+set -u
+seal_input=${SEAL_VALUE-}
+unset SEAL_VALUE
+# A variable with one of these names can come from the caller, exported.
+# Then the programs below would get the value in their environment.
+unset value yaml
+value=$seal_input
+unset seal_input
+unset IFS
+LC_ALL=C
+export LC_ALL
+
+usage='nodkey run --secret SEAL_VALUE=NAME --reason TEXT -- nodkey-seal [--sops KEY] [--replace] --recipient AGE_PUBKEY... OUT_FILE
+or, for a new random value: nodkey-seal --random [--sops KEY] [--replace] --recipient AGE_PUBKEY... OUT_FILE'
+
+tmp=''
+# fail EXIT-CODE TEXT. The text never holds the value, or a message of
+# another program, which could repeat it.
+fail() {
+	printf 'nodkey-seal: %s (exit %s)\n' "$2" "$1" >&2
+	exit "$1"
+}
+bad_usage() { fail 64 "$1; see nodkey-seal --help"; }
+trap '[ -z "$tmp" ] || rm -f -- "$tmp"' EXIT
+trap 'exit 1' HUP INT QUIT PIPE TERM
+
+random='' replace='' key='' recipients='' count=0 out=''
+while [ $# -gt 0 ]; do
+	case $1 in
+	--help | -h)
+		printf 'usage: %s\n' "$usage"
+		exit 0
+		;;
+	--random) random=yes ;;
+	--replace) replace=yes ;;
+	--sops)
+		[ $# -ge 2 ] || bad_usage "--sops needs the name of the YAML key"
+		shift
+		[ -z "$key" ] || bad_usage "give --sops only once"
+		case $1 in
+		'' | [!A-Za-z_]* | *[!A-Za-z0-9_-]*) bad_usage "the YAML key of --sops can have only letters, digits, - and _, and starts with a letter or _" ;;
+		sops) bad_usage "the YAML key cannot be sops: sops keeps its own data there" ;;
+		esac
+		key=$1
+		;;
+	--recipient)
+		[ $# -ge 2 ] || bad_usage "--recipient needs an age public key"
+		shift
+		count=$((count + 1))
+		# The bad text is not shown: it can be a private key.
+		bad="--recipient number $count is not an age public key: copy the whole line age1..., as age-keygen -y prints it"
+		case $1 in
+		age1pq1*) body=${1#age1pq1} size=1952 ;; # of age-keygen -pq
+		age1*) body=${1#age1} size=58 ;;
+		*) bad_usage "$bad" ;;
+		esac
+		case $body in
+		*[!qpzry9x8gf2tvdw0s3jn54khce6mua7l]*) bad_usage "$bad" ;;
+		esac
+		[ ${#body} -eq "$size" ] || bad_usage "$bad"
+		case " $recipients " in
+		*" $1 "*) bad_usage "--recipient number $count is there twice" ;;
+		esac
+		recipients="$recipients${recipients:+ }$1"
+		;;
+	-*) bad_usage "there is an option that nodkey-seal does not know" ;;
+	*)
+		[ -n "$1" ] && [ -z "$out" ] || bad_usage "give one OUT_FILE; a value is never an argument"
+		out=$1
+		;;
+	esac
+	shift
+done
+[ -n "$recipients" ] || bad_usage "give at least one --recipient AGE_PUBKEY"
+[ -n "$out" ] || bad_usage "give the path of the encrypted file"
+
+# A printf that is a program of its own would show the value in ps.
+case $(command -v printf) in
+printf) ;;
+*) fail 1 "the shell /bin/sh of this machine has no printf of its own; use a machine with dash or bash as /bin/sh" ;;
+esac
+
+if [ -n "$random" ]; then
+	[ -z "$value" ] || bad_usage "--random makes the value, so do not give SEAL_VALUE too"
+	value=$(dd if=/dev/urandom bs=32 count=1 2>/dev/null | base64 | tr -d '=\n' | tr '+/' '-_')
+	[ ${#value} -eq 43 ] || fail 1 "cannot make a random value; check that dd, base64 and tr are installed"
+fi
+[ -n "$value" ] || fail 1 "SEAL_VALUE is empty or not set; run this under: nodkey run --secret SEAL_VALUE=NAME"
+
+tool=age
+[ -z "$key" ] || tool=sops
+command -v "$tool" >/dev/null || fail 1 "$tool is not in the PATH; install it, owned by root"
+
+[ ! -d "$out" ] || fail 1 "OUT_FILE is a directory; give the path of a file"
+if [ -z "$replace" ] && { [ -e "$out" ] || [ -L "$out" ]; }; then
+	fail 1 "OUT_FILE is there already; to put the new value in its place, give --replace"
+fi
+
+# The encrypted file gets its name only when it is complete.
+case $out in
+/*) ;;
+*) out=./$out ;;
+esac
+tmp=$(mktemp "$out.XXXXXX" 2>/dev/null) || fail 1 "cannot write next to OUT_FILE; check that its directory is there and that you can write to it"
+
+# clean PROGRAM...: run it with no environment but the PATH. Settings such
+# as SOPS_PGP_FP would add other recipients.
+clean() { env -i PATH="$PATH" "$@" 2>/dev/null; }
+
+if [ -z "$key" ]; then
+	set --
+	for r in $recipients; do set -- "$@" -r "$r"; done
+	printf '%s' "$value" | clean age "$@" >"$tmp" ||
+		fail 1 "age did not encrypt the value; check the public keys, and that age works"
+	# One line of the header for each recipient, and no more.
+	sealed=$(sed -n -e '/^---/q' -e '/^-> /p' "$tmp" | wc -l)
+	[ "$(head -n 1 "$tmp" | tr -d '\0')" = age-encryption.org/v1 ] && [ "$sealed" -eq "$count" ] ||
+		fail 1 "age wrote something else than a file for these recipients; check the age program"
+else
+	tab=$(printf '\t') cr=$(printf '\r')
+	if printf '%s' "$value" | tr -d '\n\t\r' | grep -q '[[:cntrl:]]'; then
+		fail 1 "the value has a control character, which YAML cannot hold; seal it without --sops"
+	fi
+	# One line in double quotes. YAML changes line breaks there, also the
+	# three of Unicode. The last line, a point, shows that sed got all.
+	nel=$(printf '\302\205') ls=$(printf '\342\200\250') ps=$(printf '\342\200\251')
+	yaml=$(printf '%s\n.\n' "$value" |
+		sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e "s/$tab/\\\\t/g" -e "s/$cr/\\\\r/g" \
+			-e "s/$nel/\\\\N/g" -e "s/$ls/\\\\L/g" -e "s/$ps/\\\\P/g" |
+		awk 'NR > 1 { printf "%s%s", sep, last; sep = "\\n" } { last = $0 } END { if (last != ".") exit 1 }') ||
+		fail 1 "cannot write the value as YAML; seal it without --sops"
+	[ -n "$yaml" ] || fail 1 "cannot write the value as YAML; seal it without --sops"
+	# Without --config, a .sops.yaml here could say that the value stays in
+	# clear. Without --encrypted-regex, sops does that for a key that ends
+	# in _unencrypted.
+	printf '"%s": "%s"\n' "$key" "$yaml" |
+		clean sops --config /dev/null --encrypt --encrypted-regex . --input-type yaml --output-type yaml \
+			--age "$(printf '%s' "$recipients" | tr ' ' ,)" /dev/stdin >"$tmp" ||
+		fail 1 "sops did not encrypt the value; check the public keys, that sops works, and that the value is UTF-8 text"
+	sealed=$(grep -c '^ *\(- \)\{0,1\}recipient: age1' "$tmp")
+	grep -q "^\"\{0,1\}$key\"\{0,1\}: ENC\[AES256_GCM," "$tmp" && [ "$sealed" -eq "$count" ] ||
+		fail 1 "sops wrote something else than a file for these recipients; check the sops program"
+fi
+unset value yaml
+
+# Not secret any more: the mode of a new file, by the umask.
+chmod '=rw' "$tmp" || fail 1 "cannot set the mode of the encrypted file"
+if [ -n "$replace" ]; then
+	mv -f -- "$tmp" "$out" || fail 1 "cannot put the encrypted file in its place"
+	tmp=''
+else
+	# ln never replaces a file that came in the meantime.
+	ln -- "$tmp" "$out" 2>/dev/null || fail 1 "cannot make OUT_FILE: a file came there now, or the disk has no hard links; look, then give --replace"
+	rm -f -- "$tmp"
+	tmp=''
+fi
+printf 'wrote %s (%s bytes, %s), for:\n' "$out" "$(($(wc -c <"$out")))" "$tool"
+for r in $recipients; do printf '  %s\n' "$r"; done

@@ -741,8 +741,8 @@ func (b *brokerParts) sendAlerts(send broker.AlertFunc) {
 }
 
 // sendAlert tries to send msg, the alert with the number n, until it is
-// out, and reports true. The alert of a pause that has ended is not sent. After the stop began, it makes no new try, and
-// reports false.
+// out, and reports true. The alert of a pause that has ended is not sent.
+// After the stop began, it makes no new try, and reports false.
 func (b *brokerParts) sendAlert(send broker.AlertFunc, n int, msg string) bool {
 	wait := alertFirstWait
 	for try := 1; ; try++ {

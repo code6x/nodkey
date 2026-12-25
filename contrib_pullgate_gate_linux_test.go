@@ -261,7 +261,7 @@ func TestPullgateGateNormal(t *testing.T) {
 // before it. Any other new store stays refused, also in a rollback.
 func TestPullgateRemovedStoreRollback(t *testing.T) {
 	const (
-		commit  = "1111111111111111111111111111111111111111" // PULLGATE_SHA of each apply (run)
+		commit  = pgCommit // PULLGATE_SHA of each apply (run)
 		file    = "token_file = \"${CREDENTIALS_DIRECTORY}/bws-token\"\n"
 		program = "program = \"/usr/local/bin/bws\"\n"
 		hostKey = "web-9 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\n"

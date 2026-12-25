@@ -4357,6 +4357,8 @@ nodkey audit verify FILE [--anchor SEQ:HASH]... [--anchors FILE|-]
 nodkey update [--version X.Y.Z] [--gh PATH] [--reinstall]
 nodkey doctor [--config FILE] [--offline] [--json]
 nodkey doctor broker [--config FILE] [--json]
+nodkey setup broker [--replace-unit]
+nodkey setup broker --check
 nodkey version [--offline]
 nodkey --version [--offline]
 nodkey help [COMMAND]
@@ -5126,6 +5128,145 @@ on them.
 check is `FAIL` or `skip`, or when it cannot write to stdout, and with 64
 on wrong usage.
 
+`nodkey setup broker` sets up the broker host, as root. It makes only
+what is missing, in this order, and stops at the first step that it
+cannot do:
+
+1. It checks `/usr/local/bin/nodkey`, as `--check` does.
+2. It makes the user `nodkey` with `useradd`, and the folders
+   `/etc/nodkey` and `/etc/nodkey/credentials`.
+3. Without a TLS key, it makes one, as `nodkey keygen` does, but the plain
+   key is never in a file: it goes to `systemd-creds encrypt` on stdin.
+   It first refuses to go on when the machine has swap on a disk that is
+   not encrypted. It uses `--with-key=host+tpm2` when `systemd-creds
+   has-tpm2` says `yes`, else `host`, and says so. It opens the result
+   again and compares it before the file gets its name. It prints the pin.
+   It makes no key when the config or the unit names another place for
+   it, or when it cannot tell: a second key would have a pin that no
+   client knows.
+4. On a terminal, it asks for the token of each `bws` store of the config
+   whose credential is not there (without a config: of the store `main`
+   with the credential `bws-token`, if the person wants one; when the
+   config does not load, of none).
+   - Without `/usr/local/bin/bws`, it offers to install one pinned
+     release: the download must have the SHA-256 that is written in nodkey.
+   - It makes the home directory of the store as the broker does, and on
+     request sets the server of the store (`bws config server-base`).
+   - The token is typed with hidden input. nodkey reads it from the
+     terminal itself. While the setup runs, the terminal shows input only
+     for a question that is not hidden. At the end and at a signal, it is
+     as before, and input that is not read is dropped, so a token that is
+     pasted twice does not reach the shell. Nothing is asked when stdin is not a
+     terminal.
+   - It tries the token before it stores it: `bws secret list`, as the
+     broker runs `bws`: as the user `nodkey`, in the home directory of the
+     store, with the token in `BWS_ACCESS_TOKEN`, in a session without the
+     terminal, and killed when nodkey ends. It then shows the ID and
+     the name of each secret, at most 100, never a value. A token that
+     does not work is not stored, and after three the setup stops.
+5. On a terminal, it asks for the token of the Telegram bot in the same
+   way, when the config needs it or there is no config. It tries it with
+   `getMe`, shows the name of the bot, and stores it only after a yes.
+6. On a terminal, without a config, it writes the first one:
+   - The user ID of the approver. The setup shows a random code of 8
+     digits, and the approver sends it to the bot. The setup reads the
+     newest 100 messages of the bot once (`getUpdates`) after each Enter.
+     It takes only a message with exactly this code, from a private chat,
+     shows the name and the ID, and asks for a yes. Two senders of the code
+     stop it. So a stranger who writes to the bot is never taken. It never
+     reads the messages while the service runs or starts: a broker would
+     see a second reader and stop (section 7).
+   - The address: one of this machine, with port 7743. A public address
+     needs a yes.
+   - The name and the pin of the first client, if there is one.
+   - An empty `known_hosts`, when there is none.
+
+   The file has the sections for these values, for the store `main` when
+   its token is there, and comments for what the person adds: the secrets,
+   and what was skipped. The setup loads it as the broker does, and says
+   what is still to add. A config that is there is never changed.
+   Before the config, it makes the state directory `/var/lib/nodkey`
+   (owner `nodkey`, mode 0700) when there is none, as systemd does at the
+   first start. So `nodkey broker check` passes before that start.
+7. It writes the example unit of this version, with one
+   `LoadCredentialEncrypted=` line for each credential in the folder that
+   the config uses (without a config, whose name the example unit has) and
+   that opens. It adds missing lines to a unit of this version, but not
+   when a drop-in sets the credentials, as the Ansible role does, or when
+   the config does not load. It never adds one that the unit gets in
+   another way, such as `LoadCredential=` or `ImportCredential=`. A unit
+   that systemd has in another folder, a unit with other settings, or one that loads
+   a file that is not there, stops the setup before it makes a key. With
+   `--replace-unit`, the old one is kept as `nodkey.service.old-N` (mode
+   0600), and the unit of this version takes its place. It loads each
+   credential that the old one loads, from the same place; the setup names
+   each one that it leaves out because its file is not there. Then systemd
+   reads the unit again.
+
+What is there but different (a user, a folder, a credential that does not
+open) is never changed: the setup stops and says how to fix it. One setup
+runs at a time (a lock in `/run`). A new file is written under another
+name, synced, and gets its name at the end, so after a stop at any moment
+it is there complete or not at all; the next run removes what is left and
+goes on. A second run changes nothing. The setup does not start the
+broker. At the end it prints the steps of `--check` that are left, and the
+commands of the start and of a last test. The
+exit code is 0 when it did its part, also when steps are left for the
+person, 1 on an error, and 64 on wrong usage.
+
+`nodkey setup broker --check` says for each step of the setup of the
+broker host whether it is done, as root. It changes nothing. It needs no
+config, so it also works on a host where the setup only began. It turns
+off its core dumps first, as the broker does (section 16), and stops if
+it cannot. Each step is one line, `STATE NAME: detail`:
+
+- `done`: it is there, and it passed its check.
+- `missing`: it is not there yet, or a step before it is not done.
+- `different`: it is there, but it does not work, or it is not as
+  docs/setup.md makes it.
+
+Two lines, `fix:` and `see:`, follow a step that is not done. The steps:
+
+1. `nodkey`: `/usr/local/bin/nodkey` is there, and only root can change it
+   or the way to it.
+2. `user nodkey`: the user and the group are there, the user is not root,
+   and has the home directory `/var/lib/nodkey`.
+3. `folder PATH`: `/etc/nodkey` and `/etc/nodkey/credentials` have their
+   owner and mode.
+4. `credential NAME`: each credential that the config uses (without a
+   config, `broker-tls-key` and `telegram-token`), and each other one in
+   the folder, opens on this machine: `systemd-creds decrypt` with its
+   name works and gives a value. The step shows only the length of the
+   value; for `broker-tls-key` it shows the pin, which is public.
+5. `bws`: the program of each `bws` store of the config, or
+   `/usr/local/bin/bws`, and its version. nodkey runs `bws --version`,
+   with no token, only when nobody but root can change the program and the
+   way to it, also each folder that holds a link. The step is left out when the config has no
+   `bws` store, and optional when there is no config.
+6. `config`: it loads, and holds no value of the example in docs/setup.md.
+7. `unit`: only root can change `/etc/systemd/system/nodkey.service`, and
+   it has the settings of the example unit, which is built into the
+   binary, so it always is the unit of this version. Comments, the
+   settings that the example unit tells the owner to change (`MemoryMax=`,
+   `Environment=`, `EnvironmentFile=`) and the lines of
+   credentials do not count. The file of each credential that it loads is
+   there. Only the names of the settings that differ are
+   shown, never a value. Other settings of the owner belong in a drop-in.
+8. `unit credentials`, `files`, `systemd`, `cgroup v2`, `swap`, `core
+   dumps` and `service`: the checks of `nodkey doctor broker` with these
+   names (`unit` is `unit credentials`, `core_pattern` is `core dumps`).
+9. `firewall`, optional: the nftables table `inet nodkey` is loaded and
+   drops something. Another firewall is not checked.
+10. `journal`: `/var/log/journal` is there, and journald has no
+    `Storage=volatile` or `Storage=none`, so the journal stays on the disk.
+
+It runs its programs, except `bws`, from the same fixed `PATH` as `nodkey
+doctor broker`, never calls Telegram or a store, and never shows what a
+program wrote to stderr. The exit code is 0 when every step that is not
+optional is `done`, 1 otherwise or on an error, and 64 on wrong usage.
+The text form is for people; for a script, use `nodkey doctor broker
+--json`.
+
 `nodkey audit verify FILE [--anchor SEQ:HASH]... [--anchors FILE|-] [--accept-open SEQ:HASH]...`
 takes `FILE` before or after the options.
 
@@ -5623,6 +5764,10 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
     without a network, with only the capabilities `SETUID` and `SETGID`:
     a process of another user connects to the socket of
     `nodkey ssh-agent`, and the agent refuses it (`SO_PEERCRED`).
+  - `TestSetupBroker` runs `nodkey setup broker` as root in a container
+    of its own (`test/e2e/testdata/setup`) with the real `systemd-creds`;
+    systemd does not run there. It turns off the swap of the machine, so
+    it runs only in the CI of GitHub.
   - Run it with `go test -race -tags e2e ./test/e2e/...`. It needs
     Docker, OpenSSH's `ssh` 8.9 or newer, and `git`. Once the image and
     the binaries are built, it takes about 10 seconds. The CI job `e2e`
@@ -5786,14 +5931,16 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
   to remove a person whose account was stolen, and a commit without that
   change would bring the person back: also one whose question was sent
   before the change. A rollback goes to the last applied commit, so it
-  needs a proof: `apply.sh` writes the SHA-256 of the new `broker.toml`
+  needs a proof: `apply.sh` writes the commit of the apply and the
+  SHA-256 of the new `broker.toml`
   to `/etc/nodkey/pullgate-approvers-go-back`, just before it installs
   that file over the approvers of the last applied commit, and empties
   the note at its start, after a rollback, when it stops before it
   installs the files, and when it puts the old files back itself. The
-  rollback changes the approvers only when
-  this very file is live. So after an apply that stopped early or never
-  ran, or a change by hand after it, it is refused.
+  rollback changes the approvers only when it takes back the commit of
+  the note and this very file is live. In every other case it is refused:
+  such as after an apply that stopped early, after a change by hand, and
+  with a note of another commit or of none.
   A rollback may also bring back a store that the failed commit removed.
   The proof is `/etc/nodkey/pullgate-files-go-back`: the commit of the
   apply, and the sums of `broker.toml` and `known_hosts` before and after

@@ -173,8 +173,8 @@ root on the broker host on the agent machine
    `nodkey update`, as root, installs a new release.
 
 2. **Make a Telegram bot** with [@BotFather](https://t.me/BotFather)
-   (`/newbot`), on your phone or a trusted computer. Open the bot and
-   tap **Start**, and find your Telegram user ID
+   (`/newbot`), on your phone or a trusted computer. Keep the token
+   for step 4
    ([docs/setup.md section 4](docs/setup.md#4-the-telegram-bot)).
    **Never log in to this Telegram account on a machine where an agent
    runs:** whoever can use the account can approve.
@@ -182,30 +182,8 @@ root on the broker host on the agent machine
    account with an access token that can read it. **Do this with a
    Bitwarden account that is never logged in on a machine where an agent
    runs:** whoever can use the account can read the secret without
-   nodkey. Install `bws` as `/usr/local/bin/bws`, owned by root
-   ([section 5](docs/setup.md#5-stores)).
-3. **On the broker host, as root**, make the user of the broker, its TLS
-   key and the encrypted credentials. Use `--with-key=host` instead of
-   `--with-key=host+tpm2` if `systemd-creds has-tpm2` does not say `yes`.
-
-   ```sh
-   useradd --system --home-dir /var/lib/nodkey --shell /usr/sbin/nologin nodkey
-   install -d -m 0755 /etc/nodkey
-   install -d -m 0700 /etc/nodkey/credentials /run/nodkey-setup
-   # prints the pin of the broker
-   nodkey keygen --out /run/nodkey-setup/broker-tls-key
-   systemd-creds encrypt --with-key=host+tpm2 --name=broker-tls-key \
-     /run/nodkey-setup/broker-tls-key /etc/nodkey/credentials/broker-tls-key.cred
-   rm /run/nodkey-setup/broker-tls-key
-   systemd-ask-password -n "Telegram bot token:" |
-     systemd-creds encrypt --with-key=host+tpm2 --name=telegram-token - /etc/nodkey/credentials/telegram-token.cred
-   systemd-ask-password -n "bws access token:" |
-     systemd-creds encrypt --with-key=host+tpm2 --name=bws-token - /etc/nodkey/credentials/bws-token.cred
-   # empty: no SSH keys yet
-   install -m 0644 /dev/null /etc/nodkey/known_hosts
-   ```
-
-4. **On the agent machine**, make the TLS key of the client:
+   nodkey ([section 5](docs/setup.md#5-stores)).
+3. **On the agent machine**, make the TLS key of the client:
 
    ```sh
    install -d -m 0700 ~/.config/nodkey
@@ -213,65 +191,44 @@ root on the broker host on the agent machine
    nodkey keygen --out ~/.config/nodkey/client.key
    ```
 
-   Then write `~/.config/nodkey/client.toml`, with mode `0600`:
+4. **On the broker host, as root**, in a terminal, run the guided setup
+   (new in 0.15.0; the steps by hand are in
+   [docs/setup.md](docs/setup.md), sections 3 to 8):
 
-   ```toml
-   broker = "192.0.2.10:7743"                # the broker host on your private network
-   broker_pin = "sha256:Q2b9...base64..."    # the pin of the broker
-   tls_key = "~/.config/nodkey/client.key"
+   ```sh
+   nodkey setup broker
    ```
 
-5. **On the broker host**, write `/etc/nodkey/broker.toml`, owned by root
-   with mode `0644`:
+   It makes the user of the broker, its TLS key, the encrypted
+   credentials, the config and the systemd unit. It asks for the two
+   tokens with hidden input and tries them at once, finds your Telegram
+   user ID, and asks for the pin of the client. It prints the pin of the
+   broker, and the IDs of your secrets. You can stop it and run it again.
+
+   Then add each secret to `/etc/nodkey/broker.toml`:
 
    ```toml
-   listen = "192.0.2.10:7743"
-   tls_key = "${CREDENTIALS_DIRECTORY}/broker-tls-key"
-   audit_log = "/var/lib/nodkey/audit.jsonl"
-   known_hosts = "/etc/nodkey/known_hosts"
-
-   [telegram]
-   token_file = "${CREDENTIALS_DIRECTORY}/telegram-token"
-   user_id = 123456789                       # your Telegram user ID
-
-   [client.laptop]
-   pin = "sha256:Yf3c...base64..."           # the pin of the client
-
-   [store.main]
-   type = "bws"
-   program = "/usr/local/bin/bws"
-   token_file = "${CREDENTIALS_DIRECTORY}/bws-token"
-
-   [access.laptop]                           # these machines, this rule
-   clients = ["laptop"]
-   ask = "always"
-
    [secret.github-token]
    store = "main"
    id = "00000000-0000-0000-0000-000000000000"   # the ID of the secret in Secrets Manager
    access = ["laptop"]
    ```
 
-   Take the example unit from the tag of the version you installed
-   (`contrib/systemd/nodkey.service` at the tag `vX.Y.Z`), never through
-   the agent machine
-   ([docs/setup.md section 8](docs/setup.md#8-the-systemd-unit)). After
-   a build from the source, use the unit in your copy of the repository
-   instead. For a release, on the broker host:
-
-   ```sh
-   VERSION=$(/usr/local/bin/nodkey version | cut -d' ' -f2)
-   curl -fL -o /etc/systemd/system/nodkey.service "https://raw.githubusercontent.com/code6x/nodkey/refs/tags/v$VERSION/contrib/systemd/nodkey.service"
-   ```
-
-   Keep only the `LoadCredentialEncrypted=` lines of `broker-tls-key`,
-   `telegram-token` and `bws-token`. Then start the broker, and read its
-   log:
+   Start the broker, and read its log:
 
    ```sh
    systemctl daemon-reload
    systemctl enable --now nodkey
    journalctl -u nodkey
+   ```
+
+5. **On the agent machine**, write `~/.config/nodkey/client.toml`, with
+   mode `0600`:
+
+   ```toml
+   broker = "192.0.2.10:7743"                # the broker host on your private network
+   broker_pin = "sha256:Q2b9...base64..."    # the pin of the broker
+   tls_key = "~/.config/nodkey/client.key"
    ```
 
 6. **The first run**, on the agent machine:

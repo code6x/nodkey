@@ -43,6 +43,8 @@ type BrokerEnv struct {
 	Service func() (state string, errors []string, err error)
 	// Paused reads the pause file of the audit log at auditLog: whether an
 	// approver paused the broker, and since when, as " since TIME" or "".
+	// When it is nil, there is no check of the pause: a caller that does not
+	// ask gets no answer that the broker is not paused.
 	Paused func(auditLog string) (since string, paused bool)
 }
 
@@ -51,7 +53,7 @@ func BrokerChecks(env BrokerEnv) []Check {
 	var cfg *config.Broker
 	var uid uint32
 	var user string
-	return []Check{
+	checks := []Check{
 		{Name: "config", Run: func() (string, *Problem) {
 			var err error
 			if cfg, err = env.ReadConfig(env.ConfigPath); err != nil {
@@ -104,23 +106,26 @@ func BrokerChecks(env BrokerEnv) []Check {
 		{Name: "swap", Run: func() (string, *Problem) { return checkSwap(env) }},
 		{Name: "core_pattern", Run: func() (string, *Problem) { return checkCorePattern(env) }},
 		{Name: "service", Run: func() (string, *Problem) { return checkService(env) }},
-		{Name: "pause", Needs: []string{"config"}, Run: func() (string, *Problem) {
-			since, paused := env.Paused(cfg.AuditLog)
-			if !paused {
-				return "the broker is not paused", nil
-			}
-			fix := "once it is safe, the first approver sends /resume to the bot in Telegram, and taps Resume"
-			if cfg.Ntfy != nil {
-				fix = "ntfy has no command for it: put [telegram] back into the config, restart the broker, then send /resume to the bot"
-			}
-			return "", &Problem{
-				What: "the broker is paused" + since,
-				Why:  "an approver sent /pause: the broker refuses every request until the first approver resumes",
-				Fix:  fix,
-				Docs: "DESIGN.md section 8, \"The pause\"",
-			}
-		}},
 	}
+	if env.Paused == nil {
+		return checks
+	}
+	return append(checks, Check{Name: "pause", Needs: []string{"config"}, Run: func() (string, *Problem) {
+		since, paused := env.Paused(cfg.AuditLog)
+		if !paused {
+			return "the broker is not paused", nil
+		}
+		fix := "once it is safe, the first approver sends /resume to the bot in Telegram, and taps Resume"
+		if cfg.Ntfy != nil {
+			fix = "ntfy has no command for it: put [telegram] back into the config, restart the broker, then send /resume to the bot"
+		}
+		return "", &Problem{
+			What: "the broker is paused" + since,
+			Why:  "an approver sent /pause: the broker refuses every request until the first approver resumes",
+			Fix:  fix,
+			Docs: "DESIGN.md section 8, \"The pause\"",
+		}
+	}})
 }
 
 // credLine is a LoadCredentialEncrypted= line: NAME, or NAME:PATH.
@@ -141,20 +146,7 @@ func checkUnit(env BrokerEnv, cfg *config.Broker) (string, uint32, *Problem) {
 		p.Fix = "install the unit from contrib/systemd/nodkey.service"
 		return "", 0, p
 	}
-	user := ""
-	creds := map[string]string{}
-	sc := bufio.NewScanner(strings.NewReader(text))
-	for sc.Scan() {
-		// systemd allows spaces around "=".
-		key, value, _ := strings.Cut(sc.Text(), "=")
-		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
-		if key == "User" {
-			user = value
-		}
-		if m := credLine.FindStringSubmatch(key + "=" + value); m != nil {
-			creds[m[1]] = m[2]
-		}
-	}
+	user, creds := ParseUnit(text)
 	if user == "" || user == "root" || user == "0" {
 		p.What = "the unit has no User=, or runs as root"
 		p.Fix = "set User=nodkey in the unit, as in contrib/systemd/nodkey.service"
@@ -163,15 +155,15 @@ func checkUnit(env BrokerEnv, cfg *config.Broker) (string, uint32, *Problem) {
 	uid, err := env.LookupUser(user)
 	if err != nil {
 		p.What = "the user " + strconv.Quote(user) + " of the unit is not known"
-		p.Fix = "make the user: useradd --system --no-create-home nodkey"
+		p.Fix = "make the user: useradd --system --home-dir /var/lib/nodkey --shell /usr/sbin/nologin nodkey"
 		return "", 0, p
 	}
 	if uid == 0 {
 		p.What = "the user " + strconv.Quote(user) + " of the unit has the user ID 0 of root"
-		p.Fix = "give the broker a user of its own: useradd --system --no-create-home nodkey"
+		p.Fix = "give the broker a user of its own: useradd --system --home-dir /var/lib/nodkey --shell /usr/sbin/nologin nodkey"
 		return "", 0, p
 	}
-	for _, name := range credNames(cfg, env.CredDir) {
+	for _, name := range CredNames(cfg, env.CredDir) {
 		file, ok := creds[name]
 		if !ok {
 			p.What = "the config uses ${CREDENTIALS_DIRECTORY}/" + name + ", but the unit has no LoadCredentialEncrypted=" + name + " line"
@@ -188,9 +180,39 @@ func checkUnit(env BrokerEnv, cfg *config.Broker) (string, uint32, *Problem) {
 	return user, uid, nil
 }
 
+// ParseUnit returns the user of a unit, and its encrypted credentials: the
+// file of each name, "" for a line that has no path. As in systemd, an
+// empty LoadCredentialEncrypted= drops the lines before it.
+func ParseUnit(text string) (user string, creds map[string]string) {
+	creds = map[string]string{}
+	sc := bufio.NewScanner(strings.NewReader(text))
+	for sc.Scan() {
+		// systemd allows spaces around "=".
+		key, value, _ := strings.Cut(sc.Text(), "=")
+		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
+		if key == "User" {
+			user = value
+		}
+		if key == "LoadCredentialEncrypted" && value == "" {
+			clear(creds)
+		}
+		if m := credLine.FindStringSubmatch(key + "=" + value); m != nil {
+			creds[m[1]] = m[2]
+		}
+	}
+	return user, creds
+}
+
 // credFileExists reports whether the file of the credential name is
 // there: file, or name in the directories where systemd looks.
 func credFileExists(env BrokerEnv, name, file string) bool {
+	return CredFile(env.Stat, name, file) != ""
+}
+
+// CredFile returns the file of the credential name: file, or for "" the
+// first one in the directories where systemd looks. It returns "" when
+// there is none.
+func CredFile(stat func(string) (fs.FileInfo, error), name, file string) string {
 	paths := []string{file}
 	if file == "" {
 		paths = nil
@@ -199,16 +221,16 @@ func credFileExists(env BrokerEnv, name, file string) bool {
 		}
 	}
 	for _, p := range paths {
-		if fi, err := env.Stat(p); err == nil && fi.Mode().IsRegular() {
-			return true
+		if fi, err := stat(p); err == nil && fi.Mode().IsRegular() {
+			return p
 		}
 	}
-	return false
+	return ""
 }
 
-// credNames returns the names of the credentials that the config uses:
+// CredNames returns the names of the credentials that the config uses:
 // the first part of each path in credDir, sorted, each once.
-func credNames(cfg *config.Broker, credDir string) []string {
+func CredNames(cfg *config.Broker, credDir string) []string {
 	paths := []string{cfg.TLSKey, cfg.AuditLog, cfg.KnownHostsFile, cfg.ApproverTokenFile()}
 	for _, s := range cfg.Stores {
 		paths = append(paths, s.TokenFile, s.PasswordFile, s.ClientSecretFile, s.Program)

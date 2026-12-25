@@ -86,6 +86,18 @@ func TestBrokerUnitSpaces(t *testing.T) {
 	}
 }
 
+// TestBrokerUnitReset: an empty line in a drop-in drops the credentials
+// before it, as in systemd.
+func TestBrokerUnitReset(t *testing.T) {
+	env := goodBroker()
+	env.UnitText = func() (string, error) {
+		return goodUnit + "\n[Service]\nLoadCredentialEncrypted=\nLoadCredentialEncrypted=telegram-token\n", nil
+	}
+	if res := result(t, Run(BrokerChecks(env)), "unit"); res.Status != Fail || !strings.Contains(res.What, "broker-tls-key") {
+		t.Errorf("unit %+v", res)
+	}
+}
+
 func TestBrokerLVMOnCryptSwap(t *testing.T) {
 	uuids := map[string]string{"dm-1": "LVM-abc", "dm-0": "CRYPT-LUKS2-abc", "dm-2": "LVM-def"}
 	for _, tt := range []struct {
@@ -283,5 +295,15 @@ func TestBrokerAccessWarning(t *testing.T) {
 	// Without a section in the old form, no warning.
 	if c := Run(BrokerChecks(goodBroker())).Checks[0]; strings.Contains(c.Detail, "warning") {
 		t.Errorf("config check %+v; want no warning", c)
+	}
+}
+
+// A caller that does not read the pause file, such as the setup, gets no
+// check of the pause: never an answer that the broker is not paused.
+func TestBrokerChecksWithoutPause(t *testing.T) {
+	for _, c := range BrokerChecks(BrokerEnv{}) {
+		if c.Name == "pause" {
+			t.Error("a pause check without a way to read the pause")
+		}
 	}
 }

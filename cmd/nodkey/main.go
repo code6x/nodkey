@@ -63,6 +63,9 @@ Commands:
             fix each problem
   doctor broker [--config FILE] [--json]
             the same for the broker host; run it as root
+  setup broker [--check | --replace-unit]
+            set up the broker host: make what is missing, and say what is
+            still to do; with --check it changes nothing; run it as root
   version [--offline]
             print the version; on a terminal, also say if a newer
             release is out
@@ -127,6 +130,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runChanges(rest, stdout, stderr)
 	case "doctor":
 		return runDoctor(rest, stdout, stderr, realDoctorEnv, realBrokerDoctorEnv)
+	case "setup":
+		return runSetup(rest, stdout, stderr, realSetupEnv())
 	case "version":
 		return runVersion(rest, version, stdout, stderr, realVersionCheck)
 	case "help":
@@ -215,7 +220,7 @@ func runHelp(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 // commands are the commands of nodkey that "nodkey help COMMAND" knows.
 // Each must handle --help before it does any work.
-var commands = []string{"broker", "try", "keygen", "audit", "run", "ssh-agent", "ssh-grant", "preapprove", "agent-browser-plugin", "revoke", "update", "changes", "doctor", "version"}
+var commands = []string{"broker", "try", "keygen", "audit", "run", "ssh-agent", "ssh-grant", "preapprove", "agent-browser-plugin", "revoke", "update", "changes", "doctor", "setup", "version"}
 
 // recordingWriter keeps the first write error, because the usage
 // functions of the commands ignore it.

@@ -348,6 +348,22 @@ func CheckProgram(path string) error {
 	return err
 }
 
+// CheckRootProgram makes the checks of CheckProgram for a program that
+// root is about to run: the program, every directory on the way and every
+// directory that holds a link on the way must be owned by root, and group
+// and others must not be able to write to them. It returns the path of the
+// program after the links; run that one.
+func CheckRootProgram(path string) (string, error) {
+	name, _, err := walkPath(path, 0, lastFollow)
+	if err != nil {
+		return "", err
+	}
+	if _, err := checkProgramAs(name, 0); err != nil {
+		return "", err
+	}
+	return name, nil
+}
+
 // checkProgram checks a program that the broker runs and gives a token to.
 // It follows symbolic links. Every directory on the way must pass the
 // checks of ReadPrivateFile. The program must be a regular file owned by
