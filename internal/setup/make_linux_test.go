@@ -191,6 +191,16 @@ func TestMakeUserWithGroup(t *testing.T) {
 	}
 }
 
+// TestMakeWithDropIn: a drop-in for something else is there before the
+// unit.
+func TestMakeWithDropIn(t *testing.T) {
+	f := newHost(t)
+	f.write(unitPath+".d/memory.conf", "[Service]\nMemoryMax=2G\n", 0o644)
+	if _, err := f.make(Options{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestMakeRemovesLeftFiles: a setup that was killed left files.
 func TestMakeRemovesLeftFiles(t *testing.T) {
 	f := newHost(t)
@@ -384,8 +394,14 @@ func TestMakeNoSecondTLSKey(t *testing.T) {
 		{"a unit with a pattern", "", func(f *fakeHost) {
 			f.write(unitPath, unitWith(f.Unit, []string{"ImportCredential=broker-*"}), 0o644)
 		}},
+		{"a unit with a specifier", "", func(f *fakeHost) {
+			f.write(unitPath, unitWith(f.Unit, []string{"LoadCredentialEncrypted=broker-tls-key:%E/k.cred"}), 0o644)
+		}},
+		{"a plain file, and an empty line of another kind", "", func(f *fakeHost) {
+			f.write(unitPath, unitWith(f.Unit, []string{"LoadCredential=broker-tls-key:/etc/nodkey/broker.key", "ImportCredential="}), 0o644)
+		}},
 		{"a unit in another folder", "is not in /etc/systemd/system", func(f *fakeHost) { f.dropIn = f.Unit }},
-		{"drop-ins, and systemctl fails", "drop-ins", func(f *fakeHost) {
+		{"drop-ins, and systemctl fails", "a drop-in in", func(f *fakeHost) {
 			f.write(unitPath, unitWith(f.Unit, nil), 0o644)
 			f.write(unitPath+".d/key.conf", "[Service]\nLoadCredentialEncrypted=broker-tls-key:/srv/k.cred\n", 0o644)
 			f.Doctor.UnitText = func() (string, error) { return "", os.ErrPermission }

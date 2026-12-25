@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -188,7 +189,8 @@ func (h *Host) stat(path string) (fs.FileInfo, error) { return os.Stat(h.Root + 
 // loadedUnit returns the unit with its drop-ins, as systemd loads it, and
 // "" when there is no unit. When systemd does not run, such as in the
 // build of an image, or does not answer, it is the unit file alone; then
-// it fails when there are drop-ins, as it cannot tell which ones count.
+// it fails when a drop-in has a line of a credential, as it cannot tell which
+// lines count.
 func (h *Host) loadedUnit() (string, error) {
 	text, err := h.Doctor.UnitText()
 	if err == nil {
@@ -196,9 +198,13 @@ func (h *Host) loadedUnit() (string, error) {
 	}
 	for _, dir := range []string{"/etc", "/run", "/usr/local/lib", "/usr/lib", "/lib"} {
 		drop := dir + "/systemd/system/" + doctor.Unit + ".d"
-		if _, err := os.Lstat(h.Root + drop); !errors.Is(err, fs.ErrNotExist) {
-			return "", errors.New("systemctl cat " + doctor.Unit + " does not work, and there are drop-ins in " + drop +
-				", so the setup cannot tell what the unit loads; fix: see what systemctl cat says, as root")
+		files, _ := filepath.Glob(h.Root + drop + "/*.conf")
+		for _, f := range files {
+			data, err := readCapped(f)
+			if err != nil || strings.Contains(string(data), "Credential") {
+				return "", errors.New("systemctl cat " + doctor.Unit + " does not work, and a drop-in in " + drop +
+					" sets credentials, so the setup cannot tell what the unit loads; fix: see what systemctl cat says, as root")
+			}
 		}
 	}
 	if _, err := os.Lstat(h.Root + unitPath); errors.Is(err, fs.ErrNotExist) {
@@ -441,16 +447,25 @@ func (h *Host) lostCredentials() map[string]string {
 
 // readUnit reads the unit file.
 func (h *Host) readUnit() ([]byte, error) {
-	f, err := os.Open(h.Root + unitPath)
+	data, err := readCapped(h.Root + unitPath)
 	if err != nil {
-		return nil, errors.New("cannot open " + unitPath + "; check it as root")
-	}
-	defer func() { _ = f.Close() }()
-	data, err := io.ReadAll(io.LimitReader(f, maxConfig+1))
-	if err != nil || len(data) > maxConfig {
 		return nil, errors.New("cannot read " + unitPath + ", or it is too large; check it as root")
 	}
 	return data, nil
+}
+
+// readCapped reads a file of at most maxConfig bytes.
+func readCapped(path string) ([]byte, error) {
+	f, err := os.Open(path) //nolint:gosec // G304: a unit or a drop-in of systemd.
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(io.LimitReader(f, maxConfig+1))
+	if err == nil && len(data) > maxConfig {
+		err = errors.New("too large")
+	}
+	return data, err
 }
 
 // localSettings are the settings that the comments of the example unit
@@ -467,23 +482,24 @@ func (s setting) credential() bool { return credentialKey.MatchString(s.key) }
 
 // loadsCredential reports whether the unit text gives the credential name
 // to the service in any way: a line of any kind, with or without a path, or
-// a pattern of ImportCredential=. An empty line drops the ones before it,
-// as in systemd.
+// a pattern of ImportCredential=. As in systemd, an empty line drops the
+// ones of its kind before it: Load, Set or Import.
 func loadsCredential(text, name string) bool {
-	found := false
+	found := map[string]bool{}
 	for _, s := range unitSettings(text) {
 		if !s.credential() {
 			continue
 		}
+		kind, _, _ := strings.Cut(s.key, "Credential")
 		have, _, _ := strings.Cut(s.value, ":")
 		if ok, err := path.Match(have, name); ok || err != nil {
-			found = true
+			found[kind] = true
 		}
 		if s.value == "" {
-			found = false
+			delete(found, kind)
 		}
 	}
-	return found
+	return len(found) > 0
 }
 
 // line returns the line of the unit.

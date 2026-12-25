@@ -193,8 +193,10 @@ func (h *Host) makeTLSKey(say func(string)) error {
 		return err
 	}
 	if _, encrypted := doctor.ParseUnit(text); loadsCredential(text, tlsKeyName) {
-		if _, ok := encrypted[tlsKeyName]; !ok {
-			return nil // the unit has the key in another way
+		// The unit has the key in another way, or in a path that only systemd
+		// can read, such as %E/k.cred.
+		if file, ok := encrypted[tlsKeyName]; !ok || strings.Contains(file, "%") {
+			return nil
 		}
 	}
 	path := h.credPath(tlsKeyName)
