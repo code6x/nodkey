@@ -2,9 +2,11 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -167,8 +169,19 @@ func TestConsole(t *testing.T) {
 }
 
 // TestConsoleSignals: each signal that ends nodkey, also the one of a
-// closed stdout, gives the terminal its settings back.
+// closed stdout, gives the terminal its settings back. It runs in a process
+// of its own: other tests make this one ignore SIGPIPE for good.
 func TestConsoleSignals(t *testing.T) {
+	if os.Getenv("NODKEY_TEST_SIGNALS") == "" {
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestConsoleSignals$", "-test.v") //nolint:gosec // G204: the test itself.
+		cmd.Env = append(os.Environ(), "NODKEY_TEST_SIGNALS=1")
+		if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "--- PASS: TestConsoleSignals") {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		return
+	}
 	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGPIPE, syscall.SIGQUIT} {
 		_, tty := openPTY(t)
 		exited := make(chan int, 1)
