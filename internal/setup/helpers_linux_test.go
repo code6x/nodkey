@@ -5,8 +5,10 @@ import (
 	"crypto/rand"
 	"errors"
 	"io/fs"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -37,6 +39,7 @@ type fakeHost struct {
 	calls []string          // each program with its arguments
 	fail  map[string]bool   // "NAME ARG0" of the runs that fail
 	users map[string]User   // the users of the host
+	said  []string          // what the last run of Make said
 	files map[string]string // what the fake doctor reads in /proc and /sys
 	state string            // of the service
 
@@ -49,6 +52,9 @@ type fakeHost struct {
 	download   []byte
 	bwsToken   string // the token that the fake bws takes
 	bwsSecrets string // its answer
+	botToken   string // the token that the fake Telegram knows
+	status     int    // its status, 0 for 200
+	updates    string // the answer of getUpdates; CODE is the code of the setup
 	needReload bool   // systemd did not read the unit yet
 	group      bool   // the group is there before the user
 	dropIn     string // what systemctl cat adds to the unit
@@ -94,8 +100,12 @@ func newHost(t *testing.T) *fakeHost {
 			f.answers = f.answers[1:]
 			return v, nil
 		},
-		Download:   func(string) ([]byte, error) { return f.download, nil },
-		RunAs:      f.runAs,
+		Download: func(string) ([]byte, error) { return f.download, nil },
+		RunAs:    f.runAs,
+		Telegram: f.telegram,
+		Addresses: func() []netip.Addr {
+			return []netip.Addr{netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("10.0.0.5"), netip.MustParseAddr("203.0.113.7")}
+		},
 		BWSVersion: func(string) (string, error) { return "bws 2.1.0\n", nil },
 		Doctor: doctor.BrokerEnv{
 			ConfigPath: "/etc/nodkey/broker.toml", CredDir: "/run/credentials/nodkey.service",
@@ -179,6 +189,26 @@ func (f *fakeHost) run(name string, args []string, in []byte) ([]byte, error) {
 		return []byte(f.journald), nil
 	}
 	return nil, errors.New("no such program: " + name)
+}
+
+var codePattern = regexp.MustCompile(`message: ([0-9]{8})`)
+
+// telegram is the fake of the Bot API.
+func (f *fakeHost) telegram(token []byte, method string, _ []byte) (int, []byte, error) {
+	f.calls = append(f.calls, "telegram "+method)
+	switch {
+	case string(token) != f.botToken:
+		return 401, []byte(`{"ok":false}`), nil
+	case method == "getMe":
+		return 200, []byte(`{"ok":true,"result":{"id":1,"is_bot":true,"first_name":"My\u001b broker","username":"my_bot"}}`), nil
+	case f.status != 0:
+		return f.status, []byte(`{"ok":false,"description":"` + f.botToken + `"}`), nil
+	}
+	code := ""
+	if m := codePattern.FindStringSubmatch(strings.Join(f.said, "\n")); m != nil {
+		code = m[1]
+	}
+	return 200, []byte(`{"ok":true,"result":[` + strings.ReplaceAll(f.updates, "CODE", code) + `]}`), nil
 }
 
 // runAs is the fake of bws and mkdir.

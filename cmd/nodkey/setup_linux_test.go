@@ -5,6 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,7 +19,9 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/code6x/nodkey/internal/config"
 	"github.com/code6x/nodkey/internal/setup"
+	"github.com/code6x/nodkey/internal/transport"
 )
 
 // TestSetupNeedsRootAndHardening: without root, or when core dumps cannot
@@ -215,6 +221,69 @@ func TestConsoleClose(t *testing.T) {
 
 func TestRunAsNeverRoot(t *testing.T) {
 	if _, err := runAs(setup.User{}, "/bin/true", nil, "/", nil); err == nil || !strings.Contains(err.Error(), "must not be root") {
+		t.Errorf("%v", err)
+	}
+}
+
+// TestFirstConfigLoads: the config that the setup writes passes the checks
+// of the broker, with and without a client and a store.
+func TestFirstConfigLoads(t *testing.T) {
+	t.Setenv("CREDENTIALS_DIRECTORY", "/run/credentials/nodkey.service")
+	e := newBrokerEnv(t, brokerOptions{})
+	files := filepath.Join(e.dir, "first")
+	if err := os.Mkdir(files, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_, pin, err := transport.NewKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string]string{
+		"known_hosts": "",
+		"a.toml":      setup.FirstConfig{Listen: netip.MustParseAddrPort("10.0.0.5:7743"), UserID: 7}.Text(),
+		"b.toml": setup.FirstConfig{Listen: netip.MustParseAddrPort("[fd00::5]:7743"), UserID: 7,
+			ClientName: "my.laptop", ClientPin: pin, BWS: true}.Text(),
+	} {
+		if err := os.WriteFile(filepath.Join(files, name), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := config.ReadBrokerFiles(filepath.Join(files, "a.toml"), files); err != nil {
+		t.Error(err)
+	}
+	b, err := config.ReadBrokerFiles(filepath.Join(files, "b.toml"), files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Clients["my.laptop"].Pin != pin || b.Stores["main"].Type != config.StoreBWS || b.Telegram.UserID != 7 ||
+		b.Listen.String() != "[fd00::5]:7743" || len(b.Access) != 1 {
+		t.Errorf("%+v", b)
+	}
+}
+
+// TestCallTelegram: the token goes only into the address, no redirect is
+// followed, and no error holds the token.
+func TestCallTelegram(t *testing.T) {
+	path, body := "", ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, _ := io.ReadAll(r.Body)
+		path, body = r.URL.Path, string(data)
+		if strings.HasSuffix(path, "/move") {
+			http.Redirect(w, r, "/other", http.StatusFound)
+			return
+		}
+		_, _ = io.WriteString(w, "answer")
+	}))
+	token := []byte("made-up-canary")
+	status, data, err := callTelegram(srv.URL, token, "getMe", []byte("{}"))
+	if err != nil || status != http.StatusOK || string(data) != "answer" || path != "/botmade-up-canary/getMe" || body != "{}" {
+		t.Errorf("%d %q %v; path %q, body %q", status, data, err, path, body)
+	}
+	if status, _, err := callTelegram(srv.URL, token, "move", nil); err != nil || status != http.StatusFound || path == "/other" {
+		t.Errorf("a redirect: %d %v, path %q", status, err, path)
+	}
+	srv.Close()
+	if _, _, err := callTelegram(srv.URL, token, "getMe", nil); err == nil || strings.Contains(err.Error(), "canary") {
 		t.Errorf("%v", err)
 	}
 }

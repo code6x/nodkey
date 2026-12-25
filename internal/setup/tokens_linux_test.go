@@ -45,7 +45,7 @@ func TestMakeBWS(t *testing.T) {
 	f, token, value := bwsHost(t)
 	wrong := canary()
 	f.answers = []string{"y", "eu"}
-	f.tokens = []string{wrong, "has a space", " " + token + " "}
+	f.tokens = []string{wrong, "has a space", " " + token + " ", ""} // the last one skips Telegram
 	said, err := f.make(Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -78,7 +78,8 @@ func TestMakeBWS(t *testing.T) {
 	}
 	// The second run asks nothing and changes nothing.
 	before := f.snapshot()
-	if said, err := f.make(Options{}); err != nil || said != "" || f.snapshot() != before {
+	f.tokens = []string{""}
+	if said, err := f.make(Options{}); err != nil || strings.Contains(said, "bws") || f.snapshot() != before {
 		t.Errorf("the second run: %q, %v", said, err)
 	}
 }
@@ -91,9 +92,9 @@ func TestMakeBWSStoresNothing(t *testing.T) {
 		wantErr string
 		change  func(f *fakeHost)
 	}{
-		{"no bws wanted", "", func(f *fakeHost) { f.answers = []string{"n"} }},
+		{"no bws wanted", "", func(f *fakeHost) { f.answers, f.tokens = []string{"n"}, []string{""} }},
 		{"no terminal", "", func(f *fakeHost) { f.Interactive = false }},
-		{"skipped", "", func(f *fakeHost) { f.tokens = []string{""} }},
+		{"skipped", "", func(f *fakeHost) { f.tokens = []string{"", ""} }},
 		{"three wrong tokens", "no token worked", func(f *fakeHost) { f.tokens = []string{"a", "b", "c", f.bwsToken} }},
 		{"stopped", "no more input", func(f *fakeHost) { f.tokens = nil }},
 		{"an answer that is no list", "no token worked", func(f *fakeHost) {
@@ -200,7 +201,7 @@ func TestInstallBWS(t *testing.T) {
 		}
 	}
 	// Without a yes, nothing is downloaded.
-	f.answers = []string{"y", ""}
+	f.answers, f.tokens = []string{"y", ""}, []string{""}
 	f.Download = func(string) ([]byte, error) { t.Error("a download without a yes"); return nil, nil }
 	if _, err := f.make(Options{}); err != nil {
 		t.Error(err)

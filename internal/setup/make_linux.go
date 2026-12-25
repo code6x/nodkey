@@ -21,7 +21,8 @@ const lockPath = "/run/nodkey-setup.lock"
 
 // tempPrefix is the start of the name of each file that is not complete
 // yet. The next setup removes what a stopped one left. Such a file holds
-// only an encrypted credential or a unit, never a value in clear.
+// only an encrypted credential, a unit, bws or the config: no secret in
+// clear.
 const tempPrefix = ".nodkey-setup-"
 
 // stepError is the error of a step that stops the setup.
@@ -37,8 +38,9 @@ type Options struct {
 }
 
 // Make makes what is missing: the user, the folders, the TLS key, the
-// tokens (it asks for them when h.Interactive is set) and the unit. It calls say for each thing that it made. It never changes a thing
-// that is there, except the unit: it adds a missing credential line to a
+// tokens and the config (it asks for them when h.Interactive is set) and
+// the unit. It calls say for each thing that it made. It never changes a
+// thing that is there, except the unit: it adds a missing credential line to a
 // unit of this version, and with ReplaceUnit it replaces another unit. It
 // stops at the first step that it cannot do, and each file is there
 // complete or not at all, so a new run goes on from there.
@@ -57,7 +59,7 @@ func (h *Host) Make(opts Options, say func(string)) error {
 	if err := h.makeFolders(say); err != nil {
 		return err
 	}
-	for _, dir := range []string{credDir, filepath.Dir(unitPath), filepath.Dir(bwsPath)} {
+	for _, dir := range []string{etcDir, credDir, filepath.Dir(unitPath), filepath.Dir(bwsPath)} {
 		if err := h.removeTemps(dir); err != nil {
 			return err
 		}
@@ -81,6 +83,9 @@ func (h *Host) Make(opts Options, say func(string)) error {
 	}
 	if h.Interactive {
 		if err := h.makeBWS(say); err != nil {
+			return err
+		}
+		if err := h.makeTelegram(say); err != nil {
 			return err
 		}
 	}

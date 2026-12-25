@@ -2583,6 +2583,17 @@ installer checked. It never runs on an agent machine.
   holds their values too. nodkey reads only the IDs and the names, and
   clears the answer. A name comes from Bitwarden, so it is cleaned before
   it is shown.
+- The approver decides everything later (T6), so a wrong user ID would be
+  the worst mistake of the setup. It takes only the sender of a random code
+  that only this terminal shows, in a private chat, and asks for a yes with
+  the name and the ID. The name is chosen by the sender, so it proves
+  nothing and is cleaned; the code is the proof.
+- The bot token is in the address of the calls to Telegram, as in the
+  broker. The rules are the same: no redirect, HTTP/1.1, TLS 1.2 or newer,
+  and no error with the address or a text of Telegram.
+- The setup never calls `getUpdates` while the service runs or starts, so
+  it is not the second reader that T6 warns of. A broker with the same bot
+  on another machine would stop with exit code 76, which fails closed.
 - The setup installs `bws` only after a yes, only from the release with
   the version and the SHA-256 written in nodkey (T20), and never over a
   file that is there.

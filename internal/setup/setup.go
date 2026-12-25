@@ -7,6 +7,7 @@ package setup
 import (
 	"fmt"
 	"io"
+	"net/netip"
 	"strings"
 
 	"github.com/code6x/nodkey/internal/claim"
@@ -101,6 +102,11 @@ type Host struct {
 	Ask func(prompt string) ([]byte, error)
 	// Line asks a question; the terminal shows the answer.
 	Line func(question string) (string, error)
+	// Telegram calls a method of the Bot API with a JSON body, and returns
+	// the HTTP status and the answer. Its error never holds the token.
+	Telegram func(token []byte, method string, body []byte) (status int, answer []byte, err error)
+	// Addresses returns the addresses of this machine.
+	Addresses func() []netip.Addr
 	// Download returns the file at a https address.
 	Download func(address string) ([]byte, error)
 	// RunAs runs a program as the user u, in the directory home, with only
