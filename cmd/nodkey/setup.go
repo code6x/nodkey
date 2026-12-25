@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"os/user"
@@ -31,6 +32,10 @@ what is missing, then says what is still to do:
   - the user nodkey, and /etc/nodkey and /etc/nodkey/credentials
   - the TLS key of the broker, straight into an encrypted credential; it
     prints the pin for the clients
+  - on a terminal: the program bws (a pinned release, only if you say yes)
+    and the token of each bws store. You type a token with hidden input. It
+    is tried at once, and stored only when it works; then you see the names
+    and the IDs of the secrets that it can read, never a value
   - the systemd unit of this version, with a line for each credential
 
 It never replaces a key, a credential, the config or a folder that is
@@ -55,13 +60,14 @@ optional. It is 1 otherwise or on an error, and 64 on wrong usage.
 
 // setupEnv is what nodkey setup needs from the system. Tests use fakes.
 type setupEnv struct {
-	uid    int          // the effective user ID
-	harden func() error // hardenProcess
-	host   func() *setup.Host
+	uid      int                  // the effective user ID
+	harden   func() error         // hardenProcess
+	terminal func(io.Writer) bool // isTerminal
+	host     func() *setup.Host
 }
 
 func realSetupEnv() setupEnv {
-	return setupEnv{uid: os.Geteuid(), harden: hardenProcess, host: realSetupHost}
+	return setupEnv{uid: os.Geteuid(), harden: hardenProcess, terminal: isTerminal, host: realSetupHost}
 }
 
 // runSetup runs nodkey setup with args (after "setup") and returns the
@@ -110,6 +116,19 @@ func runSetup(args []string, stdout, stderr io.Writer, env setupEnv) int {
 		}
 		return exitOK
 	}
+	if env.terminal(os.Stdin) {
+		c, err := openConsole(os.Stdin, os.Exit)
+		if err != nil {
+			return fail(stderr, exitFailure, err.Error())
+		}
+		defer c.close()
+		host.Interactive = true
+		host.Ask = func(prompt string) ([]byte, error) { return c.ask(prompt+", hidden: ", true) }
+		host.Line = func(question string) (string, error) {
+			line, err := c.ask(question, false)
+			return string(line), err
+		}
+	}
 	say := func(line string) { _, _ = fmt.Fprintln(stdout, claim.Line(line, 600)) }
 	if err := host.Make(opts, say); err != nil {
 		return fail(stderr, exitFailure, claim.Line(err.Error(), 1200)+"; what was made before stays, and a new run goes on from there")
@@ -145,6 +164,12 @@ func systemRun(name string, args []string, in []byte) ([]byte, error) {
 }
 
 func runProgram(path string, args []string, in []byte) ([]byte, error) {
+	return runWith(path, args, in, maxCredential, func(*exec.Cmd) {})
+}
+
+// runWith is runProgram with a limit of the output, and with a change to
+// the command before it starts.
+func runWith(path string, args []string, in []byte, limit int, change func(*exec.Cmd)) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), credsTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, args...) //nolint:gosec // G204: a program that only root can change, with fixed arguments, names and paths; never a value.
@@ -156,7 +181,8 @@ func runProgram(path string, args []string, in []byte) ([]byte, error) {
 	// Ctrl-C stops nodkey, but not a program in the middle of its work, such
 	// as useradd.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	out := &cappedOutput{buf: make([]byte, 0, maxCredential)}
+	change(cmd)
+	out := &cappedOutput{buf: make([]byte, 0, limit)}
 	cmd.Stdout = out
 	cmd.WaitDelay = time.Second
 	if err := cmd.Run(); err != nil {
@@ -197,11 +223,48 @@ func (o *cappedOutput) ReadFrom(r io.Reader) (int64, error) {
 	}
 }
 
+// maxDownload is the most bytes of a download of the setup.
+const maxDownload = 64 << 20
+
+// download gets a file over https, also after redirects.
+func download(address string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	if err != nil {
+		return nil, err
+	}
+	c := &http.Client{CheckRedirect: func(r *http.Request, via []*http.Request) error {
+		if r.URL.Scheme != "https" || len(via) > 5 {
+			return errors.New("a redirect that is not allowed")
+		}
+		return nil
+	}}
+	resp, err := c.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("status %d", resp.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxDownload+1))
+	if err == nil && len(data) > maxDownload {
+		err = errors.New("too large")
+	}
+	return data, err
+}
+
 // realSetupHost is the Host of a real broker host.
 func realSetupHost() *setup.Host {
+	// The files that bws makes are private, as UMask=0077 of the unit makes
+	// them. The setup sets the mode of each file that it makes itself.
+	syscall.Umask(0o077)
 	return &setup.Host{
-		Version: version,
-		Unit:    systemd.BrokerUnit,
+		Download: download,
+		RunAs:    runAs,
+		Version:  version,
+		Unit:     systemd.BrokerUnit,
 		LookupUser: func(name string) (setup.User, bool, error) {
 			_, gerr := user.LookupGroup(name)
 			u, err := user.Lookup(name)
@@ -213,7 +276,11 @@ func realSetupHost() *setup.Host {
 				return setup.User{}, false, err
 			}
 			id, err := strconv.ParseUint(u.Uid, 10, 32)
-			return setup.User{UID: uint32(id), Home: u.HomeDir, HasGroup: gerr == nil}, err == nil, err
+			if err != nil {
+				return setup.User{}, false, err
+			}
+			gid, err := strconv.ParseUint(u.Gid, 10, 32)
+			return setup.User{UID: uint32(id), GID: uint32(gid), Home: u.HomeDir, HasGroup: gerr == nil}, err == nil, err
 		},
 		Run:         systemRun,
 		RootProgram: config.CheckRootProgram,

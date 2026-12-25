@@ -36,8 +36,8 @@ type Options struct {
 	ReplaceUnit bool
 }
 
-// Make makes what is missing: the user, the folders, the TLS key and the
-// unit. It calls say for each thing that it made. It never changes a thing
+// Make makes what is missing: the user, the folders, the TLS key, the
+// tokens (it asks for them when h.Interactive is set) and the unit. It calls say for each thing that it made. It never changes a thing
 // that is there, except the unit: it adds a missing credential line to a
 // unit of this version, and with ReplaceUnit it replaces another unit. It
 // stops at the first step that it cannot do, and each file is there
@@ -57,20 +57,36 @@ func (h *Host) Make(opts Options, say func(string)) error {
 	if err := h.makeFolders(say); err != nil {
 		return err
 	}
-	for _, dir := range []string{credDir, filepath.Dir(unitPath)} {
+	for _, dir := range []string{credDir, filepath.Dir(unitPath), filepath.Dir(bwsPath)} {
 		if err := h.removeTemps(dir); err != nil {
 			return err
 		}
 	}
 	// The unit says which TLS key the broker has, so look at it first.
 	unit := h.checkUnit()
-	if unit.State == Different && (!opts.ReplaceUnit || !unit.replaceable) {
+	stop := func() error {
+		if unit.State != Different || opts.ReplaceUnit && unit.replaceable {
+			return nil
+		}
 		if unit.replaceable {
 			unit.Fix += "; or give --replace-unit to put the unit of this version there: it keeps the old one next to it"
 		}
 		return stepError(unit)
 	}
+	if err := stop(); err != nil && !unit.lost {
+		return err
+	}
 	if err := h.makeTLSKey(say); err != nil {
+		return err
+	}
+	if h.Interactive {
+		if err := h.makeBWS(say); err != nil {
+			return err
+		}
+	}
+	// The steps above can have made a credential that the unit missed.
+	unit = h.checkUnit()
+	if err := stop(); err != nil {
 		return err
 	}
 	return h.makeUnit(unit.State, say)

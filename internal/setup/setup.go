@@ -34,6 +34,7 @@ type Step struct {
 	Optional bool   // the setup is complete without it
 
 	replaceable bool // the unit: --replace-unit can replace it
+	lost        bool // the unit is right, but a credential that it loads is not there
 }
 
 // The paths of the broker host, as docs/setup.md and the example unit
@@ -55,9 +56,16 @@ const (
 	telegramTokenName = "telegram-token"
 )
 
+// The first bws store: its credential, and its name in the config.
+const (
+	bwsTokenName = "bws-token"
+	bwsStoreName = "main"
+)
+
 // User is what the setup needs to know about a user.
 type User struct {
 	UID      uint32
+	GID      uint32
 	Home     string
 	HasGroup bool // there is a group with the name of the user
 }
@@ -86,6 +94,19 @@ type Host struct {
 	// BWSVersion returns the output of bws --version for the program at
 	// path, which RootProgram returned.
 	BWSVersion func(path string) (string, error)
+	// Interactive says that a person sits at a terminal. Only then the
+	// setup asks for something.
+	Interactive bool
+	// Ask asks for a secret value, which the terminal does not show.
+	Ask func(prompt string) ([]byte, error)
+	// Line asks a question; the terminal shows the answer.
+	Line func(question string) (string, error)
+	// Download returns the file at a https address.
+	Download func(address string) ([]byte, error)
+	// RunAs runs a program as the user u, in the directory home, with only
+	// HOME and env in its environment, and returns its stdout. Its error
+	// never holds the output of the program.
+	RunAs func(u User, program string, args []string, home string, env []string) ([]byte, error)
 	// Doctor makes the checks of nodkey doctor broker.
 	Doctor doctor.BrokerEnv
 }

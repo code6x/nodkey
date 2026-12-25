@@ -278,8 +278,8 @@ func (h *Host) checkBWS(cfg *config.Broker) Step {
 		}
 		slices.Sort(paths)
 	}
-	s := Step{Name: "bws", Docs: "docs/setup.md section 5", Optional: cfg == nil,
-		Fix: "install bws from its official release, owned by root with mode 0755, as \"Where bws and bw come from\" shows"}
+	s := h.bwsStep()
+	s.Optional = cfg == nil
 	var found []string
 	for _, path := range paths {
 		var detail string
@@ -291,6 +291,11 @@ func (h *Host) checkBWS(cfg *config.Broker) Step {
 	}
 	s.Detail = strings.Join(found, ", ")
 	return s
+}
+
+func (h *Host) bwsStep() Step {
+	return Step{Name: "bws", Docs: "docs/setup.md section 5",
+		Fix: "install bws from its official release, owned by root with mode 0755, as \"Where bws and bw come from\" shows"}
 }
 
 // checkBWSProgram returns the path and the version of one bws. The check
@@ -417,7 +422,7 @@ func (h *Host) checkUnit() Step {
 		}
 		s.Detail = "it loads credentials whose files are not there, so systemd does not start it: " + strings.Join(names, ", ")
 		s.Fix = "make these credentials, or remove their LoadCredentialEncrypted= lines from the unit"
-		s.replaceable = true
+		s.replaceable, s.lost = true, true
 		return s
 	}
 	s.State, s.Detail = Done, unitPath+" is the unit of this version"

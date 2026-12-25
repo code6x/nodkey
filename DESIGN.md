@@ -5060,7 +5060,27 @@ cannot do:
    It makes no key when the config or the unit names another place for
    it, or when it cannot tell: a second key would have a pin that no
    client knows.
-4. It writes the example unit of this version, with one
+4. On a terminal, it asks for the token of each `bws` store of the config
+   whose credential is not there (without a config: of the store `main`
+   with the credential `bws-token`, if the person wants one; when the
+   config does not load, of none).
+   - Without `/usr/local/bin/bws`, it offers to install one pinned
+     release: the download must have the SHA-256 that is written in nodkey.
+   - It makes the home directory of the store as the broker does, and on
+     request sets the server of the store (`bws config server-base`).
+   - The token is typed with hidden input. nodkey reads it from the
+     terminal itself. While the setup runs, the terminal shows input only
+     for a question that is not hidden. At the end and at a signal, it is
+     as before, and input that is not read is dropped, so a token that is
+     pasted twice does not reach the shell. Nothing is asked when stdin is not a
+     terminal.
+   - It tries the token before it stores it: `bws secret list`, as the
+     broker runs `bws`: as the user `nodkey`, in the home directory of the
+     store, with the token in `BWS_ACCESS_TOKEN`, in a session without the
+     terminal, and killed when nodkey ends. It then shows the ID and
+     the name of each secret, at most 100, never a value. A token that
+     does not work is not stored, and after three the setup stops.
+5. It writes the example unit of this version, with one
    `LoadCredentialEncrypted=` line for each credential in the folder that
    the config uses (without a config, whose name the example unit has) and
    that opens. It adds missing lines to a unit of this version, but not
