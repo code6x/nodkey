@@ -2615,6 +2615,32 @@ names, paths, versions, lengths, the pin, errors of the config, which hold
 no value, and, when the service does not run, its last error lines, as in
 T37. Read it before you show it to others: it says a lot about the host.
 
+**T63. The seal recipe gives the value to the agent, or to a wrong key.**
+`contrib/seal/nodkey-seal` runs under `nodkey run` on the agent machine. It
+encrypts one value to age public keys, with `age` or `sops`.
+
+- It takes the value only from its environment, and removes it from there
+  before it starts another program. The value then goes only through
+  pipes: never into an argument, a file in clear or the output.
+- `age` and `sops` get an empty environment but for `PATH`, and their
+  messages are not shown, because they can repeat the input.
+- `sops` gets no `.sops.yaml` and no setting from the environment. Such a
+  setting could add a recipient or leave the value in clear.
+- It takes only age public keys, never shows a text that it refuses (it
+  can be a private key), and checks that the file has as many recipients
+  as it gave. The file gets its name only after that.
+
+Risk that remains: this helps against an agent that makes a mistake, not
+against a hostile one. The message shows the machine and the secret as
+verified, but the command only as claimed (section 5), and it hides the
+public keys as `***`, as all long random text. So a tap does not approve
+the keys: the README says to compare them after it. After a tap, a hostile agent can run another command, use
+its own public key, or put its own `age` first in the `PATH`. While the
+script starts, the value is in the environment of a process of the agent's
+user, who can read it there (`/proc/PID/environ`), also after the script
+removed it from its own variables. A value that must never be on an agent
+machine must be encrypted on a trusted computer.
+
 ## 7. Assumptions
 
 - The broker host is patched, has no agent on it, and only the owner has
