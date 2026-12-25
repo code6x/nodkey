@@ -151,17 +151,17 @@ func TestStrongLoginsListed(t *testing.T) {
 		return loadBroker(newBrokerEnv(t).write(t, addLoginsEdit("[secret.console]\nstore = \"vault\"\nid = \""+testItem+
 			"\"\nclients = [\"laptop\"]\n"+ask+"\n[logins.web]\nstore = \"vault\"\ncollection = \""+testCol+
 			"\"\nclients = [\"laptop\"]\nask = \"always\"\n"+strongLine+
-			"\n[[logins.web.items]]\nid = \""+testItem+"\"\nclients = [\"laptop\"]\nask = \"always\"\n")), "")
+			"\n[[logins.web.items]]\nid = \""+testItem+"\"\nclients = [\"laptop\"]\nask = \"always\"\n\n[key.deploy]")), "")
 	}
 	b, err := load(`ask = "always"`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b.Secrets["console"].Rule.Strong == "" || b.Logins["web"].Items[testItem].Rule.Strong == "" {
-		t.Errorf("secret %+v, item %+v; want both strong", b.Secrets["console"].Rule, b.Logins["web"].Items[testItem].Rule)
+	if b.Secrets["console"].Rule.Strong == "" || b.Logins["web"].Items[strings.ToLower(testItem)].Rule.Strong == "" {
+		t.Errorf("secret %+v, item %+v; want both strong", b.Secrets["console"].Rule, b.Logins["web"].Items[strings.ToLower(testItem)].Rule)
 	}
 	if _, err := load("ask = \"window\"\nwindow = \"15m\""); err == nil ||
-		!strings.Contains(err.Error(), "[logins.web] item "+testItem+" is marked as strong") {
+		!strings.Contains(err.Error(), "[logins.web] item "+strings.ToLower(testItem)+" is marked as strong") {
 		t.Errorf("error %v", err)
 	}
 }
