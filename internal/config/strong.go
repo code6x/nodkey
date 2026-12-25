@@ -137,6 +137,11 @@ func (b *Broker) spreadStrong() error {
 		for _, id := range slices.Sorted(maps.Keys(b.Logins[n].Items)) {
 			it := b.Logins[n].Items[id]
 			text := strongText(it.Rule, it.Access)
+			if text == "" {
+				// The item gets the text of its section (below), so it is
+				// as strong for another section with its ID.
+				text = strongText(b.Logins[n].Rule, b.Logins[n].Access)
+			}
 			add(id, sectionName("logins", n)+" item "+id, text)
 			if text != "" {
 				logins[id] = text

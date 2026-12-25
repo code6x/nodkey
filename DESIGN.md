@@ -2168,7 +2168,8 @@ strong = "Can change access for the whole account"
   **One case remains:** such a `[secret.*]` section, asked for by its own
   name, does not get the warning of the `[project.*]` or `[logins.*]`
   section that contains its item, and its rule and grants stay as they
-  are. Set `strong` on both.
+  are. Set `strong` on both. An item that the config lists in
+  `[[logins.*.items]]` is known at the start, so it does get it.
 - **The edit.** To change the buttons, the broker edits the message once
   (`editMessageReplyMarkup`). It keeps what Telegram answers: the text,
   the buttons and the `edit_date`. A later Approve counts only when the

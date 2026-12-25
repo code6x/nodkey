@@ -383,6 +383,23 @@ func TestStrongEditFails(t *testing.T) {
 			t.Errorf("result %+v", r)
 		}
 	})
+	t.Run("answer lost, then Deny", func(t *testing.T) {
+		f := newFake(t)
+		ce := newStrongEnv(t, f, strongConfig())
+		f.reply("editMessageReplyMarkup", http.StatusBadRequest, `not the answer of Telegram`)
+		ch := ce.decide(secretsRequest("db-password"))
+		id, msg := ce.firstTapped(t, 1)
+		f.editByOther(msg, inlineKeyboard{InlineKeyboard: confirmKeyboard(id)}, true)
+		if got := ce.press(goodTap(msg, dataDeny+id)); got != tapCountedDeny {
+			t.Errorf("Deny: the phone shows %q", got)
+		}
+		if r := waitResult(t, ch); r.Allowed {
+			t.Errorf("result %+v", r)
+		}
+		if n := len(f.callsOf("sendMessage")); n != 1 {
+			t.Errorf("%d messages, want only the request: nobody else changed it", n)
+		}
+	})
 }
 
 // TestStrongTeam: in private chats, the first tap of one approver changes

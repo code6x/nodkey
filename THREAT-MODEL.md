@@ -2592,7 +2592,8 @@ What it does not stop:
 - An approver's stolen Telegram account can tap twice as well. Use
   `required_approvals` against that.
 - A key that the owner did not mark. Also, a `[secret.*]` section whose
-  item is in a strong `[project.*]` or `[logins.*]` collection gets no
+  item is in a strong `[project.*]` or `[logins.*]` collection, and is not
+  listed in `[[logins.*.items]]`, gets no
   warning when a client asks for it by its own name, and its own window
   or grants still work: the broker does not know that they are the same
   until it asks the store. Mark both.

@@ -567,7 +567,10 @@ func (a *Approver) changed(ctx context.Context, q *callbackQuery, ans approval.A
 	switch {
 	case !edited:
 		return false, false
-	case known && ans.Action != audit.AnswerDeny && a.lostConfirm(q, ans.RequestID):
+	case known && a.lostConfirm(q, ans.RequestID):
+		if ans.Action == audit.AnswerDeny {
+			return false, false // nobody else changed it: a normal Deny
+		}
 		a.answerTap(ctx, q, tapConfirm)
 		return true, false
 	case known && sent.final == "" && ans.Action == audit.AnswerDeny && sentData(sent.keyboard, q.Data):

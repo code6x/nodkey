@@ -144,6 +144,28 @@ func TestStrongLogins(t *testing.T) {
 	}
 }
 
+// TestStrongLoginsListed: an item that the config lists below a strong
+// [logins.*] section is strong for a [secret.*] section with its ID too.
+func TestStrongLoginsListed(t *testing.T) {
+	load := func(ask string) (*Broker, error) {
+		return loadBroker(newBrokerEnv(t).write(t, addLoginsEdit("[secret.console]\nstore = \"vault\"\nid = \""+testItem+
+			"\"\nclients = [\"laptop\"]\n"+ask+"\n[logins.web]\nstore = \"vault\"\ncollection = \""+testCol+
+			"\"\nclients = [\"laptop\"]\nask = \"always\"\n"+strongLine+
+			"\n[[logins.web.items]]\nid = \""+testItem+"\"\nclients = [\"laptop\"]\nask = \"always\"\n")), "")
+	}
+	b, err := load(`ask = "always"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Secrets["console"].Rule.Strong == "" || b.Logins["web"].Items[testItem].Rule.Strong == "" {
+		t.Errorf("secret %+v, item %+v; want both strong", b.Secrets["console"].Rule, b.Logins["web"].Items[testItem].Rule)
+	}
+	if _, err := load("ask = \"window\"\nwindow = \"15m\""); err == nil ||
+		!strings.Contains(err.Error(), "[logins.web] item "+testItem+" is marked as strong") {
+		t.Errorf("error %v", err)
+	}
+}
+
 // TestStrongReload: a strong secret of a store that holds no logins does
 // not change the [logins.*] sections, so a reload can bring it. A project
 // that becomes strong changes its secrets, also those with an entry.
