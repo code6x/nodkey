@@ -13,9 +13,9 @@ import (
 
 // make runs the setup and returns what it said.
 func (f *fakeHost) make(opts Options) (string, error) {
-	var said []string
-	err := f.Make(opts, func(s string) { said = append(said, s) })
-	return strings.Join(said, "\n"), err
+	f.said = nil
+	err := f.Make(opts, func(s string) { f.said = append(f.said, s) })
+	return strings.Join(f.said, "\n"), err
 }
 
 // names returns the names of the files in dir.

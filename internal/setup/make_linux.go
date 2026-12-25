@@ -83,6 +83,9 @@ func (h *Host) Make(opts Options, say func(string)) error {
 		if err := h.makeBWS(say); err != nil {
 			return err
 		}
+		if err := h.makeTelegram(say); err != nil {
+			return err
+		}
 	}
 	// The steps above can have made a credential that the unit missed.
 	unit = h.checkUnit()

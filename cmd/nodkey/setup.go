@@ -3,11 +3,14 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/exec"
 	"os/user"
@@ -36,6 +39,9 @@ what is missing, then says what is still to do:
     and the token of each bws store. You type a token with hidden input. It
     is tried at once, and stored only when it works; then you see the names
     and the IDs of the secrets that it can read, never a value
+  - on a terminal: the token of the Telegram bot, also tried at once; your
+    Telegram user ID, from a code that you send to the bot; and the first
+    /etc/nodkey/broker.toml, with what is still to add
   - the systemd unit of this version, with a line for each credential
 
 It never replaces a key, a credential, the config or a folder that is
@@ -135,15 +141,23 @@ func runSetup(args []string, stdout, stderr io.Writer, env setupEnv) int {
 	}
 	todo := slices.DeleteFunc(host.Check(), func(s setup.Step) bool { return s.State == setup.Done })
 	if setup.Complete(todo) {
-		say("Every step of the setup is done.")
+		say("Every step of the setup is done. A last test: " + lastTest)
 	} else {
 		say("Still to do, in this order:")
 	}
 	if err := setup.Write(stdout, todo); err != nil {
 		return exitFailure
 	}
+	if !setup.Complete(todo) {
+		say("When the config has your clients and secrets, start the broker: systemctl daemon-reload && systemctl enable --now nodkey && journalctl -u nodkey -f")
+		say("Then a last test: " + lastTest)
+	}
 	return exitOK
 }
+
+// lastTest says how to test the whole way once.
+const lastTest = "on an agent machine, run: nodkey run --secret V=NAME --reason test -- sh -c 'echo ${#V}' and tap on the phone; " +
+	"then on this host: journalctl -u nodkey -o cat | nodkey audit verify /var/lib/nodkey/audit.jsonl --anchors - (docs/setup.md sections 10 to 12)"
 
 // credsTimeout bounds one run of a program of the setup. A TPM2 chip can
 // be slow.
@@ -255,16 +269,67 @@ func download(address string) ([]byte, error) {
 	return data, err
 }
 
+// telegramAPI is the server of the Bot API.
+const telegramAPI = "https://api.telegram.org"
+
+// callTelegram calls one method of the Bot API, as Host.Telegram says. The
+// rules are those of the client of the broker (package telegram): no
+// redirect, HTTP/1.1 only, a proxy from the environment sees only the host
+// name, and no error with the URL, which holds the token.
+func callTelegram(base string, token []byte, method string, body []byte) (int, []byte, error) {
+	failed := errors.New("the call of " + method + " failed")
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/bot"+string(token)+"/"+method, bytes.NewReader(body))
+	if err != nil {
+		return 0, nil, failed
+	}
+	req.Header.Set("Content-Type", "application/json")
+	protocols := new(http.Protocols)
+	protocols.SetHTTP1(true)
+	c := &http.Client{
+		Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, Protocols: protocols, DisableKeepAlives: true,
+			TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	resp, err := c.Do(req)
+	if err != nil {
+		return 0, nil, failed
+	}
+	defer func() { _ = resp.Body.Close() }()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxCredential))
+	if err != nil {
+		return 0, nil, failed
+	}
+	return resp.StatusCode, data, nil
+}
+
+// ownAddresses returns the addresses of this machine.
+func ownAddresses() []netip.Addr {
+	var out []netip.Addr
+	addrs, _ := net.InterfaceAddrs()
+	for _, a := range addrs {
+		if p, err := netip.ParsePrefix(a.String()); err == nil {
+			out = append(out, p.Addr())
+		}
+	}
+	return out
+}
+
 // realSetupHost is the Host of a real broker host.
 func realSetupHost() *setup.Host {
 	// The files that bws makes are private, as UMask=0077 of the unit makes
 	// them. The setup sets the mode of each file that it makes itself.
 	syscall.Umask(0o077)
 	return &setup.Host{
-		Download: download,
-		RunAs:    runAs,
-		Version:  version,
-		Unit:     systemd.BrokerUnit,
+		Telegram: func(token []byte, method string, body []byte) (int, []byte, error) {
+			return callTelegram(telegramAPI, token, method, body)
+		},
+		Addresses: ownAddresses,
+		Download:  download,
+		RunAs:     runAs,
+		Version:   version,
+		Unit:      systemd.BrokerUnit,
 		LookupUser: func(name string) (setup.User, bool, error) {
 			_, gerr := user.LookupGroup(name)
 			u, err := user.Lookup(name)
