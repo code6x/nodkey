@@ -5080,7 +5080,28 @@ cannot do:
      terminal, and killed when nodkey ends. It then shows the ID and
      the name of each secret, at most 100, never a value. A token that
      does not work is not stored, and after three the setup stops.
-5. It writes the example unit of this version, with one
+5. On a terminal, it asks for the token of the Telegram bot in the same
+   way, when the config needs it or there is no config. It tries it with
+   `getMe`, shows the name of the bot, and stores it only after a yes.
+6. On a terminal, without a config, it writes the first one:
+   - The user ID of the approver. The setup shows a random code of 8
+     digits, and the approver sends it to the bot. The setup reads the
+     newest 100 messages of the bot once (`getUpdates`) after each Enter.
+     It takes only a message with exactly this code, from a private chat,
+     shows the name and the ID, and asks for a yes. Two senders of the code
+     stop it. So a stranger who writes to the bot is never taken. It never
+     reads the messages while the service runs or starts: a broker would
+     see a second reader and stop (section 7).
+   - The address: one of this machine, with port 7743. A public address
+     needs a yes.
+   - The name and the pin of the first client, if there is one.
+   - An empty `known_hosts`, when there is none.
+
+   The file has the sections for these values, for the store `main` when
+   its token is there, and comments for what the person adds: the secrets,
+   and what was skipped. The setup loads it as the broker does, and says
+   what is still to add. A config that is there is never changed.
+7. It writes the example unit of this version, with one
    `LoadCredentialEncrypted=` line for each credential in the folder that
    the config uses (without a config, whose name the example unit has) and
    that opens. It adds missing lines to a unit of this version, but not
@@ -5101,7 +5122,8 @@ runs at a time (a lock in `/run`). A new file is written under another
 name, synced, and gets its name at the end, so after a stop at any moment
 it is there complete or not at all; the next run removes what is left and
 goes on. A second run changes nothing. The setup does not start the
-broker. At the end it prints the steps of `--check` that are left. The
+broker. At the end it prints the steps of `--check` that are left, and the
+commands of the start and of a last test. The
 exit code is 0 when it did its part, also when steps are left for the
 person, 1 on an error, and 64 on wrong usage.
 

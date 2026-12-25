@@ -21,6 +21,9 @@ func telegramHost(t *testing.T) (f *fakeHost, token string) {
 	t.Helper()
 	f = newHost(t)
 	f.Interactive = true
+	if err := os.MkdirAll(f.Root+"/var/lib", 0o750); err != nil {
+		t.Fatal(err)
+	}
 	token = "123456:" + strings.ReplaceAll(canary(), "-", "_") + "_0123456789"
 	f.botToken, f.updates = token, stranger+owner
 	f.tokens = []string{token}
@@ -57,13 +60,19 @@ func TestMakeTelegramAndConfig(t *testing.T) {
 		t.Fatalf("%v\n%s", err, said)
 	}
 	got := f.read("/etc/nodkey/broker.toml")
-	for _, want := range []string{"listen = \"10.0.0.5:7743\"\n", "user_id = 5550001\n", "[client.\"laptop\"]\npin = \"" + pin + "\"\n"} {
+	for _, want := range []string{"listen = \"10.0.0.5:7743\"\n", "user_id = 5550001\n", "# root: runuser -u nodkey -- nodkey broker check\n", "[client.\"laptop\"]\npin = \"" + pin + "\"\n"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("no %q in:\n%s", want, got)
 		}
 	}
 	if strings.Contains(got, "\n[store.") {
 		t.Error("the config has a store without a token")
+	}
+	if !strings.Contains(said, "run as root: runuser -u nodkey -- nodkey broker check") {
+		t.Errorf("no command for the check in %q", said)
+	}
+	if fi, err := os.Stat(f.Root + stateDir); err != nil || fi.Mode().Perm() != 0o700 {
+		t.Errorf("the state directory: %v, %v", fi, err)
 	}
 	if f.read("/etc/nodkey/known_hosts") != "" {
 		t.Error("known_hosts is not empty")
@@ -133,6 +142,23 @@ func TestNoConfig(t *testing.T) {
 				t.Error("the setup read the messages while the broker runs")
 			}
 		})
+	}
+}
+
+// TestBrokerStartsDuringTheSetup: the setup must not read the messages when
+// the broker started while the person sent the code.
+func TestBrokerStartsDuringTheSetup(t *testing.T) {
+	f, _ := telegramHost(t)
+	f.answers = []string{"n", "y", "", "y"}
+	line := f.Line
+	f.Line = func(q string) (string, error) {
+		if strings.HasPrefix(q, "Press Enter") {
+			f.state = "active"
+		}
+		return line(q)
+	}
+	if _, err := f.make(Options{}); err == nil || !strings.Contains(err.Error(), "systemctl stop nodkey") || strings.Contains(strings.Join(f.calls, "\n"), "getUpdates") {
+		t.Errorf("%v, calls %q", err, f.calls)
 	}
 }
 

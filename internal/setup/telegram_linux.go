@@ -112,14 +112,22 @@ func (h *Host) makeTelegram(say func(string)) error {
 	return h.makeConfig(say)
 }
 
+// brokerStopped refuses a broker that runs or starts. A second reader of the
+// messages would look like a stolen token to it, and stop it
+// (THREAT-MODEL.md T6).
+func (h *Host) brokerStopped() error {
+	if state, _, err := h.Doctor.Service(); h.systemdRuns() && (err != nil || state != "inactive" && state != "failed") {
+		return errors.New("the service nodkey runs or starts, so the setup cannot read the messages of the bot; stop it as root (systemctl stop nodkey), then run the setup again")
+	}
+	return nil
+}
+
 // findApprover returns the user ID of the approver: the person who sends
 // the bot a code that only this terminal shows. So a stranger who writes to
 // the bot is never taken. It returns 0 when the person gives up.
 func (h *Host) findApprover(say func(string)) (int64, error) {
-	// A second reader of the messages would look like a stolen token to a
-	// broker that runs, and stop it (THREAT-MODEL.md T6).
-	if state, _, err := h.Doctor.Service(); h.systemdRuns() && (err != nil || state != "inactive" && state != "failed") {
-		return 0, errors.New("the service nodkey runs or starts, so the setup cannot read the messages of the bot; stop it as root (systemctl stop nodkey), then run the setup again")
+	if err := h.brokerStopped(); err != nil {
+		return 0, err
 	}
 	path := defaultCredPath(telegramTokenName)
 	token, err := h.Run("systemd-creds", []string{"decrypt", "--name=" + telegramTokenName, h.Root + path, "-"}, nil)
@@ -146,6 +154,9 @@ func (h *Host) findApprover(say func(string)) (int64, error) {
 		}
 		if strings.TrimSpace(a) == "skip" {
 			return 0, nil
+		}
+		if err := h.brokerStopped(); err != nil { // it can have started since
+			return 0, err
 		}
 		id, name, err := h.senderOf(token, code)
 		if err != nil {

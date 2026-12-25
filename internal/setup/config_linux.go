@@ -22,6 +22,10 @@ const (
 	auditPath      = stateDir + "/audit.jsonl"
 )
 
+// checkCommand checks the config as the user of the broker: the check
+// refuses files of that user when root runs it.
+const checkCommand = "runuser -u " + userName + " -- nodkey broker check"
+
 // FirstConfig is what the setup knows for the first config.
 type FirstConfig struct {
 	Listen     netip.AddrPort
@@ -39,7 +43,8 @@ func (c FirstConfig) Text() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, `# The config of the nodkey broker, begun by nodkey setup broker.
 # docs/setup.md section 7 explains each section. After a change, run as
-# root: nodkey broker check, then nodkey broker reload.
+# root: %s
+# and then: nodkey broker reload
 
 listen = "%s"
 tls_key = "${CREDENTIALS_DIRECTORY}/%s"
@@ -50,7 +55,7 @@ known_hosts = "%s"
 token_file = "${CREDENTIALS_DIRECTORY}/%s"
 user_id = %d
 
-`, c.Listen, tlsKeyName, auditPath, knownHostsPath, telegramTokenName, c.UserID)
+`, checkCommand, c.Listen, tlsKeyName, auditPath, knownHostsPath, telegramTokenName, c.UserID)
 	client := c.ClientName
 	if client == "" {
 		client = "laptop"
@@ -111,6 +116,10 @@ func (h *Host) makeConfig(say func(string)) error {
 	if c.ClientName, c.ClientPin, err = h.askClient(say); err != nil {
 		return err
 	}
+	// checkCommand needs the folder of the audit log before the first start.
+	if _, err = h.makeState(); err != nil {
+		return err
+	}
 	_, err = os.Lstat(h.Root + defaultCredPath(bwsTokenName))
 	c.BWS = err == nil
 	if _, err := os.Lstat(h.Root + knownHostsPath); errors.Is(err, fs.ErrNotExist) {
@@ -128,7 +137,7 @@ func (h *Host) makeConfig(say func(string)) error {
 		return errors.New("the new config does not load: " + err.Error())
 	}
 	say("wrote the config " + path)
-	say("Still to add there: " + strings.Join(c.missing(), ", ") + ". Then run as root: nodkey broker check")
+	say("Still to add there: " + strings.Join(c.missing(), ", ") + ". Then run as root: " + checkCommand)
 	return nil
 }
 

@@ -47,30 +47,50 @@ a root shell that does not come through the agent's account
 13. [Upgrades and key changes](#13-upgrades-and-key-changes)
 14. [When something does not work](#14-when-something-does-not-work)
 
-**The guided setup.** Once nodkey is installed on the broker host
-([section 2](#2-get-nodkey)), run this there as root:
+**The guided setup** (new in 0.15.0). Once nodkey is installed on the
+broker host ([section 2](#2-get-nodkey)), run this there as root, in a
+terminal:
 
 ```sh
 nodkey setup broker
 ```
 
-It makes what is missing of these steps, and then lists what is still to
-do: the user and the directories and the TLS key of the broker
-([section 3](#3-the-broker-host)), `bws` with the access token of its
-machine account ([section 5](#bws-bitwarden-secrets-manager)), and the
-systemd unit of your version,
-with a line for each credential that is there
-([section 8](#8-the-systemd-unit)). It prints the pin that each client
-needs as `broker_pin`. You type a token with hidden input. The setup tries
-it at once, stores it only when it works, and then lists the names and the
-IDs of the secrets that it can read, never a value. It never replaces a key, a credential, a config or
-a directory, and it stops when something is there but different. You can
-stop it at any time and run it again. After you make a credential by
-hand, run it again: it adds the line to the unit. It does not start the
-broker. A unit with other settings is replaced only with
-`--replace-unit`; the old one is kept as `nodkey.service.old-1`.
+It goes step by step, and asks for what it needs. Have these ready:
 
-The sections below show the same steps by hand.
+- the token of a new Telegram bot from BotFather
+  ([section 4](#4-the-telegram-bot), step 1), and the phone;
+- if you use Bitwarden Secrets Manager, the access token of a machine
+  account ([section 5](#bws-bitwarden-secrets-manager), steps 1 to 3);
+- the address of the broker host on your private network;
+- the pin that `nodkey keygen` printed on the agent machine
+  ([section 11](#the-key-and-the-config-of-the-client)). You can add it
+  later too.
+
+| what the setup does | by hand |
+|---|---|
+| the user, the directories and the TLS key of the broker; it prints the pin that each client needs as `broker_pin` | [section 3](#3-the-broker-host) |
+| the bot token, and your user ID: you send the bot a code that the setup shows | [section 4](#4-the-telegram-bot) |
+| `bws`, a pinned release, and its token | [section 5](#5-stores) |
+| the first config, and an empty `known_hosts` | [section 7](#7-the-config-file) |
+| the systemd unit of your version, with a line for each credential | [section 8](#8-the-systemd-unit) |
+
+These stay with you: the other stores, SSH keys and their hosts
+([section 6](#6-ssh-keys-and-the-brokers-known_hosts)), a `[secret.NAME]`
+section for each secret, the safety of the accounts and the host
+([section 9](#9-account-and-host-safety)), and the start
+([section 10](#10-start-the-broker)). At the end, the setup lists what is
+still to do.
+
+You type a token with hidden input. The setup tries it at once, and stores
+it only when it works. For `bws`, it then lists the names and the IDs of
+the secrets that the token can read, never a value.
+
+You can stop the setup at any time and run it again: it goes on with what
+is missing. It never replaces a key, a credential, a config or a
+directory, and it stops when something is there but different. After you
+make a credential by hand, run it again: it adds the line to the unit. A
+unit with other settings is replaced only with `--replace-unit`; the old
+one is kept as `nodkey.service.old-1`.
 
 **Where am I in the setup?** At any time, run this as root on the broker
 host:
@@ -292,6 +312,9 @@ newer release is out, and says so in one more line. `--offline` skips
 that.
 
 ## 3. The broker host
+
+`nodkey setup broker` does the steps of this section
+(see the guided setup at the top of this guide). This is how to do them by hand.
 
 ### The user and the directories
 

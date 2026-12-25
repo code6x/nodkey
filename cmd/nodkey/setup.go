@@ -272,6 +272,10 @@ func download(address string) ([]byte, error) {
 // telegramAPI is the server of the Bot API.
 const telegramAPI = "https://api.telegram.org"
 
+// maxTelegramAnswer has room for 100 of the longest messages, so nobody can
+// hide the code of the approver with long texts.
+const maxTelegramAnswer = 8 << 20
+
 // callTelegram calls one method of the Bot API, as Host.Telegram says. The
 // rules are those of the client of the broker (package telegram): no
 // redirect, HTTP/1.1 only, a proxy from the environment sees only the host
@@ -297,7 +301,7 @@ func callTelegram(base string, token []byte, method string, body []byte) (int, [
 		return 0, nil, failed
 	}
 	defer func() { _ = resp.Body.Close() }()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxCredential))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxTelegramAnswer))
 	if err != nil {
 		return 0, nil, failed
 	}

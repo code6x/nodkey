@@ -211,7 +211,12 @@ func TestMakeRemovesLeftFiles(t *testing.T) {
 	if _, err := f.make(Options{}); err != nil {
 		t.Fatal(err)
 	}
-	if got := append(f.names("/etc"), f.names("/etc/systemd/system")...); strings.Contains(strings.Join(got, " "), tempPrefix) {
+	// Its folder is there only after the first run.
+	f.write("/etc/nodkey/"+tempPrefix+"3", "half", 0o600)
+	if _, err := f.make(Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := slices.Concat(f.names("/etc"), f.names("/etc/systemd/system"), f.names("/etc/nodkey")); strings.Contains(strings.Join(got, " "), tempPrefix) {
 		t.Errorf("left: %q", got)
 	}
 }

@@ -262,17 +262,12 @@ func unzipBWS(data []byte) ([]byte, error) {
 // state directory: the ones below are in a directory that the user of the
 // broker can change, so that user makes them.
 func (h *Host) makeStoreHome(store string) (User, string, error) {
-	u, found, err := h.LookupUser(userName)
-	if err != nil || !found || u.UID == 0 {
-		return User{}, "", errors.New("cannot look up the user " + userName + "; run nodkey setup broker --check")
+	u, err := h.makeState()
+	if err != nil {
+		return User{}, "", err
 	}
 	stores := stateDir + "/stores"
 	home := stores + "/" + store
-	if _, err := os.Lstat(h.Root + stateDir); errors.Is(err, fs.ErrNotExist) {
-		if err := h.makeStateDir(u); err != nil {
-			return User{}, "", errors.New("cannot make the folder " + stateDir + "; check /var/lib as root")
-		}
-	}
 	for _, dir := range []string{stateDir, stores, home} {
 		fi, err := os.Lstat(h.Root + dir)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -289,6 +284,21 @@ func (h *Host) makeStoreHome(store string) (User, string, error) {
 		}
 	}
 	return u, home, nil
+}
+
+// makeState makes the state directory when there is none, as systemd makes
+// it at the first start. It returns its user.
+func (h *Host) makeState() (User, error) {
+	u, found, err := h.LookupUser(userName)
+	if err != nil || !found || u.UID == 0 {
+		return User{}, errors.New("cannot look up the user " + userName + "; run nodkey setup broker --check")
+	}
+	if _, err := os.Lstat(h.Root + stateDir); errors.Is(err, fs.ErrNotExist) {
+		if err := h.makeStateDir(u); err != nil {
+			return User{}, errors.New("cannot make the folder " + stateDir + "; check /var/lib as root")
+		}
+	}
+	return u, nil
 }
 
 func (h *Host) makeStateDir(u User) error {
