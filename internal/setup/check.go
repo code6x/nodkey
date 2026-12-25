@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -186,11 +187,19 @@ func (h *Host) stat(path string) (fs.FileInfo, error) { return os.Stat(h.Root + 
 
 // loadedUnit returns the unit with its drop-ins, as systemd loads it, and
 // "" when there is no unit. When systemd does not run, such as in the
-// build of an image, or does not answer, it is the unit file alone.
+// build of an image, or does not answer, it is the unit file alone; then
+// it fails when there are drop-ins, as it cannot tell which ones count.
 func (h *Host) loadedUnit() (string, error) {
 	text, err := h.Doctor.UnitText()
 	if err == nil {
 		return text, nil
+	}
+	for _, dir := range []string{"/etc", "/run", "/usr/local/lib", "/usr/lib", "/lib"} {
+		drop := dir + "/systemd/system/" + doctor.Unit + ".d"
+		if _, err := os.Lstat(h.Root + drop); !errors.Is(err, fs.ErrNotExist) {
+			return "", errors.New("systemctl cat " + doctor.Unit + " does not work, and there are drop-ins in " + drop +
+				", so the setup cannot tell what the unit loads; fix: see what systemctl cat says, as root")
+		}
 	}
 	if _, err := os.Lstat(h.Root + unitPath); errors.Is(err, fs.ErrNotExist) {
 		return "", nil
@@ -372,6 +381,11 @@ func (h *Host) checkUnit() Step {
 	}
 	switch state, detail := h.rootFile(unitPath); state {
 	case Missing:
+		if text, err := h.Doctor.UnitText(); err == nil && strings.TrimSpace(text) != "" {
+			s.Detail = "systemd has a unit " + doctor.Unit + " that is not in " + unitPath
+			s.Fix = "see where it is with systemctl cat " + doctor.Unit + "; move it to " + unitPath + " as root, then run this again"
+			return s
+		}
 		s.State, s.Detail = Missing, detail
 		s.Fix = "copy contrib/systemd/nodkey.service of version " + h.Version + " there as root"
 		return s
@@ -414,7 +428,11 @@ func (h *Host) lostCredentials() map[string]string {
 	lost := map[string]string{}
 	_, files := doctor.ParseUnit(text)
 	for name, file := range files {
-		if file != "" && doctor.CredFile(h.stat, name, file) == "" {
+		// A specifier, such as %E, is for systemd to fill in.
+		if !strings.HasPrefix(file, "/") || strings.Contains(file, "%") {
+			continue
+		}
+		if _, err := os.Lstat(h.Root + file); errors.Is(err, fs.ErrNotExist) {
 			lost[name] = file
 		}
 	}
@@ -446,6 +464,27 @@ var credentialKey = regexp.MustCompile(`^\[Service\] ((Load|Set)Credential(Encry
 
 // credential reports whether the line gives a credential to the service.
 func (s setting) credential() bool { return credentialKey.MatchString(s.key) }
+
+// loadsCredential reports whether the unit text gives the credential name
+// to the service in any way: a line of any kind, with or without a path, or
+// a pattern of ImportCredential=. An empty line drops the ones before it,
+// as in systemd.
+func loadsCredential(text, name string) bool {
+	found := false
+	for _, s := range unitSettings(text) {
+		if !s.credential() {
+			continue
+		}
+		have, _, _ := strings.Cut(s.value, ":")
+		if ok, err := path.Match(have, name); ok || err != nil {
+			found = true
+		}
+		if s.value == "" {
+			found = false
+		}
+	}
+	return found
+}
 
 // line returns the line of the unit.
 func (s setting) line() string {

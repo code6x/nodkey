@@ -182,6 +182,15 @@ func TestMakeStops(t *testing.T) {
 	}
 }
 
+// TestMakeUserWithGroup: the group is there, the user is not.
+func TestMakeUserWithGroup(t *testing.T) {
+	f := newHost(t)
+	f.group = true
+	if _, err := f.make(Options{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestMakeRemovesLeftFiles: a setup that was killed left files.
 func TestMakeRemovesLeftFiles(t *testing.T) {
 	f := newHost(t)
@@ -321,7 +330,11 @@ func TestReplaceKeepsCredentials(t *testing.T) {
 	}
 	f.write("/srv/creds/web.cred", "x", 0o600)
 	lines := []string{"LoadCredentialEncrypted=broker-tls-key", "LoadCredentialEncrypted=ssh-web:/srv/creds/web.cred",
-		"LoadCredential=other:/srv/creds/web.cred"}
+		"LoadCredential=other:/srv/creds/web.cred", "LoadCredentialEncrypted=w:%E/nodkey/w.cred", "LoadCredentialEncrypted=keys:/srv/creds",
+		"LoadCredential=bws-token:/srv/creds/web.cred"}
+	f.cred("bws-token", "old")
+	f.cred("infisical-secret", "not used")
+	f.write("/etc/nodkey/broker.toml", "x = 1\n", 0o644) // it does not load
 	f.write(unitPath, strings.Replace(unitWith(f.Unit, append(lines, credentialLine("op-token"))), "LimitCORE=1", "LimitCORE=0", 1), 0o644)
 	f.calls = nil
 	for _, opts := range []Options{{ReplaceUnit: true}, {}} {
@@ -339,7 +352,7 @@ func TestReplaceKeepsCredentials(t *testing.T) {
 			t.Errorf("the new unit has no %q", l)
 		}
 	}
-	if strings.Contains(got, "op-token") || strings.Contains(got, "LimitCORE=0") {
+	if strings.Contains(got, "op-token") || strings.Contains(got, "infisical") || strings.Contains(got, credDir+"/bws-token") || strings.Contains(got, "LimitCORE=0") {
 		t.Errorf("the new unit is wrong:\n%s", got)
 	}
 	if strings.Contains(strings.Join(f.calls, "\n"), "encrypt --name") {
@@ -364,6 +377,18 @@ func TestMakeNoSecondTLSKey(t *testing.T) {
 		}},
 		{"a unit with a plain file", "", func(f *fakeHost) {
 			f.write(unitPath, unitWith(f.Unit, []string{"LoadCredential=broker-tls-key:/etc/nodkey/broker.key"}), 0o644)
+		}},
+		{"a unit with a plain credential of the store", "", func(f *fakeHost) {
+			f.write(unitPath, unitWith(f.Unit, []string{"LoadCredential=broker-tls-key"}), 0o644)
+		}},
+		{"a unit with a pattern", "", func(f *fakeHost) {
+			f.write(unitPath, unitWith(f.Unit, []string{"ImportCredential=broker-*"}), 0o644)
+		}},
+		{"a unit in another folder", "is not in /etc/systemd/system", func(f *fakeHost) { f.dropIn = f.Unit }},
+		{"drop-ins, and systemctl fails", "drop-ins", func(f *fakeHost) {
+			f.write(unitPath, unitWith(f.Unit, nil), 0o644)
+			f.write(unitPath+".d/key.conf", "[Service]\nLoadCredentialEncrypted=broker-tls-key:/srv/k.cred\n", 0o644)
+			f.Doctor.UnitText = func() (string, error) { return "", os.ErrPermission }
 		}},
 		{"a config with another key", "", func(f *fakeHost) {
 			f.write("/etc/nodkey/broker.toml", "x = 1\n", 0o644)

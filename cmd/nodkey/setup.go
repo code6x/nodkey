@@ -203,16 +203,16 @@ func realSetupHost() *setup.Host {
 		Version: version,
 		Unit:    systemd.BrokerUnit,
 		LookupUser: func(name string) (setup.User, bool, error) {
+			_, gerr := user.LookupGroup(name)
 			u, err := user.Lookup(name)
 			var unknown user.UnknownUserError
 			if errors.As(err, &unknown) {
-				return setup.User{}, false, nil
+				return setup.User{HasGroup: gerr == nil}, false, nil
 			}
 			if err != nil {
 				return setup.User{}, false, err
 			}
 			id, err := strconv.ParseUint(u.Uid, 10, 32)
-			_, gerr := user.LookupGroup(name)
 			return setup.User{UID: uint32(id), Home: u.HomeDir, HasGroup: gerr == nil}, err == nil, err
 		},
 		Run:         systemRun,

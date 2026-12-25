@@ -44,6 +44,7 @@ type fakeHost struct {
 	tpm2       string // the first line of systemd-creds has-tpm2
 	badSeal    bool   // systemd-creds encrypt writes what does not open
 	needReload bool   // systemd did not read the unit yet
+	group      bool   // the group is there before the user
 	dropIn     string // what systemctl cat adds to the unit
 }
 
@@ -63,6 +64,9 @@ func newHost(t *testing.T) *fakeHost {
 		Root: root, RootUID: uint32(os.Getuid()), Version: "1.2.3", Unit: systemd.BrokerUnit, //nolint:gosec // G115: a user ID fits.
 		LookupUser: func(name string) (User, bool, error) {
 			u, ok := f.users[name]
+			if !ok {
+				u.HasGroup = f.group
+			}
 			return u, ok, nil
 		},
 		Run:         f.run,
@@ -73,6 +77,9 @@ func newHost(t *testing.T) *fakeHost {
 			ReadConfig: func(string) (*config.Broker, error) { return nil, errors.New("no config in this test") },
 			UnitText: func() (string, error) {
 				data, err := os.ReadFile(root + unitPath) //nolint:gosec // G304: a file of the test.
+				if err != nil && f.dropIn != "" {
+					err = nil
+				}
 				return string(data) + f.dropIn, err
 			},
 			LookupUser: func(name string) (uint32, error) {
@@ -132,7 +139,7 @@ func (f *fakeHost) run(name string, args []string, in []byte) ([]byte, error) {
 	case "systemd-creds has-tpm2":
 		return []byte(f.tpm2 + "\n+firmware\n"), nil
 	case "useradd --system":
-		f.users[userName] = User{UID: 990, Home: args[2], HasGroup: slices.Contains(args, "--user-group")}
+		f.users[userName] = User{UID: 990, Home: args[2], HasGroup: slices.Contains(args, "--gid") == f.group}
 		return nil, nil
 	case "systemctl daemon-reload":
 		f.needReload = false

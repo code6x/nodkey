@@ -8,7 +8,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -110,7 +109,11 @@ func (h *Host) removeTemps(dir string) error {
 func (h *Host) makeUser(say func(string)) error {
 	s := h.checkUser()
 	if s.State == Missing {
-		if _, err := h.Run("useradd", []string{"--system", "--home-dir", stateDir, "--shell", "/usr/sbin/nologin", "--user-group", userName}, nil); err != nil {
+		args := []string{"--system", "--home-dir", stateDir, "--shell", "/usr/sbin/nologin", "--user-group", userName}
+		if u, _, err := h.LookupUser(userName); err == nil && u.HasGroup {
+			args = slices.Replace(args, 5, 6, "--gid", userName) // the group is there already
+		}
+		if _, err := h.Run("useradd", args, nil); err != nil {
 			s.Detail = "useradd failed"
 			return stepError(s)
 		}
@@ -177,10 +180,6 @@ func (h *Host) checkSwapFirst() error {
 	return nil
 }
 
-// plainTLSKey matches a unit that gives the broker its TLS key in another
-// way than as an encrypted credential.
-var plainTLSKey = regexp.MustCompile(`(?m)^\s*(LoadCredential|SetCredential|SetCredentialEncrypted)\s*=\s*` + tlsKeyName + `:`)
-
 // makeTLSKey makes the TLS key of the broker, straight into a credential:
 // the plain key is never in a file. It makes one only when it is sure that
 // the broker has none: a second key would have a pin that no client knows.
@@ -193,8 +192,10 @@ func (h *Host) makeTLSKey(say func(string)) error {
 	if err != nil {
 		return err
 	}
-	if plainTLSKey.MatchString(text) {
-		return nil
+	if _, encrypted := doctor.ParseUnit(text); loadsCredential(text, tlsKeyName) {
+		if _, ok := encrypted[tlsKeyName]; !ok {
+			return nil // the unit has the key in another way
+		}
 	}
 	path := h.credPath(tlsKeyName)
 	s := h.checkCredential(tlsKeyName, path)
@@ -353,8 +354,8 @@ func (h *Host) makeUnit(state State, say func(string)) error {
 			say("left out the credentials whose files are not there: " + strings.Join(dropped, ", "))
 		}
 	}
-	_, have := doctor.ParseUnit("[Service]\n" + strings.Join(lines, "\n"))
-	names, err := h.newCredentials(have, true)
+	have := "[Service]\n" + strings.Join(lines, "\n")
+	names, err := h.newCredentials(have, state == Missing)
 	if err != nil {
 		return err
 	}
@@ -391,12 +392,12 @@ func credentialLine(name string) string {
 }
 
 // newCredentials returns the credentials that the unit should load and
-// that are not in have: each one that the config uses and that opens on
+// that the unit text have does not load yet: each one that the config uses and that opens on
 // this machine. Without a config, those that have a name of the example
 // unit. So another file in the folder, such as the age identity or one that
 // is no longer used, never reaches the broker. When the config does not
 // load, it returns none for a unit that is there (newUnit is false).
-func (h *Host) newCredentials(have map[string]string, newUnit bool) ([]string, error) {
+func (h *Host) newCredentials(have string, newUnit bool) ([]string, error) {
 	var names []string
 	cfg, step := h.checkConfig()
 	switch {
@@ -408,7 +409,7 @@ func (h *Host) newCredentials(have map[string]string, newUnit bool) ([]string, e
 	}
 	var found []string
 	for _, name := range names {
-		if _, ok := have[name]; ok {
+		if loadsCredential(have, name) {
 			continue
 		}
 		if _, err := os.Lstat(h.Root + defaultCredPath(name)); errors.Is(err, fs.ErrNotExist) {
@@ -462,8 +463,7 @@ func (h *Host) addCredentialLines(say func(string)) error {
 	if strings.Count(loaded, "LoadCredentialEncrypted") != strings.Count(string(data), "LoadCredentialEncrypted") {
 		return h.reloadIfNeeded()
 	}
-	_, have := doctor.ParseUnit(loaded)
-	names, err := h.newCredentials(have, false)
+	names, err := h.newCredentials(loaded, false)
 	if err != nil {
 		return err
 	}

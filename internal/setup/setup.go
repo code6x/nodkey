@@ -73,7 +73,8 @@ type Host struct {
 	Version string
 	// Unit is the example unit of this version.
 	Unit string
-	// LookupUser returns the user name; found is false when there is none.
+	// LookupUser returns the user name; found is false when there is none,
+	// and then only HasGroup is set.
 	LookupUser func(name string) (u User, found bool, err error)
 	// Run runs a program of the system with in on its stdin, and returns
 	// its stdout. Its error never holds the output of the program.

@@ -5065,7 +5065,9 @@ cannot do:
    the config uses (without a config, whose name the example unit has) and
    that opens. It adds missing lines to a unit of this version, but not
    when a drop-in sets the credentials, as the Ansible role does, or when
-   the config does not load. A unit with other settings, or one that loads
+   the config does not load. It never adds one that the unit gets in
+   another way, such as `LoadCredential=` or `ImportCredential=`. A unit
+   that systemd has in another folder, a unit with other settings, or one that loads
    a file that is not there, stops the setup before it makes a key. With
    `--replace-unit`, the old one is kept as `nodkey.service.old-N` (mode
    0600), and the unit of this version takes its place. It loads each
