@@ -53,6 +53,10 @@ var itemIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-
 // loginTicket names the one TOTP code that an approved login allows.
 type loginTicket struct {
 	client, item, origin string
+	// pauses is how many pauses there were when the login came
+	// (pauseState.count), so a login from before a pause allows no code
+	// after it.
+	pauses uint64
 }
 
 // loginState holds what the broker keeps for website logins in memory.
@@ -622,7 +626,7 @@ func (rq *request) handOutLogin(ctx context.Context, rc receipt, page loginmatch
 	}
 	rq.answered = true
 	// One TOTP code may follow this login.
-	rq.s.addTicket(loginTicket{client: rq.client, item: item, origin: page.Origin()})
+	rq.s.addTicket(loginTicket{client: rq.client, item: item, origin: page.Origin(), pauses: rq.pauses})
 	if err := transport.WriteJSONBody(rq.w, http.StatusOK, body); err != nil {
 		rq.s.log.Warn("broker: cannot write the answer; the client may not have it",
 			slog.String("request_id", rq.sub.RequestID), slog.String("client", rq.client))
@@ -773,6 +777,10 @@ func (rq *request) listLogins(ctx context.Context, r *http.Request) {
 		refuse(audit.ListStore, page.Origin(), http.StatusServiceUnavailable)
 		return
 	}
+	if rq.paused() {
+		refuse(audit.ListPaused, page.Origin(), statusFor(audit.CausePaused))
+		return
+	}
 	// The entries come before the answer; no entry, no list. A section
 	// with no match gets an entry with a count of 0.
 	for _, name := range slices.Sorted(maps.Keys(counts)) {
@@ -780,6 +788,10 @@ func (rq *request) listLogins(ctx context.Context, r *http.Request) {
 			rq.answer(http.StatusServiceUnavailable)
 			return
 		}
+	}
+	if rq.paused() { // while the entries were written
+		refuse(audit.ListPaused, page.Origin(), statusFor(audit.CausePaused))
+		return
 	}
 	rq.answerJSON(api.ListLoginsAnswer{Logins: entries})
 }
@@ -817,7 +829,7 @@ func (rq *request) loginTOTP(ctx context.Context, r *http.Request) {
 		return
 	}
 	origin := page.Origin()
-	ticket := loginTicket{client: rq.client, item: item, origin: origin}
+	ticket := loginTicket{client: rq.client, item: item, origin: origin, pauses: rq.pauses}
 	// Cheap check first: no ticket and no window grant, no fetch.
 	if !rq.s.hasTicket(ticket) && !rq.core.LoginGranted(rq.client, item) {
 		if !rq.s.allowNoTicket(rq.client) {
@@ -864,6 +876,10 @@ func (rq *request) loginTOTP(ctx context.Context, r *http.Request) {
 		return
 	}
 	defer key.Clear()
+	if rq.paused() { // the pause ended the grants, so say this first
+		deny(audit.TOTPPaused, statusFor(audit.CausePaused), sub)
+		return
+	}
 	// A window grant covers codes while the rule is a window rule and the
 	// item has no re-prompt; else a ticket of an approved login is needed.
 	byGrant := sel.rule.Ask == config.AskWindow && !sel.meta.Reprompt && rq.core.LoginGranted(rq.client, item)
@@ -879,6 +895,10 @@ func (rq *request) loginTOTP(ctx context.Context, r *http.Request) {
 	ev := audit.LoginTOTP{Client: rq.client, Logins: sub.Logins, Item: item, Origin: origin, Allowed: true}
 	if _, err := rq.s.append(ev); err != nil {
 		rq.answer(http.StatusServiceUnavailable)
+		return
+	}
+	if rq.paused() { // while the entry was written
+		deny(audit.TOTPPaused, statusFor(audit.CausePaused), sub)
 		return
 	}
 	rq.answerJSON(struct {

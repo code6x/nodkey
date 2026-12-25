@@ -77,6 +77,11 @@ type Request struct {
 	// or its message is about to be sent. The client prints the code. It
 	// must not block for long.
 	OnWait func(shortCode string)
+	// Paused, if set, reports whether the broker was paused since the
+	// request came (DESIGN.md section 8, "The pause"): then it is denied
+	// with cause paused, also after the pause ended. The core calls it
+	// under its lock, so it must not wait or call the core.
+	Paused func() bool
 }
 
 // LoginScope describes one website login (DESIGN.md section 21). The

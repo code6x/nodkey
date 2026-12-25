@@ -150,6 +150,7 @@ type Core struct {
 	revokedAt uint64        // decisions at the last RevokeAll: no approval up to it starts a grant
 	running   bool          // Run has started
 	stopped   bool          // Run has returned: no answer can come any more
+	paused    bool          // Pause: every request is denied until Resume
 	restored  bool          // Restore has run
 }
 

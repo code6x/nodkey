@@ -223,18 +223,26 @@ type Error struct {
 func (e *Error) Error() string { return e.text }
 
 // Denied reports whether the broker denied the request: 403 (by the
-// person, a check or a rule, or because nobody answered in time) or 429
-// (by a limit). nodkey run exits with 77 then, and with 69 for every other
+// person, a check or a rule, or because nobody answered in time), 429
+// (by a limit) or 423 (an approver paused the broker). nodkey run exits with 77 then, and with 69 for every other
 // Error (DESIGN.md section 15).
 func (e *Error) Denied() bool {
 	return e.Status == http.StatusForbidden || e.Status == http.StatusTooManyRequests ||
-		e.Status == http.StatusPreconditionRequired
+		e.Status == http.StatusPreconditionRequired || e.Paused()
 }
+
+// Paused reports whether the broker answered 423: an approver paused it,
+// so it refuses every request (DESIGN.md section 8, "The pause").
+func (e *Error) Paused() bool { return e.Status == http.StatusLocked }
 
 // NeedsTap reports whether the broker answered 428: a login request with
 // api.NoTapHeader that no pre-approval or grant covers (DESIGN.md section
 // 21.10).
 func (e *Error) NeedsTap() bool { return e.Status == http.StatusPreconditionRequired }
+
+// pausedText is the text of a 423.
+const pausedText = "denied: an approver paused the broker, so it refuses every request; do not try again " +
+	"before the first approver resumes it with /resume in the Telegram chat with the bot"
 
 // statusError returns the Error of a final answer with status, which is
 // not 200.
@@ -244,6 +252,8 @@ func statusError(status int) *Error {
 		return &Error{Status: status, text: "denied"}
 	case http.StatusTooManyRequests:
 		return &Error{Status: status, text: "denied by a limit of the broker"}
+	case http.StatusLocked:
+		return &Error{Status: status, text: pausedText}
 	case http.StatusPreconditionRequired:
 		return &Error{Status: status, text: "this login needs a tap, and no pre-approval or grant covers it"}
 	}

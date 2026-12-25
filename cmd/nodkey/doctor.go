@@ -17,6 +17,7 @@ import (
 	"github.com/code6x/nodkey/internal/client"
 	"github.com/code6x/nodkey/internal/config"
 	"github.com/code6x/nodkey/internal/doctor"
+	"github.com/code6x/nodkey/internal/pause"
 	"github.com/code6x/nodkey/internal/release"
 	nodkeyversion "github.com/code6x/nodkey/internal/version"
 )
@@ -239,6 +240,10 @@ func realBrokerDoctorEnv(path string) doctor.BrokerEnv {
 			return names, err
 		},
 		SystemdVersion: func() (string, error) { return output("systemctl", "--version") },
+		Paused: func(auditLog string) (string, bool) {
+			st, on := pause.Read(pause.Path(auditLog))
+			return st.SinceText(), on
+		},
 		Service: func() (string, []string, error) {
 			state, err := output("systemctl", "show", "--property=ActiveState", "--value", "--", doctor.Unit)
 			state = strings.TrimSpace(state)

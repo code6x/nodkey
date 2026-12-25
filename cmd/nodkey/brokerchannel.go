@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/code6x/nodkey/internal/approval"
-	"github.com/code6x/nodkey/internal/audit"
 	"github.com/code6x/nodkey/internal/broker"
 	"github.com/code6x/nodkey/internal/config"
 	"github.com/code6x/nodkey/internal/ntfy"
@@ -67,14 +66,20 @@ func (c *channel) checkRequestChats(ctx context.Context, cfg *config.Broker) err
 	return c.checkChats(ctx, chats)
 }
 
-// newChannel makes the approver of the channel that cfg has. foreignTap is
-// for Telegram only: ntfy answers carry no sender to record. revokeAll is
-// for the Revoke all button of the answer to /grants, so Telegram only too:
-// ntfy has no /grants.
-func newChannel(cfg *config.Broker, log *slog.Logger, foreignTap func(audit.ForeignTap),
-	revokeAll func() (int, error)) (*channel, error) {
+// newChannel makes the approver of the channel that cfg has, for svc. The
+// functions of svc are for Telegram only: ntfy answers carry no sender to
+// record, and ntfy has no commands, so no /grants and no /pause.
+func newChannel(cfg *config.Broker, log *slog.Logger, svc *broker.Service) (*channel, error) {
 	if cfg.Ntfy == nil {
-		tg, err := telegram.New(cfg.Telegram, telegram.Options{Logger: log, ForeignTap: foreignTap, RevokeAll: revokeAll})
+		tg, err := telegram.New(cfg.Telegram, telegram.Options{
+			Logger: log, ForeignTap: svc.ForeignTap,
+			RevokeAll: func() (int, error) { return svc.RevokeAll("the Revoke all button in Telegram") },
+			Pause:     svc.Pause, Resume: svc.Resume,
+			Paused: func() (string, bool) {
+				st, on := svc.Paused()
+				return st.SinceText(), on
+			},
+		})
 		if err != nil {
 			return nil, err
 		}

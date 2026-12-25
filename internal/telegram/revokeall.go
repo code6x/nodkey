@@ -59,13 +59,21 @@ func (a *Approver) checkRevokeAll(q *callbackQuery) audit.TapCause {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.allKey == "" || subtle.ConstantTimeCompare([]byte(key), []byte(a.allKey)) != 1 {
+	return takeKey(key, q, &a.allKey, &a.allMsg)
+}
+
+// takeKey checks a press with the random value key against the value and
+// the message of the one button that counts. It returns why the press does
+// not count, or "" when it counts; then the button counts no more. a.mu
+// must be held.
+func takeKey(key string, q *callbackQuery, want *string, msg *approval.MessageID) audit.TapCause {
+	if *want == "" || subtle.ConstantTimeCompare([]byte(key), []byte(*want)) != 1 {
 		return audit.TapUnknownRequest
 	}
-	if a.allMsg != messageID(q.Message.Chat.ID, q.Message.MessageID) {
+	if *msg != messageID(q.Message.Chat.ID, q.Message.MessageID) {
 		return audit.TapWrongMessage
 	}
-	a.allKey, a.allMsg = "", ""
+	*want, *msg = "", ""
 	return ""
 }
 

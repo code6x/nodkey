@@ -80,7 +80,7 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	adm := s.enter(client)
 	defer s.leave(client, adm)
-	rq := &request{s: s, v: s.view(), w: w, client: client, kind: ep.kind, core: adm.core}
+	rq := &request{s: s, v: s.view(), w: w, client: client, kind: ep.kind, core: adm.core, pauses: adm.pauses}
 	rq.pin, rq.hasPin = transport.ClientPin(r.Context())
 	if adm.status != 0 {
 		if ep.kind != "" && adm.cause != "" {
@@ -131,13 +131,14 @@ type admission struct {
 	status  int            // 0, or the status of the refusal
 	cause   audit.Cause    // the cause of the refusal in the audit log; "" for no entry
 	code    audit.Code     // the code of the refusal's error entry, if any
+	pauses  uint64         // the pauses until now (pauseState.count)
 }
 
 // enter decides whether the Service takes a request of client. It refuses
 // every request before Run, after Close, after a failed audit write
 // (without an audit entry: the broker is starting or stopping, or the log
-// cannot be written), after the approver stopped, and over the client's
-// cap of requests in progress.
+// cannot be written), after the approver stopped, while the broker is
+// paused, and over the client's cap of requests in progress.
 func (s *Service) enter(client string) admission {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -151,11 +152,13 @@ func (s *Service) enter(client string) admission {
 	case s.coreStopped.Load():
 		return admission{tracked: true, status: http.StatusServiceUnavailable,
 			cause: audit.CauseError, code: audit.CodeApproverFailed}
+	case s.pause.on:
+		return admission{tracked: true, status: statusFor(audit.CausePaused), cause: audit.CausePaused}
 	case s.inflight[client] >= s.maxPerClient:
 		return admission{tracked: true, status: http.StatusTooManyRequests, cause: audit.CauseLimit}
 	}
 	s.inflight[client]++
-	return admission{core: s.core, tracked: true, counted: true}
+	return admission{core: s.core, tracked: true, counted: true, pauses: s.pause.count.Load()}
 }
 
 // leave ends a request that enter took.
@@ -173,7 +176,8 @@ func (s *Service) leave(client string, a admission) {
 }
 
 // statusFor returns the status of the answer to a request that was denied
-// for cause: 429 for a limit, 503 when something failed, and 403 for the
+// for cause: 429 for a limit, 503 when something failed, 423 while the
+// broker is paused, and 403 for the
 // rest (denied by the person or by a check, expired, cancelled). It never
 // says more, such as which name was wrong.
 func statusFor(cause audit.Cause) int {
@@ -184,6 +188,8 @@ func statusFor(cause audit.Cause) int {
 		return http.StatusServiceUnavailable
 	case audit.CauseNoTap:
 		return http.StatusPreconditionRequired
+	case audit.CausePaused:
+		return http.StatusLocked
 	default:
 		return http.StatusForbidden
 	}
@@ -216,6 +222,9 @@ type request struct {
 	client  string
 	kind    audit.Kind
 	core    *approval.Core
+	// pauses is how many pauses there were when the request came. After
+	// one more, it gets nothing (paused).
+	pauses uint64
 
 	// pre holds the names that passed the broker's checks so far, and the
 	// claimed text once it is safe, before the core gives the request an
@@ -394,7 +403,7 @@ func (rq *request) deniedBody() {
 // allowed, or whose entries could not be written, gets its answer here,
 // and ok is false.
 func (rq *request) decide(ctx context.Context, ar *approval.Request) (res *approval.Result, rc receipt, ok bool) {
-	ar.OnWait = rq.onWait
+	ar.OnWait, ar.Paused = rq.onWait, rq.paused
 	rq.failCode = audit.CodeApproverFailed
 	rq.inDecide = true
 	res = rq.core.Decide(ctx, ar)
@@ -498,15 +507,25 @@ func (rq *request) cancelled() {
 
 // handOut writes ev, secret_sent or signed, just before the answer that
 // hands something out. Without that entry on disk, nothing is sent: the
-// answer is 503, and handOut returns false.
+// answer is 503, and handOut returns false. After a pause it sends nothing
+// either, also when the pause comes while the entry is written: then a
+// denied entry follows ev.
 func (rq *request) handOut(rc receipt, ev audit.Event) bool {
 	rq.ended = true
 	if !rc.valid() {
 		rq.answer(http.StatusServiceUnavailable)
 		return false
 	}
+	if rq.paused() {
+		rq.denyPaused()
+		return false
+	}
 	if _, err := rq.s.append(ev); err != nil {
 		rq.answer(http.StatusServiceUnavailable)
+		return false
+	}
+	if rq.paused() {
+		rq.denyPaused()
 		return false
 	}
 	return true

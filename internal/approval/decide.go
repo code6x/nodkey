@@ -96,6 +96,8 @@ type pending struct {
 	parts []*part
 
 	// Under Core.mu:
+	stale  func() bool // Request.Paused
+	halted bool        // Pause came while p was in Decide: it ends with a deny
 	state  state
 	result *Result
 	ready  chan struct{} // closed when the request leaves the queue
@@ -220,6 +222,7 @@ func (c *Core) Decide(ctx context.Context, r *Request) *Result {
 	if r == nil {
 		return c.denied(p, audit.CauseNotAllowed)
 	}
+	p.stale = r.Paused
 	if !c.check(r, p) || (r.NoTap && p.kind != audit.KindWebLogin) {
 		return c.denied(p, audit.CauseNotAllowed)
 	}
@@ -306,6 +309,9 @@ func (c *Core) leave(p *pending) {
 func (c *Core) begin(p *pending) *Result {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.paused || p.halted || (p.stale != nil && p.stale()) {
+		return c.denied(p, audit.CausePaused)
+	}
 	now := c.now()
 	c.sweepGrants(now)
 	cs := c.client(p.client)
@@ -436,7 +442,7 @@ func (c *Core) queueLook(ctx context.Context, p *pending) (res *Result, wake tim
 	case stateDone:
 		return p.result, time.Time{}, false
 	case stateAsking:
-		if ctx.Err() == nil && !c.stopped {
+		if ctx.Err() == nil && !c.stopped && !p.halted {
 			return nil, time.Time{}, false
 		}
 		// It got a place, but it ends now: give the place back.
@@ -562,7 +568,7 @@ func (c *Core) beforeAsk(ctx context.Context, p *pending) ([]Prompt, *Result) {
 	now := c.now()
 	var res *Result
 	switch {
-	case ctx.Err() != nil || c.stopped:
+	case ctx.Err() != nil || c.stopped || p.halted:
 		res = c.ended(ctx, p)
 	case !now.before(p.deadline):
 		res = c.denied(p, audit.CauseExpired)
@@ -610,7 +616,7 @@ func (c *Core) afterAsk(ctx context.Context, p *pending, prompts []Prompt, shown
 		// A part whose message reached fewer approvers than it needs can
 		// never pass (issue #266).
 		res = c.failed(p, p.tooFewReached())
-	case ctx.Err() != nil || c.stopped:
+	case ctx.Err() != nil || c.stopped || p.halted:
 		res = c.ended(ctx, p)
 	case !now.before(p.deadline):
 		res = c.denied(p, audit.CauseExpired)
@@ -1065,10 +1071,14 @@ func (c *Core) failed(p *pending, err error) *Result {
 	return res
 }
 
-// ended returns the deny of p when ctx ended or the approver stopped.
+// ended returns the deny of p when ctx ended, a pause came or the approver
+// stopped.
 func (c *Core) ended(ctx context.Context, p *pending) *Result {
 	if ctx.Err() != nil {
 		return c.denied(p, audit.CauseCancelled)
+	}
+	if p.halted {
+		return c.denied(p, audit.CausePaused)
 	}
 	return c.failed(p, ErrStopped)
 }

@@ -108,8 +108,13 @@ func (s *Service) KeyFingerprint(name string) string {
 // the config of now with the config of the start of the request (rq.v)
 // and with the config that the core decided with (decided). When the
 // request may not go on, it is denied (cause not_allowed, 403) and the
-// broker logs why; it reports false.
+// broker logs why; it reports false. A pause since the start of the
+// request denies it too (cause paused, 423).
 func (rq *request) stillAllowed(decided *config.Broker, secrets []string, key string, hostKey []byte) bool {
+	if rq.paused() {
+		rq.denyPaused()
+		return false
+	}
 	if rq.allowedNow(decided, secrets, key, hostKey) {
 		return true
 	}

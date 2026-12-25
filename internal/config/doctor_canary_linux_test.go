@@ -14,6 +14,7 @@ import (
 
 	"github.com/code6x/nodkey/internal/config"
 	"github.com/code6x/nodkey/internal/doctor"
+	"github.com/code6x/nodkey/internal/pause"
 )
 
 // The test of nodkey doctor broker on real files is here, because only
@@ -128,6 +129,10 @@ ask = "always"
 		ReadDir:        func(string) ([]string, error) { return nil, fs.ErrNotExist },
 		SystemdVersion: func() (string, error) { return "systemd 255", nil },
 		Service:        func() (string, []string, error) { return "active", nil, nil },
+		Paused: func(auditLog string) (string, bool) {
+			st, on := pause.Read(pause.Path(auditLog))
+			return st.SinceText(), on
+		},
 	}
 	env.ConfigPath, env.CredDir = cfgPath, creds
 	env.ReadConfig = config.ReadBroker

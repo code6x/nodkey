@@ -27,6 +27,7 @@ import (
 	"github.com/code6x/nodkey/internal/broker"
 	"github.com/code6x/nodkey/internal/config"
 	"github.com/code6x/nodkey/internal/ntfy"
+	"github.com/code6x/nodkey/internal/pause"
 	"github.com/code6x/nodkey/internal/release"
 	"github.com/code6x/nodkey/internal/store"
 	"github.com/code6x/nodkey/internal/telegram"
@@ -425,16 +426,14 @@ func (b *brokerParts) start(ctx context.Context, path string) error {
 	}
 
 	svc, err := broker.New(broker.Parts{Config: cfg, Audit: l, Stores: b.stores, Keys: keys, Logger: b.log,
-		Version: version})
+		Version: version, PauseFile: pause.Path(cfg.AuditLog)})
 	if err != nil {
 		return err
 	}
 	b.svc = svc
 	// The approval core takes the approver, so the channel (Telegram or
 	// ntfy) comes first.
-	ch, err := newChannel(cfg, b.log, svc.ForeignTap, func() (int, error) {
-		return svc.RevokeAll("the Revoke all button in Telegram")
-	})
+	ch, err := newChannel(cfg, b.log, svc)
 	if err != nil {
 		return err
 	}
@@ -446,7 +445,8 @@ func (b *brokerParts) start(ctx context.Context, path string) error {
 	}
 	// The grants from before open again from the log, before the core
 	// runs and before anything can ask (DESIGN.md section 8).
-	rs := restoreGrants(core, cfg.AuditLog, time.Now())
+	_, isPaused := svc.Paused()
+	rs := restoreGrants(core, cfg.AuditLog, time.Now(), isPaused)
 	if rs.err != nil {
 		b.log.Warn("nodkey broker: ALERT: no grant from before is open again", slog.String("cause", string(rs.cause)),
 			slog.String("error", rs.err.Error()))
@@ -492,6 +492,10 @@ func (b *brokerParts) start(ctx context.Context, path string) error {
 		return err
 	}
 	if msg := rs.notice(); msg != "" {
+		b.alerts = append(b.alerts, msg)
+	}
+	if msg := svc.PausedNotice(); msg != "" {
+		b.log.Warn("nodkey broker: the broker is paused, as an approver asked before this start; it refuses every request")
 		b.alerts = append(b.alerts, msg)
 	}
 	b.started = true
@@ -790,6 +794,8 @@ func (b *brokerParts) wait(ctx context.Context) bool {
 			b.reload(ctx, b.path)
 		case <-b.usr1:
 			b.revokeAll()
+		case <-b.svc.PauseChanged():
+			b.writeReloadStatus(b.status)
 		case <-ctx.Done():
 			b.log.Info("nodkey broker: stopping, as a signal asked")
 			return true

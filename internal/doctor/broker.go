@@ -41,6 +41,9 @@ type BrokerEnv struct {
 	// Service returns the state of the unit, such as "active", and the
 	// error lines of its last start in the journal.
 	Service func() (state string, errors []string, err error)
+	// Paused reads the pause file of the audit log at auditLog: whether an
+	// approver paused the broker, and since when, as " since TIME" or "".
+	Paused func(auditLog string) (since string, paused bool)
 }
 
 // BrokerChecks returns the checks of nodkey doctor broker.
@@ -101,6 +104,22 @@ func BrokerChecks(env BrokerEnv) []Check {
 		{Name: "swap", Run: func() (string, *Problem) { return checkSwap(env) }},
 		{Name: "core_pattern", Run: func() (string, *Problem) { return checkCorePattern(env) }},
 		{Name: "service", Run: func() (string, *Problem) { return checkService(env) }},
+		{Name: "pause", Needs: []string{"config"}, Run: func() (string, *Problem) {
+			since, paused := env.Paused(cfg.AuditLog)
+			if !paused {
+				return "the broker is not paused", nil
+			}
+			fix := "once it is safe, the first approver sends /resume to the bot in Telegram, and taps Resume"
+			if cfg.Ntfy != nil {
+				fix = "ntfy has no command for it: put [telegram] back into the config, restart the broker, then send /resume to the bot"
+			}
+			return "", &Problem{
+				What: "the broker is paused" + since,
+				Why:  "an approver sent /pause: the broker refuses every request until the first approver resumes",
+				Fix:  fix,
+				Docs: "DESIGN.md section 8, \"The pause\"",
+			}
+		}},
 	}
 }
 

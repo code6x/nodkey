@@ -221,14 +221,15 @@ approver, each request goes to each approver's private chat, not to a
 group: a group can get new members, and every member reads every
 request. Only a block with `request_chat_id` sends its part of a request
 to a group; see T58.
-The bot also reads text messages, for two commands only (DESIGN.md
+The bot also reads text messages, for four commands only (DESIGN.md
 sections 7 and 8). It answers the text `/grants` (or `/grants@`
 and a name) from an approver, in the private chat with that
 approver, at most 3 times in any 60 seconds for each approver, and only
 in that chat. The
 answer lists the standing grants that approver may act on: the machine, the secrets, the windows,
 the last use and the end. It never has a token or a hash.
-The other command is `/id`, and anyone may send it in their private chat
+`/pause` and `/resume` are for approvers only, in the private chat; T60
+has their rules. The last command is `/id`, and anyone may send it in their private chat
 with the bot. The answer is that person's own Telegram user ID: it says
 nothing about nodkey, the approvers or the grants. A stranger learns
 only that a program answers, and all people together get at most 3
@@ -237,10 +238,12 @@ tap waits for them. Someone who sends `/id` again and again can keep a
 new approver from an answer as long as they do that, no more. An ID gives
 no right: only the owner puts it in the config. The person must give it to the owner in person or on a
 call: a message with an ID can be from somebody else.
-Any other text, and `/grants` from another user or chat, is ignored
+Any other text, and `/grants`, `/pause` or `/resume` from another user or
+chat, is ignored
 without an answer, so nobody else learns of the grants, and nobody can
-make the bot send many messages. A command can approve, renew or end
-nothing.
+make the bot send many messages. A command can approve or renew
+nothing, and only `/pause` ends something. `/resume` alone changes
+nothing: it needs a tap on its button.
 Risk that remains: see T7. Someone who can use the approver's account
 can read the list. With more than one approver and no `approvers` on
 the `[access.*]` blocks, **any listed approver can approve any request**
@@ -2554,6 +2557,43 @@ head file together so that they agree, or put both back from a backup. Root
 is the root of trust (section 5). `nodkey audit verify --anchors` against
 the journal still shows such a change. Low, with a copy of the journal on
 another machine.
+
+**T60. The pause is ended by someone else, gets lost, or is used to stop
+the work.**
+`/pause` in Telegram stops the broker from giving anything (DESIGN.md
+section 8, "The pause"). It is for the moment when the owner doubts an
+agent, a client or an approval. Then it must hold.
+- **Taking away is easy, giving back is not.** Every approver may pause
+  with one message. Only the first approver of `user_ids` ends the pause,
+  with `/resume` and a tap on a button that has a random value, counts once
+  and dies at the next `/pause`. A command in a message can be a link that
+  one tap sends, so `/resume` alone does nothing. A client can do neither:
+  no request has a way to ask for it.
+- **No way around it.** The check is at the door, before the broker reads
+  a request, and again just before each value, signature, grant, TOTP
+  code and list of logins goes out, after its audit entry is written. An
+  answer that starts before the pause still arrives. So an approval from a
+  moment before gives nothing after it, also when the pause has ended
+  since.
+- **It survives a restart.** The mark is a file of the broker user next
+  to the audit log, not an entry in the log: a broken or cut log does not
+  end the pause. A file that cannot be read is a pause.
+- **It is recorded.** The start and the end each have an entry with the
+  user ID, and an alert to every approver. So nobody ends a pause without
+  the others seeing it. When the log cannot be written, the broker is
+  paused all the same, and the alert says that the entry is missing.
+Risk that remains: someone who uses an approver's Telegram account can
+pause, and stop all work until the first approver resumes: that is safe,
+and the alert and the log say who began the pause. Someone who uses the **first** approver's
+account can also resume, as they can approve (T7). A stolen bot token
+gives neither (T6): Telegram says who sent a message, and the thief cannot
+send as the approver. When the thief reads the messages first, a `/pause`
+may not reach the broker: no alert `PAUSED` comes then, so stop the
+broker on its host. Root or the broker user can remove the file; root is
+the root of trust (section 5). What a client got before the pause it
+keeps, and an open SSH session goes on: change the secret, and end the
+session on its host. A config with another `audit_log`, and a nodkey from
+before the pause, do not see the file.
 
 ## 7. Assumptions
 

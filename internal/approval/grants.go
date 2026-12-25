@@ -298,7 +298,7 @@ func (c *Core) endWhere(cause func(*grant) audit.EndCause) []audit.GrantEnded {
 			ge := audit.GrantEnded{Subject: g.origin, Cause: w, UsesLeft: max(g.uses, 0)}
 			if w == audit.EndRevoked {
 				ge.UserID = g.revokedBy
-				if g.revokedBy != 0 {
+				if g.revokedBy != 0 && !c.paused { // a pause comes from a private chat
 					ge.ChatID = g.prompt.Chat
 				}
 			}

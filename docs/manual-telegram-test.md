@@ -645,6 +645,27 @@ Expected:
   line `⛔ revoked by you at ...`. `/grants` answers `No standing
   grants.`.
 
+### Check 15b: The pause
+
+1. Send `/pause` to the bot, in your private chat with it.
+2. Ask for a secret in terminal 2, as in check 2.
+3. Stop the broker, and start it again. Ask for the secret again.
+4. Send `/resume` to the bot. Wait a moment, then tap **▶️ Resume**.
+5. Ask for the secret again, and tap **Deny**.
+
+Expected:
+
+- Step 1: an alert `PAUSED. The broker refuses every request from now
+  on.` comes at once, with the number of requests and grants that ended.
+- Step 2: no message comes. Terminal 2 prints `denied: an approver paused
+  the broker` and exits with 77 at once.
+- Step 3: an alert says `STILL PAUSED since` and the time. The request
+  ends as in step 2.
+- Step 4: the answer to `/resume` says that the broker is paused, with
+  one button. Nothing changes before the tap. After it the phone shows
+  `Resumed.`, and an alert `RESUMED.` comes.
+- Step 5: the message comes, as before the pause.
+
 ### Check 16: A 1Password store (optional)
 
 This checks the `1password` store against a real account. It has not
@@ -795,6 +816,9 @@ raw answer of the Bot API, and the lines of the log with `user_id` or
 | 15 | a use with the token file | no tap; exit 0; silent notice; the token file changed | | |
 | 15 | the old token again | exit 77; alarm with sound; `ended by an alarm` | | |
 | 15 | Revoke on a standing grant | `Revoked.`; button gone; `revoked by you` | | |
+| 15b | `/pause` | alert `PAUSED`; the next request exits with 77 at once, no message | | |
+| 15b | a restart while paused | alert `STILL PAUSED since ...`; still exit 77 | | |
+| 15b | `/resume` and the button | `Resumed.` only after the tap; alert `RESUMED`; the next request asks | | |
 | 16 | a 1Password store (optional) | the command gets the value; the requests for one fetch are written down (before and after `op service-account ratelimit`) | | |
 | 16 | a field that is not there | exit 77; the log says that the item has no such field | | |
 | 16 | the token and the values in the logs | `0` for `broker.log` and `audit.jsonl` | | |

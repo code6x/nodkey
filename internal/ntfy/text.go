@@ -440,6 +440,8 @@ func resultLine(p approval.Prompt, e approval.Ending) string {
 		return "⌛ expired — denied"
 	case audit.CauseCancelled:
 		return "⛔ cancelled by the client"
+	case audit.CausePaused:
+		return "⏸ denied: an approver paused the broker"
 	case audit.CauseError:
 		return "⛔ denied: the broker stopped taking answers"
 	}
