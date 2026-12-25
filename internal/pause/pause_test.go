@@ -89,6 +89,25 @@ func TestReadFailsClosed(t *testing.T) {
 	})
 }
 
+// TestWriteCannotTell: when no file can be made, and it cannot be told
+// whether one is there, Write gives an error, though Read says paused.
+func TestWriteCannotTell(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root may search every directory")
+	}
+	dir := filepath.Join(t.TempDir(), "log")
+	if err := os.Mkdir(dir, 0o400); err != nil { // it can be listed, but not searched
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "audit.jsonl.paused")
+	if _, on := Read(path); !on {
+		t.Error("Read says not paused")
+	}
+	if err := Write(path, State{By: 5}); err == nil {
+		t.Error("Write gave no error, and no file is there")
+	}
+}
+
 // TestWriteWithoutTheContent: when the content cannot be written, an empty
 // file pauses too. When there can be no file, Write says so.
 func TestWriteWithoutTheContent(t *testing.T) {

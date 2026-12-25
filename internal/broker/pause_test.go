@@ -224,6 +224,44 @@ func TestPauseStopsAnOlderRequest(t *testing.T) {
 	}
 }
 
+// TestPauseStopsAnOlderKeyList: the same for the list of keys.
+func TestPauseStopsAnOlderKeyList(t *testing.T) {
+	var e *env
+	once := new(sync.Once)
+	e = newEnv(t, envOptions{wrap: func(h http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			r.Body = pausingBody{r.Body, once, func() { e.svc.Pause(approverID) }}
+			h.ServeHTTP(w, r)
+		})
+	}})
+	mustStatus(t, e.post(t.Context(), e.httpClient("laptop"), api.PathKeys, api.KeysRequest{}), http.StatusLocked)
+}
+
+// TestPauseFileComesFirst: the pause file is written before the entries of
+// the grants that end, so a crash at any of them does not lose the pause.
+func TestPauseFileComesFirst(t *testing.T) {
+	e := newEnv(t, envOptions{config: preapproveOn})
+	c := e.httpClient("laptop")
+	e.preapprove(c, preReq(2, "github-token"), 1)
+	before := len(e.audit.all())
+	write, atWrite, status := e.svc.pause.write, -1, 0
+	e.svc.pause.write = func(path string, st pause.State) error {
+		atWrite = len(e.audit.all())
+		status = e.post(t.Context(), c, api.PathKeys, api.KeysRequest{}).status
+		return write(path, st)
+	}
+	e.svc.Pause(approverID)
+	if atWrite != before {
+		t.Errorf("%d entries before the pause file, want none", atWrite-before)
+	}
+	if status != http.StatusLocked {
+		t.Errorf("a request while the file is written: %d, want %d", status, http.StatusLocked)
+	}
+	if got := eventNames(e.audit.all()[before:]); got != "grant_ended:revoked requests_paused grants_reset" {
+		t.Errorf("entries %s", got)
+	}
+}
+
 // pauseAtEntry runs send, pauses the broker while the entry that match
 // names is being written, and returns the answer.
 func (e *env) pauseAtEntry(match func(audit.Event) bool, send func() *result) *result {

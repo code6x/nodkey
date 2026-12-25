@@ -2539,7 +2539,8 @@ would be open again.
   newest answer to `/grants`, with the random value of that answer, and
   only once. A forged or copied press is refused and reported. The worst
   a stolen bot token can do with it is end every grant, which is safe:
-  each later request needs a tap again.
+  each later request needs a tap again, unless a "never ask" rule
+  allows it.
 - **Gaps while stopped.** A standing grant raises the missed-window alarm
   for a window that ended while the broker was stopped, with no use. A
   scheduled grant whose end passed with uses left gets the "not used"
@@ -2581,13 +2582,16 @@ agent, a client or an approval. Then it must hold.
 - **It is recorded.** The start and the end each have an entry with the
   user ID, and an alert to every approver. So nobody ends a pause without
   the others seeing it. When the log cannot be written, the broker is
-  paused all the same, and the alert says that the entry is missing.
+  paused all the same, and the alert says that the entry is missing. After
+  a crash in the middle of a `/pause`, only the pause file has the user
+  ID.
 Risk that remains: someone who uses an approver's Telegram account can
 pause, and stop all work until the first approver resumes: that is safe,
 and the alert and the log say who began the pause. Someone who uses the **first** approver's
 account can also resume, as they can approve (T7). A stolen bot token
 gives neither (T6): Telegram says who sent a message, and the thief cannot
-send as the approver. When the thief reads the messages first, a `/pause`
+send as the approver. When the thief changes the message with the Resume
+button, so that it says something else, the tap does not count. When the thief reads the messages first, a `/pause`
 may not reach the broker: no alert `PAUSED` comes then, so stop the
 broker on its host. Root or the broker user can remove the file; root is
 the root of trust (section 5). What a client got before the pause it

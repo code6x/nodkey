@@ -69,9 +69,10 @@ func (s *Service) Paused() (pause.State, bool) {
 func (s *Service) PauseChanged() <-chan struct{} { return s.pause.changed }
 
 // Pause pauses the broker for the approver user (telegram.Options.Pause).
-// From the first step on, every new request is refused. Then it denies the
-// requests that wait and ends every grant (approval.Core.Pause), writes
-// the pause file, and writes the entries requests_paused and grants_reset.
+// From the first step on, every new request is refused. Then it writes the
+// pause file, denies the requests that wait and ends every grant
+// (approval.Core.Pause), and writes the entries requests_paused and
+// grants_reset.
 // So nothing that fails later can leave the broker open.
 //
 // Every approver gets an alert that says what happened, also what did not
@@ -97,12 +98,14 @@ func (s *Service) Pause(user int64) string {
 	st, core := p.state, s.core
 	s.mu.Unlock()
 
+	// The file before the entries that core.Pause writes for each grant: a
+	// crash between them must not lose the pause.
+	werr := p.write(p.file, st)
 	requests, grants := 0, 0
 	if core != nil {
 		requests, grants = core.Pause(user)
 	}
 	s.forgetLogins()
-	werr := p.write(p.file, st)
 	if werr != nil {
 		s.log.Error("broker: ALERT: the broker is paused, but the pause file cannot be written: a restart ends the pause",
 			slog.String("error", errorText(werr)))

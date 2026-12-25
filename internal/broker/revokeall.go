@@ -48,7 +48,8 @@ func (s *Service) RevokeAll(by string) (int, error) {
 			"(systemctl restart nodkey), as root, then run nodkey revoke --all again", n, approval.ErrNotRecorded)
 	}
 	s.log.Warn("broker: every grant ended, as the person asked", slog.String("by", by), slog.Int("grants_ended", n))
-	next := "Each later request needs a tap again. A client may ask for a new grant with nodkey preapprove."
+	next := "Each later request needs a tap again, unless a \"never ask\" rule allows it. " +
+		"A client may ask for a new grant with nodkey preapprove."
 	if _, on := s.Paused(); on {
 		next = "The broker is still paused: it refuses every request. " + s.resumeHow()
 	}

@@ -49,9 +49,9 @@ nodkey doctor broker checks the broker host, as root: the broker config
 without starting anything; the unit nodkey.service, its user and its
 encrypted credentials (nothing is decrypted); the files that the broker
 reads, with the broker's own checks for the user of the unit; systemd,
-cgroup v2, swap and kernel.core_pattern; and whether the service runs,
-with the error lines of its last start from the journal. It never calls
-Telegram.
+cgroup v2, swap and kernel.core_pattern; whether the service runs, with
+the error lines of its last start from the journal; and whether an
+approver paused the broker. It never calls Telegram.
 
   --config FILE  the broker config. nodkey doctor broker never reads
                  NODKEY_CONFIG.

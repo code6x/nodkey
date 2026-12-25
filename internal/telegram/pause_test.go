@@ -175,6 +175,58 @@ func TestResumeButton(t *testing.T) {
 	}
 }
 
+// TestResumeOnAChangedMessage: a press on a message that someone else with
+// the bot token changed does not resume, whatever changed, and it uses up
+// the button. An alert says so.
+func TestResumeOnAChangedMessage(t *testing.T) {
+	other := map[string]any{}
+	for name, change := range map[string]func(f *fakeTelegram, msg int64, data string){
+		"text": func(f *fakeTelegram, msg int64, _ string) { f.editByOther(msg, nil, true) },
+		"button": func(f *fakeTelegram, msg int64, data string) {
+			other["inline_keyboard"] = [][]map[string]string{{{"text": "Keep it paused", "callback_data": data}}}
+			f.editByOther(msg, other, false)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			p := fakePause{on: true}
+			p.set(e.a)
+			e.run(t, (&stubCore{}).answer)
+			msg, data := resumeAsk(t, e, 1)
+			change(e.f, msg, data)
+			for i, want := range []string{tapChanged + " Send /resume again.", tapRefused} {
+				if got := e.f.waitAnswer(e.f.tap(goodTap(msg, data))).str("text"); got != want {
+					t.Errorf("press %d: %q, want %q", i+1, got, want)
+				}
+			}
+			if got := e.f.waitCalls("sendMessage", 2)[1].str("text"); !strings.Contains(got, "changed the message with the Resume button") {
+				t.Errorf("the alert: %q", got)
+			}
+			if _, n := p.counts(); n != 0 {
+				t.Error("a press on a changed message resumed")
+			}
+		})
+	}
+}
+
+// TestResumeAnswerNotSent: when the answer to a second /resume may not
+// have reached the phone, the button of the first counts no more.
+func TestResumeAnswerNotSent(t *testing.T) {
+	e := newEnv(t)
+	p := fakePause{on: true}
+	p.set(e.a)
+	e.run(t, (&stubCore{}).answer)
+	msg, data := resumeAsk(t, e, 1)
+	e.f.reply("sendMessage", 400, `{"ok":false,"error_code":400,"description":"made-up"}`)
+	e.f.message(approverID, approverID, "private", "/resume")
+	if got := e.f.waitAnswer(e.f.tap(goodTap(msg, data))).str("text"); got != tapRefused {
+		t.Errorf("a press on the first answer: %q", got)
+	}
+	if _, n := p.counts(); n != 0 {
+		t.Error("an old button resumed")
+	}
+}
+
 // TestTeamPause: every approver may pause, and only the first may resume.
 func TestTeamPause(t *testing.T) {
 	e := newEnvWithConfig(t, newFake(t), twoApprovers())

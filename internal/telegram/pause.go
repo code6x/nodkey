@@ -20,6 +20,10 @@ import (
 const (
 	dataResume   = "u:"
 	resumeButton = "▶️ Resume"
+	// changedResumeAlert is the alert when someone else changed the
+	// message with the Resume button.
+	changedResumeAlert = "Someone else changed the message with the Resume button. The broker is still paused. The bot token " +
+		"may be stolen. Make a new token with @BotFather, put it in the token file, and restart the broker: it stays paused."
 )
 
 // PauseRepliesPerMinute is the most answers to /pause and /resume in one
@@ -84,7 +88,12 @@ func (a *Approver) sendPauseReply(ctx context.Context, user int64, msg, key stri
 	t.write(msg)
 	params := sendMessageParams{ChatID: user, Text: t.html.String(), ParseMode: "HTML", LinkPreviewOptions: noPreview}
 	if key != "" {
-		params.ReplyMarkup = &inlineKeyboard{InlineKeyboard: [][]inlineButton{{{Text: resumeButton, CallbackData: dataResume + key}}}}
+		// The button of an earlier answer ends now, also when it is not
+		// known whether this answer reaches the phone.
+		a.mu.Lock()
+		a.resumeKey, a.resumeMsg = "", ""
+		a.mu.Unlock()
+		params.ReplyMarkup = &inlineKeyboard{InlineKeyboard: resumeKeyboard(key)}
 	}
 	tctx, cancel := context.WithTimeout(ctx, tapTimeout)
 	defer cancel()
@@ -101,6 +110,9 @@ func (a *Approver) sendPauseReply(ctx context.Context, user int64, msg, key stri
 }
 
 // checkResume checks a press of a Resume button, as checkRevokeAll does.
+// It also refuses a message that someone else changed: with the bot token,
+// that one could make the button say something else (T60). The button is
+// used up then too.
 func (a *Approver) checkResume(q *callbackQuery) audit.TapCause {
 	if cause := checkFrom(a.userID, q); cause != "" {
 		return cause
@@ -111,7 +123,30 @@ func (a *Approver) checkResume(q *callbackQuery) audit.TapCause {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return takeKey(key, q, &a.resumeKey, &a.resumeMsg)
+	if cause := takeKey(key, q, &a.resumeKey, &a.resumeMsg); cause != "" {
+		return cause
+	}
+	if q.Message.EditDate != 0 || !sameKeyboard(resumeKeyboard(key), q.Message.ReplyMarkup) {
+		return audit.TapEditedMessage
+	}
+	return ""
+}
+
+// alertChangedResume is alertChanged for the answer to /resume.
+func (a *Approver) alertChangedResume(ctx context.Context, q *callbackQuery) {
+	if !a.takeChangedAlert() {
+		return
+	}
+	a.log.LogAttrs(ctx, slog.LevelError, "telegram: ALERT: someone else changed the message with the Resume button; "+
+		"the bot token may be stolen", slog.Int64("message_id", q.Message.MessageID))
+	if err := a.Alert(context.WithoutCancel(ctx), changedResumeAlert); err != nil {
+		a.log.LogAttrs(ctx, slog.LevelError, "telegram: cannot send the alert message", slog.String("error", err.Error()))
+	}
+}
+
+// resumeKeyboard is the one button of the answer to /resume.
+func resumeKeyboard(key string) [][]inlineButton {
+	return [][]inlineButton{{{Text: resumeButton, CallbackData: dataResume + key}}}
 }
 
 // resumeTap handles a press of a Resume button.
@@ -121,8 +156,14 @@ func (a *Approver) resumeTap(ctx, tctx context.Context, q *callbackQuery) {
 		if !a.isApprover(q.From.ID) || q.From.IsBot {
 			text = "" // say nothing to other users
 		}
+		if cause == audit.TapEditedMessage {
+			text = tapChanged + " Send /resume again."
+		}
 		a.answerTap(tctx, q, text)
 		a.report(ctx, q, cause)
+		if cause == audit.TapEditedMessage {
+			a.alertChangedResume(ctx, q)
+		}
 		return
 	}
 	a.answerTap(tctx, q, cutUnits(a.resume(q.From.ID), 200))

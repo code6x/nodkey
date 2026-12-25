@@ -312,6 +312,10 @@ type brokerParts struct {
 	// alerts are the alert messages that wait until the approver can send
 	// them: a torn line in the audit log, and stores that did not start.
 	alerts []string
+	// pausedAlert is the one of alerts that says that the broker is still
+	// paused, or "". While stillPaused reports false, it is not sent.
+	pausedAlert string
+	stillPaused func() bool
 	// alertsDone is closed when each alert went out, or its sender gave
 	// up because the stop began. stop closes alertsStop when it begins;
 	// the senders of the alerts read it.
@@ -496,7 +500,8 @@ func (b *brokerParts) start(ctx context.Context, path string) error {
 	}
 	if msg := svc.PausedNotice(); msg != "" {
 		b.log.Warn("nodkey broker: the broker is paused, as an approver asked before this start; it refuses every request")
-		b.alerts = append(b.alerts, msg)
+		b.alerts, b.pausedAlert = append(b.alerts, msg), msg
+		b.stillPaused = func() bool { _, on := svc.Paused(); return on }
 	}
 	b.started = true
 	b.startRun(core)
@@ -736,11 +741,14 @@ func (b *brokerParts) sendAlerts(send broker.AlertFunc) {
 }
 
 // sendAlert tries to send msg, the alert with the number n, until it is
-// out, and reports true. After the stop began, it makes no new try, and
+// out, and reports true. The alert of a pause that has ended is not sent. After the stop began, it makes no new try, and
 // reports false.
 func (b *brokerParts) sendAlert(send broker.AlertFunc, n int, msg string) bool {
 	wait := alertFirstWait
 	for try := 1; ; try++ {
+		if msg == b.pausedAlert && b.stillPaused != nil && !b.stillPaused() {
+			return true // resumed since: the alert would be wrong
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), alertTimeout)
 		err := send(ctx, msg)
 		cancel()

@@ -845,7 +845,9 @@ The answer to `/resume` (section 8, "The pause") has one **▶️ Resume**
 button. Its data is `u:` and a random value of 16 bytes. It has the same
 checks as Revoke all: from the first approver, in the private chat, on
 the newest answer to `/resume`, with that value, once. A `/pause` ends the
-button of an earlier answer, so an old button never ends a new pause.
+button of an earlier answer, so an old button never ends a new pause. A
+tap on an answer that someone else changed (an edit date, or other
+buttons) does not resume, uses up the button, and gives an alert.
 
 A notice of a "never ask" use (section 12) has no buttons and no expiry.
 A notice of a use of a scheduled grant is the same, with the second line
@@ -2722,7 +2724,11 @@ nothing more:
   `grant_started` entry of the same request: the pause came while that entry was written,
   and nothing was sent.
 - **When something fails, it is paused.** The first step is in memory, so
-  a full disk does not stop a pause. When the file cannot be written, the
+  a full disk does not stop a pause. The file comes next, before the
+  entries, so a crash between them does not lose the pause: then the log
+  has no `requests_paused` entry, and the file still says who paused.
+  While the audit log cannot be written, the answer to a request is `503`
+  and not `423`. When the file cannot be written, the
   alert says that a restart would end the pause, and what to do. When the
   entry of the end or the removal of the file fails, the broker stays
   paused and the phone says so.

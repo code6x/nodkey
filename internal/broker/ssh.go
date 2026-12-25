@@ -29,6 +29,10 @@ func (rq *request) listKeys(r *http.Request) {
 		rq.answered = true
 		return
 	}
+	if rq.paused() { // while the body was read
+		rq.answer(statusFor(audit.CausePaused))
+		return
+	}
 	rq.answerJSON(rq.v.keysOf[rq.client])
 }
 

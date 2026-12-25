@@ -89,7 +89,9 @@ func Write(path string, st State) error {
 	}
 	if err != nil {
 		_ = os.Remove(tmp)
-		if _, there := Read(path); !there {
+		// Only a file that is there for sure will do: Read also reports a
+		// pause when it cannot tell.
+		if _, lerr := os.Lstat(path); lerr != nil {
 			if werr := writeFile(path, nil); werr != nil {
 				return fmt.Errorf("pause: cannot write the pause file: %w", werr)
 			}
