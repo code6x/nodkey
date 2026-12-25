@@ -3637,6 +3637,23 @@ Things to know:
 - An item with no seed, or a seed in a form that nodkey does not read,
   denies the request. The journal says which secret and what to fix.
 
+### A secret for an encrypted file in git: nodkey-seal
+
+A git repo often keeps secrets encrypted with age or sops. With the script
+`nodkey-seal`, the agent can put a value from your store into such a file
+and never see it in its chat or its logs:
+
+```sh
+nodkey run --secret SEAL_VALUE=db-password --reason "seal the new password of db-1" -- \
+  nodkey-seal --recipient age1HOST_KEY --recipient age1RECOVERY_KEY secrets/db-1.age
+```
+
+[contrib/seal/README.md](../contrib/seal/README.md) says how to install it,
+and what to check before you tap. Its limit: it does not stop a hostile
+agent that gets a tap. The command on the phone is what the agent claims,
+and the value is in the environment of a process on the agent machine for
+a short time (THREAT-MODEL.md T63).
+
 ### A job that runs later: nodkey preapprove
 
 New in 0.3.0: nodkey 0.2.0 does not have it.
