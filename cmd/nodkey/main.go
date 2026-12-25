@@ -63,9 +63,9 @@ Commands:
             fix each problem
   doctor broker [--config FILE] [--json]
             the same for the broker host; run it as root
-  setup broker --check
-            say for each step of the setup of the broker host whether it
-            is done; it changes nothing; run it as root
+  setup broker [--check | --replace-unit]
+            set up the broker host: make what is missing, and say what is
+            still to do; with --check it changes nothing; run it as root
   version [--offline]
             print the version; on a terminal, also say if a newer
             release is out

@@ -14,7 +14,7 @@ import (
 func doneHost(t *testing.T) (f *fakeHost, secrets []string, pin string) {
 	t.Helper()
 	f = newHost(t)
-	f.users[userName] = User{UID: 990, Home: stateDir}
+	f.users[userName] = User{UID: 990, Home: stateDir, HasGroup: true}
 	f.state = "active"
 	p, key := makeKey(t)
 	secrets = []string{canary(), canary(), key}
@@ -33,6 +33,7 @@ func doneHost(t *testing.T) (f *fakeHost, secrets []string, pin string) {
 		return &config.Broker{TLSKey: creds + "/broker-tls-key", Telegram: config.Telegram{TokenFile: creds + "/telegram-token"},
 			Stores: map[string]config.Store{"main": {Name: "main", Type: config.StoreBWS, Program: bwsPath, TokenFile: creds + "/bws-token"}}}, nil
 	}
+	f.Unit = unitWith(f.Unit, []string{credentialLine(tlsKeyName), credentialLine(telegramTokenName), credentialLine("bws-token")})
 	f.write(unitPath, f.Unit, 0o644)
 	if err := os.MkdirAll(f.Root+journalDir, 0o755); err != nil { //nolint:gosec // G301: like the real folder.
 		t.Fatal(err)
@@ -107,6 +108,10 @@ func TestCheckDifferent(t *testing.T) {
 		{"binary of another owner", "nodkey", "not owned by root", func(f *fakeHost) { f.RootUID++ }},
 		{"user is root", "user nodkey", "of root", func(f *fakeHost) { f.users[userName] = User{Home: stateDir} }},
 		{"user with another home", "user nodkey", "home directory", func(f *fakeHost) { f.users[userName] = User{UID: 5, Home: "/"} }},
+		{"user without a group", "user nodkey", "no group", func(f *fakeHost) { f.users[userName] = User{UID: 5, Home: stateDir} }},
+		{"unit that loads what is not there", "unit", "op-token", func(f *fakeHost) {
+			f.write(unitPath, f.Unit+"\n[Service]\n"+credentialLine("op-token")+"\n", 0o644)
+		}},
 		{"open credentials folder", "folder /etc/nodkey/credentials", "mode 0755", func(f *fakeHost) { _ = os.Chmod(f.Root+credDir, 0o755) }}, //nolint:gosec // G302: the bad mode is the test.
 		{"credential of another name", "credential telegram-token", "does not open", func(f *fakeHost) { f.write(credDir+"/telegram-token.cred", fakeCred+"other\nx", 0o600) }},
 		{"empty credential", "credential telegram-token", "is empty", func(f *fakeHost) { f.cred(telegramTokenName, "") }},

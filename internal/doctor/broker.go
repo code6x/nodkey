@@ -157,7 +157,8 @@ func checkUnit(env BrokerEnv, cfg *config.Broker) (string, uint32, *Problem) {
 }
 
 // ParseUnit returns the user of a unit, and its encrypted credentials: the
-// file of each name, "" for a line that has no path.
+// file of each name, "" for a line that has no path. As in systemd, an
+// empty LoadCredentialEncrypted= drops the lines before it.
 func ParseUnit(text string) (user string, creds map[string]string) {
 	creds = map[string]string{}
 	sc := bufio.NewScanner(strings.NewReader(text))
@@ -167,6 +168,9 @@ func ParseUnit(text string) (user string, creds map[string]string) {
 		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
 		if key == "User" {
 			user = value
+		}
+		if key == "LoadCredentialEncrypted" && value == "" {
+			clear(creds)
 		}
 		if m := credLine.FindStringSubmatch(key + "=" + value); m != nil {
 			creds[m[1]] = m[2]

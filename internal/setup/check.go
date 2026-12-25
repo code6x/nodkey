@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"regexp"
 	"slices"
@@ -85,6 +86,9 @@ func (h *Host) checkUser() Step {
 	case u.Home != stateDir:
 		s.State, s.Detail = Different, "its home directory is not "+stateDir
 		s.Fix = "as root: usermod --home " + stateDir + " " + userName
+	case !u.HasGroup:
+		s.State, s.Detail = Different, "there is no group "+userName
+		s.Fix = "as root: groupadd --system " + userName
 	default:
 		s.State, s.Detail = Done, "user ID "+strconv.FormatUint(uint64(u.UID), 10)
 	}
@@ -143,30 +147,56 @@ func (h *Host) checkCredentials(cfg *config.Broker) []Step {
 			names = append(names, name)
 		}
 	}
-	// The unit may take a credential from another path, or from the
-	// directories where systemd looks.
-	files := map[string]string{}
-	if text, err := h.Doctor.UnitText(); err == nil {
-		_, files = doctor.ParseUnit(text)
-	}
-	stat := func(p string) (fs.FileInfo, error) { return os.Stat(h.Root + p) }
 	steps := make([]Step, 0, len(names)+1)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		steps = append(steps, Step{Name: "credentials", State: Different, Detail: "cannot read the folder " + credDir,
 			Fix: "run the check as root", Docs: "docs/setup.md section 3"})
 	}
 	for _, name := range names {
-		path := credDir + "/" + name + ".cred"
-		if p, ok := files[name]; ok {
-			if p = doctor.CredFile(stat, name, p); p != "" {
-				path = p
-			} else if files[name] != "" {
-				path = files[name]
-			}
-		}
-		steps = append(steps, h.checkCredential(name, path))
+		steps = append(steps, h.checkCredential(name, h.credPath(name)))
 	}
 	return steps
+}
+
+// defaultCredPath is the file that the setup makes for the credential name.
+func defaultCredPath(name string) string { return credDir + "/" + name + ".cred" }
+
+// credPath returns the file of the credential name: the one that the unit
+// names, or defaultCredPath.
+func (h *Host) credPath(name string) string {
+	text, err := h.loadedUnit()
+	if err != nil {
+		return defaultCredPath(name)
+	}
+	_, files := doctor.ParseUnit(text)
+	p, ok := files[name]
+	if !ok {
+		return defaultCredPath(name)
+	}
+	if found := doctor.CredFile(h.stat, name, p); found != "" {
+		return found
+	}
+	if p != "" {
+		return p
+	}
+	return defaultCredPath(name)
+}
+
+func (h *Host) stat(path string) (fs.FileInfo, error) { return os.Stat(h.Root + path) }
+
+// loadedUnit returns the unit with its drop-ins, as systemd loads it, and
+// "" when there is no unit. When systemd does not run, such as in the
+// build of an image, or does not answer, it is the unit file alone.
+func (h *Host) loadedUnit() (string, error) {
+	text, err := h.Doctor.UnitText()
+	if err == nil {
+		return text, nil
+	}
+	if _, err := os.Lstat(h.Root + unitPath); errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	data, err := h.readUnit()
+	return string(data), err
 }
 
 // checkCredential checks that the credential opens on this machine. It
@@ -350,23 +380,59 @@ func (h *Host) checkUnit() Step {
 		s.Fix = "look at the unit and at the folders on the way: only root may own them and write to them; the unit has mode 0644"
 		return s
 	}
-	f, err := os.Open(h.Root + unitPath)
+	data, err := h.readUnit()
 	if err != nil {
-		s.Detail, s.Fix = "cannot open "+unitPath, "run the check as root"
-		return s
-	}
-	data, err := io.ReadAll(io.LimitReader(f, maxConfig))
-	_ = f.Close()
-	if err != nil {
-		s.Detail = "cannot read " + unitPath
+		s.Detail, s.Fix = "cannot read "+unitPath, "run the check as root"
 		return s
 	}
 	if diff := unitDiff(string(data), h.Unit); len(diff) > 0 {
 		s.Detail = "it is not the unit of this version: " + strings.Join(diff, "; ")
+		s.replaceable = true
+		return s
+	}
+	if lost := h.lostCredentials(); len(lost) > 0 {
+		var names []string
+		for _, name := range slices.Sorted(maps.Keys(lost)) {
+			names = append(names, name+" ("+lost[name]+")")
+		}
+		s.Detail = "it loads credentials whose files are not there, so systemd does not start it: " + strings.Join(names, ", ")
+		s.Fix = "make these credentials, or remove their LoadCredentialEncrypted= lines from the unit"
+		s.replaceable = true
 		return s
 	}
 	s.State, s.Detail = Done, unitPath+" is the unit of this version"
 	return s
+}
+
+// lostCredentials returns the credentials that the unit loads from a file
+// that is not there: the file of each name.
+func (h *Host) lostCredentials() map[string]string {
+	text, err := h.loadedUnit()
+	if err != nil {
+		return nil
+	}
+	lost := map[string]string{}
+	_, files := doctor.ParseUnit(text)
+	for name, file := range files {
+		if file != "" && doctor.CredFile(h.stat, name, file) == "" {
+			lost[name] = file
+		}
+	}
+	return lost
+}
+
+// readUnit reads the unit file.
+func (h *Host) readUnit() ([]byte, error) {
+	f, err := os.Open(h.Root + unitPath)
+	if err != nil {
+		return nil, errors.New("cannot open " + unitPath + "; check it as root")
+	}
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(io.LimitReader(f, maxConfig+1))
+	if err != nil || len(data) > maxConfig {
+		return nil, errors.New("cannot read " + unitPath + ", or it is too large; check it as root")
+	}
+	return data, nil
 }
 
 // localSettings are the settings that the comments of the example unit
@@ -376,12 +442,24 @@ var localSettings = []string{"[Service] MemoryMax", "[Service] Environment", "[S
 // setting is one line of a unit: the section and the key, and the value.
 type setting struct{ key, value string }
 
+var credentialKey = regexp.MustCompile(`^\[Service\] ((Load|Set)Credential(Encrypted)?|ImportCredential)$`)
+
+// credential reports whether the line gives a credential to the service.
+func (s setting) credential() bool { return credentialKey.MatchString(s.key) }
+
+// line returns the line of the unit.
+func (s setting) line() string {
+	_, key, _ := strings.Cut(s.key, "] ")
+	return key + "=" + s.value
+}
+
 // unitDiff says which settings of the unit text differ from the example.
-// It leaves out comments, localSettings and LoadCredentialEncrypted=
-// lines, which every host has its own of (the check "unit credentials"
-// looks at them). It names the settings only: a value is not shown.
+// It leaves out comments, localSettings and the lines of the credentials,
+// which every host has its own of (the check "unit credentials" looks at
+// them). It names the settings only: a value is not shown.
 func unitDiff(text, example string) []string {
-	have, want := unitSettings(text), unitSettings(example)
+	own := func(s setting) bool { return s.credential() || slices.Contains(localSettings, s.key) }
+	have, want := slices.DeleteFunc(unitSettings(text), own), slices.DeleteFunc(unitSettings(example), own)
 	var diff []string
 	names := func(what string, a, b []setting) {
 		var out []string
@@ -433,10 +511,7 @@ func unitSettings(text string) []setting {
 			out = append(out, setting{section + " a line that is no setting", line})
 			return
 		}
-		name := section + " " + key
-		if key != "LoadCredentialEncrypted" && !slices.Contains(localSettings, name) {
-			out = append(out, setting{name, strings.TrimSpace(value)})
-		}
+		out = append(out, setting{section + " " + key, strings.TrimSpace(value)})
 	}
 	for line := range strings.Lines(text) {
 		line = strings.TrimRight(line, "\r\n")

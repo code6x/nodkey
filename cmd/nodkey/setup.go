@@ -10,33 +10,47 @@ import (
 	"os"
 	"os/exec"
 	"os/user"
+	"slices"
 	"strconv"
+	"syscall"
 	"time"
 
 	"github.com/code6x/nodkey/contrib/systemd"
+	"github.com/code6x/nodkey/internal/claim"
 	"github.com/code6x/nodkey/internal/config"
 	"github.com/code6x/nodkey/internal/setup"
 )
 
-const setupUsage = `Usage: nodkey setup broker --check
+const setupUsage = `Usage: nodkey setup broker [--replace-unit]
+       nodkey setup broker --check
 
-Say for each step of the setup of the broker host (docs/setup.md, sections
-2 to 10) whether it is done, missing or different. Run it as root on the
-broker host. It changes nothing.
+Set up the broker host (docs/setup.md, sections 2 to 10). Run it as root
+on the broker host, on its console or from a trusted computer. It makes
+what is missing, then says what is still to do:
 
-It looks at: the installed nodkey, the user and the folders, each
-encrypted credential, bws, the config, the unit, systemd, swap, core
-dumps, the service, the firewall and the journal. For each step that is
-not done it says how to fix it, and the docs section.
+  - the user nodkey, and /etc/nodkey and /etc/nodkey/credentials
+  - the TLS key of the broker, straight into an encrypted credential; it
+    prints the pin for the clients
+  - the systemd unit of this version, with a line for each credential
+
+It never replaces a key, a credential, the config or a folder that is
+there. You can stop it at any time and run it again: it goes on with what
+is missing, and a second run changes nothing. It does not start the
+broker.
+
+  --check         change nothing; say for each step whether it is done,
+                  missing or different, how to fix it, and the docs section
+  --replace-unit  put the unit of this version in place of a unit with
+                  other settings; the old one is kept next to it
 
 To see that a credential opens on this machine, it runs systemd-creds
 decrypt, and keeps the value in memory only for that moment. It never
 prints a value: only the length, and the pin of the TLS key, which is
-public. It never calls Telegram or a store.
+public.
 
-The exit code is 0 when every step is done, 1 when one is not, or on an
-error, and 64 on wrong usage. A step that is marked as optional does not
-count.
+The exit code is 0 when the setup did its part, also when steps are left
+for you. With --check it is 0 when every step is done that is not
+optional. It is 1 otherwise or on an error, and 64 on wrong usage.
 `
 
 // setupEnv is what nodkey setup needs from the system. Tests use fakes.
@@ -60,8 +74,10 @@ func runSetup(args []string, stdout, stderr io.Writer, env setupEnv) int {
 	fs := flag.NewFlagSet("nodkey "+name, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	check := false
+	var opts setup.Options
 	if name == "setup broker" {
 		fs.BoolVar(&check, "check", false, "change nothing")
+		fs.BoolVar(&opts.ReplaceUnit, "replace-unit", false, "replace another unit")
 	}
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -76,18 +92,35 @@ func runSetup(args []string, stdout, stderr io.Writer, env setupEnv) int {
 		return usageFail(stderr, name, "give broker")
 	case fs.NArg() > 0:
 		return usageFail(stderr, name, fmt.Sprintf("unexpected argument %.64q", fs.Arg(0)))
-	case !check:
-		return usageFail(stderr, name, "give --check")
+	case check && opts.ReplaceUnit:
+		return usageFail(stderr, name, "give --check or --replace-unit, not both")
 	}
 	if env.uid != 0 {
 		return fail(stderr, exitFailure, "nodkey setup broker must run as root, on the broker host")
 	}
-	// The check holds the value of a credential for a moment.
+	// The setup holds the value of a credential for a moment.
 	if err := env.harden(); err != nil {
 		return fail(stderr, exitFailure, err.Error())
 	}
-	steps := env.host().Check()
-	if err := setup.Write(stdout, steps); err != nil || !setup.Complete(steps) {
+	host := env.host()
+	if check {
+		steps := host.Check()
+		if err := setup.Write(stdout, steps); err != nil || !setup.Complete(steps) {
+			return exitFailure
+		}
+		return exitOK
+	}
+	say := func(line string) { _, _ = fmt.Fprintln(stdout, claim.Line(line, 600)) }
+	if err := host.Make(opts, say); err != nil {
+		return fail(stderr, exitFailure, claim.Line(err.Error(), 1200)+"; what was made before stays, and a new run goes on from there")
+	}
+	todo := slices.DeleteFunc(host.Check(), func(s setup.Step) bool { return s.State == setup.Done })
+	if setup.Complete(todo) {
+		say("Every step of the setup is done.")
+	} else {
+		say("Still to do, in this order:")
+	}
+	if err := setup.Write(stdout, todo); err != nil {
 		return exitFailure
 	}
 	return exitOK
@@ -120,6 +153,9 @@ func runProgram(path string, args []string, in []byte) ([]byte, error) {
 	if in != nil {
 		cmd.Stdin = bytes.NewReader(in)
 	}
+	// Ctrl-C stops nodkey, but not a program in the middle of its work, such
+	// as useradd.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	out := &cappedOutput{buf: make([]byte, 0, maxCredential)}
 	cmd.Stdout = out
 	cmd.WaitDelay = time.Second
@@ -176,7 +212,8 @@ func realSetupHost() *setup.Host {
 				return setup.User{}, false, err
 			}
 			id, err := strconv.ParseUint(u.Uid, 10, 32)
-			return setup.User{UID: uint32(id), Home: u.HomeDir}, err == nil, err
+			_, gerr := user.LookupGroup(name)
+			return setup.User{UID: uint32(id), Home: u.HomeDir, HasGroup: gerr == nil}, err == nil, err
 		},
 		Run:         systemRun,
 		RootProgram: config.CheckRootProgram,

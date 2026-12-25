@@ -85,6 +85,18 @@ func TestBrokerUnitSpaces(t *testing.T) {
 	}
 }
 
+// TestBrokerUnitReset: an empty line in a drop-in drops the credentials
+// before it, as in systemd.
+func TestBrokerUnitReset(t *testing.T) {
+	env := goodBroker()
+	env.UnitText = func() (string, error) {
+		return goodUnit + "\n[Service]\nLoadCredentialEncrypted=\nLoadCredentialEncrypted=telegram-token\n", nil
+	}
+	if res := result(t, Run(BrokerChecks(env)), "unit"); res.Status != Fail || !strings.Contains(res.What, "broker-tls-key") {
+		t.Errorf("unit %+v", res)
+	}
+}
+
 func TestBrokerLVMOnCryptSwap(t *testing.T) {
 	uuids := map[string]string{"dm-1": "LVM-abc", "dm-0": "CRYPT-LUKS2-abc", "dm-2": "LVM-def"}
 	for _, tt := range []struct {

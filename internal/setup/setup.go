@@ -32,6 +32,8 @@ type Step struct {
 	Fix      string // for a step that is not done
 	Docs     string // for a step that is not done
 	Optional bool   // the setup is complete without it
+
+	replaceable bool // the unit: --replace-unit can replace it
 }
 
 // The paths of the broker host, as docs/setup.md and the example unit
@@ -55,8 +57,9 @@ const (
 
 // User is what the setup needs to know about a user.
 type User struct {
-	UID  uint32
-	Home string
+	UID      uint32
+	Home     string
+	HasGroup bool // there is a group with the name of the user
 }
 
 // Host is the machine that the setup looks at. Tests use a folder in
