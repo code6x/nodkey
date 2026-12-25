@@ -2555,6 +2555,30 @@ is the root of trust (section 5). `nodkey audit verify --anchors` against
 the journal still shows such a change. Low, with a copy of the journal on
 another machine.
 
+**T62. The setup command shows, loses or changes a secret.**
+`nodkey setup broker` (DESIGN.md section 15) runs as root on the broker
+host. It trusts root, the system programs (`systemd-creds`, `systemctl`,
+`systemd-analyze`, `journalctl`, `nft`) from a fixed `PATH`, and the binary itself, which the
+installer checked. It never runs on an agent machine.
+
+- `--check` changes nothing. It opens each credential with `systemd-creds
+  decrypt` to see that it works. The value goes through a pipe into one
+  buffer of a process with no core dumps that is not dumpable, and the
+  buffer is cleared at once. Only the length is shown, and the pin of the
+  TLS key. The length of a token is no secret: it is fixed for most
+  tokens. For a master password it is a hint, and only root sees it.
+- It names the settings of a unit that differ, never their values: a
+  proxy in `Environment=` can hold a password.
+- It starts `bws` only for its version, with no token, and only when
+  nobody but root can change the program or the way to it, also after
+  links.
+
+Risk that remains: `--check` opens every credential, where `nodkey doctor
+broker` opens none (T37). Root can do that in any case. The output holds
+names, paths, versions, lengths, the pin, errors of the config, which hold
+no value, and, when the service does not run, its last error lines, as in
+T37. Read it before you show it to others: it says a lot about the host.
+
 ## 7. Assumptions
 
 - The broker host is patched, has no agent on it, and only the owner has
