@@ -928,6 +928,9 @@ func ruleText(r Rule) string {
 	if r.Standing {
 		s += ", standing = true"
 	}
+	if r.Strong != "" {
+		s += ", strong = " + q(r.Strong)
+	}
 	if r.Ask == AskNever {
 		s += neverText(r)
 	}
@@ -989,6 +992,15 @@ func (d *differ) rule(group, name, what string, o, n Rule) {
 	}
 	if o.Standing != n.Standing {
 		d.add(group, name, n.Standing, "%s: standing changed from %t to %t", what, o.Standing, n.Standing)
+	}
+	switch {
+	case o.Strong == n.Strong:
+	case o.Strong == "":
+		d.add(group, name, false, "%s: is now a strong key: warning %s, two taps for each request", what, q(n.Strong))
+	case n.Strong == "":
+		d.add(group, name, true, "%s: is NO LONGER a strong key (warning was %s): no warning, one tap", what, q(o.Strong))
+	default:
+		d.add(group, name, true, "%s: the warning of the strong key changed from %s to %s", what, q(o.Strong), q(n.Strong))
 	}
 	// notify, max_per_day and hours apply only to a "never" rule. When
 	// only one side is "never", the ask line above says it.
@@ -1172,11 +1184,13 @@ var compared = map[reflect.Type][]string{
 		"ClientSecretFile"},
 	reflect.TypeFor[Secret](): {"Name", "Store", "ID", "Field", "TOTP", "Project", "Environment", "Path", "SecretName",
 		"Clients", "Access", "Rule"},
-	reflect.TypeFor[Key]():           {"Name", "File", "Clients", "Hosts", "Access", "Rule"},
-	reflect.TypeFor[Logins]():        {"Name", "Store", "Collection", "Clients", "Access", "Rule"},
+	reflect.TypeFor[Key](): {"Name", "File", "Clients", "Hosts", "Access", "Rule"},
+	// StrongItems follows from strong on other sections, compared there.
+	reflect.TypeFor[Logins]():        {"Name", "Store", "Collection", "Clients", "Access", "Rule", "StrongItems"},
 	reflect.TypeFor[LoginItemRule](): {"ID", "Clients", "Access", "Rule"},
 	reflect.TypeFor[Project]():       {"Name", "Store", "Project", "Clients", "Access", "Rule"},
-	reflect.TypeFor[Rule]():          {"Ask", "Window", "Preapprove", "Standing", "Notify", "MaxPerDay", "Hours"},
+	reflect.TypeFor[Rule](): {"Ask", "Window", "Preapprove", "Standing", "Notify", "MaxPerDay", "Hours",
+		"Strong"},
 }
 
 // zeroCompared zeros the fields in compared, in v and in each struct,

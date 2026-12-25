@@ -177,7 +177,7 @@ func FuzzHandleUpdate(f *testing.F) {
 		a.api.http = &http.Client{Transport: mem}
 		known, ended := choice&0x10 != 0, choice&0x20 != 0
 		if known {
-			a.remember(sent, kb)
+			a.remember(sent, kb, "the text")
 			if ended {
 				a.setFinal(sent, "final")
 			}

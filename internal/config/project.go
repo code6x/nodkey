@@ -129,6 +129,7 @@ type ProjectRule struct {
 	Clients []string
 	Rule    Rule
 	Access  []Access // the blocks, in place of Clients and Rule; use Row
+	strong  string   // the warning of a strong project, with an entry; see Row
 }
 
 // RuleFor returns the rule for the secret id of the project section:
@@ -154,7 +155,9 @@ func (b *Broker) RuleFor(section, id string) (r ProjectRule, ok bool) {
 		return ProjectRule{Clients: p.Clients, Rule: p.Rule, Access: p.Access}, true
 	case 1:
 		s := b.Secrets[entries[0]]
-		return ProjectRule{Entry: s.Name, Clients: s.Clients, Rule: s.Rule, Access: s.Access}, true
+		// The entry's rule wins, but a strong project stays strong.
+		return ProjectRule{Entry: s.Name, Clients: s.Clients, Rule: s.Rule, Access: s.Access,
+			strong: strongText(p.Rule, p.Access)}, true
 	}
 	return ProjectRule{}, false
 }
@@ -182,7 +185,7 @@ func (b *Broker) SameProjectSecret(next *Broker, section, id, client string) boo
 		return false
 	}
 	if or.Entry != "" {
-		return b.SameSecret(next, or.Entry, client)
+		return orow.Rule.Strong == nrow.Rule.Strong && b.SameSecret(next, or.Entry, client)
 	}
 	return SameRow(orow, nrow)
 }

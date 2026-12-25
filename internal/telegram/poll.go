@@ -274,14 +274,25 @@ func (a *Approver) handle(ctx context.Context, u update, answer func(approval.An
 	if handled {
 		return
 	}
+	if a.tooFast(q, ans.Action) {
+		a.answerTap(tctx, q, tapConfirm)
+		return
+	}
 	err := answer(ans)
-	if err == nil && (ans.Action == audit.AnswerApproveOnce || ans.Action == audit.AnswerApproveWindow ||
-		ans.Action == audit.AnswerDeny) {
+	if errors.Is(err, approval.ErrConfirm) {
+		// The first tap on a strong key. It is no foreign tap: the core
+		// noted it for the audit log.
+		a.answerTap(tctx, q, tapConfirm)
+		a.askConfirm(tctx, q, ans.RequestID)
+		return
+	}
+	decides := ans.Action == audit.AnswerApproveOnce || ans.Action == audit.AnswerApproveWindow ||
+		ans.Action == approval.AnswerConfirm || ans.Action == audit.AnswerDeny
+	if err == nil && decides {
 		a.noteDecider(q)
 	}
 	text, cause := tapResult(ans.Action, err, func(id int64) string { return a.byName(id, q.From.ID) })
-	if (ans.Action == audit.AnswerApproveOnce || ans.Action == audit.AnswerApproveWindow ||
-		ans.Action == audit.AnswerDeny) && a.counted(q, err) {
+	if decides && a.counted(q, err) {
 		// Never for a Revoke or a Renew: a late one must say that it
 		// did not count.
 		text = tapAlreadyCounted
@@ -481,7 +492,8 @@ func forwarded(m *message) bool {
 
 // changed handles a press on a message that is not as Ask sent it: it was
 // edited (edit_date), or its buttons are not the ones Ask sent. The broker
-// never edits a message while its request waits. It reports whether it
+// edits a message while its request waits only for the second tap on a
+// strong key, and knows that edit (strong.go). It reports whether it
 // handled the press; if not, the press goes to the core. deny says that
 // the press is a Deny on a message that someone else changed.
 //
@@ -549,12 +561,15 @@ func (a *Approver) changed(ctx context.Context, q *callbackQuery, ans approval.A
 		return true, false
 	}
 	edited := q.Message.EditDate != 0
-	if known && sent.final == "" && !sameKeyboard(sent.keyboard, q.Message.ReplyMarkup) {
-		edited = true
+	if known && sent.final == "" {
+		edited = otherThanSent(sent, q)
 	}
 	switch {
 	case !edited:
 		return false, false
+	case known && ans.Action != audit.AnswerDeny && a.lostConfirm(q, ans.RequestID):
+		a.answerTap(ctx, q, tapConfirm)
+		return true, false
 	case known && sent.final == "" && ans.Action == audit.AnswerDeny && sentData(sent.keyboard, q.Data):
 		return false, true
 	case known && sent.final == "":
@@ -592,7 +607,7 @@ func (a *Approver) showRevoke(ctx context.Context, m *message) {
 // its request; else that the request has ended.
 func lateText(sent sentMessage, q *callbackQuery) string {
 	if action, _, ok := parseData(q.Data); !ok || (action != audit.AnswerApproveOnce &&
-		action != audit.AnswerApproveWindow && action != audit.AnswerDeny) {
+		action != audit.AnswerApproveWindow && action != approval.AnswerConfirm && action != audit.AnswerDeny) {
 		return tapEnded
 	}
 	if sent.chat != 0 && sent.decidedBy != 0 && sent.decidedBy == q.From.ID {

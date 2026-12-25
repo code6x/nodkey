@@ -583,6 +583,9 @@ func newBroker(f *brokerFile, filesDir string) (*Broker, error) {
 	if err := b.addKeys(f.Key); err != nil {
 		return nil, err
 	}
+	if err := b.spreadStrong(); err != nil {
+		return nil, err
+	}
 	return b, nil
 }
 

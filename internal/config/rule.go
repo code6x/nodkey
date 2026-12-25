@@ -59,6 +59,12 @@ type Rule struct {
 	// right. It is never set with AskNever.
 	Standing bool
 
+	// Strong is the warning of a strong key, or "" (strong.go, DESIGN.md
+	// section 8, "Strong keys"). It is set only with AskAlways and without
+	// Preapprove and Standing. The approval core then asks for two taps of
+	// each approver.
+	Strong string
+
 	// The rest is only for AskNever.
 
 	// Notify sends a silent notice for each use. The default is true.
@@ -82,12 +88,22 @@ type ruleKeys struct {
 	Notify     *bool   `toml:"notify"`
 	MaxPerDay  *int    `toml:"max_per_day"`
 	Hours      *string `toml:"hours"`
+	Strong     *string `toml:"strong"`
 }
 
 // parseRule checks the rule keys of one section. The checks that need the
 // rest of the section, such as "never" needing exactly one client, are
 // done by the caller.
 func parseRule(section string, k ruleKeys) (Rule, error) {
+	r, err := parseAsk(section, k)
+	if err != nil {
+		return Rule{}, err
+	}
+	return parseStrong(section, r, k.Strong)
+}
+
+// parseAsk is parseRule without the key strong.
+func parseAsk(section string, k ruleKeys) (Rule, error) {
 	// The keys each kind of rule allows besides ask.
 	allowed := map[Ask]map[string]bool{
 		AskAlways: {"preapprove": true, "standing": true},

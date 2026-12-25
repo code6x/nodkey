@@ -141,6 +141,7 @@ type fakeMessage struct {
 	chatID   int64
 	markup   json.RawMessage // the reply_markup, or nil for none
 	editDate int64           // 0 until it is edited
+	text     string          // "" for "the text"
 }
 
 // fakeTelegram is a fake Bot API server. It answers like Telegram, unless
@@ -271,10 +272,23 @@ func (f *fakeTelegram) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		})
 		writeBody(w, http.StatusOK, `{"ok":true,"result":`+string(msg)+`}`)
 	case "editMessageText", "editMessageReplyMarkup":
+		chatType, text := "private", "the text"
+		if call.num("chat_id") < 0 {
+			chatType = "supergroup"
+		}
+		f.mu.Lock()
+		var markup json.RawMessage
+		if m := f.messages[call.num("message_id")]; m != nil {
+			markup = m.markup
+			if m.text != "" {
+				text = m.text
+			}
+		}
+		f.mu.Unlock()
 		msg, _ := json.Marshal(map[string]any{
 			"message_id": call.num("message_id"), "date": 1, "edit_date": 2,
-			"chat": map[string]any{"id": call.num("chat_id"), "type": "private"},
-			"text": "the text",
+			"chat": map[string]any{"id": call.num("chat_id"), "type": chatType},
+			"text": text, "reply_markup": markup,
 		})
 		writeBody(w, http.StatusOK, `{"ok":true,"result":`+string(msg)+`}`)
 	case "answerCallbackQuery", "sendChatAction":
@@ -471,6 +485,9 @@ func (f *fakeTelegram) tap(s tapSpec) string {
 			"chat": map[string]any{"id": s.chatID, "type": s.chatType},
 		}
 		if kept := f.messages[s.msgID]; kept != nil && kept.chatID == s.chatID && !s.bare {
+			if kept.text != "" && s.text == "" {
+				m["text"] = kept.text
+			}
 			if !emptyMarkup(kept.markup) {
 				m["reply_markup"] = kept.markup
 			}

@@ -143,7 +143,8 @@ func (p Project) Rows() map[string]Row { return rowsOf(p.Clients, p.Rule, p.Acce
 // Row returns the row of client for one secret of a project: the row of
 // the [secret.*] entry when one wins, or else the project's.
 func (r ProjectRule) Row(client string) (Row, bool) {
-	return rowOf(r.Clients, r.Rule, r.Access, client)
+	row, ok := rowOf(r.Clients, r.Rule, r.Access, client)
+	return strongRow(row, r.strong), ok
 }
 
 // Row returns the row of client for the logins section's own rule.
@@ -171,7 +172,8 @@ func (l Logins) RowFor(id, client string) (Row, bool) {
 	if it, found := l.Items[strings.ToLower(id)]; found {
 		return it.Row(client)
 	}
-	return l.Row(client)
+	row, ok := l.Row(client)
+	return strongRow(row, l.StrongItems[strings.ToLower(id)]), ok
 }
 
 // SameRow reports whether two rows allow the same: the same client, the
@@ -539,7 +541,17 @@ func (b *Broker) accessList(sec string, names []string, clients []string, k rule
 func (b *Broker) sectionRows(sec string, clients []string, k ruleKeys, access *[]string) ([]string, Rule, []Access, error) {
 	if access != nil {
 		blocks, err := b.accessList(sec, *access, clients, k)
-		return nil, Rule{}, blocks, err
+		if err != nil {
+			return nil, Rule{}, nil, err
+		}
+		// strong may be on the section too: it marks the secret for every
+		// block, and its text comes before that of a block.
+		for i := range blocks {
+			if blocks[i].Rule, err = parseStrong(sec, blocks[i].Rule, k.Strong); err != nil {
+				return nil, Rule{}, nil, fmt.Errorf("%w; the rule is from %s", err, sectionName("access", blocks[i].Name))
+			}
+		}
+		return nil, Rule{}, blocks, nil
 	}
 	// The old form keeps the errors of before, also for a missing clients.
 	c, err := b.clientList(sec, clients)

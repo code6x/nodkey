@@ -240,6 +240,10 @@ type Subject struct {
 	// Access names the [access.*] block of each name above whose row came
 	// from a block, in the order of the names.
 	Access []AccessUse `json:"access,omitempty"`
+	// Strong are the names above that the config marks as strong
+	// (DESIGN.md section 8, "Strong keys"): the message had a warning, and
+	// each approver tapped twice.
+	Strong []string `json:"strong,omitempty"`
 }
 
 // IsPreapprove reports whether k is a request for a grant that nodkey
@@ -384,6 +388,24 @@ type Approval struct {
 	// RequiredApprovals the number that the request or the part needs.
 	Count             int `json:"approval"`
 	RequiredApprovals int `json:"required_approvals"`
+	// Part and Parts are as in Decision.
+	Part  int `json:"part,omitempty"`
+	Parts int `json:"parts,omitempty"`
+}
+
+// FirstTap records the first of the two taps of an approver on a request
+// for a strong key (DESIGN.md section 8, "Strong keys"). It approves
+// nothing. The second tap is the decision entry, or the approval entry on
+// a request that needs more than one approver. The broker writes it when
+// the request has ended, also when no second tap came.
+type FirstTap struct {
+	Subject
+	// UserID is the Telegram user ID that tapped, and ChatID the group
+	// chat of the message, or 0 for a private chat.
+	UserID int64 `json:"user_id"`
+	ChatID int64 `json:"chat_id,omitempty"`
+	// TappedAt is when the tap came: UTC, in RFC 3339.
+	TappedAt string `json:"tapped_at"`
 	// Part and Parts are as in Decision.
 	Part  int `json:"part,omitempty"`
 	Parts int `json:"parts,omitempty"`
@@ -582,6 +604,7 @@ const (
 	eventRequest       = "request"
 	eventDecision      = "decision"
 	eventApproval      = "approval"
+	eventFirstTap      = "first_tap"
 	eventGrantUsed     = "grant_used"
 	eventGrantStarted  = "grant_started"
 	eventGrantEnded    = "grant_ended"
@@ -605,6 +628,7 @@ func (ConfigReloaded) eventName() string { return eventConfigReload }
 func (Request) eventName() string        { return eventRequest }
 func (Decision) eventName() string       { return eventDecision }
 func (Approval) eventName() string       { return eventApproval }
+func (FirstTap) eventName() string       { return eventFirstTap }
 func (GrantUsed) eventName() string      { return eventGrantUsed }
 func (GrantStarted) eventName() string   { return eventGrantStarted }
 func (GrantEnded) eventName() string     { return eventGrantEnded }
@@ -755,6 +779,11 @@ func (s *Subject) validate(needRequest bool) error {
 		named := slices.Contains(s.Secrets, a.Name) || (a.Name != "" && (a.Name == s.Key || a.Name == s.Logins))
 		if !namePattern.MatchString(a.Access) || !named {
 			return errors.New("access must name a block from the config, for a name of secrets, key or logins")
+		}
+	}
+	for _, name := range s.Strong {
+		if name == "" || (!slices.Contains(s.Secrets, name) && name != s.Key && name != s.Logins) {
+			return errors.New("strong must name a secret of secrets, the key or the logins section")
 		}
 	}
 	for _, name := range s.Hosts {
@@ -933,6 +962,26 @@ func (e Decision) validate() error {
 // approvers of a broker.
 const maxApprovals = 10
 
+func (e FirstTap) validate() error {
+	if err := e.Subject.validate(true); err != nil {
+		return err
+	}
+	at, err := time.Parse(time.RFC3339, e.TappedAt)
+	switch {
+	case len(e.Strong) == 0:
+		return errors.New("a first tap is only for a request for a strong key")
+	case e.UserID <= 0:
+		return errors.New("user_id must be a Telegram user ID")
+	case e.ChatID > 0:
+		return errors.New("chat_id must be the ID of a Telegram group chat (below 0)")
+	case err != nil || at.UTC().Format(time.RFC3339) != e.TappedAt:
+		return errors.New("tapped_at must be a time in UTC, in RFC 3339")
+	case e.Part < 0 || e.Part > 32 || e.Parts < 0 || e.Parts > 32 || (e.Part == 0) != (e.Parts == 0) || e.Part > e.Parts:
+		return errors.New("part is 1 to parts, or both are 0")
+	}
+	return nil
+}
+
 func (e Approval) validate() error {
 	if err := e.Subject.validate(true); err != nil {
 		return err
@@ -1106,7 +1155,7 @@ func encodeEvent(ev Event) (string, []byte, error) {
 	// pointer has the methods as well, and a nil pointer would panic in
 	// them.
 	switch ev.(type) {
-	case BrokerStarted, BrokerStopped, GrantsReset, ConfigReloaded, Request, Decision, Approval, GrantUsed, GrantStarted, GrantEnded, GrantAlarm, SecretSent, Signed, Denied, ForeignTap, Failure,
+	case BrokerStarted, BrokerStopped, GrantsReset, ConfigReloaded, Request, Decision, Approval, FirstTap, GrantUsed, GrantStarted, GrantEnded, GrantAlarm, SecretSent, Signed, Denied, ForeignTap, Failure,
 		logRecovered, LoginList, LoginTOTP:
 	default:
 		return "", nil, errors.New("not an event of the audit package; pass an event such as audit.Signed{...} as a value")
@@ -1137,6 +1186,7 @@ var decoders = map[string]func([]byte) (Event, error){
 	eventRequest:       decodeAs[Request],
 	eventDecision:      decodeAs[Decision],
 	eventApproval:      decodeAs[Approval],
+	eventFirstTap:      decodeAs[FirstTap],
 	eventGrantUsed:     decodeAs[GrantUsed],
 	eventGrantStarted:  decodeAs[GrantStarted],
 	eventGrantEnded:    decodeAs[GrantEnded],

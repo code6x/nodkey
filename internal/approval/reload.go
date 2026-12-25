@@ -82,7 +82,8 @@ func (c *Core) denyNewApprovers(next *config.Broker) {
 }
 
 // sameApprovers reports whether cfg gives each secret or key of p the
-// approvers, the request chat and the number of approvals that p has.
+// approvers, the request chat, the number of approvals and the warning of
+// a strong key that p has.
 // A row that is gone counts as changed when the item had approvers, a
 // request chat or more than one approval (fail closed). For an item with every approver, it
 // is left to the check of the broker after the tap, as before approvers
@@ -110,12 +111,22 @@ func sameApprovers(cfg *config.Broker, p *pending) bool {
 			ok = ok && found
 		}
 		if !ok {
-			if it.approvers != nil || it.chat != 0 || it.need > 1 {
+			if it.approvers != nil || it.chat != 0 || it.need > 1 || it.rule.Strong != "" {
 				return false
 			}
 			continue
 		}
-		if !slices.Equal(row.Approvers, it.approvers) || row.RequestChatID != it.chat || row.Need() != max(it.need, 1) {
+		if it.through.project {
+			// The entry of a project secret: its project can be strong too.
+			row.Rule.Strong = ""
+			section, id := splitProjectRef(it.through)
+			if pr, found := cfg.RuleFor(section, id); found {
+				r, _ := pr.Row(p.client)
+				row.Rule.Strong = r.Rule.Strong
+			}
+		}
+		if !slices.Equal(row.Approvers, it.approvers) || row.RequestChatID != it.chat || row.Need() != max(it.need, 1) ||
+			row.Rule.Strong != it.rule.Strong {
 			return false
 		}
 	}
