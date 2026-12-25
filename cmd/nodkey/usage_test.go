@@ -45,7 +45,7 @@ func TestUsageErrorsAreOneLine(t *testing.T) {
 		{"nodkey changes", []string{"changes", "--since", "1"}},
 		{"nodkey setup", []string{"setup"}},
 		{"nodkey setup", []string{"setup", "client"}},
-		{"nodkey setup broker", []string{"setup", "broker"}},
+		{"nodkey setup broker", []string{"setup", "broker", "--check", "--replace-unit"}},
 		{"nodkey setup broker", []string{"setup", "broker", "--bogus"}},
 		{"nodkey setup broker", []string{"setup", "broker", "--check", "extra"}},
 		{"nodkey version", []string{"version", "extra"}},

@@ -2567,6 +2567,16 @@ installer checked. It never runs on an agent machine.
   buffer is cleared at once. Only the length is shown, and the pin of the
   TLS key. The length of a token is no secret: it is fixed for most
   tokens. For a master password it is a hint, and only root sees it.
+- The setup makes the TLS key in memory and gives it to `systemd-creds
+  encrypt` on stdin. The plain key is never in a file, an argument, the
+  environment or the output. The setup refuses to make it while the
+  machine has swap on a disk that is not encrypted.
+- It never replaces a key, a credential, the config or a folder. It
+  replaces a unit with other settings only with `--replace-unit`, and
+  keeps the old one, readable only by root. A file is there complete or
+  not at all.
+- A unit from the binary cannot come from another version or another
+  place: it is covered by the check of the release.
 - It names the settings of a unit that differ, never their values: a
   proxy in `Environment=` can hold a password.
 - It starts `bws` only for its version, with no token, and only when

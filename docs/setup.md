@@ -47,8 +47,29 @@ a root shell that does not come through the agent's account
 13. [Upgrades and key changes](#13-upgrades-and-key-changes)
 14. [When something does not work](#14-when-something-does-not-work)
 
+**The guided setup.** Once nodkey is installed on the broker host
+([section 2](#2-get-nodkey)), run this there as root:
+
+```sh
+nodkey setup broker
+```
+
+It makes what is missing of these steps, and then lists what is still to
+do: the user and the directories and the TLS key of the broker
+([section 3](#3-the-broker-host)), and the systemd unit of your version,
+with a line for each credential that is there
+([section 8](#8-the-systemd-unit)). It prints the pin that each client
+needs as `broker_pin`. It never replaces a key, a credential, a config or
+a directory, and it stops when something is there but different. You can
+stop it at any time and run it again. After you make a credential by
+hand, run it again: it adds the line to the unit. It does not start the
+broker. A unit with other settings is replaced only with
+`--replace-unit`; the old one is kept as `nodkey.service.old-1`.
+
+The sections below show the same steps by hand.
+
 **Where am I in the setup?** At any time, run this as root on the broker
-host, once nodkey is installed ([section 2](#2-get-nodkey)):
+host:
 
 ```sh
 nodkey setup broker --check

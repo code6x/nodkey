@@ -40,7 +40,12 @@ type fakeHost struct {
 	files map[string]string // what the fake doctor reads in /proc and /sys
 	state string            // of the service
 
-	journald string // the config of journald
+	journald   string // the config of journald
+	tpm2       string // the first line of systemd-creds has-tpm2
+	badSeal    bool   // systemd-creds encrypt writes what does not open
+	needReload bool   // systemd did not read the unit yet
+	group      bool   // the group is there before the user
+	dropIn     string // what systemctl cat adds to the unit
 }
 
 // newHost returns a new, empty machine: nodkey is installed, nothing else.
@@ -59,6 +64,9 @@ func newHost(t *testing.T) *fakeHost {
 		Root: root, RootUID: uint32(os.Getuid()), Version: "1.2.3", Unit: systemd.BrokerUnit, //nolint:gosec // G115: a user ID fits.
 		LookupUser: func(name string) (User, bool, error) {
 			u, ok := f.users[name]
+			if !ok {
+				u.HasGroup = f.group
+			}
 			return u, ok, nil
 		},
 		Run:         f.run,
@@ -69,7 +77,10 @@ func newHost(t *testing.T) *fakeHost {
 			ReadConfig: func(string) (*config.Broker, error) { return nil, errors.New("no config in this test") },
 			UnitText: func() (string, error) {
 				data, err := os.ReadFile(root + unitPath) //nolint:gosec // G304: a file of the test.
-				return string(data), err
+				if err != nil && f.dropIn != "" {
+					err = nil
+				}
+				return string(data) + f.dropIn, err
 			},
 			LookupUser: func(name string) (uint32, error) {
 				if u, ok := f.users[name]; ok {
@@ -91,6 +102,11 @@ func newHost(t *testing.T) *fakeHost {
 		},
 	}
 	f.write(binaryPath, "binary", 0o755)
+	for _, dir := range []string{"/run/systemd/system", "/etc/systemd/system"} {
+		if err := os.MkdirAll(root+dir, 0o755); err != nil { //nolint:gosec // G301: like the real folders.
+			t.Fatal(err)
+		}
+	}
 	return f
 }
 
@@ -101,15 +117,38 @@ func (f *fakeHost) run(name string, args []string, in []byte) ([]byte, error) {
 		return nil, errors.New("failed")
 	}
 	if name == "systemd-creds" && args[0] == "decrypt" {
-		data, err := os.ReadFile(args[2])
-		if err != nil {
-			return nil, err
+		data := in
+		if args[2] != "-" {
+			var err error
+			if data, err = os.ReadFile(args[2]); err != nil {
+				return nil, err
+			}
 		}
 		head := fakeCred + strings.TrimPrefix(args[1], "--name=") + "\n"
 		if !bytes.HasPrefix(data, []byte(head)) {
 			return nil, errors.New("wrong name")
 		}
 		return scramble(data[len(head):]), nil
+	}
+	switch c := name + " " + args[0]; c {
+	case "systemd-creds encrypt":
+		if f.badSeal {
+			return []byte(fakeCred + "other\n"), nil
+		}
+		return []byte(fakeCred + strings.TrimPrefix(args[1], "--name=") + "\n" + string(scramble(in))), nil
+	case "systemd-creds has-tpm2":
+		return []byte(f.tpm2 + "\n+firmware\n"), nil
+	case "useradd --system":
+		f.users[userName] = User{UID: 990, Home: args[2], HasGroup: slices.Contains(args, "--gid") == f.group}
+		return nil, nil
+	case "systemctl daemon-reload":
+		f.needReload = false
+		return nil, nil
+	case "systemctl show":
+		if f.needReload {
+			return []byte("yes\n"), nil
+		}
+		return []byte("no\n"), nil
 	}
 	if name == "systemd-analyze" {
 		return []byte(f.journald), nil
