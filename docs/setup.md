@@ -47,6 +47,20 @@ a root shell that does not come through the agent's account
 13. [Upgrades and key changes](#13-upgrades-and-key-changes)
 14. [When something does not work](#14-when-something-does-not-work)
 
+**Where am I in the setup?** At any time, run this as root on the broker
+host, once nodkey is installed ([section 2](#2-get-nodkey)):
+
+```sh
+nodkey setup broker --check
+```
+
+It changes nothing. For each step of sections 2 to 10 it says `done`,
+`missing` or `different`, and for a step that is not done, how to fix it
+and which section to read. `different` means that something is there, but
+it does not work or is not as this guide makes it. It opens each
+credential to see that it works on this machine, and shows only its
+length, never the value.
+
 ## 1. Before you start
 
 You need:
@@ -2066,6 +2080,9 @@ Then change it to fit your setup:
   made, and remove the others. systemd does not start the unit when one
   of these files is missing.
 - Change the paths if yours are different.
+- Put other settings of your own into a drop-in (`systemctl edit
+  nodkey`), so that the unit itself stays the one of your version, and
+  `nodkey setup broker --check` can compare it.
 - If the broker must reach Telegram through a proxy, set it as the
   comments in the unit say. Never use a proxy that inspects TLS: it sees
   the bot token. The check for a newer release

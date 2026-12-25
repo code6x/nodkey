@@ -4277,6 +4277,7 @@ nodkey audit verify FILE [--anchor SEQ:HASH]... [--anchors FILE|-]
 nodkey update [--version X.Y.Z] [--gh PATH] [--reinstall]
 nodkey doctor [--config FILE] [--offline] [--json]
 nodkey doctor broker [--config FILE] [--json]
+nodkey setup broker --check
 nodkey version [--offline]
 nodkey --version [--offline]
 nodkey help [COMMAND]
@@ -5041,6 +5042,58 @@ on them.
 `nodkey doctor` exits with 0 when every check is `ok`, with 1 when any
 check is `FAIL` or `skip`, or when it cannot write to stdout, and with 64
 on wrong usage.
+
+`nodkey setup broker --check` says for each step of the setup of the
+broker host whether it is done, as root. It changes nothing. It needs no
+config, so it also works on a host where the setup only began. It turns
+off its core dumps first, as the broker does (section 16), and stops if
+it cannot. Each step is one line, `STATE NAME: detail`:
+
+- `done`: it is there, and it passed its check.
+- `missing`: it is not there yet, or a step before it is not done.
+- `different`: it is there, but it does not work, or it is not as
+  docs/setup.md makes it.
+
+Two lines, `fix:` and `see:`, follow a step that is not done. The steps:
+
+1. `nodkey`: `/usr/local/bin/nodkey` is there, and only root can change it
+   or the way to it.
+2. `user nodkey`: the user is there, is not root, and has the home
+   directory `/var/lib/nodkey`.
+3. `folder PATH`: `/etc/nodkey` and `/etc/nodkey/credentials` have their
+   owner and mode.
+4. `credential NAME`: each credential that the config uses (without a
+   config, `broker-tls-key` and `telegram-token`), and each other one in
+   the folder, opens on this machine: `systemd-creds decrypt` with its
+   name works and gives a value. The step shows only the length of the
+   value; for `broker-tls-key` it shows the pin, which is public.
+5. `bws`: the program of each `bws` store of the config, or
+   `/usr/local/bin/bws`, and its version. nodkey runs `bws --version`,
+   with no token, only when nobody but root can change the program and the
+   way to it, also each folder that holds a link. The step is left out when the config has no
+   `bws` store, and optional when there is no config.
+6. `config`: it loads, and holds no value of the example in docs/setup.md.
+7. `unit`: only root can change `/etc/systemd/system/nodkey.service`, and
+   it has the settings of the example unit, which is built into the
+   binary, so it always is the unit of this version. Comments, the
+   settings that the example unit tells the owner to change (`MemoryMax=`,
+   `Environment=`, `EnvironmentFile=`) and `LoadCredentialEncrypted=`
+   lines do not count. Only the names of the settings that differ are
+   shown, never a value. Other settings of the owner belong in a drop-in.
+8. `unit credentials`, `files`, `systemd`, `cgroup v2`, `swap`, `core
+   dumps` and `service`: the checks of `nodkey doctor broker` with these
+   names (`unit` is `unit credentials`, `core_pattern` is `core dumps`).
+9. `firewall`, optional: the nftables table `inet nodkey` is loaded and
+   drops something. Another firewall is not checked.
+10. `journal`: `/var/log/journal` is there, and journald has no
+    `Storage=volatile` or `Storage=none`, so the journal stays on the disk.
+
+It runs its programs, except `bws`, from the same fixed `PATH` as `nodkey
+doctor broker`, never calls Telegram or a store, and never shows what a
+program wrote to stderr. The exit code is 0 when every step that is not
+optional is `done`, 1 otherwise or on an error, and 64 on wrong usage.
+The text form is for people; for a script, use `nodkey doctor broker
+--json`.
 
 `nodkey audit verify FILE [--anchor SEQ:HASH]... [--anchors FILE|-] [--accept-open SEQ:HASH]...`
 takes `FILE` before or after the options.

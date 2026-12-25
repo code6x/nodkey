@@ -59,6 +59,12 @@ func GenerateKeyFile(path string) (config.Pin, error) {
 	return generateKeyFile(path, config.CheckParentDirs, config.CheckPrivateFile)
 }
 
+// NewKey makes a new key as GenerateKeyFile does, and returns the content
+// of its key file and its pin, for a caller that never writes the plain key
+// to a file. The caller must never log or print the content, and must
+// clear it after use.
+func NewKey() ([]byte, config.Pin, error) { return newKeyFile() }
+
 // generateKeyFile is GenerateKeyFile with the checks as parameters. Tests
 // pass their own: the system temporary directory is writable by everyone,
 // so the real checks refuse every test file.
