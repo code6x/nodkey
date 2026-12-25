@@ -5101,6 +5101,9 @@ cannot do:
    its token is there, and comments for what the person adds: the secrets,
    and what was skipped. The setup loads it as the broker does, and says
    what is still to add. A config that is there is never changed.
+   Before the config, it makes the state directory `/var/lib/nodkey`
+   (owner `nodkey`, mode 0700) when there is none, as systemd does at the
+   first start. So `nodkey broker check` passes before that start.
 7. It writes the example unit of this version, with one
    `LoadCredentialEncrypted=` line for each credential in the folder that
    the config uses (without a config, whose name the example unit has) and
