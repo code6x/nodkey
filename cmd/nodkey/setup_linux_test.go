@@ -3,10 +3,15 @@ package main
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
+	"unsafe"
 
 	"github.com/code6x/nodkey/internal/setup"
 )
@@ -54,5 +59,131 @@ func TestRunProgram(t *testing.T) {
 	}
 	if _, err := systemRun("no-such-program-of-nodkey", nil, nil); err == nil {
 		t.Error("a program that is not there ran")
+	}
+}
+
+// openPTY returns both ends of a new pseudo-terminal.
+func openPTY(t *testing.T) (ptmx, tty *os.File) {
+	t.Helper()
+	ptmx, err := os.OpenFile("/dev/ptmx", os.O_RDWR|syscall.O_NOCTTY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ptmx.Close() })
+	var unlock, n int32
+	for req, p := range map[uintptr]*int32{syscall.TIOCSPTLCK: &unlock, syscall.TIOCGPTN: &n} {
+		//nolint:gosec // G103: the ioctl needs the address.
+		if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, ptmx.Fd(), req, uintptr(unsafe.Pointer(p))); e != 0 {
+			t.Fatal(e)
+		}
+	}
+	tty, err = os.OpenFile("/dev/pts/"+strconv.Itoa(int(n)), os.O_RDWR|syscall.O_NOCTTY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tty.Close() })
+	return ptmx, tty
+}
+
+func echoes(t *testing.T, tty *os.File) bool {
+	t.Helper()
+	var a syscall.Termios
+	if err := ttyAttr(tty, syscall.TCGETS, &a); err != nil {
+		t.Fatal(err)
+	}
+	return a.Lflag&syscall.ECHO != 0
+}
+
+// TestConsole: the terminal never shows a hidden answer, or what is typed
+// between two questions, and it is as before at the end and after a signal.
+func TestConsole(t *testing.T) {
+	ptmx, tty := openPTY(t)
+	exited := make(chan int, 1)
+	c, err := openConsole(tty, func(code int) { exited <- code })
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := make(chan string, 100)
+	go func() {
+		buf := make([]byte, 1000)
+		for {
+			n, err := ptmx.Read(buf)
+			if err != nil {
+				return
+			}
+			seen <- string(buf[:n])
+		}
+	}()
+	all := ""
+	until := func(want string) {
+		t.Helper()
+		for !strings.HasSuffix(all, want) {
+			select {
+			case s := <-seen:
+				all += s
+			case <-time.After(10 * time.Second):
+				t.Fatalf("no %q in %q", want, all)
+			}
+		}
+	}
+	question := func(prompt, answer string, hidden bool) {
+		t.Helper()
+		done := make(chan string, 1)
+		go func() {
+			line, err := c.ask(prompt, hidden)
+			done <- fmt.Sprintf("%s %v", line, err)
+		}()
+		until(prompt)
+		_, _ = ptmx.WriteString(answer + "\n")
+		if got := <-done; got != answer+" <nil>" {
+			t.Errorf("the answer is %q", got)
+		}
+	}
+	question("Token: ", "canary-1", true)
+	if echoes(t, tty) {
+		t.Error("the terminal shows input after a hidden question")
+	}
+	_, _ = ptmx.WriteString("canary-2\n") // pasted again: no answer to the next question
+	for n, end := int32(0), time.Now().Add(10*time.Second); n == 0; time.Sleep(time.Millisecond) {
+		//nolint:gosec // G103: the ioctl needs the address.
+		if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, tty.Fd(), syscall.TIOCINQ, uintptr(unsafe.Pointer(&n))); e != 0 || time.Now().After(end) {
+			t.Fatal("the input did not reach the terminal")
+		}
+	}
+	question("Server: ", "eu", false)
+	if echoes(t, tty) {
+		t.Error("the terminal shows input after a question")
+	}
+	if err := syscall.Kill(os.Getpid(), syscall.SIGHUP); err != nil {
+		t.Fatal(err)
+	}
+	if code := <-exited; code != exitFailure || !echoes(t, tty) {
+		t.Errorf("after a signal: exit code %d, the terminal shows input: %v", code, echoes(t, tty))
+	}
+	until("to go on\r\n")
+	if strings.Contains(all, "canary") {
+		t.Errorf("the terminal showed %q", all)
+	}
+}
+
+func TestConsoleClose(t *testing.T) {
+	_, tty := openPTY(t)
+	c, err := openConsole(tty, func(int) { t.Error("exit") })
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.close()
+	c.close()
+	if !echoes(t, tty) {
+		t.Error("the terminal does not show input at the end")
+	}
+	if _, err := openConsole(os.Stdin, nil); err == nil && !isTerminal(os.Stdin) {
+		t.Error("a console without a terminal")
+	}
+}
+
+func TestRunAsNeverRoot(t *testing.T) {
+	if _, err := runAs(setup.User{}, "/bin/true", nil, "/", nil); err == nil || !strings.Contains(err.Error(), "must not be root") {
+		t.Errorf("%v", err)
 	}
 }

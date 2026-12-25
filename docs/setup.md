@@ -56,10 +56,14 @@ nodkey setup broker
 
 It makes what is missing of these steps, and then lists what is still to
 do: the user and the directories and the TLS key of the broker
-([section 3](#3-the-broker-host)), and the systemd unit of your version,
+([section 3](#3-the-broker-host)), `bws` with the access token of its
+machine account ([section 5](#bws-bitwarden-secrets-manager)), and the
+systemd unit of your version,
 with a line for each credential that is there
 ([section 8](#8-the-systemd-unit)). It prints the pin that each client
-needs as `broker_pin`. It never replaces a key, a credential, a config or
+needs as `broker_pin`. You type a token with hidden input. The setup tries
+it at once, stores it only when it works, and then lists the names and the
+IDs of the secrets that it can read, never a value. It never replaces a key, a credential, a config or
 a directory, and it stops when something is there but different. You can
 stop it at any time and run it again. After you make a credential by
 hand, run it again: it adds the line to the unit. It does not start the

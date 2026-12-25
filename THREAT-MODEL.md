@@ -2571,6 +2571,21 @@ installer checked. It never runs on an agent machine.
   encrypt` on stdin. The plain key is never in a file, an argument, the
   environment or the output. The setup refuses to make it while the
   machine has swap on a disk that is not encrypted.
+- Tokens are typed only on the broker host, on its console or from a
+  trusted computer (T32), with hidden input. A token goes from the terminal
+  into memory, and from there only to `systemd-creds encrypt` on stdin
+  and, for the check, to `bws`. `bws` takes a token only from its
+  environment or an argument, so it gets it in its environment, as in the
+  broker: it runs as the user `nodkey`, whose processes only root and that
+  user can look into. The setup refuses to ask while the machine has swap
+  on a disk that is not encrypted.
+- The check of a `bws` token asks for the list of the secrets. The answer
+  holds their values too. nodkey reads only the IDs and the names, and
+  clears the answer. A name comes from Bitwarden, so it is cleaned before
+  it is shown.
+- The setup installs `bws` only after a yes, only from the release with
+  the version and the SHA-256 written in nodkey (T20), and never over a
+  file that is there.
 - It never replaces a key, a credential, the config or a folder. It
   replaces a unit with other settings only with `--replace-unit`, and
   keeps the old one, readable only by root. A file is there complete or

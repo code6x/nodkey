@@ -40,9 +40,15 @@ type fakeHost struct {
 	files map[string]string // what the fake doctor reads in /proc and /sys
 	state string            // of the service
 
-	journald   string // the config of journald
-	tpm2       string // the first line of systemd-creds has-tpm2
-	badSeal    bool   // systemd-creds encrypt writes what does not open
+	journald   string   // the config of journald
+	tpm2       string   // the first line of systemd-creds has-tpm2
+	badSeal    bool     // systemd-creds encrypt writes what does not open
+	tokens     []string // what the person types, hidden
+	answers    []string // what the person types
+	questions  []string
+	download   []byte
+	bwsToken   string // the token that the fake bws takes
+	bwsSecrets string // its answer
 	needReload bool   // systemd did not read the unit yet
 	group      bool   // the group is there before the user
 	dropIn     string // what systemctl cat adds to the unit
@@ -71,7 +77,26 @@ func newHost(t *testing.T) *fakeHost {
 		},
 		Run:         f.run,
 		RootProgram: func(p string) (string, error) { return p, nil },
-		BWSVersion:  func(string) (string, error) { return "bws 2.1.0\n", nil },
+		Ask: func(string) ([]byte, error) {
+			if len(f.tokens) == 0 {
+				return nil, errors.New("no more input")
+			}
+			v := f.tokens[0]
+			f.tokens = f.tokens[1:]
+			return []byte(v), nil
+		},
+		Line: func(q string) (string, error) {
+			f.questions = append(f.questions, q)
+			if len(f.answers) == 0 {
+				return "", errors.New("no more input")
+			}
+			v := f.answers[0]
+			f.answers = f.answers[1:]
+			return v, nil
+		},
+		Download:   func(string) ([]byte, error) { return f.download, nil },
+		RunAs:      f.runAs,
+		BWSVersion: func(string) (string, error) { return "bws 2.1.0\n", nil },
 		Doctor: doctor.BrokerEnv{
 			ConfigPath: "/etc/nodkey/broker.toml", CredDir: "/run/credentials/nodkey.service",
 			ReadConfig: func(string) (*config.Broker, error) { return nil, errors.New("no config in this test") },
@@ -139,7 +164,7 @@ func (f *fakeHost) run(name string, args []string, in []byte) ([]byte, error) {
 	case "systemd-creds has-tpm2":
 		return []byte(f.tpm2 + "\n+firmware\n"), nil
 	case "useradd --system":
-		f.users[userName] = User{UID: 990, Home: args[2], HasGroup: slices.Contains(args, "--gid") == f.group}
+		f.users[userName] = User{UID: f.RootUID, GID: f.RootUID, Home: args[2], HasGroup: slices.Contains(args, "--gid") == f.group}
 		return nil, nil
 	case "systemctl daemon-reload":
 		f.needReload = false
@@ -154,6 +179,26 @@ func (f *fakeHost) run(name string, args []string, in []byte) ([]byte, error) {
 		return []byte(f.journald), nil
 	}
 	return nil, errors.New("no such program: " + name)
+}
+
+// runAs is the fake of bws and mkdir.
+func (f *fakeHost) runAs(u User, program string, args []string, home string, env []string) ([]byte, error) {
+	f.calls = append(f.calls, "as "+u.Home+": "+filepath.Base(program)+" "+strings.Join(args, " "))
+	if fi, err := os.Stat(home); err != nil || !fi.IsDir() {
+		return nil, errors.New("no home")
+	}
+	switch filepath.Base(program) + " " + args[0] {
+	case "mkdir -m":
+		return nil, os.Mkdir(args[2], 0o700)
+	case "bws config":
+		return nil, nil
+	case "bws secret":
+		if len(env) != 1 || env[0] != "BWS_ACCESS_TOKEN="+f.bwsToken {
+			return nil, errors.New("wrong token")
+		}
+		return []byte(f.bwsSecrets), nil
+	}
+	return nil, errors.New("no such program: " + program)
 }
 
 func (f *fakeHost) write(path, data string, mode fs.FileMode) {
