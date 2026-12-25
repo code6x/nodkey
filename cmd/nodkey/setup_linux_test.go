@@ -166,6 +166,24 @@ func TestConsole(t *testing.T) {
 	}
 }
 
+// TestConsoleSignals: each signal that ends nodkey, also the one of a
+// closed stdout, gives the terminal its settings back.
+func TestConsoleSignals(t *testing.T) {
+	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGPIPE, syscall.SIGQUIT} {
+		_, tty := openPTY(t)
+		exited := make(chan int, 1)
+		if _, err := openConsole(tty, func(code int) { exited <- code }); err != nil {
+			t.Fatal(err)
+		}
+		if err := syscall.Kill(os.Getpid(), sig); err != nil {
+			t.Fatal(err)
+		}
+		if code := <-exited; code != exitFailure || !echoes(t, tty) {
+			t.Errorf("after %v: exit code %d, the terminal shows input: %v", sig, code, echoes(t, tty))
+		}
+	}
+}
+
 func TestConsoleClose(t *testing.T) {
 	_, tty := openPTY(t)
 	c, err := openConsole(tty, func(int) { t.Error("exit") })

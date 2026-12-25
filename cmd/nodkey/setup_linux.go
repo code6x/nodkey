@@ -88,7 +88,8 @@ func openConsole(tty *os.File, exit func(code int)) (*console, error) {
 		return nil, errors.New("cannot read the settings of the terminal")
 	}
 	// Notice the signals from before the change until after it is undone.
-	signal.Notify(c.signals, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT, syscall.SIGTSTP)
+	// SIGPIPE comes when stdout is a pipe that nobody reads any more.
+	signal.Notify(c.signals, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT, syscall.SIGPIPE, syscall.SIGTSTP)
 	go func() {
 		for sig := range c.signals {
 			if sig == syscall.SIGTSTP {
