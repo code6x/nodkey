@@ -380,6 +380,9 @@ type brokerOptions struct {
 	// securityRelease gives the newest release at the fake GitHub the
 	// line "### Security" in its notes.
 	securityRelease bool
+	// movedRepo makes the fake GitHub answer the list of the releases with
+	// 301, as for a repository that was renamed.
+	movedRepo bool
 	// updatesOff adds [updates] check = false to the config.
 	updatesOff bool
 	// standing adds [standing] and standing = true for github-token and

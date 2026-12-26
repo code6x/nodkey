@@ -78,6 +78,27 @@ const (
 // address. Try again later.
 var ErrRateLimit = errors.New("GitHub limits the calls from this address for now")
 
+// NewName says that nodkey has a new name from 0.16.0 on, and where to
+// read what to do. It is one fixed text, also in install.sh, the pullgate
+// recipe and the Ansible role (TestNewNameText, at the root of the
+// module). It ends with the link, so no dot follows it.
+const NewName = "From 0.16.0 on, nodkey has the new name sealtap, and nodkey cannot update itself to it. " +
+	"See " + NewNameURL
+
+// NewNameURL is the address of the page about the new name.
+const NewNameURL = "https://sealtap.dev"
+
+// movedReason says what a lookup knows when GitHub answers it with 301.
+// GitHub does so for a repository that has another name or another owner
+// now. The lookup does not read where the redirect goes, so the text says
+// no more than "probably".
+const movedReason = "GitHub answered with HTTP 301, so the repository of nodkey has probably moved"
+
+// ErrMoved is the error of a lookup that GitHub answered with 301. The
+// new name of nodkey is the likely reason. The lookup did not follow the
+// redirect, so it knows nothing about newer releases.
+var ErrMoved = errors.New(movedReason + ". " + NewName)
+
 // Info is what the lookup found.
 type Info struct {
 	// Newest is the highest release in the list.
@@ -184,11 +205,12 @@ func PageURL(r version.Release) string { return pageURL + r.String() }
 // returns the newest release and the security releases in it. Drafts,
 // prereleases and releases without a tag "vX.Y.Z" do not count. It fails
 // on any answer but 200 with a list in the expected form that has a
-// release that counts. 403 and 429 give ErrRateLimit. The error text is
-// fixed, with at most the HTTP status: it never holds text or a header of
-// the answer, or Go's error text, which can name the proxy. So the error
-// may go to a terminal or the journal as it is. When it returns, no dial
-// of it goes on.
+// release that counts. 403 and 429 give ErrRateLimit, and 301 gives
+// ErrMoved: Lookup follows no redirect. The error text is fixed, with at
+// most the HTTP status: it never holds text or a header of the answer, or
+// Go's error text, which can name the proxy. So the error may go to a
+// terminal, the journal or a notice as it is. When it returns, no dial of
+// it goes on.
 func (c *Client) Lookup(ctx context.Context) (Info, error) {
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
@@ -221,8 +243,11 @@ func (c *Client) Lookup(ctx context.Context) (Info, error) {
 	case http.StatusOK:
 	case http.StatusForbidden, http.StatusTooManyRequests:
 		return Info{}, fmt.Errorf("%w (HTTP %d); try again later", ErrRateLimit, resp.StatusCode)
+	case http.StatusMovedPermanently:
+		// The client does not follow it, and no text says where it goes.
+		return Info{}, ErrMoved
 	default:
-		// Also a redirect, which the client does not follow.
+		// Also any other redirect, which the client does not follow.
 		return Info{}, fmt.Errorf("GitHub answered with HTTP %d", resp.StatusCode)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer+1))
