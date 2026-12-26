@@ -130,7 +130,7 @@ func TestFirewallAtBoot(t *testing.T) {
 	})
 
 	t.Run("many restarts of the unit in a row", func(t *testing.T) {
-		m.run(t, "for i in 1 2 3 4 5 6 7 8; do systemctl restart nodkey-firewall; done")
+		m.run(t, "for i in 1 2 3 4 5 6 7 8; do nft delete table inet nodkey; systemctl restart nodkey-firewall; done")
 		loaded(t, "after 8 restarts of the unit")
 	})
 

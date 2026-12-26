@@ -16,6 +16,10 @@ Conflicts=shutdown.target
 After=nftables.service
 PartOf=nftables.service
 ReloadPropagatedFrom=nftables.service
+# Each restart of nftables.service removes the rules. After 5 starts in 10
+# seconds, systemd would not start this unit again, and the port would stay
+# open. So there is no such limit here.
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
