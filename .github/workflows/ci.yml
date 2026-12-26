@@ -66,7 +66,7 @@ jobs:
           persist-credentials: false
       - name: Test release checklist
         run: python3 -B -m unittest discover -s scripts -p test_release_checklist.py
-      - name: shellcheck install.sh, contrib/pullgate, contrib/ansible and scripts
+      - name: shellcheck install.sh, the scripts of contrib, scripts and test/e2e
         # A fixed release of ShellCheck, checked by its SHA-256. Dependabot
         # does not update it. Update it by hand: the version and the SHA-256
         # of shellcheck-VERSION.linux.x86_64.tar.xz together.
@@ -88,6 +88,7 @@ jobs:
           (cd contrib/pullgate && "$dir/shellcheck-${SHELLCHECK_VERSION}/shellcheck" --shell=sh -x -- *.sh)
           "$dir/shellcheck-${SHELLCHECK_VERSION}/shellcheck" --shell=sh contrib/pullgate/test/ci.sh contrib/pullgate/test/inside.sh contrib/pullgate/test/takeover.sh contrib/pullgate/test/newhost.sh
           "$dir/shellcheck-${SHELLCHECK_VERSION}/shellcheck" --shell=sh contrib/ansible/build.sh contrib/ansible/test/ci.sh contrib/ansible/test/sign-setup.sh
+          "$dir/shellcheck-${SHELLCHECK_VERSION}/shellcheck" --shell=sh contrib/seal/nodkey-seal test/e2e/testdata/setup/test.sh test/e2e/testdata/sshd/entrypoint.sh
           # The release build and the checks of the Release check workflow.
           "$dir/shellcheck-${SHELLCHECK_VERSION}/shellcheck" --shell=sh scripts/build-release.sh scripts/verify-release.sh scripts/release-check/*.sh
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0

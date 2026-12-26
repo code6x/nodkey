@@ -3,11 +3,12 @@
 nodkey lets an AI coding agent use a secret or an SSH key only after a
 person approves that one request on a phone. nodkey never puts the
 secret into the agent's chat: the value goes only into the environment
-of the one approved command, on the agent machine, and an SSH private
-key never leaves the broker (the client gets only a signature). The
-agent writes that command, so a bad command can still print or send the
-value, and the agent can read it from the command's environment while
-it runs (THREAT-MODEL.md section 5). Read [DESIGN.md](DESIGN.md) and
+of the one approved command, or with `--secret-file` into a private file
+in memory for it, on the agent machine, and an SSH private key never
+leaves the broker (the client gets only a signature). The agent writes
+that command, so a bad command can still print or send the value, and
+the agent can read it from the command's environment or file while it
+runs (THREAT-MODEL.md section 5). Read [DESIGN.md](DESIGN.md) and
 [THREAT-MODEL.md](THREAT-MODEL.md) before you change code. They are the
 rules the code must follow.
 
@@ -30,8 +31,9 @@ Planned. Each v1 issue adds its part.
   runs it through `.github/workflows/verify-release.yml` on the files of
   the draft, before it publishes (docs/releasing.md "The verify gate").
 - `cmd/nodkey/` - the one binary. Subcommands: `broker`, `try`, `run`,
-  `ssh-agent`, `ssh-grant`, `preapprove`, `agent-browser-plugin`, `keygen`,
-  `audit verify`, `update`, `version`, `doctor`.
+  `ssh-agent`, `ssh-grant`, `preapprove`, `agent-browser-plugin`, `revoke`,
+  `keygen`, `pair`, `audit verify`, `update`, `changes`, `version`, `doctor`,
+  `setup`.
   `nodkey broker` starts the broker's parts in a fixed order, and stops
   them in a fixed order (DESIGN.md section 15). Its tests run it in a
   child process, with a fake Telegram server behind a fake HTTPS proxy.
@@ -49,6 +51,12 @@ Planned. Each v1 issue adds its part.
     section 10).
   - `internal/grantkey/` - the token of a standing grant: make, parse,
     hash, and hide it in every format (DESIGN.md section 8).
+  - `internal/pair/` - the one-time code and the proofs of a pairing:
+    `nodkey broker pair` and `nodkey pair` (DESIGN.md section 10).
+  - `internal/pause/` - the pause of the broker on disk: the file that
+    `/pause` writes, and that goes only after `/resume` and a tap on its
+    button. A file that cannot be read is a pause (DESIGN.md section 8,
+    "The pause").
   - `internal/totp/` - TOTP codes made on the broker (RFC 6238) from the
     `login.totp` field of a Bitwarden item (DESIGN.md section 21).
   - `internal/loginmatch/` - the page URL of a website login and
@@ -56,6 +64,10 @@ Planned. Each v1 issue adds its part.
   - `internal/doctor/` - the checks of `nodkey doctor` (client) and
     `nodkey doctor broker`: read only, with the text and JSON form of
     the result (DESIGN.md section 15).
+  - `internal/setup/` - `nodkey setup broker`: it makes what is missing on
+    a broker host, and `--check` only looks (DESIGN.md section 15,
+    THREAT-MODEL.md T62). Its tests use a fake root folder and fake
+    commands; never run it as root on your own machine to test it.
   - `internal/release/` - the newest release of nodkey on GitHub: the
     lookup for `nodkey version`, and the broker's check for a newer
     release, with its notice (DESIGN.md section 15). Its tests use a fake
@@ -92,7 +104,13 @@ Planned. Each v1 issue adds its part.
   `contrib/ansible/test/ci.sh`, which runs the role in a container with
   systemd. The release packs it as `nodkey_VERSION_ansible.tar.gz`.
 - `contrib/systemd/` - the example systemd unit of the broker, with
-  encrypted credentials and a sandbox (DESIGN.md section 16).
+  encrypted credentials and a sandbox (DESIGN.md section 16). `unit.go`
+  builds it into the binary, for `nodkey setup broker`.
+- `contrib/seal/` - the seal recipe: `nodkey-seal`, a script for
+  `nodkey run` that puts one secret into an age or sops file
+  (THREAT-MODEL.md T63). Its tests are in `contrib_seal_linux_test.go`, at
+  the root of the module, and `test/e2e/seal_test.go`, with the real age
+  and sops.
 - `docs/` - the guides for people:
   - `docs/setup.md` - the setup guide: the broker host, the stores, the
     Telegram bot, the safety of the account and the host, the clients,
@@ -114,7 +132,8 @@ Planned. Each v1 issue adds its part.
     with a `#` comment: zsh does not treat it as a comment (#92).
 - `test/e2e/` - the end-to-end test with `sshd` in a container (DESIGN.md
   section 17). Build tag `e2e`. The image of the container is
-  `test/e2e/testdata/sshd`.
+  `test/e2e/testdata/sshd`. `setup_test.go` runs `nodkey setup broker` in a
+  container (`test/e2e/testdata/setup`), only in the CI of GitHub.
 - `test/compat/configs/` - broker configs that the last release accepts
   (`ok-*`) or refuses (`bad-*`). The Release check loads them with the
   candidate (docs/releasing.md).
