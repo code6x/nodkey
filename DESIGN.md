@@ -5434,13 +5434,17 @@ cannot do:
 
 What is there but different (a user, a folder, a credential that does not
 open) is never changed: the setup stops and says how to fix it. One setup
-runs at a time (a lock in `/run`). A new file is written under another
-name, synced, and gets its name at the end, so after a stop at any moment
-it is there complete or not at all; the next run removes what is left and
-goes on. A second run changes nothing. The setup does not start the
-broker. At the end it prints the steps of `--check` that are left, and the
-commands of the start and of a last test. The
-exit code is 0 when it did its part, also when steps are left for the
+runs at a time (a lock in `/run`). A second one waits for it for 5
+seconds, and is then refused. The wait is for a setup that was killed: it
+has the lock until its last write is on the disk. The `useradd` that it
+started goes on, and has the lock until it and each program that it
+started have ended. A setup that ends by itself frees the lock at once. A
+new file is written under another name, synced, and gets its name at the
+end, so after a stop at any moment it is there complete or not at all; the
+next run removes what is left and goes on. A second run changes nothing.
+The setup does not start the broker. At the end it prints the steps of
+`--check` that are left, and the commands of the start and of a last test.
+The exit code is 0 when it did its part, also when steps are left for the
 person, 1 on an error, and 64 on wrong usage.
 
 `nodkey setup broker --check` says for each step of the setup of the

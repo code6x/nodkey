@@ -19,7 +19,9 @@ if nodkey setup broker --check >/tmp/out; then fail "the check passed on a new m
 grep -q '^missing    credential broker-tls-key' /tmp/out || fail "the check does not say what is missing"
 [ "$(state)" = "$before" ] || fail "the check changed the machine"
 
-# A setup that is killed at any moment leaves nothing half there.
+# A setup that is killed at any moment leaves nothing half there. timeout
+# kills itself too and waits for nothing, so the next setup starts while the
+# killed one still ends and its useradd still runs. It must wait for both.
 for t in 0.005 0.01 0.02 0.04 0.08 0.15; do
 	timeout -s KILL "$t" nodkey setup broker >/dev/null 2>&1 || true
 	for f in /etc/nodkey/credentials/*.cred; do
