@@ -64,7 +64,7 @@ access to another machine and asks a person before each use.
    broker refuses a list where two names share one key.
 5. **No value in the agent's output by accident.** nodkey has no command
    that prints a secret. Values go only into the environment of the one
-   command.
+   command, or into a private file in memory for it (T65).
 6. **A record.** Every request and decision is in a hash-chained log, and
    nothing is approved unless its record is on disk first. A grant from an
    "Approve N min" tap starts only after its decision is on disk.
@@ -74,9 +74,10 @@ access to another machine and asks a person before each use.
 Read this part carefully. These are real limits.
 
 1. **After approval, the secret is on the agent machine.** It is in the
-   environment of the command. The command runs as the agent's user, so a
-   hostile agent can read it from that process while it runs (for example
-   from `/proc/PID/environ`); it needs no root. It can also ask for it with
+   environment of the command, or in a file in its memory (T65). The
+   command runs as the agent's user, so a hostile agent can read it from
+   that process while it runs (for example from `/proc/PID/environ`); it
+   needs no root. It can also ask for it with
    a command that prints it. The message shows the command, but the
    command is claimed and a script can hide what it does. nodkey limits
    *when* and *which* secret; it does not stop a hostile agent from
@@ -222,14 +223,15 @@ approver, each request goes to each approver's private chat, not to a
 group: a group can get new members, and every member reads every
 request. Only a block with `request_chat_id` sends its part of a request
 to a group; see T58.
-The bot also reads text messages, for two commands only (DESIGN.md
+The bot also reads text messages, for four commands only (DESIGN.md
 sections 7 and 8). It answers the text `/grants` (or `/grants@`
 and a name) from an approver, in the private chat with that
 approver, at most 3 times in any 60 seconds for each approver, and only
 in that chat. The
 answer lists the standing grants that approver may act on: the machine, the secrets, the windows,
 the last use and the end. It never has a token or a hash.
-The other command is `/id`, and anyone may send it in their private chat
+`/pause` and `/resume` are for approvers only, in the private chat; T60
+has their rules. The last command is `/id`, and anyone may send it in their private chat
 with the bot. The answer is that person's own Telegram user ID: it says
 nothing about nodkey, the approvers or the grants. A stranger learns
 only that a program answers, and all people together get at most 3
@@ -238,10 +240,12 @@ tap waits for them. Someone who sends `/id` again and again can keep a
 new approver from an answer as long as they do that, no more. An ID gives
 no right: only the owner puts it in the config. The person must give it to the owner in person or on a
 call: a message with an ID can be from somebody else.
-Any other text, and `/grants` from another user or chat, is ignored
+Any other text, and `/grants`, `/pause` or `/resume` from another user or
+chat, is ignored
 without an answer, so nobody else learns of the grants, and nobody can
-make the bot send many messages. A command can approve, renew or end
-nothing.
+make the bot send many messages. A command can approve or renew
+nothing, and only `/pause` ends something. `/resume` alone changes
+nothing: it needs a tap on its button.
 Risk that remains: see T7. Someone who can use the approver's account
 can read the list. With more than one approver and no `approvers` on
 the `[access.*]` blocks, **any listed approver can approve any request**
@@ -476,7 +480,8 @@ Risk that remains: real; outside nodkey.
 **T14. The agent keeps a secret after approval.** See section 5, item 1.
 With `--no-mask` (and by default on a terminal), `nodkey run` itself
 keeps no value: it replaces itself with the command (`execve`), so the
-value is only in the environment of the command. When it masks the
+value is only in the environment of the command, or in its file in memory
+(`--secret-file`, T65). When it masks the
 output (the default), it holds the values while the command runs, to
 mask them, and stays not dumpable. Before it asks, it marks itself not
 dumpable, so it writes no core dump while it holds the values, also when
@@ -2567,7 +2572,8 @@ would be open again.
   newest answer to `/grants`, with the random value of that answer, and
   only once. A forged or copied press is refused and reported. The worst
   a stolen bot token can do with it is end every grant, which is safe:
-  each later request needs a tap again.
+  each later request needs a tap again, unless a "never ask" rule
+  allows it.
 - **Gaps while stopped.** A standing grant raises the missed-window alarm
   for a window that ended while the broker was stopped, with no use. A
   scheduled grant whose end passed with uses left gets the "not used"
@@ -2585,6 +2591,46 @@ head file together so that they agree, or put both back from a backup. Root
 is the root of trust (section 5). `nodkey audit verify --anchors` against
 the journal still shows such a change. Low, with a copy of the journal on
 another machine.
+
+**T60. The pause is ended by someone else, gets lost, or is used to stop
+the work.**
+`/pause` in Telegram stops the broker from giving anything (DESIGN.md
+section 8, "The pause"). It is for the moment when the owner doubts an
+agent, a client or an approval. Then it must hold.
+- **Taking away is easy, giving back is not.** Every approver may pause
+  with one message. Only the first approver of `user_ids` ends the pause,
+  with `/resume` and a tap on a button that has a random value, counts once
+  and dies at the next `/pause`. A command in a message can be a link that
+  one tap sends, so `/resume` alone does nothing. A client can do neither:
+  no request has a way to ask for it.
+- **No way around it.** The check is at the door, before the broker reads
+  a request, and again just before each value, signature, grant, TOTP
+  code and list of logins goes out, after its audit entry is written. An
+  answer that starts before the pause still arrives. So an approval from a
+  moment before gives nothing after it, also when the pause has ended
+  since.
+- **It survives a restart.** The mark is a file of the broker user next
+  to the audit log, not an entry in the log: a broken or cut log does not
+  end the pause. A file that cannot be read is a pause.
+- **It is recorded.** The start and the end each have an entry with the
+  user ID, and an alert to every approver. So nobody ends a pause without
+  the others seeing it. When the log cannot be written, the broker is
+  paused all the same, and the alert says that the entry is missing. After
+  a crash in the middle of a `/pause`, only the pause file has the user
+  ID.
+Risk that remains: someone who uses an approver's Telegram account can
+pause, and stop all work until the first approver resumes: that is safe,
+and the alert and the log say who began the pause. Someone who uses the **first** approver's
+account can also resume, as they can approve (T7). A stolen bot token
+gives neither (T6): Telegram says who sent a message, and the thief cannot
+send as the approver. When the thief changes the message with the Resume
+button, so that it says something else, the tap does not count. When the thief reads the messages first, a `/pause`
+may not reach the broker: no alert `PAUSED` comes then, so stop the
+broker on its host. Root or the broker user can remove the file; root is
+the root of trust (section 5). What a client got before the pause it
+keeps, and an open SSH session goes on: change the secret, and end the
+session on its host. A config with another `audit_log`, and a nodkey from
+before the pause, do not see the file.
 
 **T61. The person approves a very strong key by habit.**
 A request for a token that can change a whole account looks like the
@@ -2741,6 +2787,43 @@ decides what arrives together, so it can put a login that it wants to hide
 between harmless ones. So the key is off by default. Keep it off where one
 key opens hosts of a very different weight, or give those hosts a key of
 their own.
+
+**T65. A secret in a file is read by another program, or stays on the
+machine.**
+`nodkey run --secret-file` gives the command a file with the value
+(DESIGN.md section 5, "Secrets as files"). A usual temporary file would be
+open to each process of the user, would survive a crash, and could reach a
+backup.
+What nodkey does:
+- **The file is in memory and has no name** (`memfd`). No process finds it
+  in a directory. It is sealed, so no process can change what the command
+  reads. nodkey makes it only after it marked itself as not dumpable, so no
+  other process can open it early and wait for the value.
+- **Nothing is left** after a crash or `kill -9`: the kernel frees the file
+  when the last process that holds it ends.
+- **It never falls back to the disk.** A system without such a file gets an
+  error before anyone is asked.
+- **The message says it**: `as: KUBECONFIG (file)`. It is claimed, as the
+  command line is: a client can say one and do the other. The value and the
+  client are the same in both cases.
+What nodkey does not do:
+- Keep the open file in the command. Every program that the command starts
+  gets it, also with an empty environment (`env -i`), where a variable does
+  not go, or as another user (`setpriv --reuid`), until a program closes its
+  inherited file descriptors. The mode `0400` protects only the path against
+  another user, not the open file.
+- Hide the file from the agent. The agent runs as the same user, so it can
+  open `/proc/PID/fd/N` of the command while it runs, as it can read its
+  environment (section 5, item 1). The command can copy the file.
+- Mask a part of the file. A tool that prints one line of it shows that
+  line to the agent.
+- Keep the file out of swap, as for all memory of the command.
+- Know every program that runs its file, or prints parts of it when it is
+  not valid. The broker refuses such names for a file, such as `INPUTRC` and
+  `MAKEFILES` (DESIGN.md section 5), but only the ones that it knows.
+Risk that remains: as for a secret in a variable, and also a program that
+the command starts with a clean environment, or as another user, can read
+the file. Use `--secret` when the tool can read a variable.
 
 **T67. Someone else gets paired as a client, or a client trusts a false
 broker.**

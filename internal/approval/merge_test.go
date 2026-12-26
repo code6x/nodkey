@@ -430,6 +430,57 @@ func TestMergeTeam(t *testing.T) {
 	})
 }
 
+// TestMergePause: a pause denies each login of a merged request at once, in
+// every state of it: with an open list, in the queue and with its message
+// out. It counts the logins, and after Resume nothing joins the old list.
+func TestMergePause(t *testing.T) {
+	for _, state := range []string{"open", "queued", "waiting"} {
+		t.Run(state, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				e := newEnv(t, mergeOn)
+				defer e.stop()
+				h, full := e.hosts, 0
+				var others []<-chan *approval.Result
+				if state == "queued" {
+					full = approval.MaxOpenMessages
+					others = e.fill(full)
+				}
+				a, b := e.decide(login(h.web1, "")), e.decide(login(h.web2, ""))
+				synctest.Wait()
+				if state != "open" {
+					e.clock.Advance(approval.MergeWait)
+					mustWait(t, a)
+				}
+				if state == "waiting" {
+					full = 1
+				}
+				e.asked(full)
+				if n, _ := e.core.Pause(approverID); n != 2+len(others) {
+					t.Errorf("Pause denied %d requests, want %d", n, 2+len(others))
+				}
+				// With no step of the clock: they do not wait for the rest of
+				// MergeWait.
+				for _, ch := range append([]<-chan *approval.Result{a, b}, others...) {
+					checkDenied(t, mustResult(t, ch), audit.CausePaused)
+				}
+				e.core.Resume()
+				if state == "waiting" {
+					if err := e.answer(1, func(*approval.Answer) {}); err == nil {
+						t.Error("a tap after the pause counted")
+					}
+				}
+				c := e.decide(login(h.web3, ""))
+				synctest.Wait()
+				e.clock.Advance(time.Minute)
+				mustWait(t, c)
+				if got := e.hostsOf(full + 1); got != "web-3" {
+					t.Errorf("the next message has %q, want web-3 only", got)
+				}
+			})
+		})
+	}
+}
+
 // TestMergeAfterHangUp: a login that comes just as the last client of an
 // open list hangs up never joins that list, so it is not cancelled with it.
 func TestMergeAfterHangUp(t *testing.T) {

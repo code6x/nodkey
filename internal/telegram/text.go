@@ -951,6 +951,8 @@ func resultLineBy(p approval.Prompt, e approval.Ending, by, endedBy string) stri
 		return "⛔ cancelled by the client"
 	case audit.CauseError:
 		return "⛔ denied: the broker stopped taking answers"
+	case audit.CausePaused:
+		return "⏸ denied: an approver paused the broker"
 	}
 	return "⛔ denied"
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/code6x/nodkey/internal/client"
 	"github.com/code6x/nodkey/internal/config"
 	"github.com/code6x/nodkey/internal/doctor"
+	"github.com/code6x/nodkey/internal/pause"
 	"github.com/code6x/nodkey/internal/release"
 	nodkeyversion "github.com/code6x/nodkey/internal/version"
 )
@@ -48,9 +49,9 @@ nodkey doctor broker checks the broker host, as root: the broker config
 without starting anything; the unit nodkey.service, its user and its
 encrypted credentials (nothing is decrypted); the files that the broker
 reads, with the broker's own checks for the user of the unit; systemd,
-cgroup v2, swap and kernel.core_pattern; and whether the service runs,
-with the error lines of its last start from the journal. It never calls
-Telegram.
+cgroup v2, swap and kernel.core_pattern; whether the service runs, with
+the error lines of its last start from the journal; and whether an
+approver paused the broker. It never calls Telegram.
 
   --config FILE  the broker config. nodkey doctor broker never reads
                  NODKEY_CONFIG.
@@ -246,6 +247,10 @@ func realBrokerDoctorEnv(path string) doctor.BrokerEnv {
 			return names, err
 		},
 		SystemdVersion: func() (string, error) { return output("systemctl", "--version") },
+		Paused: func(auditLog string) (string, bool) {
+			st, on := pause.Read(pause.Path(auditLog))
+			return st.SinceText(), on
+		},
 		Service: func() (string, []string, error) {
 			state, err := output("systemctl", "show", "--property=ActiveState", "--value", "--", doctor.Unit)
 			state = strings.TrimSpace(state)

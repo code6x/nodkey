@@ -99,6 +99,9 @@ const (
 	// CauseNoTap: the client asked for no tap (api.NoTapHeader), and no
 	// grant or pre-approval covered the request (DESIGN.md section 21.10).
 	CauseNoTap Cause = "no_tap"
+	// CausePaused: an approver paused the broker (DESIGN.md section 8, "The
+	// pause").
+	CausePaused Cause = "paused"
 )
 
 // EndCause says why a scheduled grant ended (DESIGN.md section 8).
@@ -292,6 +295,21 @@ const (
 type GrantsReset struct {
 	// Cause says why.
 	Cause ResetCause `json:"cause"`
+}
+
+// RequestsPaused records that an approver paused the broker with /pause:
+// it ended every grant, and refuses every request until RequestsResumed,
+// also after a restart (DESIGN.md section 8, "The pause"). The pause file
+// is the pause, not this entry.
+type RequestsPaused struct {
+	// UserID is the Telegram user ID of the approver.
+	UserID int64 `json:"user_id"`
+}
+
+// RequestsResumed records that the first approver ended the pause.
+type RequestsResumed struct {
+	// UserID is the Telegram user ID of the approver.
+	UserID int64 `json:"user_id"`
 }
 
 // ConfigReloaded records a reload of the broker config that the broker
@@ -564,6 +582,7 @@ const (
 	ListBadURL    ListCause = "bad_url"   // the page URL is not valid
 	ListCancelled ListCause = "cancelled" // the client went away while the store ran
 	ListStore     ListCause = "store"     // a store failed
+	ListPaused    ListCause = "paused"    // an approver paused the broker while the store ran
 )
 
 // LoginTOTP records a request for a TOTP code of a website login. It
@@ -589,6 +608,7 @@ const (
 	TOTPBadSeed   TOTPCause = "bad_totp" // the seed is not in a form nodkey knows
 	TOTPBadItem   TOTPCause = "bad_item" // the item failed a check
 	TOTPStoreFail TOTPCause = "store"    // the store failed
+	TOTPPaused    TOTPCause = "paused"   // an approver paused the broker while the store ran
 )
 
 // logRecovered records a torn last line that Open found. Only Open writes
@@ -606,6 +626,8 @@ const (
 	eventBrokerStopped = "broker_stopped"
 	eventGrantsReset   = "grants_reset"
 	eventConfigReload  = "config_reloaded"
+	eventPaused        = "requests_paused"
+	eventResumed       = "requests_resumed"
 	eventRequest       = "request"
 	eventDecision      = "decision"
 	eventApproval      = "approval"
@@ -624,26 +646,28 @@ const (
 	eventLoginTOTP     = "login_totp"
 )
 
-func (FirstTap) eventName() string       { return eventFirstTap }
-func (LoginList) eventName() string      { return eventLoginList }
-func (LoginTOTP) eventName() string      { return eventLoginTOTP }
-func (BrokerStarted) eventName() string  { return eventBrokerStarted }
-func (BrokerStopped) eventName() string  { return eventBrokerStopped }
-func (GrantsReset) eventName() string    { return eventGrantsReset }
-func (ConfigReloaded) eventName() string { return eventConfigReload }
-func (Request) eventName() string        { return eventRequest }
-func (Decision) eventName() string       { return eventDecision }
-func (Approval) eventName() string       { return eventApproval }
-func (GrantUsed) eventName() string      { return eventGrantUsed }
-func (GrantStarted) eventName() string   { return eventGrantStarted }
-func (GrantEnded) eventName() string     { return eventGrantEnded }
-func (GrantAlarm) eventName() string     { return eventGrantAlarm }
-func (SecretSent) eventName() string     { return eventSecretSent }
-func (Signed) eventName() string         { return eventSigned }
-func (Denied) eventName() string         { return eventDenied }
-func (ForeignTap) eventName() string     { return eventForeignTap }
-func (Failure) eventName() string        { return eventError }
-func (logRecovered) eventName() string   { return eventLogRecovered }
+func (FirstTap) eventName() string        { return eventFirstTap }
+func (LoginList) eventName() string       { return eventLoginList }
+func (LoginTOTP) eventName() string       { return eventLoginTOTP }
+func (BrokerStarted) eventName() string   { return eventBrokerStarted }
+func (BrokerStopped) eventName() string   { return eventBrokerStopped }
+func (GrantsReset) eventName() string     { return eventGrantsReset }
+func (ConfigReloaded) eventName() string  { return eventConfigReload }
+func (RequestsPaused) eventName() string  { return eventPaused }
+func (RequestsResumed) eventName() string { return eventResumed }
+func (Request) eventName() string         { return eventRequest }
+func (Decision) eventName() string        { return eventDecision }
+func (Approval) eventName() string        { return eventApproval }
+func (GrantUsed) eventName() string       { return eventGrantUsed }
+func (GrantStarted) eventName() string    { return eventGrantStarted }
+func (GrantEnded) eventName() string      { return eventGrantEnded }
+func (GrantAlarm) eventName() string      { return eventGrantAlarm }
+func (SecretSent) eventName() string      { return eventSecretSent }
+func (Signed) eventName() string          { return eventSigned }
+func (Denied) eventName() string          { return eventDenied }
+func (ForeignTap) eventName() string      { return eventForeignTap }
+func (Failure) eventName() string         { return eventError }
+func (logRecovered) eventName() string    { return eventLogRecovered }
 
 // Patterns for the checked fields.
 var (
@@ -858,6 +882,17 @@ func (e ConfigReloaded) validate() error {
 	return nil
 }
 
+func (e RequestsPaused) validate() error  { return validPauser(e.UserID) }
+func (e RequestsResumed) validate() error { return validPauser(e.UserID) }
+
+// validPauser checks the user_id of a pause or of its end.
+func validPauser(id int64) error {
+	if id <= 0 {
+		return errors.New("user_id must be a Telegram user ID")
+	}
+	return nil
+}
+
 // sha256Hex is a SHA-256 in lower-case hex.
 var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
@@ -870,13 +905,13 @@ func (e LoginList) validate() error {
 		if !namePattern.MatchString(e.Logins) || !originPattern.MatchString(e.Origin) || e.Count < 0 {
 			return errors.New("it needs a logins section, an https origin and a count that is not negative")
 		}
-	case ListLimited, ListBadURL, ListStore, ListCancelled:
+	case ListLimited, ListBadURL, ListStore, ListCancelled, ListPaused:
 		if e.Count != 0 || (e.Logins != "" && !namePattern.MatchString(e.Logins)) ||
 			(e.Origin != "" && !originPattern.MatchString(e.Origin)) {
 			return errors.New("a refused list has a count of 0, and a section name and an https origin only if it has them")
 		}
 	default:
-		return errors.New("cause must be limit, bad_url, cancelled or store")
+		return errors.New("cause must be limit, bad_url, cancelled, store or paused")
 	}
 	return nil
 }
@@ -893,7 +928,7 @@ func (e LoginTOTP) validate() error {
 		return errors.New("a refused code needs a cause, and an allowed one has none")
 	}
 	switch e.Cause {
-	case "", TOTPNoGrant, TOTPNoSeed, TOTPBadSeed, TOTPBadItem, TOTPStoreFail:
+	case "", TOTPNoGrant, TOTPNoSeed, TOTPBadSeed, TOTPBadItem, TOTPStoreFail, TOTPPaused:
 		return nil
 	}
 	return errors.New("cause is not known")
@@ -1106,7 +1141,7 @@ func (e Denied) validate() error {
 	}
 	switch e.Cause {
 	case CauseApprover, CauseExpired, CauseCancelled, CauseNotAllowed, CauseLimit, CauseError, CauseNoTap,
-		CauseConfigChanged:
+		CauseConfigChanged, CausePaused:
 		return nil
 	}
 	return errors.New("cause is not known")
@@ -1170,7 +1205,7 @@ func encodeEvent(ev Event) (string, []byte, error) {
 	// pointer has the methods as well, and a nil pointer would panic in
 	// them.
 	switch ev.(type) {
-	case BrokerStarted, BrokerStopped, GrantsReset, ConfigReloaded, Request, Decision, Approval, FirstTap, GrantUsed, GrantStarted, GrantEnded, GrantAlarm, SecretSent, Signed, Denied, ForeignTap, Failure,
+	case BrokerStarted, BrokerStopped, GrantsReset, ConfigReloaded, RequestsPaused, RequestsResumed, Request, Decision, Approval, FirstTap, GrantUsed, GrantStarted, GrantEnded, GrantAlarm, SecretSent, Signed, Denied, ForeignTap, Failure,
 		logRecovered, LoginList, LoginTOTP:
 	default:
 		return "", nil, errors.New("not an event of the audit package; pass an event such as audit.Signed{...} as a value")
@@ -1198,6 +1233,8 @@ var decoders = map[string]func([]byte) (Event, error){
 	eventBrokerStopped: decodeAs[BrokerStopped],
 	eventGrantsReset:   decodeAs[GrantsReset],
 	eventConfigReload:  decodeAs[ConfigReloaded],
+	eventPaused:        decodeAs[RequestsPaused],
+	eventResumed:       decodeAs[RequestsResumed],
 	eventRequest:       decodeAs[Request],
 	eventDecision:      decodeAs[Decision],
 	eventApproval:      decodeAs[Approval],

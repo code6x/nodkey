@@ -21,15 +21,23 @@ type restored struct {
 	// barrier: the log had a grant entry but no head file; write a grants_reset entry,
 	// without an alarm (audit.RestoreLog.NoHead).
 	barrier bool
+	// paused: an approver paused the broker, which ended every grant. No
+	// grant is opened, and a grants_reset entry with cause revoked says so,
+	// also when the broker could not write one at the pause.
+	paused bool
 }
 
 // restoreGrants reads the open audit log at path, and opens the grants
 // from before again in core. Call it after audit.Open, which records a
-// torn last line, and before the core runs.
-func restoreGrants(core *approval.Core, path string, now time.Time) restored {
+// torn last line, and before the core runs. When the broker is paused, it
+// checks the log, but opens nothing.
+func restoreGrants(core *approval.Core, path string, now time.Time, paused bool) restored {
 	rl, cause, err := audit.ReadForRestore(path, now)
 	if cause != "" {
 		return restored{cause: cause, err: err}
+	}
+	if paused {
+		return restored{paused: true}
 	}
 	if rl.NoHead {
 		return restored{barrier: true}
@@ -60,6 +68,12 @@ func endCauseOf(r approval.DropReason) audit.EndCause {
 // grant. An error stops the start: a grant must not stay open without its
 // entries.
 func (r restored) write(l *audit.Logger) error {
+	if r.paused {
+		if _, err := l.Append(audit.GrantsReset{Cause: audit.ResetRevoked}); err != nil {
+			return fmt.Errorf("cannot write the grants_reset entry: %w", err)
+		}
+		return nil
+	}
 	if r.cause != "" || r.barrier {
 		if _, err := l.Append(audit.GrantsReset{Cause: cmp.Or(r.cause, audit.ResetHead)}); err != nil {
 			return fmt.Errorf("cannot write the grants_reset entry: %w", err)

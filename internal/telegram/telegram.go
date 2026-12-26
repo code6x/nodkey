@@ -153,6 +153,17 @@ type Options struct {
 	// "Revoke all" button that calls it (DESIGN.md section 8, "Revoke
 	// all"). Run calls it from its own goroutine.
 	RevokeAll func() (int, error)
+	// Pause, if set, pauses the broker for the approver user
+	// (broker.Service.Pause): /pause calls it. It returns the text of the
+	// answer, or "" when it sent an alert to every approver. Resume ends
+	// the pause, after a tap on the button that /resume sends, and returns
+	// the text of the answer to the tap. Paused says whether the broker is
+	// paused, and since when: "" or a text such as " since 12:00" (DESIGN.md
+	// section 8, "The pause"). All three are set, or none. Run calls them
+	// from its own goroutine.
+	Pause  func(user int64) string
+	Resume func(user int64) string
+	Paused func() (since string, paused bool)
 }
 
 // Approver is the Telegram approver: an approval.Approver. Make it with
@@ -169,6 +180,9 @@ type Approver struct {
 	log        *slog.Logger
 	foreignTap func(audit.ForeignTap)
 	revokeAll  func() (int, error)
+	pause      func(user int64) string
+	resume     func(user int64) string
+	paused     func() (string, bool)
 	now        func() time.Time // the clock of the limits; read with mu held; tests replace it
 
 	running atomic.Bool // Run runs
@@ -206,6 +220,12 @@ type Approver struct {
 	// one.
 	allKey string
 	allMsg approval.MessageID
+	// resumeKey and resumeMsg are the same for the button of the newest
+	// answer to /resume. A /pause ends it too. pauseReplies holds when the
+	// newest answers to /pause and /resume were sent.
+	resumeKey    string
+	resumeMsg    approval.MessageID
+	pauseReplies []time.Time
 	// reports counts the reports of refused taps of other users in the
 	// current minute, ownReports those of the first approver's own taps,
 	// and moreReports those of each other approver of user_ids. Each is a
@@ -392,6 +412,9 @@ func newApprover(cfg config.Telegram, opts Options, read func(string) ([]byte, e
 		log:         logger,
 		foreignTap:  opts.ForeignTap,
 		revokeAll:   opts.RevokeAll,
+		pause:       opts.Pause,
+		resume:      opts.Resume,
+		paused:      opts.Paused,
 		now:         time.Now,
 		sent:        make(map[approval.MessageID]*sentMessage),
 		listed:      make(map[int64][]time.Time),

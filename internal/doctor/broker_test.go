@@ -50,6 +50,7 @@ func goodBroker() BrokerEnv {
 		ReadDir:        func(string) ([]string, error) { return nil, fs.ErrNotExist },
 		SystemdVersion: func() (string, error) { return "systemd 255 (255.4-1ubuntu8)\n+PAM", nil },
 		Service:        func() (string, []string, error) { return "active", nil, nil },
+		Paused:         func(string) (string, bool) { return "", false },
 	}
 }
 
@@ -238,6 +239,9 @@ func TestBrokerFails(t *testing.T) {
 				return "failed", []string{"a", "b", "c", "d", "e", "nodkey broker: listen: bind: address in use\x1b[31m"}, nil
 			}
 		}, "(failed); journal: b; journal: c; journal: d; journal: e; journal: nodkey broker: listen: bind: address in use?[31m", nil},
+		{"paused", "pause", func(e *BrokerEnv) {
+			e.Paused = func(log string) (string, bool) { return " since noon", log == "/var/lib/nodkey/audit.log" }
+		}, "the broker is paused since noon", nil},
 		{"no systemd", "service", func(e *BrokerEnv) {
 			e.Service = func() (string, []string, error) { return "", nil, errors.New("no bus") }
 		}, "cannot get the state", nil},
@@ -291,5 +295,15 @@ func TestBrokerAccessWarning(t *testing.T) {
 	// Without a section in the old form, no warning.
 	if c := Run(BrokerChecks(goodBroker())).Checks[0]; strings.Contains(c.Detail, "warning") {
 		t.Errorf("config check %+v; want no warning", c)
+	}
+}
+
+// A caller that does not read the pause file, such as a test of the setup,
+// gets no check of the pause: never an answer that the broker is not paused.
+func TestBrokerChecksWithoutPause(t *testing.T) {
+	for _, c := range BrokerChecks(BrokerEnv{}) {
+		if c.Name == "pause" {
+			t.Error("a pause check without a way to read the pause")
+		}
 	}
 }

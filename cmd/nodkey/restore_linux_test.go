@@ -115,7 +115,7 @@ func TestRestoreNoHead(t *testing.T) {
 	if err := os.Remove(path + audit.HeadSuffix); err != nil {
 		t.Fatal(err)
 	}
-	r := restoreGrants(nil, path, time.Now())
+	r := restoreGrants(nil, path, time.Now(), false)
 	if !r.barrier || r.cause != "" || r.err != nil || r.notice() != "" {
 		t.Fatalf("restoreGrants = %+v; want a barrier, no cause and no notice", r)
 	}

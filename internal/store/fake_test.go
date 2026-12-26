@@ -352,7 +352,12 @@ func fakeOverride(home string, step fakeStep) int {
 			return 99
 		}
 		pids := strconv.Itoa(os.Getpid()) + " " + strconv.Itoa(child.Process.Pid) + "\n"
-		if err := os.WriteFile(filepath.Join(home, fakePIDsFile), []byte(pids), 0o600); err != nil { //nolint:gosec // G703: the fake writes only in the home directory that its test made.
+		// Under its name only when it is complete: a test waits for the name.
+		file := filepath.Join(home, fakePIDsFile)
+		if err := os.WriteFile(file+".new", []byte(pids), 0o600); err != nil { //nolint:gosec // G703: the fake writes only in the home directory that its test made.
+			return 99
+		}
+		if err := os.Rename(file+".new", file); err != nil { //nolint:gosec // G703: as above.
 			return 99
 		}
 	}

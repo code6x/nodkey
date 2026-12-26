@@ -3534,7 +3534,8 @@ lines with ✅: they come from the broker. The lines below
 The command prints how many characters the secret has, never the value.
 
 nodkey never prints a value. The value goes only into the environment of
-the one command. For real work, the agent runs, for example:
+the one command (or into a private file for it, see "A tool that wants a
+file" below). For real work, the agent runs, for example:
 
 ```sh
 nodkey run --secret GH_TOKEN=github-token --reason "publish the release the user asked for" \
@@ -3611,7 +3612,8 @@ name `nodkey`. Use this only where the parent check is a convenience,
 not a security boundary.
 
 A masked command gets nodkey's stdin, and its stdout and stderr are
-pipes to nodkey. nodkey opens no other file descriptor for it, but it
+pipes to nodkey. nodkey opens no other file descriptor for it, except the
+file of each `--secret-file` (see "A tool that wants a file" below), but it
 does not close the ones that it got: a descriptor that you pass to
 `nodkey run`, such as fd 3, reaches the command too.
 
@@ -3730,6 +3732,56 @@ check that fails before a message, such as a host that is not in
 `known_hosts`, prints `denied by a rule of the broker; no prompt was
 sent`. Plain `denied` comes after the `waiting for approval` line: the
 person denied it, or nobody answered in time.
+
+### A tool that wants a file: nodkey run --secret-file
+
+Some tools read a secret only from a file, for example a kubeconfig. Put
+the whole text file into the store as one secret, at most 64 KiB, and use
+`--secret-file` in place of `--secret`:
+
+```sh
+nodkey run --secret-file KUBECONFIG=kubeconfig -- kubectl get pods
+```
+
+`KUBECONFIG` then holds the path of a private file, such as
+`/proc/self/fd/100`. The message shows `as: KUBECONFIG (file)`. When a tool
+takes the path as an option, use a shell:
+
+```sh
+nodkey run --secret-file KEY=signing-key -- sh -c 'cosign sign --key "$KEY" IMAGE'
+```
+
+Things to know:
+
+- **The file is only in memory.** It has no name in any directory, and it
+  is gone when the command and the programs that it started have ended.
+  After a crash or `kill -9` of the command, nothing is left. If `kill -9`
+  ends only nodkey, the command can go on, and it keeps its file until it
+  ends. The memory can go to swap: use encrypted swap or none.
+- **Only text.** A value with a NUL byte is refused, so a binary file, such
+  as a Java keystore, does not work.
+- **It is read-only.** A tool that wants to change its file, such as
+  `kubectl config set-context`, gets an error.
+- **Every program that the command starts gets the open file**, also with an
+  empty environment (`env -i`), where a variable does not go, or as another
+  user (`setpriv --reuid`). Only the path is closed to another user, not the
+  open file. If the tool can read a variable, use `--secret`.
+- **Some programs close inherited files**, and then they or the programs that
+  they start say "No such file or directory": `ssh` (use `nodkey ssh-agent`
+  for SSH keys), `sudo`, Python's `subprocess` without `close_fds=False`, and
+  Java's `ProcessBuilder`. A container does not see the file either.
+- **Some variables are refused** (exit 64), such as `INPUTRC` or `MAKEFILES`:
+  their program runs the file, or prints parts of it. The list is in
+  [DESIGN.md section 5](../DESIGN.md#variable-names-that-the-broker-refuses).
+- **The mask covers only the whole content.** If the tool may print a part
+  of the file, such as a token, the agent sees that part.
+- **`cannot make a private file in memory` (exit 69)** means that this system
+  has no such file. nodkey never writes a secret to the disk in its place.
+  `--secret-file` needs Linux on amd64 or arm64, with `/proc`, a limit
+  of open files (`ulimit -n`) over 132, and a file size limit (`ulimit -f`)
+  of 64 KiB or more. Nobody was asked.
+- The broker must know `--secret-file` too: update the broker first
+  (section 2).
 
 ### A 2FA code for a CLI tool: nodkey run --totp
 

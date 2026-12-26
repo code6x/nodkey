@@ -1612,3 +1612,33 @@ func TestCheckFilesAs(t *testing.T) {
 	// A skipped file is not checked, but a store's program still is.
 	checkError(t, b.CheckFilesAs(self+1, inCreds), "program", "")
 }
+
+// TestPauseFileIsNoOtherFile: /pause writes and /resume removes the files
+// next to the audit log, so a key with such a name does not load.
+func TestPauseFileIsNoOtherFile(t *testing.T) {
+	for _, name := range []string{"audit.jsonl.paused", "audit.jsonl.paused.new"} {
+		e := newBrokerEnv(t)
+		path := e.write(t, edit{"{{dir}}/audit.jsonl", "{{dir}}/audit.jsonl"})
+		b, err := LoadBroker(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Link(b.TLSKey, filepath.Join(filepath.Dir(b.AuditLog), name)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadBroker(path); err == nil || !strings.Contains(err.Error(), "tls_key: is the file ") ||
+			!strings.Contains(err.Error(), name) {
+			t.Errorf("%s: error %v", name, err)
+		}
+		// The pause file itself is no problem.
+		if err := os.Remove(filepath.Join(filepath.Dir(b.AuditLog), name)); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(filepath.Dir(b.AuditLog), name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadBroker(path); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

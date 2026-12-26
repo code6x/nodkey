@@ -508,12 +508,12 @@ func emptyKeyboard() inlineKeyboard {
 // The parts of updates that this package reads. Other fields are ignored.
 type (
 	// update is one update from getUpdates. Button presses
-	// (callback_query) and messages (for /grants and /id) are asked for.
+	// (callback_query) and messages (for the commands) are asked for.
 	update struct {
 		UpdateID      int64          `json:"update_id"`
 		CallbackQuery *callbackQuery `json:"callback_query"`
-		// Message is a message to the bot. Only the commands /grants and
-		// /id are read from it.
+		// Message is a message to the bot. Only the commands /grants,
+		// /id, /pause and /resume are read from it.
 		Message *message `json:"message"`
 		// malformed: the update does not have the expected form. Only its
 		// ID is kept.
