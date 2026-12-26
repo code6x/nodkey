@@ -41,10 +41,11 @@ func isCommand(s, name string) bool {
 	return s == name || strings.HasPrefix(s, name+"@") && !strings.ContainsAny(s, " \t\n")
 }
 
-// command handles a message to the bot. Two commands get an answer, each
+// command handles a message to the bot. Four commands get an answer, each
 // only in the private chat with the person who sent it: /id from anyone
-// (tellID), and /grants from an approver. Every other message is ignored,
-// and so is a command over its limit. Nothing else is said to others.
+// (tellID), and /grants, /pause and /resume (pause.go) from an approver.
+// Every other message is ignored, and so is a command over its limit, but
+// never a /pause. Nothing else is said to others.
 func (a *Approver) command(ctx context.Context, m *message) {
 	if m.Chat.Type != "private" || m.Chat.ID != m.From.ID || m.From.ID <= 0 || m.From.IsBot {
 		return
@@ -53,7 +54,10 @@ func (a *Approver) command(ctx context.Context, m *message) {
 		a.tellID(ctx, m.From.ID)
 		return
 	}
-	if !a.isApprover(m.From.ID) || !isCommand(m.Text, "/grants") {
+	if !a.isApprover(m.From.ID) {
+		return
+	}
+	if a.pauseCommand(ctx, m) || !isCommand(m.Text, "/grants") {
 		return
 	}
 	a.mu.Lock()
@@ -66,6 +70,11 @@ func (a *Approver) command(ctx context.Context, m *message) {
 	if err != nil {
 		a.log.LogAttrs(ctx, slog.LevelWarn, "telegram: cannot show the standing grants", slog.Any("error", err))
 		return
+	}
+	if a.paused != nil {
+		if since, on := a.paused(); on {
+			t.write("\n\n⏸ The broker is paused" + since + ": it refuses every request.")
+		}
 	}
 	params := sendMessageParams{
 		ChatID:             m.From.ID,

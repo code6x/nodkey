@@ -292,6 +292,7 @@ func (rq *request) decideStanding(ctx context.Context, sr approval.StandingReque
 	}
 	rq.failCode = audit.CodeApproverFailed
 	sr.Token = hash
+	sr.Paused = rq.paused
 	res := rq.core.UseStanding(sr)
 	res, rc, ok := rq.settle(res)
 	if !ok {

@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/code6x/nodkey/internal/doctor"
 	"github.com/code6x/nodkey/internal/transport"
@@ -18,6 +19,10 @@ import (
 
 // lockPath is the lock of a running setup. /run is empty after a restart.
 const lockPath = "/run/nodkey-setup.lock"
+
+// lockWait is how long a setup waits for the lock. A killed setup has it
+// until its last write is on the disk, and its useradd until useradd ends.
+const lockWait = 5 * time.Second
 
 // tempPrefix is the start of the name of each file that is not complete
 // yet. The next setup removes what a stopped one left. Such a file holds
@@ -45,15 +50,20 @@ type Options struct {
 // stops at the first step that it cannot do, and each file is there
 // complete or not at all, so a new run goes on from there.
 func (h *Host) Make(opts Options, say func(string)) error {
-	unlock, err := h.lock()
+	lock, err := h.lock()
 	if err != nil {
 		return err
 	}
-	defer unlock()
+	defer func() {
+		// For every copy: a program that useradd left behind must not keep
+		// the next setup out. After a kill this does not run.
+		_ = syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
+		_ = lock.Close()
+	}()
 	if s := h.checkBinary(); s.State != Done {
 		return stepError(s)
 	}
-	if err := h.makeUser(say); err != nil {
+	if err := h.makeUser(lock, say); err != nil {
 		return err
 	}
 	if err := h.makeFolders(say); err != nil {
@@ -97,17 +107,23 @@ func (h *Host) Make(opts Options, say func(string)) error {
 	return h.makeUnit(unit.State, say)
 }
 
-// lock makes sure that one setup runs at a time.
-func (h *Host) lock() (unlock func(), err error) {
+// lock makes sure that one setup runs at a time. The lock holds until it is
+// unlocked, or until every copy of the file is closed.
+func (h *Host) lock() (*os.File, error) {
 	f, err := os.OpenFile(h.Root+lockPath, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return nil, errors.New("cannot open the lock file " + lockPath + "; check /run as root")
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		_ = f.Close()
-		return nil, errors.New("another nodkey setup runs; wait until it ends, then run this again")
+	for end := time.Now().Add(lockWait); ; time.Sleep(20 * time.Millisecond) {
+		if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err == nil {
+			return f, nil
+		}
+		if !time.Now().Before(end) {
+			_ = f.Close()
+			return nil, errors.New("another nodkey setup runs, or the useradd of one that was stopped; wait until it ends, " +
+				"then run this again; as root, fuser -v " + lockPath + " shows the program")
+		}
 	}
-	return func() { _ = f.Close() }, nil
 }
 
 // removeTemps removes the files and the empty folders that a stopped setup
@@ -127,14 +143,22 @@ func (h *Host) removeTemps(dir string) error {
 	return nil
 }
 
-func (h *Host) makeUser(say func(string)) error {
+func (h *Host) makeUser(lock *os.File, say func(string)) error {
 	s := h.checkUser()
 	if s.State == Missing {
 		args := []string{"--system", "--home-dir", stateDir, "--shell", "/usr/sbin/nologin", "--user-group", userName}
 		if u, _, err := h.LookupUser(userName); err == nil && u.HasGroup {
 			args = slices.Replace(args, 5, 6, "--gid", userName) // the group is there already
 		}
-		if _, err := h.Run("useradd", args, nil); err != nil {
+		// useradd goes on when the setup is killed. It gets a copy of the
+		// lock, which exec does not close, so the next setup waits for it.
+		held, err := syscall.Dup(int(lock.Fd()))
+		if err != nil {
+			return errors.New("cannot give the lock " + lockPath + " to useradd; run the setup again")
+		}
+		_, err = h.Run("useradd", args, nil)
+		_ = syscall.Close(held)
+		if err != nil {
 			s.Detail = "useradd failed"
 			return stepError(s)
 		}

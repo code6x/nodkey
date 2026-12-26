@@ -253,6 +253,10 @@ func (a *Approver) handle(ctx context.Context, u update, answer func(approval.An
 		a.revokeAllTap(ctx, tctx, q)
 		return
 	}
+	if isResume(q.Data) {
+		a.resumeTap(ctx, tctx, q)
+		return
+	}
 
 	ans, cause, sending := a.check(q)
 	if cause != "" {
