@@ -26,6 +26,17 @@ type scopeItem struct {
 	Path        string
 	SecretName  string
 	Key         string // the SHA-256 fingerprint of the SSH key
+	// The parts of a sops and of a command store. They are left out when
+	// empty, so the digest of every other grant is the one of older
+	// releases.
+	File      string   `json:",omitempty"`
+	FileKey   string   `json:",omitempty"`
+	Store     string   `json:",omitempty"`
+	Program   string   `json:",omitempty"`
+	Args      []string `json:",omitempty"`
+	TokenFile string   `json:",omitempty"`
+	TokenEnv  string   `json:",omitempty"`
+	CommandID string   `json:",omitempty"`
 }
 
 // scopeDigest returns the SHA-256, in hex, of what a grant of client for
@@ -94,8 +105,15 @@ func (c *Core) scopeItem(cfg *config.Broker, r ref) (scopeItem, bool) {
 	}
 	s, ok1 := cfg.Secrets[r.name]
 	st, ok2 := cfg.Stores[s.Store]
-	return scopeItem{Ref: "secret " + r.name, StoreType: st.Type, Server: st.Server, Vault: st.Vault, ID: s.ID, Field: s.Field,
-		TOTP: s.TOTP, Project: s.Project, Environment: s.Environment, Path: s.Path, SecretName: s.SecretName}, ok1 && ok2
+	it := scopeItem{Ref: "secret " + r.name, StoreType: st.Type, Server: st.Server, Vault: st.Vault, ID: s.ID, Field: s.Field,
+		TOTP: s.TOTP, Project: s.Project, Environment: s.Environment, Path: s.Path, SecretName: s.SecretName,
+		File: st.File, FileKey: s.FileKey, CommandID: s.CommandID}
+	if st.Type == config.StoreCommand {
+		// The id means nothing alone: the program, its arguments, its home
+		// (by the name of the store) and its token say which secret it is.
+		it.Store, it.Program, it.Args, it.TokenFile, it.TokenEnv = s.Store, st.Program, st.Args, st.TokenFile, st.TokenEnv
+	}
+	return it, ok1 && ok2
 }
 
 // sameScope reports whether each approval of lg has the digest of g, the

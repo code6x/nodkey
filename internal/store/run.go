@@ -40,7 +40,13 @@ type runner struct {
 	home      string        // the program's private home and working directory
 	timeout   time.Duration // the time limit of one run
 	waitDelay time.Duration // see deps.waitDelay
-	bwPath    string        // the PATH of bw; empty for bws
+	bwPath    string        // the PATH of bw; empty for the others
+	check     string        // what hint says for a sops or a command store; empty for bws and bw
+	// checkProgram checks program before each run, as at the start.
+	checkProgram func(path string) error
+	// checkPath checks bwPath and the node in it before each run, as at the
+	// start; nil for the others.
+	checkPath func() error
 }
 
 // hint is the fixed end of the error of a failed run. It is never an
@@ -48,6 +54,9 @@ type runner struct {
 // logout (they end the broker's session), not bws secret get (it prints a
 // secret), and never a token as an argument.
 func (r *runner) hint() string {
+	if r.check != "" {
+		return r.check
+	}
 	if r.bwPath != "" {
 		return fmt.Sprintf("to check the login, run as the broker's user: env -i -C %s HOME=%s PATH=%s %s status; never bw unlock, lock or logout", r.home, r.home, r.bwPath, r.program)
 	}
@@ -76,14 +85,28 @@ func (r *runner) run(ctx context.Context, step string, args, env []string) ([]by
 // killed too, in case the program left a process behind. If the broker
 // ends during the run, the program gets SIGKILL (see setProcessGroup).
 //
+// The program must pass checkProgram right before the run. The start and a
+// reload check it too, but root can replace it while the broker runs, with a
+// mode that lets a group change it. Only root and the broker's user can swap
+// it between this check and the run: the directories on the way pass too. The
+// same holds for the PATH of bw and the node in it (checkPath).
+//
 // Errors give a fixed text, and the exit code or the signal, never the
 // output. A run fails when the program exits with a code that is not 0,
-// when it takes longer than the time limit, when it writes more than
-// maxStdout or maxStderr, when it leaves a process that holds its output
+// when it or its output takes longer than the time limit, when it writes more
+// than maxStdout or maxStderr, when it leaves a process that holds its output
 // open, and when ctx ends, even after the program has finished.
 func (r *runner) runProgram(ctx context.Context, step string, args, env []string) ([]byte, error) {
 	if !supported {
 		return nil, fmt.Errorf("store %q: %s: %w: %w", r.store, step, ErrStart, errors.ErrUnsupported)
+	}
+	if err := r.checkProgram(r.program); err != nil {
+		return nil, fmt.Errorf("store %q: %s: program: %w", r.store, step, err) // the error names the path
+	}
+	if r.checkPath != nil {
+		if err := r.checkPath(); err != nil {
+			return nil, fmt.Errorf("store %q: %s: %w", r.store, step, err) // the error names the directory
+		}
 	}
 	runCtx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
@@ -121,7 +144,9 @@ func (r *runner) runProgram(ctx context.Context, step string, args, env []string
 		// in use, so the signal reaches only that group.
 		_ = killProcessGroup(cmd.Process)
 	}
-	if err == nil && !stdout.over && !stderr.over && ctx.Err() == nil {
+	// The time can be up with no error from Run: when the program ended in
+	// time, but a process that it left wrote the rest later.
+	if err == nil && !stdout.over && !stderr.over && ctx.Err() == nil && runCtx.Err() == nil {
 		return stdout.buf, nil
 	}
 	stdout.clear()

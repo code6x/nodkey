@@ -115,7 +115,7 @@ nkp_host_parts() {
 			nkp_ok="$nkp_ok|^⚠ \\[telegram\\] names: (approver [0-9]+ has no name now \\(was $nkp_n\\)|the name of approver [0-9]+ has spaces or letters that do not show)\$"
 	fi
 	if printf '%s\n' "$nkp_diff" | LC_ALL=C grep -Eq '^⚠ store ".*": new store ' && nkp_goes_back "$2"; then
-		nkp_ok="$nkp_ok|^⚠ store $nkp_n: new store of type $nkp_n\$"
+		nkp_ok="$nkp_ok|^⚠ store $nkp_n: new store of type $nkp_n(, (file|program) \".*)?\$"
 	fi
 	# grep -v exits with 1 only when every line is in the list, and grep
 	# with 1 only when no line is cut. Any other exit is a refusal.

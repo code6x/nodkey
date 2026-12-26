@@ -125,7 +125,8 @@ You need:
   requests.
 - **A store for the secret values**: Bitwarden Secrets Manager (`bws`),
   a separate account of the Bitwarden Password Manager (`bw`), a vault
-  of 1Password (`1password`), or a project of Infisical (`infisical`). If
+  of 1Password (`1password`), a project of Infisical (`infisical`), a file
+  encrypted with sops (`sops`), or a program of your own (`command`). If
   you use nodkey only for SSH logins, you need no store.
 
 The broker host is the root of trust. Root on it, or a copy of its
@@ -890,7 +891,10 @@ a token or the master password from the broker, so it must be the real
 program, and nobody else may change it. A `1password` store runs no
 program: see [1password](#1password-a-vault-only-for-nodkey). Nor does an
 `infisical` store: see
-[infisical](#infisical-a-project-only-for-nodkey).
+[infisical](#infisical-a-project-only-for-nodkey). A `sops` store reads an
+encrypted file with `sops`, and a `command` store runs a program that you
+choose: see [sops](#sops-an-encrypted-file) and
+[command](#command-your-own-program).
 
 ### Where bws and bw come from
 
@@ -903,15 +907,15 @@ program: see [1password](#1password-a-vault-only-for-nodkey). Nor does an
   below. Check each download.
 - Install them owned by root, with mode `0755`, in a directory that only
   root can write to, such as `/usr/local/bin`. The broker checks this at
-  start: the program and every directory on the way to it must be owned
-  by root (or by `nodkey`), and group and others must not be able to
-  write to them.
+  start, and again before each run: the program and every directory on the
+  way to it must be owned by root (or by `nodkey`), and group and others
+  must not be able to write to them.
 - A `bw` from npm is a Node.js script. The broker runs `bw` with
   `PATH=/usr/local/bin:/usr/bin:/bin`, and the script starts the `node`
   that it finds there. That `node` must be owned by root, below
   directories that only root can write to, also after its links. The
-  broker checks this at start. A `node` from nvm in a home directory is
-  not found there.
+  broker checks this at start, and again before each run. A `node` from
+  nvm in a home directory is not found there.
 - There must be no directory named `bw-data` next to `bw`, next to the
   file that `bw` links to, or next to that `node`. With it, bw keeps its
   login and its copy of the vault there, not in the home directory of
@@ -1316,6 +1320,118 @@ yet (decided 2026-11-28, issue #127). So these points are not proven:
 Before you rely on it, run check 17 of
 [docs/manual-telegram-test.md](manual-telegram-test.md) with a throwaway
 project, and write the results in a new issue.
+
+### sops: an encrypted file
+
+A `sops` store reads secrets from one file that
+[sops](https://github.com/getsops/sops) encrypted to an age key. Use sops
+3.9 or newer from its official release, checked and installed as
+[bws](#where-bws-and-bw-come-from): owned by root, mode `0755`.
+
+1. Make an age key only for this file, on the broker host, as root. The
+   command prints the public key, and the private key goes only into the
+   credential:
+
+   ```sh
+   age-keygen | systemd-creds encrypt --with-key="$WITH_KEY" --name=sops-age-key - /etc/nodkey/credentials/sops-age-key.cred
+   ```
+
+   Keep a second age key of your own, away from this host, and encrypt the
+   file to both. Without it, a lost broker host means a lost file.
+2. Encrypt the file to the public keys, on a trusted computer
+   ([section 1](#where-you-do-the-setup)):
+
+   ```sh
+   sops encrypt --age "$BROKER_PUBLIC_KEY,$MY_PUBLIC_KEY" secrets.yaml > secrets.enc.yaml
+   ```
+
+3. Copy only `secrets.enc.yaml` to `/etc/nodkey/` on the broker host, owned
+   by root with mode `0644`. Do not make it a credential of the unit: the
+   broker refuses a `file` in `${CREDENTIALS_DIRECTORY}`. It is encrypted, so
+   anyone may read it.
+4. Add
+   `LoadCredentialEncrypted=sops-age-key:/etc/nodkey/credentials/sops-age-key.cred`
+   to the unit ([section 8](#8-the-systemd-unit)), and the store to the
+   config ([section 7](#7-the-config-file)):
+
+   ```toml
+   [store.files]
+   type = "sops"
+   program = "/usr/local/bin/sops"
+   file = "/etc/nodkey/secrets.enc.yaml"
+   age_key_file = "${CREDENTIALS_DIRECTORY}/sops-age-key"
+
+   [secret.db-password]
+   store = "files"
+   key = "db/password"     # password: in db:
+   access = ["laptop"]
+   ```
+
+Things to know:
+
+- `key` must name one text. Write a number in quotes in the file
+  (`port: "5432"`). A name with a space or a `/` in it does not work.
+- The broker reads the file again for each request. A new file needs no
+  reload. `config-diff` does not show a change of the file. So when a tool of
+  yours copies the file from a git repo, read each change of it first: who
+  can change that repo can also put a copy of one file in place of another
+  one, and then its secrets follow the rules of the other one.
+- Only UTF-8 text works. Store binary data as base64 text.
+- Only age keys work, not PGP or a cloud key service.
+- Each fetch opens the whole file in the memory of the broker. Put only
+  secrets for nodkey into it.
+
+### command: your own program
+
+A `command` store runs a program that prints one secret to stdout, for
+example the CLI of another password manager, or a small script. The program
+runs as the broker's user and can read what the broker can read. So use
+only a program that you trust as much as nodkey.
+
+```toml
+[store.tool]
+type = "command"
+program = "/usr/local/bin/get-secret"
+args = ["show", "{id}"]                            # {id} is the id below
+token_file = "${CREDENTIALS_DIRECTORY}/tool-token" # optional, with token_env
+token_env = "TOOL_TOKEN"
+
+[secret.tool-secret]
+store = "tool"
+id = "infra/db"
+access = ["laptop"]
+```
+
+The rules for the program:
+
+- It is owned by root, and only root can change it (mode `0755`).
+- It prints only the secret, and exits with 0. nodkey cuts one line break
+  at the end. When it does not find the secret, it must exit with another
+  code: nodkey cannot check that the answer is the right secret.
+- It gets only `HOME`, its own directory (`/var/lib/nodkey/stores/tool`
+  here), and the token in `token_env`. There is no `PATH`: in a script, call
+  each program by its absolute path. There is no shell and no terminal, so
+  it cannot ask for a password.
+- It takes the `id` only as the name of a secret. Do not use a program
+  that reads the file of that name, such as `cat`: a change of the `id` in
+  the config could then hand out any file that the broker can read.
+- An `id` cannot start with `-` or `@` or end with `/`, and no part between
+  two `/` can be empty, `.` or `..`. So an address such as `op://vault/item`
+  is no `id`: use `vault/item`, and let a small script put `op://` before it.
+- When the program knows one secret by two names, such as a name and a UUID,
+  nodkey cannot see that they are the same. If you use both, set `strong` on
+  both, and `ask = "never"` on at most one of them.
+- When the token chooses the account, such as one token for prod and one for
+  dev, and you keep the tokens in a config repo, set
+  [`credential_signers`](#credentials-from-the-config-repo). Else a commit
+  can put a copy of the prod token in place of the dev token, and the prod
+  secret comes out under the rule of the dev secret.
+- It has 30 seconds and 1 MiB of output.
+- Never put a secret into `args`: other users of the host can see the
+  arguments of a program. Use `token_file`, a credential as for bws.
+
+When a request fails, the journal has the exit code, never the output:
+`store "tool": the program of the store: the program failed (exit code 1)`.
 
 ### bw: a separate Bitwarden account
 
@@ -1797,16 +1913,21 @@ its TLS key. Make that key on the agent machine first
 each message as `machine:`.
 
 **`[store.NAME]`.** `type` is `bws` with a `token_file`, `bw` with a
-`password_file`, `1password` with a `vault` and a `token_file`, or
-`infisical` with a `server`, a `client_id` and a `client_secret_file`.
+`password_file`, `1password` with a `vault` and a `token_file`, `infisical` with a `server`, a `client_id` and a `client_secret_file`,
+`sops` with a `file` and an `age_key_file`
+([sops](#sops-an-encrypted-file)), or `command` with `args`, a `token_file`
+and a `token_env`, all optional ([command](#command-your-own-program)).
 `program` is the absolute path of the program; a `1password` or
-`infisical` store has none.
+`infisical` store has none. Each path of a `sops` or `command` store has at
+most 498 characters (500 with the quotes of `config-diff`), and fewer when it
+has other characters than plain ASCII.
 
 **`[secret.NAME]`.** The name is what the client asks for, and what the
 message shows. `store` names a store section, and `id` is the UUID of
 the item in that store (for `1password`, the 26-character ID of the
 item, and `field` may name the field; for `infisical`, no `id`, but
-`project`, `environment`, `path` and `name`). `access` lists the
+`project`, `environment`, `path` and `name`; for `sops`, no `id`, but
+`key`; for `command`, `id` is what the program gets). `access` lists the
 `[access.*]` blocks that may ask for it.
 
 **`[key.NAME]`.** `file` is the credential with the SSH key. `access`
@@ -1929,8 +2050,8 @@ To check a new config before you copy it to `/etc/nodkey/`, such as in
 CI, put `broker.toml` and `known_hosts` in one directory and use
 `--files`. It reads `known_hosts` from that directory, by the base name
 of its path in the config, and not from `/etc/nodkey/`. It does not check the files of the broker host then:
-the TLS key, the token and key files, the store programs and the audit
-log. In CI, run it as the user of the job:
+the TLS key, the token and key files, the store programs, the encrypted
+file of a `sops` store and the audit log. In CI, run it as the user of the job:
 
 ```sh
 nodkey broker check --files ./broker-config

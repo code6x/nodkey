@@ -255,6 +255,41 @@ func TestPullgateGateNormal(t *testing.T) {
 	}
 }
 
+// TestPullgateRemovedToolStoreRollback: a rollback brings back a sops and
+// a command store too. config-diff says more about these two, and shows
+// also the longest one in full: a rollback refuses a line that is cut.
+func TestPullgateRemovedToolStoreRollback(t *testing.T) {
+	for name, keys := range map[string]string{
+		"sops": "program = \"/usr/local/bin/sops\"\nfile = \"/etc/nodkey/s.enc.yaml\"\n" +
+			"age_key_file = \"${CREDENTIALS_DIRECTORY}/sops-age-key\"\n",
+		"command": "program = \"/usr/local/bin/tool\"\nargs = [\"show\", \"a \\\"b\\\"\", \"{id}\"]\n" +
+			"token_file = \"${CREDENTIALS_DIRECTORY}/tool-token\"\ntoken_env = \"TOOL_TOKEN\"\n",
+		"command, long": "program = \"/" + strings.Repeat("p", 497) + "\"\nargs = [\"{id}\", \"" + strings.Repeat("a", 250) + "\", \"" +
+			strings.Repeat("b", 250) + "\"]\ntoken_file = \"/" + strings.Repeat("t", 497) + "\"\ntoken_env = \"TOOL_TOKEN\"\n",
+		"sops, two spaces": "program = \"/usr/local/bin/sops  \u0441\"\nfile = \"/etc/nodkey/s  1.enc.yaml\"\n" +
+			"age_key_file = \"${CREDENTIALS_DIRECTORY}/sops-age-key\"\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			typ, _, _ := strings.Cut(name, ",")
+			with := [2]string{"[secret.github-token]", "[store.spare]\ntype = \"" + typ + "\"\n" + keys + "\n[secret.github-token]"}
+			e := newPGEnv(t)
+			pgWrite(t, filepath.Join(e.etc, "broker.toml"), e.pgConfig(t, with))
+			old := e.pgTree(t, "old", e.pgConfig(t, with))
+			if code, out := e.run(t, "apply.sh", e.pgTree(t, "new", e.pgConfig(t)), old); code != 0 {
+				t.Fatalf("the commit that removes the store: exit %d:\n%s", code, out)
+			}
+			back := e.pgTree(t, "back", e.pgConfig(t, with))
+			if code, out := e.run(t, "check.sh", back, ""); code == 0 {
+				t.Errorf("a new commit may add the store:\n%s", out)
+			}
+			e.extra, e.rollback = []string{"PULLGATE_OLD_SHA=" + pgCommit}, true
+			if code, out := e.run(t, "apply.sh", back, ""); code != 0 {
+				t.Errorf("the rollback: exit %d:\n%s", code, out)
+			}
+		})
+	}
+}
+
 // TestPullgateRemovedStoreRollback: a rollback brings a store back that
 // the failed commit removed, but only when it takes back this very commit,
 // over the very files that it installed, to the very files that were live

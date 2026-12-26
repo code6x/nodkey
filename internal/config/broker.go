@@ -283,14 +283,20 @@ const (
 	// Auth, through the Infisical Go SDK; uses Store.Server,
 	// Store.ClientID and Store.ClientSecretFile, and no program.
 	StoreInfisical StoreType = "infisical"
+	// StoreSOPS is a file that sops encrypted to an age key; uses
+	// Store.File and Store.AgeKeyFile.
+	StoreSOPS StoreType = "sops"
+	// StoreCommand is a program of the owner's choice, which prints one
+	// value; uses Store.Args, and Store.TokenFile with Store.TokenEnv.
+	StoreCommand StoreType = "command"
 )
 
 // Store is a [store.NAME] section: where secret values live.
 type Store struct {
 	Name         string
 	Type         StoreType
-	Program      string // the bws or bw program; empty for StoreOnePassword
-	TokenFile    string // StoreBWS: the machine account token; StoreOnePassword: the service account token
+	Program      string // the bws, bw or sops program, or the one of StoreCommand; empty for StoreOnePassword and StoreInfisical
+	TokenFile    string // StoreBWS: the machine account token; StoreOnePassword: the service account token; StoreCommand: its token, or empty
 	PasswordFile string // StoreBW only: the master password
 	Vault        string // StoreOnePassword only: the vault's ID
 	// Server is the Infisical server, an https URL without a "/" at the
@@ -302,6 +308,16 @@ type Store struct {
 	// ClientSecretFile holds the client secret of the machine identity:
 	// StoreInfisical only.
 	ClientSecretFile string
+	// File is the encrypted file, and AgeKeyFile holds the age identity
+	// that opens it: StoreSOPS only.
+	File       string
+	AgeKeyFile string
+	// Args are the arguments of the program, with IDArg once, for the id of
+	// the secret: StoreCommand only.
+	Args []string
+	// TokenEnv is the variable in which the program gets the content of
+	// TokenFile, or empty: StoreCommand only.
+	TokenEnv string
 }
 
 // Secret is a [secret.NAME] section.
@@ -319,6 +335,12 @@ type Secret struct {
 	Environment string // the environment's slug, such as "prod"
 	Path        string // the folder, such as "/" or "/ci"
 	SecretName  string // the secret's name (its key in Infisical), from the key "name"
+	// FileKey is the place of the value in the file of a sops store, such
+	// as "db/password", from the key "key". ID is empty then.
+	FileKey string
+	// CommandID is the id of a secret of a command store. ID is empty then:
+	// it is not an ID of an item that another store knows.
+	CommandID string
 	// Clients and Rule are the old form (deprecated): clients and the rule
 	// keys on the section. Access is the new form: the blocks of access =
 	// [...]. A section has one of them; use Row, never the fields alone.
@@ -410,6 +432,11 @@ type (
 		Server       *string `toml:"server"`
 		ClientID     *string `toml:"client_id"`
 		ClientSecret *string `toml:"client_secret_file"`
+		// The keys of a sops and of a command store.
+		File       *string   `toml:"file"`
+		AgeKeyFile *string   `toml:"age_key_file"`
+		Args       *[]string `toml:"args"`
+		TokenEnv   *string   `toml:"token_env"`
 	}
 	secretSection struct {
 		Store string  `toml:"store"`
@@ -421,6 +448,7 @@ type (
 		Environment *string   `toml:"environment"`
 		Path        *string   `toml:"path"`
 		SecretName  *string   `toml:"name"`
+		Key         *string   `toml:"key"` // of a secret of a sops store
 		Clients     []string  `toml:"clients"`
 		Access      *[]string `toml:"access"`
 		ruleKeys
@@ -1037,12 +1065,19 @@ func (b *Broker) addStores(m map[string]storeSection) error {
 			st.TokenFile, err = storeFile(sec, st.Type, "token_file", s.TokenFile, "password_file", s.PasswordFile)
 		case StoreInfisical:
 			st.ClientSecretFile, err = storeFile(sec, st.Type, "client_secret_file", s.ClientSecret, "token_file", s.TokenFile)
+		case StoreSOPS:
+			err = sopsStore(sec, s, &st)
+		case StoreCommand:
+			err = commandStore(sec, s, &st)
 		case "":
-			err = fmt.Errorf(`%s: is missing; use "bws", "bw", "1password" or "infisical"`, place(sec, "type"))
+			err = fmt.Errorf(`%s: is missing; use "bws", "bw", "1password", "infisical", "sops" or "command"`, place(sec, "type"))
 		default:
-			err = fmt.Errorf(`%s: must be "bws", "bw", "1password" or "infisical"`, place(sec, "type"))
+			err = fmt.Errorf(`%s: must be "bws", "bw", "1password", "infisical", "sops" or "command"`, place(sec, "type"))
 		}
 		if err != nil {
+			return err
+		}
+		if err := checkToolKeys(sec, s, st.Type); err != nil {
 			return err
 		}
 		if st.Type != StoreInfisical {
@@ -1081,6 +1116,9 @@ func (b *Broker) addStores(m map[string]storeSection) error {
 			return fmt.Errorf("%s: is not allowed with type = %q", place(sec, "vault"), st.Type)
 		}
 		if st.Program, err = parsePath(sec, "program", s.Program); err != nil {
+			return err
+		}
+		if err := checkToolPaths(sec, st); err != nil {
 			return err
 		}
 		b.Stores[name] = st
@@ -1259,6 +1297,9 @@ func (b *Broker) addSecrets(m map[string]secretSection) error {
 		if s.TOTP != nil && b.Stores[s.Store].Type != StoreBW {
 			return fmt.Errorf(`%s: is allowed only with a store of type = "bw"`, place(sec, "totp"))
 		}
+		if s.Key != nil && b.Stores[s.Store].Type != StoreSOPS {
+			return fmt.Errorf(`%s: is allowed only with a store of type = "sops"`, place(sec, "key"))
+		}
 		if b.Stores[s.Store].Type == StoreInfisical {
 			inf, err := infisicalSecret(sec, s)
 			if err != nil {
@@ -1276,6 +1317,16 @@ func (b *Broker) addSecrets(m map[string]secretSection) error {
 			if k.v != nil {
 				return fmt.Errorf(`%s: is allowed only with a store of type = "infisical"`, place(sec, k.key))
 			}
+		}
+		if st := b.Stores[s.Store]; st.Type == StoreSOPS || st.Type == StoreCommand {
+			tool, err := toolSecret(sec, s, st)
+			if err != nil {
+				return err
+			}
+			if err := b.addSecret(name, sec, s, tool, never, toolItem(tool, st)); err != nil {
+				return err
+			}
+			continue
 		}
 		if s.ID == "" {
 			return fmt.Errorf("%s: is missing", place(sec, "id"))
@@ -1352,7 +1403,12 @@ func (b *Broker) addSecret(name, sec string, s secretSection, secret Secret, nev
 	}
 	if nevers > 0 {
 		key, what := "id", "item ID"
-		if secret.ID == "" {
+		switch {
+		case secret.FileKey != "":
+			key, what = "key", "value in the file"
+		case secret.CommandID != "":
+			what = "id of the program"
+		case secret.ID == "":
 			key, what = "name", "secret in Infisical"
 		}
 		if other, ok := never[item]; ok {
@@ -1583,6 +1639,12 @@ func (b *Broker) PrivateFiles() ([]PrivateFile, error) {
 			private = append(private, PrivateFile{Where: place(sec, "password_file"), Path: s.PasswordFile})
 		case StoreInfisical:
 			private = append(private, PrivateFile{Where: place(sec, "client_secret_file"), Path: s.ClientSecretFile})
+		case StoreSOPS:
+			private = append(private, PrivateFile{Where: place(sec, "age_key_file"), Path: s.AgeKeyFile})
+		case StoreCommand:
+			if s.TokenFile != "" {
+				private = append(private, PrivateFile{Where: place(sec, "token_file"), Path: s.TokenFile})
+			}
 		default:
 			return nil, fmt.Errorf("config %s: %s: unknown store type", b.Path, sec)
 		}
@@ -1643,7 +1705,45 @@ func (b *Broker) CheckFilesAs(self uint32, skip func(path string) bool) error {
 	}
 	// ReadConfigFile checked the config file and known_hosts when they were
 	// read. Here they are only found again, the same way.
-	for _, f := range []struct{ where, path string }{{"the config file", b.Path}, {"known_hosts", b.KnownHostsFile}} {
+	open := []struct{ where, path string }{{"the config file", b.Path}, {"known_hosts", b.KnownHostsFile}}
+	type sopsFile struct {
+		where, path string
+		fi          fs.FileInfo
+	}
+	var sopsFiles []sopsFile
+	for _, name := range slices.Sorted(maps.Keys(b.Stores)) {
+		s := b.Stores[name]
+		if s.Type != StoreSOPS || skip(s.File) {
+			continue
+		}
+		where := place(sectionName("store", name), "file")
+		if err := checkConfigFileAs(s.File, self); err != nil {
+			return fmt.Errorf("config %s: %s: %w", b.Path, where, err)
+		}
+		// Two paths of one file, such as a link, would hide from the checks
+		// of "never" and strong rules that two sections reach one value. So
+		// would two credentials: a commit can make one a copy of the other.
+		target, err := filepath.EvalSymlinks(s.File)
+		if err == nil && inCredentials(target) {
+			err = errSOPSCredential
+		}
+		if err != nil {
+			return fmt.Errorf("config %s: %s: %w", b.Path, where, err)
+		}
+		fi, err := os.Stat(s.File)
+		if err != nil {
+			return fmt.Errorf("config %s: %s: %w", b.Path, where, err)
+		}
+		for _, o := range sopsFiles {
+			if o.path != s.File && os.SameFile(o.fi, fi) {
+				return fmt.Errorf("config %s: %s: is the same file as %s, by another path; write the same path in both",
+					b.Path, where, o.where)
+			}
+		}
+		sopsFiles = append(sopsFiles, sopsFile{where, s.File, fi})
+		open = append(open, struct{ where, path string }{where, s.File})
+	}
+	for _, f := range open {
 		if skip(f.path) {
 			continue
 		}

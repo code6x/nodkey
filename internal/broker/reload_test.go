@@ -99,6 +99,37 @@ func TestStillAllowed(t *testing.T) {
 	}
 }
 
+// TestReloadDuringFirstFetch: a request has two secrets, and a reload
+// takes the second one away while the store fetches the first. The program
+// of the second secret must not run: a program can do more than print a
+// value.
+func TestReloadDuringFirstFetch(t *testing.T) {
+	e := newEnv(t, envOptions{})
+	next := *e.cfg
+	next.Secrets = maps.Clone(next.Secrets)
+	delete(next.Secrets, "db-password")
+	e.main.set(func(f *fakeStore) {
+		f.during = func() {
+			if _, err := e.svc.Reload(&next, e.svc.view().keys, strings.Repeat("a", 64)); err != nil {
+				t.Errorf("Reload: %v", err)
+			}
+		}
+	})
+	req := secretsRequest("GH_TOKEN", "github-token")
+	req.Secrets = append(req.Secrets, api.SecretRef{Var: "DB_PASSWORD", Name: "db-password"})
+	p := e.start(e.httpClient("laptop"), api.PathSecrets, req)
+	id := e.waitAsked(1)[0].Prompt.RequestID
+	e.tap(id, audit.AnswerApproveOnce)
+	mustStatus(t, p.wait(t), http.StatusForbidden)
+	mustEvents(t, requestEvents(e.audit.all(), id), "request decision:approve_once denied:not_allowed")
+	e.vault.set(func(f *fakeStore) {
+		if f.fetches != 0 {
+			t.Errorf("the store of the second secret ran %d times after the reload, want 0", f.fetches)
+		}
+	})
+	e.main.checkCleared(t) // the first value was fetched, then cleared
+}
+
 // countingSigner counts calls to the broker's private key, including the
 // self-check that sshauth.NewKey runs when loading it.
 type countingSigner struct {

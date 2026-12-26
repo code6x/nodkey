@@ -649,6 +649,40 @@ func TestStoreGetsTheField(t *testing.T) {
 	}
 }
 
+// TestStoreGetsTheToolRef: for a secret of a sops or a command store, the
+// store gets the key or the id of the section.
+func TestStoreGetsTheToolRef(t *testing.T) {
+	for typ, edit := range map[config.StoreType]func(*config.Secret){
+		config.StoreSOPS:    func(s *config.Secret) { s.FileKey = "db/password" },
+		config.StoreCommand: func(s *config.Secret) { s.CommandID = "db/password" },
+	} {
+		t.Run(string(typ), func(t *testing.T) {
+			e := newEnv(t, envOptions{config: func(c *config.Broker) {
+				s := c.Secrets["db-password"]
+				s.ID = ""
+				edit(&s)
+				c.Secrets["db-password"] = s
+				st := c.Stores["vault"]
+				st.Type = typ
+				c.Stores["vault"] = st
+			}})
+			e.vault.set(func(f *fakeStore) {
+				f.items["db/password"] = f.items[idDB]
+				delete(f.items, idDB)
+			})
+			p := e.start(e.httpClient("laptop"), api.PathSecrets, secretsRequest("DB_PASSWORD", "db-password"))
+			pr := e.waitAsked(1)[0].Prompt
+			if strings.Join(pr.Secrets, ",") != "db-password" {
+				t.Errorf("the message names %q, want the section", pr.Secrets)
+			}
+			e.tap(pr.RequestID, audit.AnswerApproveOnce)
+			if got := secretsOf(t, p.wait(t)); got["DB_PASSWORD"] != e.values["db-password"] {
+				t.Error("the value was not handed out")
+			}
+		})
+	}
+}
+
 // TestStoreGetsTheInfisicalRef: for a secret of an infisical store, the
 // store gets the ref of its project, environment, path and name.
 func TestStoreGetsTheInfisicalRef(t *testing.T) {
