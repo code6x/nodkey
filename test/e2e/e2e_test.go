@@ -631,7 +631,7 @@ func (e *env) stop(t *testing.T) {
 
 // verifyAudit: sealtap audit verify checks the whole audit log with every
 // anchor that the broker wrote to its journal (stderr), as DESIGN.md
-// section 9 says: journalctl -u sealtap -o cat | sealtap audit verify FILE
+// section 9 says: journalctl -u nodkey -u sealtap -o cat | sealtap audit verify FILE
 // --anchors -. Every entry has its anchor. A copy of the log with one
 // changed entry fails.
 func (e *env) verifyAudit(t *testing.T) {

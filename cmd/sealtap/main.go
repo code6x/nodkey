@@ -76,6 +76,9 @@ Commands:
   setup key NAME
             make a new SSH key of the broker, in an encrypted credential;
             run it as root on the broker host
+  setup move [--check | --back] [--accept-open SEQ:HASH]...
+            move a machine from nodkey, the name of sealtap up to 0.15.x;
+            with --check it changes nothing; run it as root
   version [--offline]
             print the version; on a terminal, also say if a newer
             release is out

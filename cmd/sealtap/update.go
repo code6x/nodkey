@@ -12,6 +12,7 @@ import (
 	"regexp"
 
 	"sealtap.dev/sealtap"
+	"sealtap.dev/sealtap/internal/setup"
 )
 
 const updateUsage = `Usage: sealtap update [--version X.Y.Z] [--gh PATH] [--reinstall | --notes]
@@ -26,7 +27,8 @@ Before it replaces the file, the script checks the SHA-256 and the build
 attestation of the release, and the version of the new sealtap. It
 restarts nothing. Then restart the broker (systemctl restart sealtap,
 which ends the short grants) and each sealtap ssh-agent. After an update to a
-newer version, it prints the changes since the old version.
+newer version, it prints the changes since the old version. In the middle
+of a move from nodkey (sealtap setup move), it does nothing.
 
 With --notes, it downloads and checks the release in the same way, but
 installs nothing: it runs the new, checked sealtap to print the changes
@@ -63,6 +65,8 @@ var (
 	// runInstallScript runs the install script with the arguments and the
 	// environment, and returns its exit code, as runScript does.
 	runInstallScript = runScript
+	// moveUnfinished says whether a move from nodkey stopped in the middle.
+	moveUnfinished = new(setup.Host).MoveUnfinished
 )
 
 // versionPattern is a version X.Y.Z, as install.sh accepts it: three
@@ -98,7 +102,7 @@ func runUpdate(args []string, stdout, stderr io.Writer) int {
 	flags.SetOutput(io.Discard)
 	want := checkedFlag{check: func(s string) error {
 		if !versionPattern.MatchString(s) {
-			return errors.New("want X.Y.Z, such as 0.2.0")
+			return errors.New("want X.Y.Z, such as 0.17.0")
 		}
 		return nil
 	}}
@@ -139,6 +143,12 @@ func runUpdate(args []string, stdout, stderr io.Writer) int {
 	}
 	if filepath.Base(path) != "sealtap" {
 		return fail(stderr, exitFailure, fmt.Sprintf("sealtap update replaces only a file named sealtap, and this program is %s", path))
+	}
+	// One version does the whole move from nodkey. install.sh by hand stays
+	// possible, for a release that fixes the move itself.
+	if what, unfinished := moveUnfinished(); unfinished && !*notes {
+		return fail(stderr, exitFailure, what+"; as root, finish it first with this version: sealtap setup move, or sealtap setup move --back; "+
+			"to put another version there all the same, run install.sh of that release (docs/setup.md section 2)")
 	}
 	// Only these arguments go to the script, and nothing from the
 	// environment. The script checks that only root can change the

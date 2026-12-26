@@ -111,6 +111,8 @@ One static Go binary holds all parts. The subcommand picks the role:
 | `sealtap keygen` | both | Make a TLS key pair for the broker or a client. Print its pin. |
 | `sealtap audit verify` | trusted machine | Check the hash chain of an audit log. |
 | `sealtap update` | both, as root | Install a release in place of this binary, with the install script that is built into it (section 18). |
+| `sealtap setup broker` | trusted machine, as root | Make what is missing of the setup, or with `--check` only look (section 15). |
+| `sealtap setup move` | both, as root | Move a machine from nodkey, the name of sealtap up to 0.15.x, to sealtap, once (section 15, "The move from nodkey"). |
 | `sealtap doctor` | both | Check the setup, read only, and say how to fix what is wrong (section 15). |
 | `sealtap version` | both | Print the version. On a terminal, also say if a newer release is out. |
 | `sealtap agent-browser-plugin` | agent machine | The credential plugin of agent-browser. agent-browser runs it; a person does not (section 21.10). |
@@ -2978,7 +2980,13 @@ long grants.
     secret value. For a `sops` store, the item is the `file` and the `key`.
     For a `command` store, the digest also has the name of the store and
     its `program`, `args`, `token_file` and `token_env`, because its `id`
-    alone does not say which secret it is.
+    alone does not say which secret it is. `${CREDENTIALS_DIRECTORY}` in
+    `token_file` stands for the folder of the unit, which has the name of
+    the unit in it. So for an approval from before the host was moved from
+    nodkey (section 15, "The move from nodkey"), the digest with
+    `/run/credentials/nodkey.service/NAME` counts too when the token file is
+    now `/run/credentials/sealtap.service/NAME`: it is the same credential.
+    No other path counts as the same.
   - A reload has its own checks. It is stricter: any change of the row,
     and another path of the key file, ends the grant. In two cases it is
     not: a new host key that is added to a host of the grant, and a host
@@ -3366,8 +3374,16 @@ newest anchor alone is not enough. Check with every anchor since the log
 began:
 
 ```
-journalctl -u sealtap -o cat | sealtap audit verify /var/lib/sealtap/audit.jsonl --anchors -
+journalctl -u nodkey -u sealtap -o cat | sealtap audit verify /var/lib/sealtap/audit.jsonl --anchors -
 ```
+
+The unit had the name `nodkey.service` up to 0.15.x. On a host that was
+moved from it, the older anchors are in the journal of that unit, and
+`journalctl` puts the lines of both units in the order of their times. On
+any other host, `-u nodkey` adds nothing. Without the older lines, the
+check fails, as with any lost part of the journal: the first open line
+has no anchor before it, or an anchor of an entry before it is missing.
+The error then names both units. It is never a warning.
 
 Then a changed entry shows as an anchor that does not match. A cut log
 shows as an anchor whose entry is not there, or, if the broker wrote more
@@ -3478,7 +3494,7 @@ log follows. If old anchors of two logs come before the same open line,
 the check of that log fails: "two anchors for entry N have different
 hashes", an anchor that does not match its entry, or an anchor whose
 entry is not in the log. Then check the log only with the lines since it began, such as
-`journalctl -u sealtap -o cat --since TIME`.
+`journalctl -u nodkey -u sealtap -o cat --since TIME`.
 
 **What `sealtap audit verify` checks.** It reads the file line by line, so
 the file can be large.
@@ -5016,6 +5032,7 @@ sealtap doctor broker [--config FILE] [--json]
 sealtap setup broker [--replace-unit]
 sealtap setup broker --check
 sealtap setup key NAME
+sealtap setup move [--check | --back] [--accept-open SEQ:HASH]...
 sealtap version [--offline]
 sealtap --version [--offline]
 sealtap help [COMMAND]
@@ -5780,6 +5797,12 @@ It runs `systemctl` and `journalctl` from `/usr/bin:/bin:/usr/sbin:/sbin`,
 never from the `PATH` of root's shell. In the text form, each control or
 format character of a detail or of what is wrong is shown as `?`.
 
+On a host with a broker of nodkey that was not moved, or in the middle of
+a move ("The move from nodkey", below), there is one check only,
+`nodkey`. It fails, says what is there or at which step the move stopped,
+and names `sealtap setup move`. Every other check looks at the new names,
+so it would name a wrong fix, such as a new config.
+
 A check is skipped when a check that it needs failed: on a client, `broker`
 needs `config`, and `broker version` needs `broker`; on the broker host,
 `unit` and `pause` need `config`, and `files` needs `unit`. The other checks need
@@ -5806,9 +5829,11 @@ on them.
 check is `FAIL` or `skip`, or when it cannot write to stdout, and with 64
 on wrong usage.
 
-`sealtap setup broker` sets up the broker host, as root. It makes only
-what is missing, in this order, and stops at the first step that it
-cannot do:
+`sealtap setup broker` sets up the broker host, as root. On a host with a
+broker of nodkey that was not moved, or in the middle of a move, it makes
+nothing, and names `sealtap setup move` ("The move from nodkey", below).
+On any other host, it makes only what is missing, in this order, and stops
+at the first step that it cannot do:
 
 1. It checks `/usr/local/bin/sealtap`, as `--check` does.
 2. It makes the user `sealtap` with `useradd`, and the folders
@@ -6045,7 +6070,8 @@ doctor broker`, never calls Telegram or a store, and never shows what a
 program wrote to stderr. The exit code is 0 when every step that is not
 optional is `done`, 1 otherwise or on an error, and 64 on wrong usage.
 The text form is for people; for a script, use `sealtap doctor broker
---json`.
+--json`. On a host that has to move from nodkey first, there is one step
+only, `nodkey`, which is `different`.
 
 `sealtap audit verify FILE [--anchor SEQ:HASH]... [--anchors FILE|-] [--accept-open SEQ:HASH]...`
 takes `FILE` before or after the options.
@@ -6054,11 +6080,11 @@ takes `FILE` before or after the options.
 - `--anchors FILE` reads anchors from a file, or from stdin for `-`. It
   uses every line that is exactly `audit anchor SEQ:HASH LOGID` or
   `audit open SEQ:HASH LOGID`, and skips the other lines, so it takes the
-  output of `journalctl -u sealtap -o cat`. A line `audit anchor SEQ:HASH`
-  without a log ID (from an earlier version) takes the log ID of the first
-  open line with a non-zero log ID after it; only if no such open line
-  follows, it counts as an anchor of the checked log. Lines with another
-  log ID are not checked, and are shown.
+  output of `journalctl -u nodkey -u sealtap -o cat`. A line
+  `audit anchor SEQ:HASH` without a log ID (from an earlier version) takes
+  the log ID of the first open line with a non-zero log ID after it; only
+  if no such open line follows, it counts as an anchor of the checked log.
+  Lines with another log ID are not checked, and are shown.
   Each open line of the checked log must equal the last anchor of that log
   before it. Verify checks every open line and reports each one that fails.
   If no line is an anchor, that is wrong usage (64, with the one line of a
@@ -6125,8 +6151,9 @@ its arguments. Its stdin is `/dev/null`, and it writes to the stdout and
 stderr of sealtap. So the code that checks a new release comes from the
 build that is installed and was checked, not fresh from the network. A
 file that is not named `sealtap` is refused: the script would replace
-another file. `--version` must be `X.Y.Z`, such as `0.2.0`, and `--gh`
-an absolute path; each may be given once.
+another file. `--version` must be `X.Y.Z`, such as `0.17.0`, and `--gh`
+an absolute path; each may be given once. In the middle of a move from
+nodkey, it refuses, but not `--notes`.
 
 `--notes` installs nothing. The script makes all the same checks (steps 1
 to 8 of section 18), then runs the new, checked binary from its temporary
@@ -6171,6 +6198,169 @@ name would not work for the whole update. Use `HTTPS_PROXY`.
 | 0 | the release is installed, or there is nothing to do: that version is installed already, or the installed one is newer and `--version` does not ask for the older one |
 | 1 | any failure; nothing was installed. The last line on stderr is `sealtap: <reason>; nothing was installed (exit 1)` |
 | 64 | wrong usage |
+
+### The move from nodkey
+
+Up to 0.15.x, sealtap had the name nodkey. `sealtap setup move` moves an
+installed nodkey host to the new name, once, as root. It has three forms:
+
+- `sealtap setup move --check` changes nothing. It looks at everything
+  that the move needs, says each thing that stands in the way (all of them,
+  not only the first one), and each step that the move would do.
+- `sealtap setup move` makes the move. After a stop at any point, the same
+  command goes on.
+- `sealtap setup move --back` undoes the move, also a move that stopped.
+
+`--accept-open SEQ:HASH` may repeat, and has the meaning of `sealtap audit
+verify`: a known gap of the audit log. The move keeps it for the later
+checks. The exit code is 0 when the move is done (with `--check`: when it
+could start now, or nothing is left to do), 1 on a refusal or an error,
+and 64 on wrong usage.
+
+`install.sh` only puts `sealtap` next to `nodkey` (section 18). It never
+moves anything.
+
+**Which host.** A machine with one of `/etc/systemd/system/nodkey.service`
+(a file, not a mask), `/etc/nodkey` or `/var/lib/nodkey` (folders, not
+links) is a broker host. Any other one is a client host. A broker host
+with only a part of them is refused: a person has to look at it.
+
+**The state.** The move has one folder, `/var/lib/sealtap-move` (root, mode
+0700). `state.json` in it is the mark file. Before each step, the move
+writes the name of the step into it, and syncs it: a file with a new name,
+then a rename. So after a stop, also a power cut, the file names the step
+that may be half done; each step looks at what is there, and does only what
+is left. The folder `kept` holds a copy of each file that the move replaces:
+the old unit, its drop-ins, the old program, and the old user unit. The mark
+file has the mode and the SHA-256 of each one, and the SHA-256 of what the
+move wrote in its place. It holds no line of a unit: a unit can hold a
+proxy with a password.
+
+| phase in `state.json` | what it means | `setup move` | `--back` |
+|---|---|---|---|
+| no folder | the move did not begin | begins | refused: nothing to undo |
+| `move`, with a step | the move began, and stopped at that step | goes on | undoes it |
+| `moved` | the move is done | says so | undoes it |
+| `back`, with a step | a way back began, and stopped at that step | refused: finish `--back` first | goes on |
+
+**The steps on a broker host.** The old broker runs until step 2. From
+there to the end of step 7, no broker runs, and every request is refused.
+
+| step | what it does | what `--back` does |
+|---|---|---|
+| 1 `keep` | copies the unit `nodkey.service`, its drop-ins and `/usr/local/bin/nodkey` into `kept`, and reads each copy again. It records whether the unit was enabled and active, the IDs of the user, and a hash of each sandbox setting that systemd shows for the unit | removes the folder `/var/lib/sealtap-move` |
+| 2 `stop` | stops `nodkey.service` and waits until it is off, disables it, puts a link to `/dev/null` in its place in one rename (`systemctl mask`), removes the drop-ins, and makes systemd read its units again. It then sees that no process of the broker's user is left | puts the drop-ins back, then the unit file in place of the mask; enables and starts the unit if it was so |
+| 3 `audit` | syncs the journal and checks the audit log again. Now each entry must have an anchor, also the last one | nothing |
+| 4 `folders` | renames `/var/lib/nodkey` to `/var/lib/sealtap`, and `/etc/nodkey` to `/etc/sealtap`, each in one rename, and leaves the links `nodkey -> sealtap` | removes the links, only if they are these links, and renames the folders back |
+| 5 `user` | `usermod --login sealtap --home /var/lib/sealtap nodkey` and `groupmod --new-name sealtap nodkey`. The user ID and the group ID stay, so each file keeps its owner | the same the other way, with the old home directory |
+| 6 `unit` | writes the drop-ins, then `sealtap.service`, with the new names; makes systemd read them, and compares each sandbox setting with the hash of step 1 | removes `sealtap.service`, then its drop-ins |
+| 7 `start` | enables and starts `sealtap.service`, only if the old unit was enabled and active. It waits until the broker is ready: its status file (section 14, "Reload") has the process ID of the unit and the SHA-256 of the config, and the process runs `/usr/local/bin/sealtap`. It then checks the audit log with the journal of both units | stops and disables `sealtap.service`, and waits until it is off |
+| 8 `program` | puts a link to `sealtap` in place of `/usr/local/bin/nodkey`, and moves the unit of the Ansible role in `/etc/systemd/user` | puts the kept program and the kept user unit back |
+
+At the end, the phase is `moved`. `--back` does the last begun step first,
+and then the ones before it.
+
+**Why never two brokers.** Before step 2, there is no `sealtap.service`.
+From step 2 on, the old unit is a link to `/dev/null`: systemd starts it
+neither at boot nor by hand. The new unit is written only in step 6, when
+the folders and the user have their new names. So after a stop between
+step 2 and step 6, no broker starts, also after a reboot. Every request
+is refused, and nothing is lost. The example unit has
+`Conflicts=nodkey.service` and `After=nodkey.service` too. If someone
+puts the old unit file back, such as an old Ansible role, and starts it,
+systemd first stops `sealtap.service`. The old broker then does not start,
+as there is no user `nodkey`: no broker runs until a person starts
+`sealtap.service` again. `sealtap doctor broker` says so. The last guard
+is the lock on the audit log (section 9): both names of the folder lead to
+the same file.
+
+**The unit with the new names.** The move changes only the names, and only
+at these places: the paths `/usr/local/bin/nodkey`, `/etc/nodkey` and
+`/var/lib/nodkey`, also with `%E` or `%S` for the folder, and what is below
+them; `User=` and `Group=`; the names in
+`StateDirectory=` and `ConfigurationDirectory=`; `Description=`,
+`Documentation=` and comments. It adds the two lines about
+`nodkey.service`. Every other line, such as `MemoryMax=`, a proxy or a
+sandbox setting, stays byte for byte, in the same order, in the same
+drop-in, with the same owner and mode. The unit of 0.15.x becomes exactly
+the example unit of sealtap. The move names each setting that still has the
+old name (never its value). The drop-ins are there before the unit
+file, so systemd never sees the unit without them.
+
+**What stays.** The user ID, the content of `/etc/nodkey` and
+`/var/lib/nodkey` with owners and modes, `broker.toml` byte for byte (the
+broker follows a folder link of root, section 14), the TLS key and so the
+pin, each encrypted credential (it is bound to its name, not to the unit or
+the path), the audit log and its chain, the standing and the scheduled
+grants (section 8, "Grants after a restart"), and a pause. The short
+grants end, as at each restart. A loaded nftables table `inet nodkey`
+stays too, and counts for `sealtap setup broker --check`: it works with
+the port and the addresses, not with the name.
+
+**What the move refuses, on a broker host.** Each one before it changes
+anything:
+
+- systemd does not run, or `usermod` or `groupmod` is not there;
+- `/usr/local/bin/sealtap` is not there, not only root can change it, or
+  it has another version than the one that runs;
+- `/usr/local/bin/nodkey` is not 0.15.x, or not only root can change it.
+  The newest `broker_started` entry of the audit log must be of 0.15.x too:
+  a broker before that wrote no entry that a rebuilt grant needs;
+- the audit log does not pass `sealtap audit verify` with the whole
+  journal of `nodkey.service`, or the journal has no anchor of it;
+- a pullgate instance whose config names nodkey is not paused, an apply is
+  in progress, or a `pullgate-old` or `pullgate-new` copy waits in
+  `/etc/nodkey`. The move holds the lock of the applies until it ends;
+- `/etc/sealtap`, `/var/lib/sealtap`, `sealtap.service`, its drop-ins, the
+  user or the group `sealtap` is there already;
+- `/etc/nodkey` or `/var/lib/nodkey` is a link, has another file system
+  than its parent, or a mount in it; it has another owner than root (or
+  the broker's user), or a mode that lets others in (`/var/lib/nodkey`) or
+  write (`/etc/nodkey`). The same for the folders above them;
+- the unit is not `/etc/systemd/system/nodkey.service` with drop-ins next
+  to it, systemd did not read its newest text, it does not run
+  `/usr/local/bin/nodkey broker` with `/etc/nodkey/broker.toml` as the user
+  `nodkey`, it is neither enabled nor disabled, or one of its files is a
+  link or not only root can change it;
+- the config does not load in this sealtap, or a file that it names does
+  not pass its checks: the new broker would not start. The same for a
+  config that names `/run/credentials/nodkey.service` itself and not
+  `${CREDENTIALS_DIRECTORY}`: the new unit has another folder;
+- the user or the group is not in `/etc/passwd` and `/etc/group`, or a
+  process of the user runs outside the unit: `usermod` would stop;
+- both `nodkey-ssh-agent.service` and `sealtap-ssh-agent.service` are in
+  `/etc/systemd/user`.
+
+When a step finds something that the move did not leave, such as a unit
+that changed, or the old unit back in its place, it stops with an error,
+and changes nothing of it. When systemd shows a sandbox setting of the new
+unit with another value than before, the move removes the unit again, so
+that nobody starts it.
+
+`--back` refuses when `broker.toml` names `/etc/sealtap` or
+`/var/lib/sealtap`: nodkey would not find them. It refuses too when a copy
+in `kept` changed, when an instance of pullgate is active, or when the last
+broker that started is a sealtap newer than 0.16.x, and not of the version
+that made the move. If a file of the new unit
+changed after the move, `--back` keeps the change, and only puts the old
+names back; otherwise the old file comes back byte for byte. Grants stay on
+the way back, as long as sealtap wrote only entries that 0.15.x knows. The
+release after 0.15.x adds none. With an entry that it does not know, all
+grants end at its start (section 8), so nothing gets wider.
+
+**On a client host** there are only the steps `keep` and `program`. Any
+version of nodkey is good. The move never writes into a home folder. It
+names what it finds there: `~/.config/nodkey`, a user unit
+`nodkey-ssh-agent.service`, and the processes that still run the old
+program, with the commands for the person.
+
+**While a move is not finished**, or did not begin on a host with a nodkey
+broker, `sealtap setup broker` does nothing and names `sealtap setup move`:
+it would set up a second broker. Its `--check` and `sealtap doctor broker`
+show that one step only, as each other fix would be wrong there. `sealtap
+update` refuses in the middle of a move, so that one version does the
+whole move; `install.sh` by hand still works, for a release that fixes the
+move itself. All three work as before when the move is done.
 
 ## 16. Implementation rules
 
@@ -6238,7 +6428,10 @@ name would not work for the whole update. Use `HTTPS_PROXY`.
   with a warning, and `MemorySwapMax=0` alone is enough),
   `TimeoutStopSec=90s`, `RestartPreventExitStatus=64 76 77` (section 15)
   and `LogRateLimitIntervalSec=0`, so that journald never drops an anchor
-  of the audit log.
+  of the audit log. `Conflicts=nodkey.service` and `After=nodkey.service`
+  keep a broker of nodkey, the name up to 0.15.x, from running next to this
+  one: systemd stops one, waits until it is off, and starts the other
+  (section 15, "The move from nodkey"). `Conflicts=` alone has no order.
 - Swap and hibernation write memory to disk, and the broker's memory
   holds keys, tokens and, for a moment, secret values. So the broker host
   uses encrypted swap or none, and no hibernation (section 11).
@@ -6722,6 +6915,19 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
     rm -rf "${XDG_CACHE_HOME:-$HOME/.cache}"/sealtap-e2e-* "${TMPDIR:-/tmp}"/sealtap-e2e-*.lock
     if [ -n "$XDG_RUNTIME_DIR" ]; then rm -rf "$XDG_RUNTIME_DIR"/sealtap-e2e-*; fi
     ```
+- **The move from nodkey** (section 15). The Go tests of `internal/setup`
+  have a fake root folder and a fake systemd that knows masks, drop-ins,
+  `Conflicts=` and what it has loaded, with the real audit log and its
+  lock. They stop the move, and the way back, after each single change;
+  then the machine restarts, or someone starts one of the units, or half a
+  file is left; then the same command goes on, or `--back` undoes it. After
+  each change, at most one broker runs, systemd could start at most one, and
+  no mode is wider. At the end, every file is as after a move without a
+  stop, or as before the move. `test/move/ci.sh` does the same with the
+  real systemd in a container: a broker of nodkey 0.15.0, built from its
+  commit, with encrypted credentials, a drop-in and a standing grant, kills
+  at each step and restarts of the container. It needs Docker, and removes
+  what it makes. No test runs the move on the machine itself.
 - **Canary test**: part of the end-to-end test. The first canary is the
   value of the secret in the store. The second canary is a random word in
   the command line of a wrapper process, which runs `ssh` and `git`: as
@@ -7280,7 +7486,9 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
      as root, the user who runs it may own these paths too: the tests run
      it so;
   3. takes the version of `--version`, or asks the GitHub API for the
-     newest release, with no login; only a tag `vX.Y.Z` counts;
+     newest release, with no login; only a tag `vX.Y.Z` counts. It refuses
+     a version before 0.16.0: that is nodkey, whose release files have
+     other names and another workflow identity;
   4. stops when the installed `sealtap version` says that version already,
      unless `--reinstall` is given. It says that it did not check the
      installed file. Without `--version`, it does not install a version
@@ -7323,7 +7531,10 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
       file in one step, never half;
   11. says what to restart: the broker (`systemctl restart sealtap`, which
       ends the short grants) and each `sealtap ssh-agent`. It restarts nothing
-      itself;
+      itself. When a file `nodkey` is next to the new `sealtap` (not the
+      link that a move leaves), it says instead that nodkey goes on as
+      before, and names the next step, `sealtap setup move --check`. It
+      never changes anything of nodkey;
   12. removes the temporary directory, also after a failure or a signal.
 
   With `--notes`, the script does steps 1 to 8, then runs the new binary

@@ -72,9 +72,11 @@ Planned. Each v1 issue adds its part.
   - `internal/setup/` - `sealtap setup broker`: it makes what is missing on
     a broker host, and `--check` only looks; and `sealtap setup key NAME`:
     it makes an SSH key of the broker (DESIGN.md section 15,
-    THREAT-MODEL.md T62). Its tests use a fake root folder and fake
-    commands, also a fake `nft`; never run it as root on your own machine
-    to test it.
+    THREAT-MODEL.md T62). Also `sealtap setup move`, which moves a host from
+    nodkey, the name up to 0.15.x (`move*.go`; DESIGN.md section 15, "The
+    move from nodkey", THREAT-MODEL.md T69). Its tests use a fake root
+    folder and fake commands, also a fake `nft`; never run it as root on
+    your own machine to test it.
   - `internal/release/` - the newest release of sealtap on GitHub: the
     lookup for `sealtap version`, and the broker's check for a newer
     release, with its notice (DESIGN.md section 15). Its tests use a fake
@@ -145,6 +147,10 @@ Planned. Each v1 issue adds its part.
   `test/e2e/testdata/sshd`. `setup_test.go` runs `sealtap setup broker` in a
   container (`test/e2e/testdata/setup`), also with the real `nft`, only in
   the CI of GitHub.
+- `test/move/` - the container test of `sealtap setup move`, with the real
+  systemd: `sh test/move/ci.sh` moves a broker of nodkey 0.15.0, built from
+  its commit in this repository, kills the move at each step, and goes back.
+  It needs Docker and Go, and removes what it makes.
 - `test/compat/configs/` - broker configs that the last release accepts
   (`ok-*`) or refuses (`bad-*`). The Release check loads them with the
   candidate (docs/releasing.md).

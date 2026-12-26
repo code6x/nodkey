@@ -11,6 +11,10 @@
 # sealtap update runs the copy of this script that is built into sealtap,
 # with --bin-dir set to the directory of its own file.
 #
+# Up to 0.15.x, sealtap had the name nodkey. On a machine with nodkey, this
+# script puts sealtap next to it and changes nothing else. Then the person
+# runs "sealtap setup move" (docs/setup.md section 13).
+#
 # It installs nothing unless every check passes:
 #   - only root can change the bin directory, the old file, the temporary
 #     directory and the gh of --gh (when the script does not run as root,
@@ -47,6 +51,10 @@ gh_sha256_arm64=7862c86c72f43df3a2d93ddde6f473285b4e2af61b494849846827e513ef6484
 gh_min_version=2.93.0
 
 repo=code6x/sealtap
+
+# The first release with the name sealtap. The files of the releases before
+# it have the old name, and another workflow identity.
+first_version=0.16.0
 
 # Only the release workflow on main may have built the tarball. This is
 # the identity of docs/releasing.md, "Verify a download".
@@ -261,10 +269,10 @@ parse_args() {
 		case $1 in
 		--version)
 			if [ "$#" -lt 2 ]; then
-				usage_error "--version needs a version, such as 0.2.0"
+				usage_error "--version needs a version, such as 0.17.0"
 			fi
 			if ! is_version "$2"; then
-				usage_error "--version must be X.Y.Z, such as 0.2.0"
+				usage_error "--version must be X.Y.Z, such as 0.17.0"
 			fi
 			want_version=$2
 			shift 2
@@ -434,6 +442,10 @@ run_gh() {
 choose_version() {
 	if [ -n "$want_version" ]; then
 		version=$want_version
+		compare_versions "$version" "$first_version"
+		if [ "$cmp" = -1 ]; then
+			die "there is no sealtap $version: before $first_version, sealtap was nodkey, and its releases have files with other names, which this script does not install; give --version $first_version or newer"
+		fi
 		return 0
 	fi
 	say "Asking GitHub for the newest release of sealtap."
@@ -444,6 +456,10 @@ choose_version() {
 	version=${tag#v}
 	if [ "v$version" != "$tag" ] || ! is_version "$version"; then
 		die "GitHub does not name the newest release in the form vX.Y.Z"
+	fi
+	compare_versions "$version" "$first_version"
+	if [ "$cmp" = -1 ]; then
+		die "the newest release on GitHub is $version, and there is no sealtap before $first_version: it was nodkey then; run this again when $first_version is out"
 	fi
 }
 
@@ -479,6 +495,7 @@ check_installed() {
 		if [ -z "$reinstall" ]; then
 			say "$target says that it is sealtap $version already. Nothing to do."
 			say "This did not check the installed file. To replace it with a checked copy, run this again with --reinstall."
+			print_move || :
 			exit 0
 		fi
 		say "Installing sealtap $version again as $target, as --reinstall asks."
@@ -522,7 +539,7 @@ download_release() {
 	download "$base/$tarball" "$tmp/$tarball" "$max_big" || die "cannot download $base/$tarball"
 	download "$base/SHA256SUMS" "$tmp/SHA256SUMS" "$max_small" || die "cannot download $base/SHA256SUMS"
 	download "$base/$bundle" "$tmp/$bundle" "$max_small" ||
-		die "cannot download $base/$bundle (0.1.0 has no such file; see docs/setup.md section 2)"
+		die "cannot download $base/$bundle (see docs/setup.md section 2)"
 }
 
 # check_sha256 checks the SHA-256 of the tarball against its own line in
@@ -675,11 +692,28 @@ install_new() {
 	tmp_target=
 }
 
+# print_move says the next step on a machine that still has nodkey, the
+# name of sealtap up to 0.15.x: a file, not the link that sealtap setup
+# move leaves. It fails when there is none.
+print_move() {
+	if [ -L "$bin_dir/nodkey" ] || [ ! -f "$bin_dir/nodkey" ]; then
+		return 1
+	fi
+	say "This machine still has nodkey, the old name of sealtap: $bin_dir/nodkey. This script did not change it"
+	say "or anything that it set up, so it goes on as before."
+	say "Next step, as root: sealtap setup move --check"
+	say "  It changes nothing. It says what the move to sealtap would do on this machine, and what stands in"
+	say "  its way (docs/setup.md section 13, \"From nodkey to sealtap\")."
+}
+
 # print_restart prints what the new file says, and what to restart
 # (step 10). It restarts nothing.
 print_restart() {
 	if done_out=$("$target" version </dev/null); then
 		say "Done. $target version says: $done_out"
+	fi
+	if print_move; then
+		return 0
 	fi
 	say "Restart what still runs the old version; this script restarts nothing:"
 	say "  - on the broker host, the broker: systemctl restart sealtap"

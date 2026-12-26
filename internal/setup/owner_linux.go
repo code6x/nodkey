@@ -13,3 +13,21 @@ func fileOwner(fi fs.FileInfo) (uint32, bool) {
 	}
 	return st.Uid, true
 }
+
+// fileGroup returns the group ID of the file.
+func fileGroup(fi fs.FileInfo) uint32 {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return 0
+	}
+	return st.Gid
+}
+
+// fileDevice returns the file system of the file.
+func fileDevice(fi fs.FileInfo) uint64 {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return 0
+	}
+	return uint64(st.Dev) //nolint:unconvert // Dev has another type on some CPUs.
+}

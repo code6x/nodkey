@@ -28,6 +28,11 @@ import (
 const setupUsage = `Usage: sealtap setup broker [--replace-unit]
        sealtap setup broker --check
        sealtap setup key NAME
+       sealtap setup move [--check | --back]
+
+sealtap setup move moves a machine from nodkey, the old name of sealtap; see
+sealtap setup move --help. The rest is about sealtap setup broker, and
+sealtap setup key at the end.
 
 Set up the broker host (docs/setup.md, sections 2 to 10). Run it as root
 on the broker host, on its console or from a trusted computer. It makes
@@ -95,6 +100,9 @@ func runSetup(args []string, stdout, stderr io.Writer, env setupEnv) int {
 	if len(args) > 0 && args[0] == "key" {
 		return runSetupKey(args[1:], stdout, stderr, env)
 	}
+	if len(args) > 0 && args[0] == "move" {
+		return runSetupMove(args[1:], stdout, stderr, env)
+	}
 	name := "setup"
 	if len(args) > 0 && args[0] == "broker" {
 		name, args = "setup broker", args[1:]
@@ -115,9 +123,9 @@ func runSetup(args []string, stdout, stderr io.Writer, env setupEnv) int {
 	}
 	switch {
 	case name == "setup" && fs.NArg() > 0:
-		return usageFail(stderr, name, fmt.Sprintf("unknown setup %.64q; give broker or key", fs.Arg(0)))
+		return usageFail(stderr, name, fmt.Sprintf("unknown setup %.64q; give broker, key or move", fs.Arg(0)))
 	case name == "setup":
-		return usageFail(stderr, name, "give broker or key")
+		return usageFail(stderr, name, "give broker, key or move")
 	case fs.NArg() > 0:
 		return usageFail(stderr, name, fmt.Sprintf("unexpected argument %.64q", fs.Arg(0)))
 	case check && opts.ReplaceUnit:
@@ -224,7 +232,7 @@ func keyLine(s string) string { return claim.Line(s, 4000) }
 
 // lastTest says how to test the whole way once.
 const lastTest = "on an agent machine, run: sealtap run --secret V=NAME --reason test -- sh -c 'echo ${#V}' and tap on the phone; " +
-	"then on this host: journalctl -u sealtap -o cat | sealtap audit verify /var/lib/sealtap/audit.jsonl --anchors - (docs/setup.md sections 10 to 12)"
+	"then on this host: journalctl -u nodkey -u sealtap -o cat | sealtap audit verify /var/lib/sealtap/audit.jsonl --anchors - (docs/setup.md sections 10 to 12)"
 
 // credsTimeout bounds one run of a program of the setup. A TPM2 chip can
 // be slow.
@@ -439,6 +447,15 @@ func realSetupHost() *setup.Host {
 		},
 		RunningSum: runningSum,
 		Doctor:     realBrokerDoctorEnv(defaultBrokerConfig),
+		MoveEnv: setup.MoveEnv{
+			Journal:   auditJournal,
+			Processes: func() ([]setup.Process, error) { return processes("/proc") },
+			Installed: func(path string) (string, error) {
+				out, err := runProgram(path, []string{"version"}, nil)
+				return string(out), err
+			},
+			Sleep: time.Sleep,
+		},
 	}
 	h.Doctor.ReadConfig = readAsBroker(h.LookupUser)
 	return h

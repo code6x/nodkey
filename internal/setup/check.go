@@ -21,8 +21,13 @@ import (
 
 // Check looks at every step of the setup and changes nothing. It opens
 // each credential in memory, to see that it opens on this machine, and
-// clears it.
+// clears it. On a machine with a nodkey broker, or in the middle of a move
+// from nodkey, it shows only that: any other fix would lead to a second
+// broker.
 func (h *Host) Check() []Step {
+	if s := h.MoveStep(); s != nil {
+		return []Step{*s}
+	}
 	cfg, cfgStep := h.checkConfig()
 	steps := []Step{h.checkBinary(), h.checkUser()}
 	steps = append(steps, h.checkFolders()...)

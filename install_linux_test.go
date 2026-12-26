@@ -496,8 +496,8 @@ const latestURL = "https://" + latestPath
 // script ran curl and gh.
 func TestInstall(t *testing.T) {
 	in := newInstaller(t)
-	in.latest("v0.2.0")
-	in.release("0.2.0", says("sealtap 0.2.0"))
+	in.latest("v0.17.0")
+	in.release("0.17.0", says("sealtap 0.17.0"))
 	// Tokens, a host and other places for the config of gh: none of them
 	// may reach gh.
 	token := "made-up-token-" + rand.Text()
@@ -519,12 +519,12 @@ func TestInstall(t *testing.T) {
 		t.Fatalf("exit code %d\nstdout:\n%s\nstderr:\n%s", r.code, r.stdout, r.stderr)
 	}
 	// Only sealtap of amd64 is in the bin directory, with mode 0755.
-	want := map[string]string{"sealtap": "-rwxr-xr-x " + string(fakeSealtap("amd64", "sealtap 0.2.0"))}
+	want := map[string]string{"sealtap": "-rwxr-xr-x " + string(fakeSealtap("amd64", "sealtap 0.17.0"))}
 	if got := files(t, in.bin); !maps.Equal(got, want) {
 		t.Errorf("the bin directory holds %q, want %q", got, want)
 	}
 	in.checkTmpGone()
-	for _, s := range []string{"Installing sealtap 0.2.0 as " + in.bin + "/sealtap.", "version says: sealtap 0.2.0",
+	for _, s := range []string{"Installing sealtap 0.17.0 as " + in.bin + "/sealtap.", "version says: sealtap 0.17.0",
 		"systemctl restart sealtap", "A restart ends the grants of an Approve tap", "each sealtap ssh-agent"} {
 		if !strings.Contains(r.stdout, s) {
 			t.Errorf("stdout does not say %q:\n%s", s, r.stdout)
@@ -537,7 +537,7 @@ func TestInstall(t *testing.T) {
 	// curl: the newest release, then the files of the release, each with
 	// no .curlrc, over HTTPS only, with TLS 1.2 or newer, failing on an
 	// HTTP error, with retries, a time limit and a size limit.
-	wantURLs := append([]string{latestURL}, releaseURLs("0.2.0")...)
+	wantURLs := append([]string{latestURL}, releaseURLs("0.17.0")...)
 	if got := in.urls(); !slices.Equal(got, wantURLs) {
 		t.Errorf("curl got the URLs\n%q\nwant\n%q", got, wantURLs)
 	}
@@ -570,18 +570,18 @@ func TestInstall(t *testing.T) {
 	if filepath.Dir(tmp) != in.tmp || !strings.HasPrefix(filepath.Base(tmp), "sealtap-install.") {
 		t.Errorf("gh checked %s, not a file in a new directory in TMPDIR %s", args[2], in.tmp)
 	}
-	wantArgs := []string{"attestation", "verify", filepath.Join(tmp, "sealtap_0.2.0_linux_amd64.tar.gz"),
-		"--bundle", filepath.Join(tmp, "sealtap_0.2.0.sigstore.json"),
+	wantArgs := []string{"attestation", "verify", filepath.Join(tmp, "sealtap_0.17.0_linux_amd64.tar.gz"),
+		"--bundle", filepath.Join(tmp, "sealtap_0.17.0.sigstore.json"),
 		"--repo", "code6x/sealtap", "--cert-identity", certIdentity, "--deny-self-hosted-runners"}
 	if !slices.Equal(args, wantArgs) {
 		t.Errorf("gh got the arguments\n%q\nwant\n%q", args, wantArgs)
 	}
-	served := readFile(t, filepath.Join(in.web, releasePath+"0.2.0", "sealtap_0.2.0_linux_amd64.tar.gz"))
+	served := readFile(t, filepath.Join(in.web, releasePath+"0.17.0", "sealtap_0.17.0_linux_amd64.tar.gz"))
 	if checked := readFile(t, filepath.Join(in.logs, "gh-file")); !bytes.Equal(checked, served) {
 		t.Error("gh checked another file than the tarball of the release")
 	}
-	if checked := readFile(t, filepath.Join(in.logs, "gh-bundle")); string(checked) != bundle("0.2.0") {
-		t.Errorf("gh checked with the bundle %q, want %q", checked, bundle("0.2.0"))
+	if checked := readFile(t, filepath.Join(in.logs, "gh-bundle")); string(checked) != bundle("0.17.0") {
+		t.Errorf("gh checked with the bundle %q, want %q", checked, bundle("0.17.0"))
 	}
 
 	// The environment of gh, for both calls: no token and no host, its
@@ -622,7 +622,7 @@ func TestInstall(t *testing.T) {
 // --version an older one. It also installs with paths that the script
 // takes as safe.
 func TestInstallReplaces(t *testing.T) {
-	all := append([]string{latestURL}, releaseURLs("0.2.0")...)
+	all := append([]string{latestURL}, releaseURLs("0.17.0")...)
 	for _, tt := range []struct {
 		name      string
 		installed []byte              // the sealtap that is installed before
@@ -632,36 +632,36 @@ func TestInstallReplaces(t *testing.T) {
 		say       string              // a part of stdout
 		urls      []string            // what curl gets
 	}{
-		{name: "an older version", installed: fakeSealtap("installed", "sealtap 0.1.0"), arch: "amd64",
-			say: "Updating BIN/sealtap from sealtap 0.1.0 to sealtap 0.2.0.", urls: all},
+		{name: "an older version", installed: fakeSealtap("installed", "sealtap 0.16.0"), arch: "amd64",
+			say: "Updating BIN/sealtap from sealtap 0.16.0 to sealtap 0.17.0.", urls: all},
 		{name: "a build from the source", installed: fakeSealtap("installed", "sealtap dev"), arch: "amd64",
-			say: "BIN/sealtap has an unknown version. sealtap 0.2.0 will replace it.", urls: all},
+			say: "BIN/sealtap has an unknown version. sealtap 0.17.0 will replace it.", urls: all},
 		{name: "a build of a commit", installed: fakeSealtap("installed", "sealtap 1a2b3c4"), arch: "amd64",
 			say: "has an unknown version", urls: all},
 		{name: "a file that does not run", installed: failingSealtap, arch: "amd64", say: "has an unknown version", urls: all},
-		{name: "the same version, with --reinstall", installed: fakeSealtap("installed", "sealtap 0.2.0"),
+		{name: "the same version, with --reinstall", installed: fakeSealtap("installed", "sealtap 0.17.0"),
 			args: []string{"--reinstall"}, arch: "amd64",
-			say: "Installing sealtap 0.2.0 again as BIN/sealtap, as --reinstall asks.", urls: all},
-		{name: "a newer version, with --version", installed: fakeSealtap("installed", "sealtap 0.3.0"),
-			args: []string{"--version", "0.2.0"}, arch: "amd64",
-			say: "Replacing sealtap 0.3.0 with the older sealtap 0.2.0, as --version asks.", urls: releaseURLs("0.2.0")},
-		{name: "on arm64", setup: env("FAKE_UNAME_M=aarch64"), arch: "arm64", say: "Installing sealtap 0.2.0",
-			urls: []string{latestURL, "https://" + releasePath + "0.2.0/sealtap_0.2.0_linux_arm64.tar.gz",
-				"https://" + releasePath + "0.2.0/SHA256SUMS", "https://" + releasePath + "0.2.0/sealtap_0.2.0.sigstore.json"}},
+			say: "Installing sealtap 0.17.0 again as BIN/sealtap, as --reinstall asks.", urls: all},
+		{name: "a newer version, with --version", installed: fakeSealtap("installed", "sealtap 0.18.0"),
+			args: []string{"--version", "0.17.0"}, arch: "amd64",
+			say: "Replacing sealtap 0.18.0 with the older sealtap 0.17.0, as --version asks.", urls: releaseURLs("0.17.0")},
+		{name: "on arm64", setup: env("FAKE_UNAME_M=aarch64"), arch: "arm64", say: "Installing sealtap 0.17.0",
+			urls: []string{latestURL, "https://" + releasePath + "0.17.0/sealtap_0.17.0_linux_arm64.tar.gz",
+				"https://" + releasePath + "0.17.0/SHA256SUMS", "https://" + releasePath + "0.17.0/sealtap_0.17.0.sigstore.json"}},
 		{name: "on amd64, when uname -m says amd64", setup: env("FAKE_UNAME_M=amd64"), arch: "amd64",
-			say: "Installing sealtap 0.2.0", urls: all},
+			say: "Installing sealtap 0.17.0", urls: all},
 		{name: "with gh 2.93.0, the oldest that counts", setup: env("FAKE_GH_VERSION=2.93.0"), arch: "amd64",
 			say: "with gh 2.93.0.", urls: all},
 		// A directory with the sticky bit, as /tmp, may let others write.
 		{name: "a TMPDIR with the sticky bit", setup: func(in *installer) {
 			in.tmp = filepath.Join(in.dir, "shared-tmp")
 			mkdir(in.t, in.tmp, 0o777|os.ModeSticky)
-		}, arch: "amd64", say: "Installing sealtap 0.2.0", urls: all},
+		}, arch: "amd64", say: "Installing sealtap 0.17.0", urls: all},
 		{name: "a bin directory in a directory with the sticky bit", setup: func(in *installer) {
 			mkdir(in.t, filepath.Join(in.dir, "shared"), 0o777|os.ModeSticky)
 			in.bin = filepath.Join(in.dir, "shared", "bin")
 			mkdir(in.t, in.bin, 0o755)
-		}, arch: "amd64", say: "Installing sealtap 0.2.0", urls: all},
+		}, arch: "amd64", say: "Installing sealtap 0.17.0", urls: all},
 		// A link in the path of the bin directory is followed once, and the
 		// script uses the real path from then on.
 		{name: "a bin directory behind a link", setup: func(in *installer) {
@@ -669,12 +669,12 @@ func TestInstallReplaces(t *testing.T) {
 			if err := os.Symlink(in.bin, in.binArg); err != nil {
 				in.t.Fatal(err)
 			}
-		}, arch: "amd64", say: "Installing sealtap 0.2.0 as BIN/sealtap.", urls: all},
+		}, arch: "amd64", say: "Installing sealtap 0.17.0 as BIN/sealtap.", urls: all},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			in := newInstaller(t)
-			in.latest("v0.2.0")
-			in.release("0.2.0", says("sealtap 0.2.0"))
+			in.latest("v0.17.0")
+			in.release("0.17.0", says("sealtap 0.17.0"))
 			if tt.installed != nil {
 				in.installed(tt.installed)
 			}
@@ -685,7 +685,7 @@ func TestInstallReplaces(t *testing.T) {
 			if r.code != 0 {
 				t.Fatalf("exit code %d\nstdout:\n%s\nstderr:\n%s", r.code, r.stdout, r.stderr)
 			}
-			want := map[string]string{"sealtap": "-rwxr-xr-x " + string(fakeSealtap(tt.arch, "sealtap 0.2.0"))}
+			want := map[string]string{"sealtap": "-rwxr-xr-x " + string(fakeSealtap(tt.arch, "sealtap 0.17.0"))}
 			if got := files(t, in.bin); !maps.Equal(got, want) {
 				t.Errorf("the bin directory holds %q, want %q", got, want)
 			}
@@ -694,6 +694,59 @@ func TestInstallReplaces(t *testing.T) {
 			}
 			if got := in.urls(); !slices.Equal(got, tt.urls) {
 				t.Errorf("curl got the URLs\n%q\nwant\n%q", got, tt.urls)
+			}
+			in.checkTmpGone()
+		})
+	}
+}
+
+// TestInstallNextToNodkey: on a machine with nodkey, the script puts
+// sealtap next to it, changes nothing of it, and names the next step. With
+// the link that sealtap setup move leaves, it says what to restart, as on
+// any other machine.
+func TestInstallNextToNodkey(t *testing.T) {
+	const next = "Next step, as root: sealtap setup move --check\n"
+	nodkey := "#!/bin/sh\necho ran >>\"$FAKE_LOGS/nodkey\"\necho 'nodkey 0.15.0'\n"
+	for _, tt := range []struct {
+		name      string
+		installed string // of sealtap, or ""
+		link      bool   // nodkey is a link to sealtap
+		move      bool   // the script names the next step
+	}{
+		{"nodkey only", "", false, true},
+		{"nodkey and an older sealtap", "0.16.0", false, true},
+		{"nodkey and this sealtap", "0.17.0", false, true},
+		{"after the move", "0.16.0", true, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			in := newInstaller(t)
+			in.latest("v0.17.0")
+			in.release("0.17.0", says("sealtap 0.17.0"))
+			if tt.installed != "" {
+				in.installed(fakeSealtap("installed", "sealtap "+tt.installed))
+			}
+			old := filepath.Join(in.bin, "nodkey")
+			if tt.link {
+				if err := os.Symlink("sealtap", old); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				writeFile(t, old, []byte(nodkey), 0o755)
+			}
+			before := files(t, in.bin)["nodkey"]
+			r := in.run("--gh", in.gh)
+			if r.code != 0 || r.stderr != "" {
+				t.Fatalf("exit code %d, stderr %q", r.code, r.stderr)
+			}
+			if strings.Contains(r.stdout, next) != tt.move || strings.Contains(r.stdout, "systemctl restart") == tt.move {
+				t.Errorf("stdout:\n%s", r.stdout)
+			}
+			after := files(t, in.bin)
+			if after["nodkey"] != before || !strings.Contains(after["sealtap"], "sealtap 0.17.0") || len(after) != 2 {
+				t.Errorf("the bin directory holds %q", after)
+			}
+			if ran := in.log("nodkey"); len(ran) != 0 {
+				t.Error("the script ran nodkey")
 			}
 			in.checkTmpGone()
 		})
@@ -712,22 +765,22 @@ func TestInstallNothingToDo(t *testing.T) {
 		say       string
 		urls      []string
 	}{
-		{"the newest release", "0.2.0", nil, "BIN/sealtap says that it is sealtap 0.2.0 already. Nothing to do.\n" +
+		{"the newest release", "0.17.0", nil, "BIN/sealtap says that it is sealtap 0.17.0 already. Nothing to do.\n" +
 			"This did not check the installed file. To replace it with a checked copy, run this again with --reinstall.",
 			[]string{latestURL}},
-		{"the version of --version", "0.2.0", []string{"--version", "0.2.0"}, "says that it is sealtap 0.2.0 already", nil},
-		{"a newer version", "0.3.0", nil,
-			"BIN/sealtap says that it is sealtap 0.3.0, which is newer than 0.2.0, the newest release. Nothing to do.\n" +
-				"This did not check the installed file. To install 0.2.0 anyway, run this again with --version 0.2.0.",
+		{"the version of --version", "0.17.0", []string{"--version", "0.17.0"}, "says that it is sealtap 0.17.0 already", nil},
+		{"a newer version", "0.18.0", nil,
+			"BIN/sealtap says that it is sealtap 0.18.0, which is newer than 0.17.0, the newest release. Nothing to do.\n" +
+				"This did not check the installed file. To install 0.17.0 anyway, run this again with --version 0.17.0.",
 			[]string{latestURL}},
-		{"a newer version in the second number", "0.10.0", nil, "which is newer than 0.2.0", []string{latestURL}},
-		{"a newer version in the first number", "1.0.0", nil, "which is newer than 0.2.0", []string{latestURL}},
-		{"a newer version, with --reinstall", "0.3.0", []string{"--reinstall"}, "which is newer than 0.2.0", []string{latestURL}},
+		{"a newer version in the second number", "0.100.0", nil, "which is newer than 0.17.0", []string{latestURL}},
+		{"a newer version in the first number", "1.0.0", nil, "which is newer than 0.17.0", []string{latestURL}},
+		{"a newer version, with --reinstall", "0.18.0", []string{"--reinstall"}, "which is newer than 0.17.0", []string{latestURL}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			in := newInstaller(t)
-			in.latest("v0.2.0")
-			in.release("0.2.0", says("sealtap 0.2.0"))
+			in.latest("v0.17.0")
+			in.release("0.17.0", says("sealtap 0.17.0"))
 			in.installed(fakeSealtap("installed", "sealtap "+tt.installed))
 			before := files(t, in.bin)
 			r := in.run(append([]string{"--gh", in.gh}, tt.args...)...)
@@ -755,19 +808,19 @@ func TestInstallNothingToDo(t *testing.T) {
 // and a last line that says why. Nothing is installed: the old sealtap
 // stays, and no new file is left next to it.
 func TestInstallDenies(t *testing.T) {
-	const tarball = "sealtap_0.2.0_linux_amd64.tar.gz"
+	const tarball = "sealtap_0.17.0_linux_amd64.tar.gz"
 	sums := func(lines ...string) func(in *installer) {
 		return func(in *installer) {
-			in.serve(releasePath+"0.2.0/SHA256SUMS", []byte(strings.Join(lines, "")))
+			in.serve(releasePath+"0.17.0/SHA256SUMS", []byte(strings.Join(lines, "")))
 		}
 	}
 	sumOf := func(in *installer, arch string) string {
-		data := readFile(in.t, filepath.Join(in.web, releasePath+"0.2.0", "sealtap_0.2.0_linux_"+arch+".tar.gz"))
+		data := readFile(in.t, filepath.Join(in.web, releasePath+"0.17.0", "sealtap_0.17.0_linux_"+arch+".tar.gz"))
 		return fmt.Sprintf("%x", sha256.Sum256(data))
 	}
 	for _, tt := range []struct {
 		name    string
-		setup   func(in *installer) // after the newest release 0.2.0 is on the fake GitHub
+		setup   func(in *installer) // after the newest release 0.17.0 is on the fake GitHub
 		args    []string            // nil: --gh with the fake gh
 		want    string              // a part of the last line
 		checked bool                // whether gh attestation verify ran
@@ -793,13 +846,13 @@ func TestInstallDenies(t *testing.T) {
 			mkdir(in.t, open, 0o777)
 			in.bin = filepath.Join(open, "bin")
 			mkdir(in.t, in.bin, 0o700)
-			in.installed(fakeSealtap("installed", "sealtap 0.1.0"))
+			in.installed(fakeSealtap("installed", "sealtap 0.16.0"))
 		}, noCurl: true, noRun: true, want: "group or others can write to DIR/open;"},
 		{name: "an old file that others can write to", setup: func(in *installer) { chmod(in.t, filepath.Join(in.bin, "sealtap"), 0o777) },
 			noCurl: true, noRun: true, want: "group or others can write to BIN/sealtap;"},
 		{name: "an old file that is a link", setup: func(in *installer) {
 			mkdir(in.t, filepath.Join(in.dir, "elsewhere"), 0o700)
-			writeFile(in.t, filepath.Join(in.dir, "elsewhere", "sealtap"), fakeSealtap("elsewhere", "sealtap 0.1.0"), 0o755)
+			writeFile(in.t, filepath.Join(in.dir, "elsewhere", "sealtap"), fakeSealtap("elsewhere", "sealtap 0.16.0"), 0o755)
 			replace(in.t, filepath.Join(in.bin, "sealtap"), func(path string) error {
 				return os.Symlink(filepath.Join(in.dir, "elsewhere", "sealtap"), path)
 			})
@@ -849,33 +902,39 @@ func TestInstallDenies(t *testing.T) {
 		{name: "an answer of the API that is too big", setup: func(in *installer) {
 			in.serve(latestPath, bytes.Repeat([]byte(" "), 1<<20+1))
 		}, want: "cannot ask GitHub for the newest release"},
-		{name: "a tag without v", setup: latest("0.2.0"), want: "GitHub does not name the newest release in the form vX.Y.Z"},
+		// Before 0.16.0, the files of a release have the name nodkey.
+		{name: "a newest release from before the name", setup: latest("v0.15.9"),
+			want: "the newest release on GitHub is 0.15.9, and there is no sealtap before 0.16.0"},
+		{name: "a --version from before the name", args: []string{"--version", "0.15.9"}, noCurl: true, noRun: true,
+			want: "there is no sealtap 0.15.9: before 0.16.0, sealtap was nodkey, and its releases have files with other names, " +
+				"which this script does not install; give --version 0.16.0 or newer"},
+		{name: "a tag without v", setup: latest("0.17.0"), want: "GitHub does not name the newest release in the form vX.Y.Z"},
 		{name: "a tag with two numbers", setup: latest("v0.2"), want: "in the form vX.Y.Z"},
-		{name: "a tag with four numbers", setup: latest("v0.2.0.1"), want: "in the form vX.Y.Z"},
+		{name: "a tag with four numbers", setup: latest("v0.17.0.1"), want: "in the form vX.Y.Z"},
 		{name: "a tag with a leading zero", setup: latest("v0.02.0"), want: "in the form vX.Y.Z"},
-		{name: "a tag of a pre-release", setup: latest("v0.2.0-rc.1"), want: "in the form vX.Y.Z"},
+		{name: "a tag of a pre-release", setup: latest("v0.17.0-rc.1"), want: "in the form vX.Y.Z"},
 		{name: "a tag with a long number", setup: latest("v0.2.1234567890"), want: "in the form vX.Y.Z"},
-		{name: "a tag with a space", setup: latest("v0.2.0 "), want: "in the form vX.Y.Z"},
+		{name: "a tag with a space", setup: latest("v0.17.0 "), want: "in the form vX.Y.Z"},
 		{name: "two tags", setup: func(in *installer) {
-			in.serve(latestPath, []byte("{\n  \"tag_name\": \"v0.2.0\",\n  \"tag_name\": \"v0.3.0\"\n}\n"))
+			in.serve(latestPath, []byte("{\n  \"tag_name\": \"v0.17.0\",\n  \"tag_name\": \"v0.18.0\"\n}\n"))
 		}, want: "in the form vX.Y.Z"},
 		{name: "no tag", setup: func(in *installer) {
-			in.serve(latestPath, []byte("{\n  \"name\": \"v0.2.0\"\n}\n"))
+			in.serve(latestPath, []byte("{\n  \"name\": \"v0.17.0\"\n}\n"))
 		}, want: "in the form vX.Y.Z"},
-		{name: "no tarball", setup: func(in *installer) { in.unserve(releasePath + "0.2.0/" + tarball) },
-			want: "cannot download https://" + releasePath + "0.2.0/" + tarball},
-		{name: "no SHA256SUMS", setup: func(in *installer) { in.unserve(releasePath + "0.2.0/SHA256SUMS") },
-			want: "cannot download https://" + releasePath + "0.2.0/SHA256SUMS"},
+		{name: "no tarball", setup: func(in *installer) { in.unserve(releasePath + "0.17.0/" + tarball) },
+			want: "cannot download https://" + releasePath + "0.17.0/" + tarball},
+		{name: "no SHA256SUMS", setup: func(in *installer) { in.unserve(releasePath + "0.17.0/SHA256SUMS") },
+			want: "cannot download https://" + releasePath + "0.17.0/SHA256SUMS"},
 		{name: "a SHA256SUMS that is too big", setup: func(in *installer) {
 			sums(sumOf(in, "amd64")+"  "+tarball+"\n", strings.Repeat("#", 1<<20))(in)
-		}, want: "cannot download https://" + releasePath + "0.2.0/SHA256SUMS"},
-		{name: "no bundle", setup: func(in *installer) { in.unserve(releasePath + "0.2.0/sealtap_0.2.0.sigstore.json") },
-			want: "cannot download https://" + releasePath + "0.2.0/sealtap_0.2.0.sigstore.json (0.1.0 has no such file"},
+		}, want: "cannot download https://" + releasePath + "0.17.0/SHA256SUMS"},
+		{name: "no bundle", setup: func(in *installer) { in.unserve(releasePath + "0.17.0/sealtap_0.17.0.sigstore.json") },
+			want: "cannot download https://" + releasePath + "0.17.0/sealtap_0.17.0.sigstore.json (see docs/setup.md section 2)"},
 		{name: "a bad checksum", setup: func(in *installer) {
-			sums(sumOf(in, "arm64")+"  "+tarball+"\n", sumOf(in, "arm64")+"  sealtap_0.2.0_linux_arm64.tar.gz\n")(in)
+			sums(sumOf(in, "arm64")+"  "+tarball+"\n", sumOf(in, "arm64")+"  sealtap_0.17.0_linux_arm64.tar.gz\n")(in)
 		}, want: "the SHA-256 of " + tarball + " is not the one in SHA256SUMS"},
 		{name: "no line in SHA256SUMS", setup: func(in *installer) {
-			sums(sumOf(in, "arm64") + "  sealtap_0.2.0_linux_arm64.tar.gz\n")(in)
+			sums(sumOf(in, "arm64") + "  sealtap_0.17.0_linux_arm64.tar.gz\n")(in)
 		}, want: "SHA256SUMS has no line for " + tarball},
 		{name: "a line for a longer name", setup: func(in *installer) {
 			sums(sumOf(in, "amd64") + "  " + tarball + ".old\n")(in)
@@ -897,24 +956,24 @@ func TestInstallDenies(t *testing.T) {
 		{name: "no gh to download", args: []string{}, want: "cannot download gh_2.102.0_linux_amd64.tar.gz"},
 
 		// The new sealtap. The attestation proves which workflow built a
-		// file, not which version it is. A release 0.3.0 with an attested
-		// build of 0.2.0 passes the checksum and the attestation, and must
+		// file, not which version it is. A release 0.18.0 with an attested
+		// build of 0.17.0 passes the checksum and the attestation, and must
 		// still fail.
 		{name: "an attested older build under a newer name", setup: func(in *installer) {
-			in.latest("v0.3.0")
-			in.release("0.3.0", says("sealtap 0.2.0"))
-		}, checked: true, want: "the new sealtap does not say that it is sealtap 0.3.0"},
-		{name: "a new sealtap of another version", setup: rel(says("sealtap 0.1.0")), checked: true,
-			want: "the new sealtap does not say that it is sealtap 0.2.0"},
-		{name: "a new sealtap with more output", setup: rel(says("sealtap 0.2.0", "sealtap 0.3.0")), checked: true,
-			want: "the new sealtap does not say that it is sealtap 0.2.0"},
-		{name: "a new sealtap with a v", setup: rel(says("sealtap v0.2.0")), checked: true,
-			want: "the new sealtap does not say that it is sealtap 0.2.0"},
+			in.latest("v0.18.0")
+			in.release("0.18.0", says("sealtap 0.17.0"))
+		}, checked: true, want: "the new sealtap does not say that it is sealtap 0.18.0"},
+		{name: "a new sealtap of another version", setup: rel(says("sealtap 0.16.0")), checked: true,
+			want: "the new sealtap does not say that it is sealtap 0.17.0"},
+		{name: "a new sealtap with more output", setup: rel(says("sealtap 0.17.0", "sealtap 0.18.0")), checked: true,
+			want: "the new sealtap does not say that it is sealtap 0.17.0"},
+		{name: "a new sealtap with a v", setup: rel(says("sealtap v0.17.0")), checked: true,
+			want: "the new sealtap does not say that it is sealtap 0.17.0"},
 		{name: "a new sealtap that does not run", setup: rel(func(string) []byte { return failingSealtap }), checked: true,
 			want: "the new sealtap does not run"},
 		{name: "a tarball without sealtap", setup: func(in *installer) {
 			data := tarGz(in.t, tarFile{"LICENSE", 0o644, []byte("a made-up license\n")})
-			in.serve(releasePath+"0.2.0/"+tarball, data)
+			in.serve(releasePath+"0.17.0/"+tarball, data)
 			sums(fmt.Sprintf("%x  %s\n", sha256.Sum256(data), tarball))(in)
 		}, checked: true, want: "cannot take sealtap out of " + tarball},
 	} {
@@ -927,9 +986,9 @@ func TestInstallDenies(t *testing.T) {
 			}
 			t.Run(name, func(t *testing.T) {
 				in := newInstaller(t)
-				in.latest("v0.2.0")
-				in.release("0.2.0", says("sealtap 0.2.0"))
-				in.installed(fakeSealtap("installed", "sealtap 0.1.0"))
+				in.latest("v0.17.0")
+				in.release("0.17.0", says("sealtap 0.17.0"))
+				in.installed(fakeSealtap("installed", "sealtap 0.16.0"))
 				if tt.setup != nil {
 					tt.setup(in)
 				}
@@ -988,11 +1047,11 @@ func TestInstallTmpHint(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			in := newInstaller(t)
 			in.update = tt.update
-			in.latest("v0.2.0")
-			in.installed(fakeSealtap("installed", "sealtap 0.1.0"))
+			in.latest("v0.17.0")
+			in.installed(fakeSealtap("installed", "sealtap 0.16.0"))
 			args := []string{"--gh", in.gh, "--notes"}
 			if tt.gh {
-				in.release("0.2.0", says("sealtap 0.2.0"))
+				in.release("0.17.0", says("sealtap 0.17.0"))
 				pin := regexp.MustCompile(`(?m)^gh_sha256_amd64=[0-9a-f]{64}$`)
 				script := pin.ReplaceAllString(string(readFile(t, in.script)), "gh_sha256_amd64="+in.ghRelease())
 				in.script = filepath.Join(in.dir, "install-with-fake-gh.sh")
@@ -1000,7 +1059,7 @@ func TestInstallTmpHint(t *testing.T) {
 				in.env = append(in.env, "FAKE_GH_VERSION_EXIT=1")
 				args = nil
 			} else {
-				in.release("0.2.0", func(string) []byte { return failingSealtap })
+				in.release("0.17.0", func(string) []byte { return failingSealtap })
 			}
 			before := files(t, in.bin)
 			r := in.run(args...)
@@ -1018,9 +1077,9 @@ func TestInstallTmpHint(t *testing.T) {
 // new sealtap never runs, not even for its version.
 func TestInstallRunsNoNewFileBeforeTheCheck(t *testing.T) {
 	in := newInstaller(t)
-	in.latest("v0.2.0")
-	in.release("0.2.0", says("sealtap 0.2.0"))
-	in.installed(fakeSealtap("installed", "sealtap 0.1.0"))
+	in.latest("v0.17.0")
+	in.release("0.17.0", says("sealtap 0.17.0"))
+	in.installed(fakeSealtap("installed", "sealtap 0.16.0"))
 	in.env = append(in.env, "FAKE_GH_EXIT=1")
 	for i, args := range [][]string{{"--gh", in.gh}, {"--gh", in.gh, "--notes"}} {
 		before := files(t, in.bin)
@@ -1054,20 +1113,20 @@ func TestInstallNotes(t *testing.T) {
 		want string // a part of stdout
 	}{
 		{name: "the newest release", want: "Nothing was installed. To install it, run as root (docs/setup.md section 2): sealtap update\n"},
-		{name: "a release with --version", args: []string{"--version", "0.2.0"},
-			want: "Nothing was installed. To install it, run as root (docs/setup.md section 2): sealtap update --version 0.2.0\n"},
+		{name: "a release with --version", args: []string{"--version", "0.17.0"},
+			want: "Nothing was installed. To install it, run as root (docs/setup.md section 2): sealtap update --version 0.17.0\n"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			in := newInstaller(t)
-			in.latest("v0.2.0")
-			in.release("0.2.0", func(arch string) []byte { return changesSealtap(arch, "0.2.0", 0) })
-			in.installed(fakeSealtap("installed", "sealtap 0.1.0"))
+			in.latest("v0.17.0")
+			in.release("0.17.0", func(arch string) []byte { return changesSealtap(arch, "0.17.0", 0) })
+			in.installed(fakeSealtap("installed", "sealtap 0.16.0"))
 			before := files(t, in.bin)
 			r := in.run(append([]string{"--gh", in.gh, "--notes"}, tt.args...)...)
 			if r.code != 0 {
 				t.Fatalf("exit code %d\nstdout:\n%s\nstderr:\n%s", r.code, r.stdout, r.stderr)
 			}
-			for _, want := range []string{"This installs nothing.", "The checked sealtap 0.2.0 says what is new:\n\nCHANGES changes --since 0.1.0\n", tt.want} {
+			for _, want := range []string{"This installs nothing.", "The checked sealtap 0.17.0 says what is new:\n\nCHANGES changes --since 0.16.0\n", tt.want} {
 				if !strings.Contains(r.stdout, want) {
 					t.Errorf("stdout does not say %q:\n%s", want, r.stdout)
 				}
@@ -1078,7 +1137,7 @@ func TestInstallNotes(t *testing.T) {
 			if !in.ghChecked() {
 				t.Error("gh attestation verify did not run")
 			}
-			if runs, want := in.log("sealtap-runs"), []string{"installed", "amd64 version", "amd64 changes --since 0.1.0"}; !slices.Equal(runs, want) {
+			if runs, want := in.log("sealtap-runs"), []string{"installed", "amd64 version", "amd64 changes --since 0.16.0"}; !slices.Equal(runs, want) {
 				t.Errorf("runs of sealtap %q, want %q", runs, want)
 			}
 			in.checkTmpGone()
@@ -1097,22 +1156,22 @@ func TestInstallNotesDenies(t *testing.T) {
 		code      int
 		want      string // a part of stdout, or of the last line of stderr
 	}{
-		{name: "the same version", installed: fakeSealtap("installed", "sealtap 0.2.0"),
-			want: "BIN/sealtap says that it is sealtap 0.2.0, and sealtap 0.2.0 is not newer. No changes to show."},
-		{name: "a newer version", installed: fakeSealtap("installed", "sealtap 0.3.0"),
-			want: "and sealtap 0.2.0 is not newer"},
-		{name: "an older --version", installed: fakeSealtap("installed", "sealtap 0.3.0"), args: []string{"--version", "0.2.0"},
-			want: "and sealtap 0.2.0 is not newer"},
+		{name: "the same version", installed: fakeSealtap("installed", "sealtap 0.17.0"),
+			want: "BIN/sealtap says that it is sealtap 0.17.0, and sealtap 0.17.0 is not newer. No changes to show."},
+		{name: "a newer version", installed: fakeSealtap("installed", "sealtap 0.18.0"),
+			want: "and sealtap 0.17.0 is not newer"},
+		{name: "an older --version", installed: fakeSealtap("installed", "sealtap 0.18.0"), args: []string{"--version", "0.17.0"},
+			want: "and sealtap 0.17.0 is not newer"},
 		{name: "an unknown version", installed: fakeSealtap("installed", "sealtap dev"), code: 1,
 			want: "BIN/sealtap has an unknown version, so it is not known which changes are new"},
 		{name: "no installed file", code: 1, want: "BIN/sealtap has an unknown version"},
-		{name: "a failed changes", installed: fakeSealtap("installed", "sealtap 0.1.0"), code: 1,
+		{name: "a failed changes", installed: fakeSealtap("installed", "sealtap 0.16.0"), code: 1,
 			want: "the new sealtap cannot print its changes"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			in := newInstaller(t)
-			in.latest("v0.2.0")
-			in.release("0.2.0", func(arch string) []byte { return changesSealtap(arch, "0.2.0", 3) })
+			in.latest("v0.17.0")
+			in.release("0.17.0", func(arch string) []byte { return changesSealtap(arch, "0.17.0", 3) })
 			if tt.installed != nil {
 				in.installed(tt.installed)
 			}
@@ -1137,7 +1196,7 @@ func TestInstallNotesDenies(t *testing.T) {
 	}
 	// --notes and --reinstall do not go together.
 	in := newInstaller(t)
-	in.installed(fakeSealtap("installed", "sealtap 0.1.0"))
+	in.installed(fakeSealtap("installed", "sealtap 0.16.0"))
 	in.checkFailed(in.run("--gh", in.gh, "--notes", "--reinstall"), 64, "--notes installs nothing", files(t, in.bin))
 }
 
@@ -1154,20 +1213,20 @@ func TestInstallPrintsChanges(t *testing.T) {
 		want      string
 		runs      []string // the runs of the new file
 	}{
-		{name: "an update", installed: "0.1.0", want: "What is new since sealtap 0.1.0:\n\nCHANGES changes --since 0.1.0\n",
-			runs: []string{"amd64 version", "amd64 changes --since 0.1.0", "amd64 version"}},
-		{name: "a failed changes", installed: "0.1.0", code: 64,
-			want: "The new sealtap cannot print its changes. Read the release notes: https://github.com/code6x/sealtap/releases/tag/v0.2.0\n",
-			runs: []string{"amd64 version", "amd64 changes --since 0.1.0", "amd64 version"}},
-		{name: "a reinstall", installed: "0.2.0", args: []string{"--reinstall"},
+		{name: "an update", installed: "0.16.0", want: "What is new since sealtap 0.16.0:\n\nCHANGES changes --since 0.16.0\n",
+			runs: []string{"amd64 version", "amd64 changes --since 0.16.0", "amd64 version"}},
+		{name: "a failed changes", installed: "0.16.0", code: 64,
+			want: "The new sealtap cannot print its changes. Read the release notes: https://github.com/code6x/sealtap/releases/tag/v0.17.0\n",
+			runs: []string{"amd64 version", "amd64 changes --since 0.16.0", "amd64 version"}},
+		{name: "a reinstall", installed: "0.17.0", args: []string{"--reinstall"},
 			runs: []string{"amd64 version", "amd64 version"}},
-		{name: "a downgrade", installed: "0.3.0", args: []string{"--version", "0.2.0"},
+		{name: "a downgrade", installed: "0.18.0", args: []string{"--version", "0.17.0"},
 			runs: []string{"amd64 version", "amd64 version"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			in := newInstaller(t)
-			in.latest("v0.2.0")
-			in.release("0.2.0", func(arch string) []byte { return changesSealtap(arch, "0.2.0", tt.code) })
+			in.latest("v0.17.0")
+			in.release("0.17.0", func(arch string) []byte { return changesSealtap(arch, "0.17.0", tt.code) })
 			in.installed(fakeSealtap("installed", "sealtap "+tt.installed))
 			r := in.run(append([]string{"--gh", in.gh}, tt.args...)...)
 			if r.code != 0 || !strings.Contains(r.stdout, tt.want) || !strings.Contains(r.stdout, "Restart what still runs the old version") {
@@ -1176,7 +1235,7 @@ func TestInstallPrintsChanges(t *testing.T) {
 			if tt.want == "" && strings.Contains(r.stdout, "CHANGES") {
 				t.Errorf("changes were printed:\n%s", r.stdout)
 			}
-			if got := readFile(t, filepath.Join(in.bin, "sealtap")); string(got) != string(changesSealtap("amd64", "0.2.0", tt.code)) {
+			if got := readFile(t, filepath.Join(in.bin, "sealtap")); string(got) != string(changesSealtap("amd64", "0.17.0", tt.code)) {
 				t.Error("the new sealtap is not installed")
 			}
 			runs := slices.DeleteFunc(in.log("sealtap-runs"), func(s string) bool { return s == "installed" })
@@ -1199,10 +1258,10 @@ func latest(tag string) func(in *installer) {
 	return func(in *installer) { in.latest(tag) }
 }
 
-// rel returns a setup that makes the release 0.2.0 again, with these
+// rel returns a setup that makes the release 0.17.0 again, with these
 // files sealtap.
 func rel(sealtap func(arch string) []byte) func(in *installer) {
-	return func(in *installer) { in.release("0.2.0", sealtap) }
+	return func(in *installer) { in.release("0.17.0", sealtap) }
 }
 
 // chmod sets the mode of path, and sets it back to 0700 at the end of the
@@ -1235,14 +1294,14 @@ func TestInstallUsage(t *testing.T) {
 		want string
 	}{
 		{[]string{"--bogus"}, "unknown argument: --bogus"},
-		{[]string{"0.2.0"}, "unknown argument: 0.2.0"},
-		{[]string{"--version=0.2.0"}, "unknown argument: --version=0.2.0"},
+		{[]string{"0.17.0"}, "unknown argument: 0.17.0"},
+		{[]string{"--version=0.17.0"}, "unknown argument: --version=0.17.0"},
 		{[]string{"--reinstall=yes"}, "unknown argument: --reinstall=yes"},
-		{[]string{"--version"}, "--version needs a version, such as 0.2.0"},
-		{[]string{"--version", "0.2"}, "--version must be X.Y.Z, such as 0.2.0"},
-		{[]string{"--version", "v0.2.0"}, "--version must be X.Y.Z"},
-		{[]string{"--version", "0.2.0.1"}, "--version must be X.Y.Z"},
-		{[]string{"--version", "00.2.0"}, "--version must be X.Y.Z"},
+		{[]string{"--version"}, "--version needs a version, such as 0.17.0"},
+		{[]string{"--version", "0.17"}, "--version must be X.Y.Z, such as 0.17.0"},
+		{[]string{"--version", "v0.17.0"}, "--version must be X.Y.Z"},
+		{[]string{"--version", "0.17.0.1"}, "--version must be X.Y.Z"},
+		{[]string{"--version", "00.17.0"}, "--version must be X.Y.Z"},
 		{[]string{"--version", "0.-2.0"}, "--version must be X.Y.Z"},
 		{[]string{"--version", ""}, "--version must be X.Y.Z"},
 		{[]string{"--version", "--bin-dir"}, "--version must be X.Y.Z"},
@@ -1253,9 +1312,9 @@ func TestInstallUsage(t *testing.T) {
 	} {
 		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
 			in := newInstaller(t)
-			in.latest("v0.2.0")
-			in.release("0.2.0", says("sealtap 0.2.0"))
-			in.installed(fakeSealtap("installed", "sealtap 0.1.0"))
+			in.latest("v0.17.0")
+			in.release("0.17.0", says("sealtap 0.17.0"))
+			in.installed(fakeSealtap("installed", "sealtap 0.16.0"))
 			before := files(t, in.bin)
 			r := in.run(tt.args...)
 			in.checkFailed(r, 64, tt.want, before)
@@ -1281,8 +1340,8 @@ func TestInstallUsage(t *testing.T) {
 // takes gh out of it and checks the attestation with it.
 func TestInstallDownloadsGh(t *testing.T) {
 	in := newInstaller(t)
-	in.latest("v0.2.0")
-	in.release("0.2.0", says("sealtap 0.2.0"))
+	in.latest("v0.17.0")
+	in.release("0.17.0", says("sealtap 0.17.0"))
 	sum := in.ghRelease()
 	script := string(readFile(t, in.script))
 	pin := regexp.MustCompile(`(?m)^gh_sha256_amd64=[0-9a-f]{64}$`)
@@ -1296,7 +1355,7 @@ func TestInstallDownloadsGh(t *testing.T) {
 	if r.code != 0 {
 		t.Fatalf("exit code %d\nstdout:\n%s\nstderr:\n%s", r.code, r.stdout, r.stderr)
 	}
-	want := append([]string{latestURL}, releaseURLs("0.2.0")...)
+	want := append([]string{latestURL}, releaseURLs("0.17.0")...)
 	want = append(want, "https://"+ghPath+"2.102.0/gh_2.102.0_linux_amd64.tar.gz")
 	if got := in.urls(); !slices.Equal(got, want) {
 		t.Errorf("curl got the URLs\n%q\nwant\n%q", got, want)
@@ -1314,7 +1373,7 @@ func TestInstallDownloadsGh(t *testing.T) {
 	if got, want := in.log("gh-path"), filepath.Join(tmp, "gh", "gh_2.102.0_linux_amd64", "bin", "gh"); len(got) != 1 || got[0] != want {
 		t.Errorf("the gh that ran is %q, want %s", got, want)
 	}
-	if got := files(t, in.bin); got["sealtap"] != "-rwxr-xr-x "+string(fakeSealtap("amd64", "sealtap 0.2.0")) {
+	if got := files(t, in.bin); got["sealtap"] != "-rwxr-xr-x "+string(fakeSealtap("amd64", "sealtap 0.17.0")) {
 		t.Errorf("the bin directory holds %q", got)
 	}
 	in.checkTmpGone()
@@ -1325,9 +1384,9 @@ func TestInstallDownloadsGh(t *testing.T) {
 // exits with 1, installs nothing, and removes its temporary directory.
 func TestInstallStopsOnSIGTERM(t *testing.T) {
 	in := newInstaller(t)
-	in.latest("v0.2.0")
-	in.release("0.2.0", says("sealtap 0.2.0"))
-	in.installed(fakeSealtap("installed", "sealtap 0.1.0"))
+	in.latest("v0.17.0")
+	in.release("0.17.0", says("sealtap 0.17.0"))
+	in.installed(fakeSealtap("installed", "sealtap 0.16.0"))
 	before := files(t, in.bin)
 	marker := filepath.Join(in.dir, "gh-waits")
 	in.env = append(in.env, "FAKE_GH_WAIT="+marker)

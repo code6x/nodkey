@@ -2791,6 +2791,9 @@ installer checked. It never runs on an agent machine.
   that the old one is open.
   A file, table or unit with something else is never replaced, and
   `/etc/nftables.conf`, ufw and firewalld are never changed.
+- On a host with a broker of nodkey, the name up to 0.15.x, it makes
+  nothing: a second broker next to the first one would have another key,
+  another audit log and no grants. It names the move (T69).
 - It names the settings of a unit that differ, never their values: a
   proxy in `Environment=` can hold a password.
 - It starts `bws` only for its version, with no token, and only when
@@ -3050,6 +3053,68 @@ a Mac as on every agent machine: the values are short-lived or narrow, and
 the approver's Telegram account is not logged in there (T7). A Mac is often
 also the computer where that person uses Telegram: then the agent can
 approve its own requests.
+
+**T69. The move from nodkey loses data, runs two brokers, or weakens the
+protection.**
+`sealtap setup move` (DESIGN.md section 15, "The move from nodkey") runs as
+root, once, on a host that has nodkey. It stops the broker, renames its
+folders, its user and its unit, and starts the broker of sealtap. It can be
+killed, and the machine can lose its power, at any moment.
+What could go wrong, and what stops it:
+- **Two brokers run.** Both would answer clients and count grants, and both
+  would write to one log. The old unit is masked before anything moves, and
+  the new unit is written after everything moved, so systemd never knows two
+  units that it could start. `Conflicts=` and `After=` in the new unit stop
+  one before the other starts, also when an old Ansible role or a person puts
+  the old unit back. The lock on the audit log is the last guard: both names
+  of the folder lead to one file.
+- **The audit log is lost, or a change of it is hidden.** The move never
+  copies, writes or removes a file in the two folders: each folder gets its
+  new name in one rename, on one file system. The log must pass its check
+  with the whole journal before the move, again when the old broker is off
+  (then also its last entry must have an anchor), and at the end with the
+  journal of both units. A missing part of the journal is an error. Only
+  the person can accept a known gap, with `--accept-open`, as in `sealtap
+  audit verify`. So a move is no moment at which a changed log looks new.
+- **A folder or a file opens to others.** The user ID stays, so no owner and
+  no mode changes in the folders. A copy of a unit, of a drop-in or of the
+  program is readable only by root (a drop-in can hold a proxy with a
+  password), and each new file has only root as a reader until it is
+  complete; then it gets the mode of the old one. The mark file holds
+  hashes and names, never a line of a unit, and no output shows a value.
+- **The new broker is less protected.** The move changes only names in the
+  unit and the drop-ins. It compares every sandbox, memory and credential
+  folder setting that systemd shows for the new unit with those of the old
+  one, before it starts it. On a difference, it removes the new unit again.
+  A drop-in in another folder, which would not move, is refused before.
+- **Someone uses the links.** `/etc/nodkey`, `/var/lib/nodkey` and
+  `/usr/local/bin/nodkey` are links of root in folders that only root can
+  change; the move refuses when that is not so. They are relative and lead
+  to the folder next to them.
+- **A grant gets wider.** The broker rebuilds a grant only for the scope that
+  the person approved (T59). The scope of a `command` store names the path of
+  its token, and the name of the unit is in this path
+  (`/run/credentials/nodkey.service/NAME`). A grant from before the move
+  matches when everything is the same but this one folder. Both folders are
+  made by systemd, only for the unit of the broker, from the credential with
+  this name. A config that names such a folder itself does not get this rule
+  for any other path.
+- **The way back brings an old state back.** `--back` renames the same
+  folders again, so the broker of nodkey goes on with the log as it is now,
+  not with an old copy. Grants that were used up or revoked after the move
+  stay so. It checks the hash of each kept file, and refuses when sealtap
+  wrote entries that nodkey may not know.
+- **An apply of the config repo runs in the middle.** The move refuses
+  active instances of pullgate and unfinished applies, and holds the lock of
+  the applies, with the old and the new name, until it ends.
+Risk that remains: from the stop of the old broker to the start of the new
+one, every request is refused. After a stop in the middle, that lasts until
+a person runs the command again. An old Ansible role, or an old recipe of
+pullgate, that runs after the move can put `nodkey.service` back and start
+it: that stops sealtap, and the old broker does not start either, as its
+user is gone. It fails closed, but someone has to start sealtap again.
+Update the role and the recipe first (docs/setup.md section 13). The copies
+in `/var/lib/sealtap-move` stay until the owner removes them.
 
 ## 7. Assumptions
 

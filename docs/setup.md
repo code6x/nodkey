@@ -91,7 +91,9 @@ is missing. It never replaces a key, a credential, a config or a
 directory, and it stops when something is there but different. After you
 make a credential by hand, run it again: it adds the line to the unit. A
 unit with other settings is replaced only with `--replace-unit`; the old
-one is kept as `sealtap.service.old-1`.
+one is kept as `sealtap.service.old-1`. On a host that has a broker of
+nodkey, the name of sealtap up to 0.15.x, it makes nothing:
+[move that broker](#from-nodkey-to-sealtap) instead.
 
 **Where am I in the setup?** At any time, run this as root on the broker
 host:
@@ -236,7 +238,13 @@ checks it against the SHA-256 in the script. To use a gh that is
 installed already, 2.93.0 or newer, add `--gh /usr/bin/gh`. Only root may
 be able to change that gh and its directories: root runs it. The
 installer needs the Sigstore bundle of the attestation in the release,
-`sealtap_<version>.sigstore.json`. 0.1.0 has none: install 0.1.0 by hand.
+`sealtap_<version>.sigstore.json`.
+
+The first release with the name sealtap is 0.16.0. Before it, sealtap was
+nodkey, and its release files have other names, so the installer refuses
+an older version. On a machine that has nodkey, the installer puts sealtap
+next to it, and changes nothing of nodkey: that goes on as before. Then
+[move the host](#from-nodkey-to-sealtap).
 
 When that version is installed already, the installer does nothing. It
 does not check the installed file then. To replace it with a checked
@@ -282,7 +290,7 @@ tarball:
 
 ```sh
 # the version you downloaded
-VERSION=0.2.0
+VERSION=0.17.0
 tar -xzf "sealtap_${VERSION}_linux_amd64.tar.gz" sealtap
 ```
 
@@ -2458,6 +2466,7 @@ What the settings do:
 | setting | what it does |
 |---|---|
 | `Wants=` and `After=network-online.target` | Start the broker after the network is up. |
+| `Conflicts=` and `After=nodkey.service` | On a host that was [moved from nodkey](#from-nodkey-to-sealtap), the old broker never runs next to this one. On any other host, they do nothing. |
 | `Type=exec` | systemd sees a failure when the program cannot start. |
 | `User=sealtap`, `Group=sealtap` | Run as the user of the broker, not as root. |
 | `ExecStart=` | The program and the config file. |
@@ -2776,6 +2785,13 @@ line `include "/etc/sealtap/firewall.nft"` at the end of
 `/etc/nftables.conf`, after any `flush ruleset`. Or run `sealtap setup broker` once more: it finds the
 file, and offers its unit for the load at boot.
 
+On a host that was moved from nodkey, the table can have the old name,
+`inet nodkey`. It goes on to work, and `sealtap setup broker --check`
+accepts it: only the port and the addresses count. If you want the new
+name, change the name in the file, load the file, and then remove the old
+table with `nft delete table inet nodkey`, in this order. Then the port is
+never open to others.
+
 ### The journal
 
 The broker writes a hash of each audit entry to its log, which systemd
@@ -2802,8 +2818,8 @@ entries were added while the broker was stopped. A failed sync and a
 power cut can do the same: journald may lose its last minutes of lines.
 Then look at the log near that entry and at the time of the stop. If you
 are sure the gap has a cause like this, check the log with only the
-journal lines after that start: `journalctl -u sealtap -o cat --since
-TIME`, where TIME is a moment after that start. This works once the
+journal lines after that start: `journalctl -u nodkey -u sealtap -o cat
+--since TIME`, where TIME is a moment after that start. This works once the
 broker has written at least one entry after that start.
 
 ## 10. Start the broker
@@ -4571,8 +4587,13 @@ SHA-256 of line 1 of the log
 every anchor since the log began, as root:
 
 ```sh
-journalctl -u sealtap -o cat | sealtap audit verify /var/lib/sealtap/audit.jsonl --anchors -
+journalctl -u nodkey -u sealtap -o cat | sealtap audit verify /var/lib/sealtap/audit.jsonl --anchors -
 ```
+
+`nodkey` is the name of the unit up to 0.15.x. On a host that was
+[moved from it](#from-nodkey-to-sealtap), the older anchors are
+in the journal of that unit, and without them the check fails. On any other
+host, `-u nodkey` adds nothing.
 
 A good log gives:
 
@@ -4625,7 +4646,7 @@ the first one.
   match, as `SEQ:HASH`. You can repeat the flag. For example:
 
   ```sh
-  journalctl -u sealtap -o cat | sealtap audit verify /var/lib/sealtap/audit.jsonl \
+  journalctl -u nodkey -u sealtap -o cat | sealtap audit verify /var/lib/sealtap/audit.jsonl \
     --anchors - --accept-open 41:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
   ```
 
@@ -4800,19 +4821,19 @@ update.
 
 Up to 0.15.x, sealtap had the name nodkey. `nodkey update` cannot install
 sealtap: it looks for release files with the old name. So a machine with
-nodkey needs the new installer once. After that, `sealtap update` works as
-above.
+nodkey needs the new installer once, and then one command,
+`sealtap setup move`. After that, `sealtap update` works as above.
 
 A nodkey client works with a sealtap broker, and a sealtap client with a
 nodkey broker. So you can change one machine at a time, in any order.
-Until you change the last one, sealtap tells you which one still runs
-nodkey.
+Begin with an agent machine. Until you change the last one, sealtap tells
+you which one still runs nodkey.
 
 A nodkey does not know the new name. When the other side is a newer
 sealtap, a nodkey broker or client calls it `nodkey 0.16.0`, and tells you
 to run `nodkey update`. That command cannot do it: follow the steps below.
 
-**An agent machine.**
+#### First, on each machine
 
 1. Get a root shell as in [section 2](#2-get-sealtap). Download the new
    installer, read it, and run it:
@@ -4824,8 +4845,21 @@ to run `nodkey update`. That command cannot do it: follow the steps below.
    ```
 
    It checks the release and puts `/usr/local/bin/sealtap` next to
-   `/usr/local/bin/nodkey`. It does not change or stop nodkey.
-2. As the user of the agent, check the setup:
+   `/usr/local/bin/nodkey`. It does not change, stop or restart nodkey.
+2. In the same root shell, look at what the move would do. This changes
+   nothing:
+
+   ```sh
+   sealtap setup move --check
+   ```
+
+   It lists each step, everything that stands in the way with a way to fix
+   it, and what is left for you after the move. It exits with 0 when the
+   move can start.
+
+#### An agent machine
+
+1. As the user of the agent, check the setup:
 
    ```sh
    sealtap doctor
@@ -4834,10 +4868,31 @@ to run `nodkey update`. That command cannot do it: follow the steps below.
    sealtap uses the config and the key that you have in `~/.config/nodkey`.
    So the pin of the machine stays the same, and the broker config needs no
    change.
-3. If `nodkey ssh-agent` runs as a user service, write the new unit
-   `sealtap-ssh-agent.service` as in
-   [section 11](#ssh-sealtap-ssh-agent). Then stop the old service, and
-   after it start the new one, as the user of the agent:
+2. As root, run the move:
+
+   ```sh
+   sealtap setup move
+   ```
+
+   `/usr/local/bin/nodkey` is then a link to sealtap, so your old scripts go
+   on. The old program is kept in `/var/lib/sealtap-move`. A unit
+   `nodkey-ssh-agent.service` in `/etc/systemd/user`, from the Ansible role,
+   becomes `sealtap-ssh-agent.service`. The move restarts nothing, and never
+   writes into a home directory. It names what it finds there.
+3. If `nodkey ssh-agent` runs as a user service, it goes on with the old
+   program until it stops. With the unit of the Ansible role, restart the
+   machine, or run this as the user of the agent:
+
+   ```sh
+   systemctl --user stop nodkey-ssh-agent
+   systemctl --user daemon-reload
+   systemctl --user start sealtap-ssh-agent
+   ```
+
+   With a unit of your own in the home directory, write the new unit
+   `sealtap-ssh-agent.service` as in [section 11](#ssh-sealtap-ssh-agent).
+   Then stop the old service, and after it start the new one, as the user of
+   the agent:
 
    ```sh
    systemctl --user disable --now nodkey-ssh-agent
@@ -4852,9 +4907,7 @@ to run `nodkey update`. That command cannot do it: follow the steps below.
    new one.
 4. Change your scripts and configs to the new names when you have time.
    [docs/updating.md](updating.md) lists the old names that still work, and
-   says for how long. The program `/usr/local/bin/nodkey` stays the old one
-   until you replace it: `sealtap setup move`, as root, puts a link to
-   sealtap in its place.
+   says for how long.
 
 **The config folder.** You may keep `~/.config/nodkey` for good. sealtap
 uses it as long as `~/.config/sealtap` has no `client.toml`, and
@@ -4875,14 +4928,88 @@ old folder: `tls_key` in each client config, `--config` in units and in the
 agent-browser config, and `NODKEY_CONFIG`. `sealtap doctor` shows whether
 the config and the key load.
 
-**The broker host.** Its folders, its user and its unit have the old name.
-First install sealtap with the new installer, as in step 1. It restarts
-nothing: the nodkey broker still runs. Then look at what the move would
-do, as root. This changes nothing:
+#### The broker host
+
+Its folders, its user and its unit have the old name, and the move renames
+them. The nodkey broker runs until then. Before the move:
+
+1. The broker must run nodkey 0.15.x, and must have started once with it.
+   Else a restart ends all standing grants. If `nodkey version` says
+   an older one, run `nodkey update --version 0.15.0` and
+   `systemctl restart nodkey` first.
+2. With the pullgate recipe, pause each instance, such as with
+   `pullgate status nodkey-broker --pause`, and wait until no apply is in
+   progress.
+3. With Ansible, do not run the old role on this host any more. After the
+   move, it would put the old unit back and start it. That stops sealtap,
+   and the old broker does not start either: every request is refused until
+   you run `systemctl start sealtap`.
+4. Run `sealtap setup move --check` as root, and fix what it names. It
+   also checks the whole audit log with the journal. If it says that an open
+   line does not match, and you know why, such as a power cut, add
+   `--accept-open` with the head of that line, here and to the move
+   ([section 12](#12-check-the-audit-log)).
+
+Then run the move, as root:
 
 ```sh
-sealtap setup move --check
+sealtap setup move
 ```
+
+It stops the broker of nodkey, renames `/etc/nodkey`, `/var/lib/nodkey`, the
+user and the unit with its drop-ins, starts `sealtap.service`, and checks the
+audit log again. The old names of the folders and of the program stay as
+links, and `nodkey.service` is masked, so it cannot start.
+
+How long the broker is away: from the stop of the old broker to the start
+of the new one, every request is refused. In our test with a small audit
+log, that was about 2 seconds. In this time, the move also checks the whole
+audit log once. That takes about as long as `--check` does, so with a log of
+some years, it can be minutes. If a request is open, the old broker can need
+up to 90 seconds more to stop.
+
+What stays: the pin of the broker, all credentials, `broker.toml`, the audit
+log, a pause, and the standing and scheduled grants. No client needs a
+change. What ends: the grants of an "Approve N min" tap and the login
+pre-approvals, as at each restart.
+
+**When it stopped in the middle**, such as after a power cut, run
+`sealtap setup move` again. It goes on where it stopped. Until then, no
+broker runs, also after a restart of the machine, and nothing is lost.
+`sealtap doctor broker` says so too. Two brokers never run at once.
+
+After the move, check the host, and make one request from a client:
+
+```sh
+sealtap doctor broker
+```
+
+With pullgate, the instances stay paused, because their recipe is the one
+of nodkey. Set them up again with the recipe of sealtap before you resume
+them.
+
+#### Going back
+
+On an agent machine and on the broker host, also in the middle of a move, run
+this as root:
+
+```sh
+sealtap setup move --back
+```
+
+It puts every name and every old file back. On the broker host, it stops
+sealtap first, and starts the broker of nodkey at the end. The audit log
+goes on, with the entries that sealtap wrote.
+
+It refuses after an update to a newer sealtap than the one that made the
+move: nodkey may not know what that one wrote, and then all grants end.
+With 0.16.x, the grants stay. Only a grant for a secret of a `command`
+store that you approved after the move ends.
+
+When you are sure that you will not go back, you may remove
+`/var/lib/sealtap-move`, with the old program and the old unit in it. Leave
+the links and the mask: your scripts, `broker.toml` and the pullgate config
+can still name the old paths.
 
 ### New versions of bws and bw
 

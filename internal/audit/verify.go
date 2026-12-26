@@ -138,7 +138,8 @@ func Verify(r io.Reader, anchors ...Anchor) (Result, error) {
 //     before it in the journal, or the open line before it if that is
 //     later. If it does not, entries were added or changed while the
 //     broker was stopped. If no anchor of the log comes before it, the log
-//     was replaced, or the journal lost its older lines. Every open line
+//     was replaced, or the journal lost its older lines, or it has only the
+//     lines of sealtap.service on a host that was moved from nodkey. Every open line
 //     that fails is reported, in one error. An open line whose head is in
 //     accept passes, and is counted in Result.AcceptedOpens; an accept
 //     that no failing open line of the log has is an error. An open line
@@ -200,6 +201,11 @@ func withOldLogIDs(journal []JournalLine) []JournalLine {
 	return out
 }
 
+// bothUnits is the hint for a host that sealtap setup move moved: the
+// anchors from before the move are in the journal of the old unit.
+const bothUnits = "; if this host was moved from nodkey, give the journal of both units " +
+	"(journalctl -u nodkey -u sealtap -o cat)"
+
 // checkOpens makes the checks of the open lines for the log res.LogID,
 // and adds what it found to res. It reports every open line that fails,
 // in one error, with the problems in the order of the journal.
@@ -239,7 +245,7 @@ func checkOpens(res *Result, journal []JournalLine, accept []Anchor) error {
 		switch {
 		case noAnchor:
 			p = problem(0, "journal line %d: the journal has no anchor of this log before the broker opened it at "+
-				"entry %d: the log was replaced, or the journal lost its older lines", jl.Line, jl.Anchor.Seq)
+				"entry %d: the log was replaced, or the journal lost its older lines"+bothUnits, jl.Line, jl.Anchor.Seq)
 		case last.Seq != jl.Anchor.Seq:
 			p = problem(0, "journal line %d: the broker opened the log at entry %d, but the last anchor of this log "+
 				"before it is entry %d: entries were added or removed while the broker was stopped",
@@ -274,7 +280,7 @@ func checkOpens(res *Result, journal []JournalLine, accept []Anchor) error {
 	}
 	if !seen {
 		return problem(0, "the journal has no anchor and no open line of this log; check that the journal "+
-			"is of this broker, and that it still has the lines since the log began")
+			"is of this broker, and that it still has the lines since the log began"+bothUnits)
 	}
 	for _, a := range accept {
 		if !used[a] {

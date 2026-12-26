@@ -46,6 +46,11 @@ func (h *Host) MakeKey(name string, say func(string)) error {
 		return err
 	}
 	defer func() { _ = lock.Close() }()
+	// Not on a host with nodkey, or in the middle of its move: sealtap setup
+	// broker, which the errors below name, makes nothing there.
+	if s := h.MoveStep(); s != nil {
+		return stepError(*s)
+	}
 	for _, s := range h.checkFolders() {
 		if s.State != Done {
 			s.Fix = "run sealtap setup broker first; it makes what is missing, or says what is wrong"

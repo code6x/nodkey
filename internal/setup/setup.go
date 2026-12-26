@@ -120,6 +120,10 @@ type Host struct {
 	RunningSum func(cfg *config.Broker) (sum string, runs bool, err error)
 	// Doctor makes the checks of sealtap doctor broker.
 	Doctor doctor.BrokerEnv
+	// MoveEnv is what sealtap setup move needs more.
+	MoveEnv MoveEnv
+
+	changed func(what string) // a test stops the move here, after each change
 }
 
 // Complete reports whether every step that is not optional is done.

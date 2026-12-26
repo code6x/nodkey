@@ -28,7 +28,11 @@ LOGID is the SHA-256 of line 1 of the log. Check with every anchor since the log
 the newest anchor proves only the entries up to it, and only since it was
 written. For example:
 
-  journalctl -u sealtap -o cat | sealtap audit verify FILE --anchors -
+  journalctl -u nodkey -u sealtap -o cat | sealtap audit verify FILE --anchors -
+
+nodkey is the name that the unit had up to 0.15.x. A host that was moved
+from it needs the journal of both units; on any other host, that part is
+empty.
 
   --anchor SEQ:HASH  check that entry SEQ has the hash HASH; may repeat
   --anchors FILE     read the journal lines from FILE, or from stdin for
@@ -212,7 +216,7 @@ func readJournalFile(path string, stdin io.Reader, stderr io.Writer) ([]audit.Jo
 	}
 	if len(lines) == 0 {
 		return nil, usageFail(stderr, "audit verify", fmt.Sprintf("--anchors %.64q: no line is exactly %q or %q "+
-			"and an anchor; use journalctl -o cat", path, audit.JournalPrefix, audit.JournalOpenPrefix))
+			"and an anchor; use journalctl -u nodkey -u sealtap -o cat, as root", path, audit.JournalPrefix, audit.JournalOpenPrefix))
 	}
 	return lines, exitOK
 }

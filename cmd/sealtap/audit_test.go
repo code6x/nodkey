@@ -158,8 +158,19 @@ func TestAuditVerify(t *testing.T) {
 		{name: "a replaced log gets no accept hint", args: []string{"audit", "verify", path, "--anchors", "-"},
 			stdin:    "audit anchor 1:" + h1[0] + " " + otherID + "\naudit open 3:" + hashes[2] + " " + id + "\n",
 			wantCode: exitDataErr, wantStderr: "journal line 2: the journal has no anchor of this log before the broker " +
-				"opened it at entry 3: the log was replaced, or the journal lost its older lines; check this log with " +
+				"opened it at entry 3: the log was replaced, or the journal lost its older lines; if this host was moved " +
+				"from nodkey, give the journal of both units (journalctl -u nodkey -u sealtap -o cat); check this log with " +
 				"the journal lines since it began (journalctl --since)\n"},
+		// After sealtap setup move, the journal of sealtap.service begins in
+		// the middle of the log. That alone never passes.
+		{name: "only the journal of the new unit after a move", args: []string{"audit", "verify", path, "--anchors", "-"},
+			stdin:    "audit open 2:" + hashes[1] + " " + id + "\naudit anchor 3:" + hashes[2] + " " + id + "\n",
+			wantCode: exitDataErr, wantStderr: "if this host was moved from nodkey, give the journal of both units " +
+				"(journalctl -u nodkey -u sealtap -o cat)"},
+		{name: "the journal of both units after a move", args: []string{"audit", "verify", path, "--anchors", "-"},
+			stdin: "audit anchor 1:" + hashes[0] + " " + id + "\naudit anchor 2:" + hashes[1] + " " + id + "\n" +
+				"audit open 2:" + hashes[1] + " " + id + "\naudit anchor 3:" + hashes[2] + " " + id + "\n",
+			wantCode: exitOK, wantStdout: ok + "anchors: 3 checked, all match; the newest is entry 3\n" + idLines(1, 0) + last},
 		{name: "an accepted gap", args: []string{"audit", "verify", path, "--anchors", "-", "--accept-open", "3:" + hashes[2]},
 			stdin: addedWhileStopped, wantCode: exitOK,
 			wantStdout: ok + "anchors: 2 checked, all match; the newest is entry 2\n" + idLines(0, 0) +
@@ -195,7 +206,7 @@ func TestAuditVerify(t *testing.T) {
 		{name: "missing anchors file", args: []string{"audit", "verify", path, "--anchors", anchorsFile + ".missing"},
 			wantCode: exitNoInput, wantStderr: "sealtap: audit verify: --anchors \""},
 		{name: "anchors file without an anchor line", args: []string{"audit", "verify", path, "--anchors", noAnchors},
-			wantCode: exitUsage, wantStderr: `no line is exactly "audit anchor " or "audit open " and an anchor; use journalctl -o cat`},
+			wantCode: exitUsage, wantStderr: `no line is exactly "audit anchor " or "audit open " and an anchor; use journalctl -u nodkey -u sealtap -o cat, as root`},
 		{name: "empty stdin for anchors", args: []string{"audit", "verify", path, "--anchors", "-"}, wantCode: exitUsage,
 			wantStderr: `--anchors "-": no line is exactly`},
 		{name: "anchors twice", args: []string{"audit", "verify", path, "--anchors", anchorsFile, "--anchors", "-"},

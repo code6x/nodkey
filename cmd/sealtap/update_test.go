@@ -26,8 +26,9 @@ type scriptRun struct {
 // which returns code. It returns what the script got.
 func fakeUpdate(t *testing.T, euid int, exe string, code int) *scriptRun {
 	t.Helper()
-	oldEuid, oldExe, oldRun := geteuid, executable, runInstallScript
-	t.Cleanup(func() { geteuid, executable, runInstallScript = oldEuid, oldExe, oldRun })
+	oldEuid, oldExe, oldRun, oldMove := geteuid, executable, runInstallScript, moveUnfinished
+	t.Cleanup(func() { geteuid, executable, runInstallScript, moveUnfinished = oldEuid, oldExe, oldRun, oldMove })
+	moveUnfinished = func() (string, bool) { return "", false }
 	got := &scriptRun{}
 	geteuid = func() int { return euid }
 	executable = func() (string, error) { return exe, nil }
@@ -74,7 +75,7 @@ func TestUpdateUsage(t *testing.T) {
 		{"an argument", []string{"update", "0.2.0"}, exitUsage, ""},
 		{"an unknown flag", []string{"update", "--bin-dir", "/tmp"}, exitUsage, `unknown option "bin-dir"`},
 		{"no version", []string{"update", "--version"}, exitUsage, `option "version" needs a value`},
-		{"an empty version", []string{"update", "--version="}, exitUsage, "want X.Y.Z, such as 0.2.0"},
+		{"an empty version", []string{"update", "--version="}, exitUsage, "want X.Y.Z, such as 0.17.0"},
 		{"a version with two numbers", []string{"update", "--version", "0.2"}, exitUsage, "want X.Y.Z"},
 		{"a version with a v", []string{"update", "--version", "v0.2.0"}, exitUsage, "want X.Y.Z"},
 		{"a version with a leading zero", []string{"update", "--version", "0.02.0"}, exitUsage, "want X.Y.Z"},
@@ -126,6 +127,26 @@ func TestUpdateNeedsRoot(t *testing.T) {
 	}
 	if stdout.Len() != 0 || got.calls != 0 {
 		t.Errorf("stdout %q, %d runs of the script; want nothing", stdout.String(), got.calls)
+	}
+}
+
+// TestUpdateInAMove: one version does the whole move from nodkey, so in the
+// middle of it only --notes works.
+func TestUpdateInAMove(t *testing.T) {
+	link, _ := installedSealtap(t)
+	got := fakeUpdate(t, 0, link, exitOK)
+	moveUnfinished = func() (string, bool) { return "the move from nodkey stopped at the step user", true }
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"update"}, strings.NewReader(""), &stdout, &stderr); code != exitFailure || got.calls != 0 {
+		t.Errorf("exit code %d, %d runs of the script", code, got.calls)
+	}
+	for _, want := range []string{"stopped at the step user", "sealtap setup move --back", "install.sh"} {
+		if !strings.Contains(stderr.String(), want) {
+			t.Errorf("stderr = %q, want %q", stderr.String(), want)
+		}
+	}
+	if code := run([]string{"update", "--notes"}, strings.NewReader(""), &stdout, &stderr); code != exitOK || got.calls != 1 {
+		t.Errorf("--notes: exit code %d, %d runs of the script", code, got.calls)
 	}
 }
 

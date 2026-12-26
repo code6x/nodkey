@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -115,9 +116,19 @@ the broker. The new client may ask for nothing until you add NAME to an
 Exit codes: 0 the client is paired, 1 it is not, 64 wrong usage.
 `
 
-// pullgateBroker is there when the pullgate recipe writes the broker
-// config from git.
-const pullgateBroker = "/etc/pullgate-recipes/sealtap-broker"
+// pullgateBrokers are the folders of the pullgate recipe that writes the
+// broker config from git. A host that was moved from nodkey can keep the
+// instance with the old name.
+var pullgateBrokers = []string{"/etc/pullgate-recipes/sealtap-broker", "/etc/pullgate-recipes/nodkey-broker"}
+
+// pullgateWritesConfig reports whether one of these folders is there. When
+// it cannot tell, it says yes: then the config stays as it is.
+func pullgateWritesConfig(folders []string) bool {
+	return slices.ContainsFunc(folders, func(dir string) bool {
+		_, err := os.Stat(dir)
+		return !errors.Is(err, fs.ErrNotExist)
+	})
+}
 
 // runBrokerPair runs sealtap broker pair.
 func runBrokerPair(args []string, stdout, stderr io.Writer) int {
@@ -158,7 +169,7 @@ func runBrokerPair(args []string, stdout, stderr io.Writer) int {
 	if fi, err := os.Lstat(*path); err != nil || !fi.Mode().IsRegular() {
 		*printOnly = true
 	}
-	if _, err := os.Stat(pullgateBroker); *path == defaultBrokerConfig && !errors.Is(err, fs.ErrNotExist) {
+	if *path == defaultBrokerConfig && pullgateWritesConfig(pullgateBrokers) {
 		*printOnly = true
 	}
 	if tmp := *path + pairTempSuffix; !*printOnly {

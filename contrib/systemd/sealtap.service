@@ -29,6 +29,10 @@ Documentation=https://github.com/code6x/sealtap/blob/main/DESIGN.md
 # tries again (Restart= below).
 Wants=network-online.target
 After=network-online.target
+# Up to 0.15.x, sealtap was nodkey. On a host that was moved with "sealtap
+# setup move", the old broker never runs next to this one.
+Conflicts=nodkey.service
+After=nodkey.service
 
 [Service]
 Type=exec

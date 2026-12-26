@@ -52,6 +52,11 @@ func TestUsageErrorsAreOneLine(t *testing.T) {
 		{"sealtap setup key", []string{"setup", "key", "a", "b"}},
 		{"sealtap setup key", []string{"setup", "key", "../x"}},
 		{"sealtap setup key", []string{"setup", "key", "--bogus", "a"}},
+		{"sealtap setup move", []string{"setup", "move", "--check", "--back"}},
+		{"sealtap setup move", []string{"setup", "move", "--bogus"}},
+		{"sealtap setup move", []string{"setup", "move", "extra"}},
+		{"sealtap setup move", []string{"setup", "move", "--accept-open", "1"}},
+		{"sealtap setup move", []string{"setup", "move", "--back", "--accept-open", "1:" + strings.Repeat("a", 64)}},
 		{"sealtap version", []string{"version", "extra"}},
 		{"sealtap version", []string{"--version", "extra"}},
 		{"sealtap help", []string{"help", "bogus"}},
@@ -92,7 +97,7 @@ func TestUsageErrorLineIsCapped(t *testing.T) {
 		want string // a text the line must hold, "" for none
 	}{
 		{"long flag name", []string{"broker", "--" + long}, `unknown option "` + strings.Repeat("x", 64) + `"`},
-		{"long value", []string{"update", "--version", strings.Repeat("9", 150)}, "want X.Y.Z, such as 0.2.0"},
+		{"long value", []string{"update", "--version", strings.Repeat("9", 150)}, "want X.Y.Z, such as 0.17.0"},
 		{"long argument", []string{"broker", long}, ""},
 		{"U+202E in a flag", []string{"broker", "--a\u202eb"}, "a\\u202eb"},
 		{"U+202E in an argument", []string{"broker", "a\u202eb"}, "a\\u202eb"},

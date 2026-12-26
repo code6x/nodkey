@@ -46,10 +46,22 @@ type BrokerEnv struct {
 	// When it is nil, there is no check of the pause: a caller that does not
 	// ask gets no answer that the broker is not paused.
 	Paused func(auditLog string) (since string, paused bool)
+	// OldBroker returns what is wrong on a machine with a broker of nodkey,
+	// the old name of sealtap, that was not moved, or whose move is not
+	// finished; and nil on any other one. When it is nil, nothing looks for
+	// it.
+	OldBroker func() *Problem
 }
 
-// BrokerChecks returns the checks of sealtap doctor broker.
+// BrokerChecks returns the checks of sealtap doctor broker. On a machine
+// that has to move from nodkey first, that is the only one: each other
+// check would name a wrong fix.
 func BrokerChecks(env BrokerEnv) []Check {
+	if env.OldBroker != nil {
+		if p := env.OldBroker(); p != nil {
+			return []Check{{Name: "nodkey", Run: func() (string, *Problem) { return "", p }}}
+		}
+	}
 	var cfg *config.Broker
 	var uid uint32
 	var user string

@@ -60,6 +60,10 @@ func (h *Host) Make(opts Options, say func(string)) error {
 		_ = syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
 		_ = lock.Close()
 	}()
+	// Never a second broker next to one of nodkey.
+	if s := h.MoveStep(); s != nil {
+		return stepError(*s)
+	}
 	if s := h.checkBinary(); s.State != Done {
 		return stepError(s)
 	}

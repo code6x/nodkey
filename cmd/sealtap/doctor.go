@@ -19,6 +19,7 @@ import (
 	"sealtap.dev/sealtap/internal/doctor"
 	"sealtap.dev/sealtap/internal/pause"
 	"sealtap.dev/sealtap/internal/release"
+	"sealtap.dev/sealtap/internal/setup"
 	sealtapversion "sealtap.dev/sealtap/internal/version"
 )
 
@@ -257,6 +258,7 @@ func realBrokerDoctorEnv(path string) doctor.BrokerEnv {
 			return names, err
 		},
 		SystemdVersion: func() (string, error) { return output("systemctl", "--version") },
+		OldBroker:      new(setup.Host).MoveProblem,
 		Paused: func(auditLog string) (string, bool) {
 			st, on := pause.Read(pause.Path(auditLog))
 			return st.SinceText(), on

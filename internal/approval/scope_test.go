@@ -187,6 +187,45 @@ func TestRestoreScope(t *testing.T) {
 	}
 }
 
+// TestRestoreScopeAfterMove: the grant of a command store that was approved
+// by nodkey opens after sealtap setup move: the token file is the same
+// credential of the unit with its new name. No other change of the path
+// counts as the same, also not the way back.
+func TestRestoreScopeAfterMove(t *testing.T) {
+	const before, now = "/run/credentials/nodkey.service/", "/run/credentials/sealtap.service/"
+	for _, tc := range []struct {
+		approved, now string
+		open          bool
+	}{
+		{before + "tool-token", now + "tool-token", true},
+		{now + "tool-token", now + "tool-token", true},
+		{before + "tool-token", now + "other-token", false},
+		{now + "tool-token", before + "tool-token", false},
+		{"/run/credentials/other.service/tool-token", now + "tool-token", false},
+		{"/etc/nodkey/tool-token", "/etc/sealtap/tool-token", false},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			cfg, h := scopeConfig(t)
+			set := func(path string) { s := cfg.Stores["tool"]; s.TokenFile = path; cfg.Stores["tool"] = s }
+			set(tc.approved)
+			e := newEnvWith(t, cfg, h, approvaltest.NewClock(noon))
+			log := &recordLog{clock: e.clock}
+			head := log.addGrant(e.grant(preSecrets("laptop", 1, 0, 2*time.Hour, "cmd"), 1))
+			e.stop()
+			set(tc.now)
+			core, err := approval.New(cfg, approvaltest.NewApprover(approverID),
+				approval.Options{Clock: e.clock, KeyFingerprint: testKeyFingerprint})
+			if err != nil {
+				t.Fatal(err)
+			}
+			open, dropped, err := core.Restore(log.recs, head)
+			if err != nil || (len(open) == 1) != tc.open || (len(dropped) == 1 && dropped[0].Reason == approval.DropScope) == tc.open {
+				t.Errorf("%q, then %q: Restore = %+v, %+v, %v", tc.approved, tc.now, open, dropped, err)
+			}
+		})
+	}
+}
+
 // TestRestoreScopeOfParts: the decision of every part must have the digest.
 func TestRestoreScopeOfParts(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

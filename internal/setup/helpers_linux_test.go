@@ -75,7 +75,11 @@ type fakeHost struct {
 // newHost returns a new, empty machine: sealtap is installed, nothing else.
 func newHost(t *testing.T) *fakeHost {
 	t.Helper()
-	root := t.TempDir()
+	return newHostIn(t, t.TempDir())
+}
+
+func newHostIn(t *testing.T, root string) *fakeHost {
+	t.Helper()
 	f := &fakeHost{t: t, fail: map[string]bool{}, users: map[string]User{}, state: "inactive", firewalld: "inactive", enabled: map[string]bool{}, active: map[string]bool{}, nftConf: "/etc/nftables.conf",
 		files: map[string]string{"/proc/swaps": "Filename\n", "/proc/sys/kernel/core_pattern": "|/usr/lib/systemd/systemd-coredump\n"}}
 	stat := func(p string) (fs.FileInfo, error) {
