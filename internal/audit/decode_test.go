@@ -24,6 +24,8 @@ func allEvents() []Event {
 		GrantsReset{Cause: ResetHead},
 		GrantsReset{Cause: ResetClock},
 		GrantsReset{Cause: ResetFormat},
+		RequestsPaused{UserID: 123456789},
+		RequestsResumed{UserID: 123456789},
 		ConfigReloaded{ConfigSHA256: strings.Repeat("ab", 32), GrantsEnded: 2},
 		Request{Subject: standing, Message: "<b>standing</b>"},
 		Decision{Subject: standing, Channel: "ntfy:ans-1", Answer: AnswerApproveOnce, MessageID: "Ab12Cd34Ef56"},

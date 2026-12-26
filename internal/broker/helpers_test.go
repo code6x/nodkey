@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"net/textproto"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -239,6 +240,10 @@ func eventName(ev audit.Event) string {
 	switch e := ev.(type) {
 	case audit.GrantsReset:
 		return "grants_reset"
+	case audit.RequestsPaused:
+		return "requests_paused"
+	case audit.RequestsResumed:
+		return "requests_resumed"
 	case audit.Request:
 		return "request"
 	case audit.Decision:
@@ -448,6 +453,8 @@ type envOptions struct {
 	config func(*config.Broker)
 	// noRun leaves Run out.
 	noRun bool
+	// pauseFile is Parts.PauseFile; "" for a new one in a test folder.
+	pauseFile string
 	// wrap, if set, wraps the Service before it goes to the server.
 	wrap func(http.Handler) http.Handler
 	// version is the broker's version (Parts.Version); "" for none.
@@ -474,6 +481,9 @@ type envOptions struct {
 //   - hosts web-1, web-2 and db-1 in known_hosts.
 func newEnv(t *testing.T, opts envOptions) *env {
 	t.Helper()
+	if opts.pauseFile == "" {
+		opts.pauseFile = filepath.Join(t.TempDir(), "audit.jsonl.paused")
+	}
 	e := &env{
 		t:        t,
 		clock:    approvaltest.NewClock(noon),
@@ -588,6 +598,8 @@ func newEnv(t *testing.T, opts envOptions) *env {
 		Keys:    keys,
 		Logger:  NewLogger(e.logs),
 		Version: opts.version,
+
+		PauseFile: opts.pauseFile,
 	})
 	if err != nil {
 		t.Fatal(err)

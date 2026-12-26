@@ -390,3 +390,26 @@ func TestStrongProjectReload(t *testing.T) {
 		})
 	}
 }
+
+// TestStrongPauseBetweenTaps: a /pause after the first tap denies the
+// request, and the second tap gives nothing, also after Resume.
+func TestStrongPauseBetweenTaps(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t, strongDB)
+		defer e.stop()
+		ch := e.decide(secretsReq("laptop", "db-password"))
+		e.asked(1)
+		wantErr(t, "the first tap", as(e, 1, ana, audit.AnswerApproveOnce), approval.ErrConfirm)
+		e.clock.Advance(5 * time.Second)
+		if r, _ := e.core.Pause(ana); r != 1 {
+			t.Errorf("Pause denied %d requests, want 1", r)
+		}
+		r := mustResult(t, ch)
+		checkDenied(t, r, audit.CausePaused)
+		checkEvents(t, r, "request", "audit.FirstTap", "denied:paused")
+		e.core.Resume()
+		if err := as(e, 1, ana, approval.AnswerConfirm); err == nil {
+			t.Error("a second tap after the pause counted")
+		}
+	})
+}

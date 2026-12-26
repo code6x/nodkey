@@ -116,6 +116,11 @@ func (rq *request) startedGrant(ctx context.Context, res *approval.Result, stand
 		rq.fail(audit.CodeApproverFailed)
 		return false
 	}
+	if rq.paused() {
+		rq.dropGrant(res.GrantID) // the pause ended it, or it never started
+		rq.denyPaused()
+		return false
+	}
 	if !res.GrantStarted() {
 		// The end came, a later Deny came, or the client has too many
 		// grants: the tap made no grant.
@@ -140,6 +145,11 @@ func (rq *request) startedGrant(ctx context.Context, res *approval.Result, stand
 			rq.answer(http.StatusServiceUnavailable)
 			return false
 		}
+	}
+	if rq.paused() { // while the entry was written
+		rq.dropGrant(res.GrantID)
+		rq.denyPaused()
+		return false
 	}
 	rq.answered = true
 	ans := api.PreapproveAnswer{

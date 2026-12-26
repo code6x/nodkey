@@ -69,6 +69,10 @@ type reloadStatus struct {
 	// RevokeError says why the last end of every grant failed. It is the
 	// broker's own text, never a value of a secret.
 	RevokeError string `json:"revoke_error,omitempty"`
+	// Paused is true while an approver has paused the broker with /pause,
+	// and PausedSince is when that was, in RFC 3339, if it is known.
+	Paused      bool   `json:"paused"`
+	PausedSince string `json:"paused_since,omitempty"`
 	// At is when the broker wrote the file, in RFC 3339.
 	At string `json:"at"`
 }
@@ -86,6 +90,13 @@ func (b *brokerParts) writeReloadStatus(st reloadStatus) {
 	st.PID, st.Start = os.Getpid(), b.procStart
 	st.Reloads, st.Revokes, st.GrantsRevoked, st.RevokeError = b.reloads, b.revokes, b.revoked, b.revokeErr
 	st.RevokeAll = true
+	st.Paused, st.PausedSince = false, ""
+	if b.svc != nil {
+		ps, on := b.svc.Paused()
+		if st.Paused = on; on && !ps.Since.IsZero() {
+			st.PausedSince = ps.Since.Format(time.RFC3339)
+		}
+	}
 	b.status = st
 	st.At = time.Now().UTC().Format(time.RFC3339)
 	data, err := json.Marshal(st)
