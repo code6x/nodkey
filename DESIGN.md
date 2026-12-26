@@ -1823,6 +1823,69 @@ approvers** of the block.
   refused, as any config error is. `nodkey broker config-diff` marks a
   lower N with ⚠: one account can then do more.
 
+### Merged SSH logins
+
+*(Built: `internal/approval/merge.go`, `internal/telegram/merged.go`.)*
+A program that logs in to five hosts at once sends five messages. With
+`merge_ssh_logins = true` in `[telegram]`, such logins share one message.
+The default is `false`: then nothing waits, and each request has its own
+message.
+
+```
+🔐 2 SSH logins · request k3f9
+✅ machine: laptop
+✅ key: deploy
+
+1. request m2x2
+✅ host: web-1 (host key SHA256:abcd…)
+✅ remote user: deploy
+— claimed by the agent —
+command: uptime
+
+2. request m2x3
+✅ host: web-2 (host key SHA256:efgh…)
+✅ remote user: deploy
+— claimed by the agent —
+command: uptime
+
+expires 12:01:30 (89 s)
+[ Approve all 2 once ] [ Approve all 2 for 15 min ] [ Deny all 2 ]
+```
+
+- **What may share a message:** SSH logins of one client with one key
+  that need a tap, and that arrive within 1 second of the first of them.
+  At most 5; the list is closed as soon as it has 5. Never a login with a
+  strong key (section 8, "Strong keys"), and never a request of another
+  kind.
+- **The list is closed before the message goes out.** From then on nothing
+  joins it, also while it waits in the queue. A later login makes a new
+  message. The broker never edits the list. A login whose client hung up
+  before the message is made is not in it.
+- **Nothing is cut.** A login whose claimed command or reason is longer
+  than 150 UTF-16 units has a message of its own. So the longest list fits
+  in one Telegram message with all its lines.
+- **One tap is for the lines on the phone, no more.** The message has an ID
+  of its own in its buttons (section 7, "How an answer is bound to one
+  request"), and the buttons say how many logins they are for. Each login
+  is still a request of its own: its host key, user and data were checked
+  before it joined, it gets its own signature, and "Approve all N for 15
+  min" makes one grant for each host key and user in the list, as N
+  messages would. Deny denies all of them, and has the effects of a Deny
+  of one (section 8).
+- **A login that has ended gets nothing.** When a client hangs up while the
+  message waits, a later approval does not count for its login, and the
+  message then says `not approved, it had ended before: request m2x3`.
+  When every client hung up, the message says that it was cancelled.
+- **Limits.** The message counts as one in the limits of section 8. So a
+  client can ask for up to 5 times as many logins in a minute as without
+  the key, each of them on the phone.
+- **Audit.** Each login has its own `request` entry, with the text of the
+  whole message, and its own `decision` and `signed` entries.
+- A login alone in its list has a message as without the key, 1 second
+  later.
+- **Telegram only.** A message of ntfy has less room, so a full list does
+  not fit there. `[ntfy]` has no such key.
+
 ### ntfy details
 
 [ntfy](https://ntfy.sh) is an open-source push service that can be
@@ -2058,7 +2121,8 @@ access = ["laptop", "desktop-nightly"]
 - At most 5 messages waiting for an answer, and at most 6 new messages in
   any 60 seconds. A message counts as waiting from just before it is sent
   until its request ends. A message that could not be sent still counts
-  toward the 6.
+  toward the 6. A message for more than one SSH login (section 7, "Merged
+  SSH logins") counts as one.
 - Other requests wait in a queue of up to 10, without a message, until
   both limits allow a new message. The oldest request leaves first. A
   request leaves the queue only if at least 30 seconds of its time are
@@ -3765,6 +3829,8 @@ user_id = 123456789                 # the approver
 notice_chat_id = 123456789          # optional; default: the approver's chat; required with user_ids of two or more
 timeout = "120s"                    # secrets
 ssh_timeout = "90s"                 # SSH signatures
+# merge_ssh_logins = true           # optional; default false: logins with one key that arrive together
+                                    # share one message (section 7, "Merged SSH logins")
 
 # Or, in place of [telegram] (never both):
 # [ntfy]

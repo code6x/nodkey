@@ -284,6 +284,9 @@ func checkPromptBody(p approval.Prompt, notice bool) error {
 	if p.Kind != audit.KindStanding && len(p.Windows) != 0 {
 		return bad("windows outside a standing grant")
 	}
+	if p.Kind != audit.KindSSHLogin && len(p.Merged) != 0 {
+		return bad("more than one login outside an SSH login")
+	}
 	if p.Access != "" && (!namePattern.MatchString(p.Access) || (p.Key == "" && p.Login == nil)) {
 		return bad("the access block")
 	}
@@ -318,6 +321,9 @@ func checkPromptBody(p approval.Prompt, notice bool) error {
 			return bad("the fields of a secrets request")
 		}
 	case audit.KindSSHLogin:
+		if len(p.Merged) != 0 {
+			return checkMerged(p, notice)
+		}
 		if len(p.Secrets) != 0 || !namePattern.MatchString(p.Key) || len(p.Hosts) != 1 || !allNames(p.Hosts) ||
 			!hostKeyPattern.MatchString(p.HostKey) || !remoteUserPattern.MatchString(p.RemoteUser) || !p.GrantEnds.IsZero() {
 			return bad("the fields of an SSH login")
@@ -443,6 +449,9 @@ func title(p approval.Prompt, notice bool) string {
 	switch p.Kind {
 	case audit.KindSSHLogin:
 		icon, name = "🔐", "SSH login"
+		if n := len(p.Merged); n > 0 {
+			name = strconv.Itoa(n) + " SSH logins"
+		}
 	case audit.KindSSHGrant:
 		icon, name = "🔐", "SSH grant"
 	case audit.KindPreapprove:
@@ -561,6 +570,10 @@ func body(p approval.Prompt, notice bool, cv claimedValues, c caps) *text {
 		verified("secrets", strings.Join(p.Secrets, ", "))
 	case audit.KindSSHLogin:
 		verified("key", p.Key)
+		if len(p.Merged) > 0 {
+			writeMerged(t, p.Merged)
+			return t
+		}
 		verified("host", p.Hosts[0]+" (host key "+shortHostKey(p.HostKey)+")")
 		verified("remote user", p.RemoteUser)
 	case audit.KindSSHGrant:
@@ -751,6 +764,9 @@ func fitBody(p approval.Prompt, notice bool, limit int) (*text, error) {
 // "Approve N min" if p allows it ("Approve" for an SSH grant, whose grants
 // end at a fixed time), and always "Deny".
 func keyboard(p approval.Prompt) inlineKeyboard {
+	if len(p.Merged) > 0 {
+		return mergedKeyboard(p)
+	}
 	var row []inlineButton
 	if p.Once {
 		label := "Approve once"
@@ -848,7 +864,7 @@ func endingText(p approval.Prompt, e approval.Ending) *text {
 // endingTextBy is endingText with who answered (by) and who revoked
 // (endedBy): "you", or the name of another approver.
 func endingTextBy(p approval.Prompt, e approval.Ending, by, endedBy, extra string) *text {
-	result := "\n" + resultLineBy(p, e, by, endedBy) + extra
+	result := "\n" + resultLineBy(p, e, by, endedBy) + goneLine(e) + extra
 	t := &text{}
 	if checkPromptBody(p, false) == nil {
 		fitted, err := fitBody(p, false, min(bodyLimit(p), maxTextUnits-utf16Len(result)))

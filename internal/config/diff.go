@@ -224,6 +224,13 @@ func (d *differ) channel(old, next *Broker) {
 		d.add("broker", "", true, "[telegram] notice_chat_id: the notices go to %d, not %d", n.NoticeChatID, o.NoticeChatID)
 	}
 	timeouts("[telegram]", o.Timeout, o.SSHTimeout, n.Timeout, n.SSHTimeout)
+	switch {
+	case !o.MergeSSHLogins && n.MergeSSHLogins:
+		d.add("broker", "", true, "[telegram] merge_ssh_logins: turned on: one tap can approve up to %d SSH logins with one key",
+			MaxMergedLogins)
+	case o.MergeSSHLogins && !n.MergeSSHLogins:
+		d.add("broker", "", false, "[telegram] merge_ssh_logins: turned off: each SSH login has its own message")
+	}
 }
 
 // approvers compares the approvers of [telegram]. With one approver in
@@ -1179,7 +1186,8 @@ var compared = map[reflect.Type][]string{
 	// by rows. A block that no section lists gives no access.
 	reflect.TypeFor[Broker](): {"Path", "Sum", "Listen", "TLSKey", "AuditLog", "KnownHostsFile", "KnownHosts",
 		"Access"},
-	reflect.TypeFor[Telegram]():         {"TokenFile", "UserID", "NoticeChatID", "Timeout", "SSHTimeout"},
+	reflect.TypeFor[Telegram](): {"TokenFile", "UserID", "NoticeChatID", "Timeout", "SSHTimeout",
+		"MergeSSHLogins"},
 	reflect.TypeFor[ApproverList]():     {"UserIDs", "Names"},
 	reflect.TypeFor[Ntfy]():             {"Server", "RequestTopic", "AnswerTopic", "TokenFile", "Timeout", "SSHTimeout"},
 	reflect.TypeFor[Updates]():          {"Check"},

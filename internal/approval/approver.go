@@ -189,6 +189,11 @@ type Prompt struct {
 	// them. A tap on Once is then only the first of two (ErrConfirm).
 	Strong []StrongWarning
 
+	// Merged are the logins of a message for more than one SSH login, 2 to
+	// MaxMerged, with the same client and Key (merge.go). Then Hosts,
+	// HostKey, RemoteUser and Claim are empty, and a tap is for all of them.
+	Merged []MergedLogin
+
 	// Claim is the claimed part.
 	Claim Claim
 
@@ -294,6 +299,9 @@ type Ending struct {
 	// part that needs more than one approval end: the earliest end that
 	// one of its approvals chose. It is zero otherwise.
 	GrantUntil time.Time
+	// Gone are the short codes of the logins in Prompt.Merged that an
+	// approval gave nothing, as they had ended before the tap; else "".
+	Gone string
 }
 
 // Answer is a button press that the approver passes to the core.

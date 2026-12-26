@@ -25,6 +25,8 @@ const (
 	stateAsking               // has a place; its message is about to be sent, or being sent
 	stateWaiting              // its message waits for an answer, in Core.waiting
 	stateDone                 // decided; result is set
+	stateMerged               // an SSH login that waits for its merged request (merge.go)
+	stateMerging              // a merged request, whose list may still grow
 )
 
 // errLeft is the error of a request that Decide left early, because the
@@ -97,6 +99,13 @@ type pending struct {
 	// parts are the parts of the request, by approvers (parts.go): one
 	// message each. Decide makes them after the checks.
 	parts []*part
+
+	// merged is set for a merged request, and in for a login in one
+	// (merge.go). gone are the short codes of the logins in the message
+	// that an approval came too late for.
+	merged *merging
+	in     *pending
+	gone   string
 
 	// Under Core.mu:
 	state  state
@@ -178,6 +187,9 @@ func (p *pending) basePrompt(now moment) Prompt {
 	}
 	if p.kind == audit.KindSSHGrant {
 		pr.GrantEnds = p.grantEnds.wall
+	}
+	if p.merged != nil {
+		p.showMerged(&pr)
 	}
 	if p.login != nil {
 		l := *p.login
@@ -262,6 +274,9 @@ func (c *Core) Decide(ctx context.Context, r *Request) *Result {
 	if r.OnWait != nil {
 		r.OnWait(p.code)
 	}
+	if p.in != nil {
+		return c.waitMerged(ctx, p)
+	}
 	if res := c.waitQueue(ctx, p); res != nil {
 		return res
 	}
@@ -298,6 +313,7 @@ func (c *Core) leave(p *pending) {
 		cs := c.client(p.client)
 		cs.releaseN(p.places())
 		c.dispatch(cs, c.now())
+	case stateMerged, stateMerging:
 	default:
 		return
 	}
@@ -306,7 +322,8 @@ func (c *Core) leave(p *pending) {
 
 // begin decides what happens to p next. It returns the result if p is
 // decided at once. Otherwise p has a place for its message (stateAsking),
-// or it waits in the queue (stateQueued).
+// it waits in the queue (stateQueued), or it shares a message with other
+// logins (stateMerged).
 func (c *Core) begin(p *pending) *Result {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -383,6 +400,17 @@ func (c *Core) begin(p *pending) *Result {
 		// Nothing covers it, and the client asked for no tap: no message.
 		return c.denied(p, audit.CauseNoTap)
 	}
+	if !c.stopped && !cs.isPaused(p.items, now) && p.mayMerge() && c.merge(p) {
+		return nil
+	}
+	return c.place(p, now)
+}
+
+// place gives p, which needs a tap, a place for its message (stateAsking)
+// or one in the queue (stateQueued). It returns the result if p is denied
+// instead. Core.mu must be held.
+func (c *Core) place(p *pending, now moment) *Result {
+	cs := c.client(p.client)
 	if c.stopped {
 		return c.failed(p, ErrStopped)
 	}
@@ -576,6 +604,14 @@ func (c *Core) beforeAsk(ctx context.Context, p *pending) ([]Prompt, *Result) {
 		// A reload changed its approvers before its messages went out.
 		res = c.denied(p, audit.CauseConfigChanged)
 	default:
+		if p.merged != nil {
+			p.trimMerged()
+			if len(p.merged.members) == 0 {
+				// Every client hung up, a moment before it ended p.
+				res = c.denied(p, audit.CauseCancelled)
+				break
+			}
+		}
 		prompts := make([]Prompt, len(p.parts))
 		for i := range p.parts {
 			prompts[i] = p.partPrompt(now, i)
@@ -595,6 +631,9 @@ func (c *Core) beforeAsk(ctx context.Context, p *pending) ([]Prompt, *Result) {
 func (c *Core) afterAsk(ctx context.Context, p *pending, prompts []Prompt, shown []Shown, errs []error) *Result {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if p.merged != nil {
+		close(p.merged.sent)
+	}
 	var err error
 	for i, pt := range p.parts {
 		if errs[i] != nil {
@@ -888,7 +927,8 @@ func (c *Core) shownIn(chat, id int64) int64 {
 func (c *Core) end(ctx context.Context, p *pending, pt *part, res *Result) {
 	prompt := pt.prompt
 	by := func(id int64) int64 { return c.shownOn(pt, id) }
-	e := Ending{Answer: res.Answer, WindowMinutes: res.WindowMinutes, Cause: res.Cause, At: res.at, By: by(res.UserID)}
+	e := Ending{Answer: res.Answer, WindowMinutes: res.WindowMinutes, Cause: res.Cause, At: res.at, By: by(res.UserID),
+		Gone: p.gone}
 	if len(p.parts) > 1 {
 		parts := slices.Clone(res.parts)
 		for j := range parts {
@@ -1100,5 +1140,8 @@ func (c *Core) ended(ctx context.Context, p *pending) *Result {
 func (c *Core) finish(p *pending, res *Result) *Result {
 	p.state = stateDone
 	p.result = res
+	if p.merged != nil {
+		c.finishMembers(p, res)
+	}
 	return res
 }
