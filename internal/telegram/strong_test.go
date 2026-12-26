@@ -1,6 +1,8 @@
 package telegram
 
 import (
+	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -280,6 +282,46 @@ func TestStrongChangedBeforeEdit(t *testing.T) {
 	checkDeniedBy(t, waitResult(t, ch))
 }
 
+// TestStrongHiddenByFormatting: someone with the bot token hides the warning
+// with a spoiler between the first tap and the new buttons. The plain text
+// is the same, but Yes does not count.
+func TestStrongHiddenByFormatting(t *testing.T) {
+	ce := newStrongEnv(t, newFake(t), strongConfig())
+	ch := ce.decide(secretsRequest("db-password"))
+	id, msg := ce.asked(t, 1)
+	first := goodTap(msg, dataOnce+id)
+	first.bare = true // the press from before the change
+	first.markup = keyboard(approval.Prompt{Once: true, RequestID: id})
+	ce.f.mu.Lock()
+	ce.f.messages[msg].entities = json.RawMessage(`[{"type":"spoiler","offset":0,"length":40}]`)
+	ce.f.mu.Unlock()
+	ce.press(first)
+	ce.clock.Advance(approval.ConfirmDelay)
+	if got := ce.press(goodTap(msg, dataConfirm+id)); got != tapChanged {
+		t.Errorf("the phone shows %q, want %q", got, tapChanged)
+	}
+	mustNotDecide(t, ch)
+	ce.press(goodTap(msg, dataDeny+id))
+	checkDeniedBy(t, waitResult(t, ch))
+}
+
+// TestStrongYesWithoutButton: Telegram refused the new buttons, so a Yes
+// is no button of the message, and does not count.
+func TestStrongYesWithoutButton(t *testing.T) {
+	f := newFake(t)
+	ce := newStrongEnv(t, f, strongConfig())
+	f.reply("editMessageReplyMarkup", http.StatusBadRequest, `{"ok":false,"error_code":400,"description":"no"}`)
+	ch := ce.decide(secretsRequest("db-password"))
+	id, msg := ce.firstTapped(t, 1)
+	ce.clock.Advance(approval.ConfirmDelay)
+	if got := ce.press(goodTap(msg, dataConfirm+id)); got != tapConfirm {
+		t.Errorf("the phone shows %q, want %q", got, tapConfirm)
+	}
+	mustNotDecide(t, ch)
+	ce.press(goodTap(msg, dataDeny+id))
+	checkDeniedBy(t, waitResult(t, ch))
+}
+
 // TestStrongSlowEdit: the new buttons come 2 s after the first tap. A tap
 // on Yes just as it comes does not count.
 func TestStrongSlowEdit(t *testing.T) {
@@ -451,5 +493,62 @@ func TestStrongPromptChecks(t *testing.T) {
 	}
 	if err := checkStrong(good, true); err == nil {
 		t.Error("a notice with a warning is accepted")
+	}
+}
+
+// TestStrongTooLong: warnings are never cut. When they do not fit in one
+// message, the request is not sent, so it is denied.
+func TestStrongTooLong(t *testing.T) {
+	p := approval.Prompt{Kind: audit.KindSecrets, Once: true}
+	for i := range 32 {
+		p.Strong = append(p.Strong, approval.StrongWarning{Names: []string{strings.Repeat("n", 64)}, Text: strings.Repeat("w", 99) + string(rune('a'+i%26))})
+	}
+	if _, err := fitBody(p, false, maxTextUnits); !errors.Is(err, errTooLong) {
+		t.Errorf("error %v, want errTooLong", err)
+	}
+}
+
+// TestStrongGroupDoubleTap: in a group chat the Yes button is there once Bea
+// has tapped. A fast double tap of Cem on it is one first tap, also when the
+// popup of the first one takes longer than ConfirmDelay.
+func TestStrongGroupDoubleTap(t *testing.T) {
+	cfg := needTwo(groupConfig())
+	s := cfg.Secrets["github-token"]
+	s.Access[0].Rule = strongRule()
+	cfg.Secrets["github-token"] = s
+	f := newFake(t)
+	ce := newStrongEnv(t, f, cfg)
+	ch := ce.decide(secretsRequest("github-token"))
+	ce.waitTimers(t, 1)
+	m := groupMessages(f)[0]
+	id := m.requestID()
+	if got := ce.press(groupTap(secondID, m.MsgID, dataOnce+id)); got != tapConfirm {
+		t.Errorf("Bea's first tap: %q", got)
+	}
+	ce.clock.Advance(approval.ConfirmDelay)
+	if got := ce.press(groupTap(secondID, m.MsgID, dataConfirm+id)); got != "Approved 1 of 2. Waits for 1 more." {
+		t.Errorf("Bea's second tap: %q", got)
+	}
+	ce.clock.Advance(approval.ConfirmDelay)
+	release := f.hold("answerCallbackQuery")
+	defer release()
+	n := len(f.callsOf("answerCallbackQuery"))
+	one, two := f.tap(groupTap(cemID, m.MsgID, dataConfirm+id)), f.tap(groupTap(cemID, m.MsgID, dataConfirm+id))
+	f.waitCalls("answerCallbackQuery", n+1)
+	ce.clock.Advance(3 * approval.ConfirmDelay)
+	release()
+	for _, cb := range []string{one, two} {
+		if got := f.waitAnswer(cb).str("text"); got != tapConfirm {
+			t.Errorf("Cem's double tap: %q", got)
+		}
+		f.waitHandled(cb)
+	}
+	mustNotDecide(t, ch)
+	ce.clock.Advance(approval.ConfirmDelay)
+	if got := ce.press(groupTap(cemID, m.MsgID, dataConfirm+id)); got != tapCountedApprove {
+		t.Errorf("Cem's second tap: %q", got)
+	}
+	if r := waitResult(t, ch); !r.Allowed {
+		t.Errorf("result %+v", r)
 	}
 }

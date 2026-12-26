@@ -100,11 +100,6 @@ func (c *Core) UseStanding(r StandingRequest) *Result {
 	if !c.check(req, p) {
 		return c.denied(p, audit.CauseNotAllowed)
 	}
-	if p.strong() {
-		// Such as SECTION/KEY of a strong project, whose [secret.*] entry
-		// has a grant: no use, and the grant and its token stay.
-		return c.denied(p, audit.CauseNotAllowed)
-	}
 	p.deadline = p.start.add(timeout(p.cfg, req.Kind))
 	tok, err := grantkey.New()
 	if err != nil {
@@ -180,6 +175,12 @@ func (c *Core) UseStanding(r StandingRequest) *Result {
 		return deny(nil, audit.AlarmUnknownToken, false)
 	case cur == nil:
 		return deny(old, audit.AlarmOldToken, true)
+	}
+	if p.strong() {
+		// Such as SECTION/KEY of a strong project, whose [secret.*] entry
+		// has a grant: no use, and the grant and its token stay. A token
+		// that left its machine gave its alarm above.
+		return c.denied(p, audit.CauseNotAllowed)
 	}
 	g := cur
 	if g.next != nil {

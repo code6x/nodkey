@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/code6x/nodkey/internal/approval"
@@ -18,13 +19,13 @@ import (
 // ErrConfirm, and the message gets other buttons, "Yes, I expect this" and
 // "Deny". This is the one time that the broker edits a message whose
 // request waits. So a later tap on it must show the edit of the broker, and
-// no other: the same text, the same buttons, and the same edit_date
+// no other: the same text and formatting, the same buttons, and the same edit_date
 // (changed).
 const (
 	dataConfirm   = "y:"
 	confirmButton = "Yes, I expect this"
 	strongHead    = "🔴 STRONG KEY"
-	tapConfirm    = `Nothing is approved yet. Read the warning, then tap "` + confirmButton + `".`
+	tapConfirm    = `This tap approves nothing yet. Read the warning, then tap "` + confirmButton + `".`
 )
 
 // confirmKeyboard returns the buttons for the second tap of the request id.
@@ -67,8 +68,10 @@ func checkStrong(p approval.Prompt, notice bool) error {
 
 // askConfirm gives the message of the press q the buttons for the second
 // tap. When it cannot, the message keeps its buttons, and the next Approve
-// tries again.
-func (a *Approver) askConfirm(ctx context.Context, q *callbackQuery, id string) {
+// tries again. tctx bounds the change of the buttons, and ctx is the one of
+// Run: the repair of a message whose request has ended since gets its own
+// time, as a slow change can use up all of tctx.
+func (a *Approver) askConfirm(ctx, tctx context.Context, q *callbackQuery, id string) {
 	a.editMu.Lock()
 	defer a.editMu.Unlock()
 	m := messageID(q.Message.Chat.ID, q.Message.MessageID)
@@ -84,14 +87,14 @@ func (a *Approver) askConfirm(ctx context.Context, q *callbackQuery, id string) 
 	a.mu.Unlock()
 
 	var got message
-	err := a.api.call(ctx, "editMessageReplyMarkup", editMessageReplyMarkupParams{
+	err := a.api.call(tctx, "editMessageReplyMarkup", editMessageReplyMarkupParams{
 		ChatID: q.Message.Chat.ID, MessageID: q.Message.MessageID, ReplyMarkup: inlineKeyboard{InlineKeyboard: kb},
 	}, &got)
 	a.mu.Lock()
 	final := e.final
 	switch {
 	case final != "" || err != nil:
-	case text == "" || got.Text != text || !sameKeyboard(kb, got.ReplyMarkup):
+	case text == "" || got.shown() != text || !sameKeyboard(kb, got.ReplyMarkup):
 		e.spoiled = true
 	default:
 		e.before, e.keyboard, e.confirm, e.editDate, e.confirmAt = e.keyboard, kb, true, got.EditDate, a.now()
@@ -103,7 +106,9 @@ func (a *Approver) askConfirm(ctx context.Context, q *callbackQuery, id string) 
 		// put buttons on the message again: write the result again. The
 		// answer may show the text of the result: that is no change by
 		// someone else.
-		if err := a.edit(ctx, q.Message.Chat.ID, q.Message.MessageID, final); err != nil {
+		ectx, cancel := context.WithTimeout(ctx, tapTimeout)
+		defer cancel()
+		if err := a.edit(ectx, q.Message.Chat.ID, q.Message.MessageID, final); err != nil {
 			a.log.LogAttrs(ctx, slog.LevelWarn, "telegram: cannot update a message", slog.String("error", err.Error()))
 		}
 		return
@@ -118,14 +123,37 @@ func (a *Approver) askConfirm(ctx context.Context, q *callbackQuery, id string) 
 	}
 }
 
-// tooFast reports whether q is a tap on Yes less than ConfirmDelay after
-// that button came. The core counts from the first tap; the edit can take
-// longer, and then an impatient second tap would hit Yes just as it comes.
+// noteFirstTap notes that the first tap q on a strong key is handled now. A
+// tap that waited behind it, such as the second one of a double tap, came
+// before the person could read the popup.
+func (a *Approver) noteFirstTap(q *callbackQuery) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	e := a.sent[messageID(q.Message.Chat.ID, q.Message.MessageID)]
+	if e == nil {
+		return
+	}
+	if e.firstTaps == nil {
+		e.firstTaps = make(map[int64]time.Time)
+	}
+	e.firstTaps[q.From.ID] = a.now()
+}
+
+// tooFast reports whether q is a tap on Yes that cannot count yet: the
+// broker does not know that the message has this button, or the tap came
+// less than ConfirmDelay after the button, or after the end of the first
+// tap of this person. The core counts from the start of the first tap; the
+// popup and the edit can take longer. The time of q is when the broker got
+// it from Telegram, not when its turn came.
 func (a *Approver) tooFast(q *callbackQuery, action audit.Answer) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	e := a.sent[messageID(q.Message.Chat.ID, q.Message.MessageID)]
-	return action == approval.AnswerConfirm && e != nil && e.confirm && a.now().Sub(e.confirmAt) < approval.ConfirmDelay
+	if action != approval.AnswerConfirm || e == nil {
+		return false
+	}
+	return !e.confirm || a.received.Sub(e.confirmAt) < approval.ConfirmDelay ||
+		a.received.Sub(e.firstTaps[q.From.ID]) < approval.ConfirmDelay
 }
 
 // otherThanSent reports whether the message of the press q, whose request
@@ -141,7 +169,7 @@ func otherThanSent(sent sentMessage, q *callbackQuery) bool {
 	if got.EditDate == 0 && sameKeyboard(sent.before, got.ReplyMarkup) {
 		return false // a press from before the edit of the broker, such as the second of a double tap
 	}
-	return got.EditDate != sent.editDate || got.Text != sent.text || !sameKeyboard(sent.keyboard, got.ReplyMarkup)
+	return got.EditDate != sent.editDate || got.shown() != sent.text || !sameKeyboard(sent.keyboard, got.ReplyMarkup)
 }
 
 // lostConfirm handles a press on a message whose edit for the second tap
@@ -153,7 +181,7 @@ func (a *Approver) lostConfirm(q *callbackQuery, id string) bool {
 	defer a.mu.Unlock()
 	e := a.sent[messageID(q.Message.Chat.ID, q.Message.MessageID)]
 	kb := confirmKeyboard(id)
-	if e == nil || !e.confirmTried || e.confirm || e.spoiled || e.final != "" || e.held || e.text == "" || q.Message.Text != e.text ||
+	if e == nil || !e.confirmTried || e.confirm || e.spoiled || e.final != "" || e.held || e.text == "" || q.Message.shown() != e.text ||
 		!sentData(e.keyboard, dataOnce+id) || !sameKeyboard(kb, q.Message.ReplyMarkup) {
 		return false
 	}

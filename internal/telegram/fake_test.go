@@ -142,6 +142,7 @@ type fakeMessage struct {
 	markup   json.RawMessage // the reply_markup, or nil for none
 	editDate int64           // 0 until it is edited
 	text     string          // "" for "the text"
+	entities json.RawMessage // the formatting of the text, or nil
 }
 
 // fakeTelegram is a fake Bot API server. It answers like Telegram, unless
@@ -277,9 +278,9 @@ func (f *fakeTelegram) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			chatType = "supergroup"
 		}
 		f.mu.Lock()
-		var markup json.RawMessage
+		var markup, entities json.RawMessage
 		if m := f.messages[call.num("message_id")]; m != nil {
-			markup = m.markup
+			markup, entities = m.markup, m.entities
 			if m.text != "" {
 				text = m.text
 			}
@@ -288,7 +289,7 @@ func (f *fakeTelegram) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		msg, _ := json.Marshal(map[string]any{
 			"message_id": call.num("message_id"), "date": 1, "edit_date": 2,
 			"chat": map[string]any{"id": call.num("chat_id"), "type": chatType},
-			"text": text, "reply_markup": markup,
+			"text": text, "reply_markup": markup, "entities": entities,
 		})
 		writeBody(w, http.StatusOK, `{"ok":true,"result":`+string(msg)+`}`)
 	case "answerCallbackQuery", "sendChatAction":
@@ -490,6 +491,9 @@ func (f *fakeTelegram) tap(s tapSpec) string {
 			}
 			if !emptyMarkup(kept.markup) {
 				m["reply_markup"] = kept.markup
+			}
+			if kept.entities != nil {
+				m["entities"] = kept.entities
 			}
 			if kept.editDate != 0 {
 				m["edit_date"] = kept.editDate

@@ -299,6 +299,30 @@ func ciReq() *approval.Request {
 	return r
 }
 
+// TestStrongProjectName: the warning names a project secret as the line
+// "secrets:" does, with the end of its ID, also when the client asks for it
+// by its ID. The audit log keeps the name that the client asked for.
+func TestStrongProjectName(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t, strongProject(warning))
+		defer e.stop()
+		r := secretsReq("laptop", "ci/"+ciID, "db-password")
+		r.Projects = map[string]approval.ProjectSecret{"ci/" + ciID: {Section: "ci", Key: ciID, Shown: "TOK", ID: ciID}}
+		ch := e.decide(r)
+		p := e.asked(1)[0].Prompt
+		if len(p.Strong) != 1 || len(p.Strong[0].Names) != 1 || p.Strong[0].Names[0] != p.Secrets[0] ||
+			!strings.HasPrefix(p.Secrets[0], "ci/TOK (") || !strings.HasSuffix(p.Secrets[0], ciID[len(ciID)-8:]+")") {
+			t.Errorf("warnings %+v, secrets %q", p.Strong, p.Secrets)
+		}
+		denyAs(t, e, 1, ana)
+		res := mustResult(t, ch)
+		checkDenied(t, res, audit.CauseApprover)
+		if q := res.Events()[0].(audit.Request); !slices.Equal(q.Strong, []string{"ci/" + ciID}) {
+			t.Errorf("strong %q", q.Strong)
+		}
+	})
+}
+
 // TestStrongProjectGrants: a grant of the [secret.*] entry of a secret in
 // a strong project gives nothing to a request through the project: it is
 // asked, with two taps, and a token is refused.
@@ -327,7 +351,14 @@ func TestStrongProjectGrants(t *testing.T) {
 		use := approval.StandingRequest{Client: "laptop", Secrets: rq.Secrets, Projects: rq.Projects, Token: &h}
 		checkDenied(t, e.core.UseStanding(use), audit.CauseNotAllowed)
 		use.Secrets, use.Projects = []string{"github-token"}, nil // by its own name, the grant is good
-		checkAllowed(t, e.core.UseStanding(use))
+		res := e.core.UseStanding(use)
+		checkAllowed(t, res)
+		// The old token is spent: a use of it gives its alarm, also for a
+		// strong key.
+		use.Secrets, use.Projects = rq.Secrets, rq.Projects
+		if r := e.core.UseStanding(use); r.Allowed || alarmOf(r) != audit.AlarmOldToken {
+			t.Errorf("a spent token: %+v, want an alarm", r)
+		}
 	})
 }
 

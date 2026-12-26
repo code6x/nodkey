@@ -27,7 +27,7 @@ const ConfirmDelay = time.Second
 var ErrConfirm = errors.New("approval: a strong key needs a second tap; nothing is approved yet")
 
 // StrongWarning is one warning of a message: the text of strong in the
-// config. Names are the secrets that it is for, or nil when the request is
+// config. Names are the secrets that it is for, as the message shows them, or nil when the request is
 // for one secret or key only.
 type StrongWarning struct {
 	Names []string
@@ -69,6 +69,16 @@ func (p *pending) itemName(i int) string {
 	return p.subject.Logins
 }
 
+// warningName is the name of the item i of p in a warning. A project secret
+// is named as in the line "secrets:", with the end of its ID: the client may
+// have asked for it by its ID, and the person must see which one it is.
+func (p *pending) warningName(i int) string {
+	if p.items[i].ref.project || p.items[i].through.project {
+		return p.labels[i]
+	}
+	return p.itemName(i)
+}
+
 // warnings returns the warnings of p, one for each text, in the order of
 // the names.
 func (p *pending) warnings() []StrongWarning {
@@ -83,7 +93,7 @@ func (p *pending) warnings() []StrongWarning {
 			j = len(ws) - 1
 		}
 		if len(p.items) > 1 {
-			ws[j].Names = append(ws[j].Names, p.itemName(i))
+			ws[j].Names = append(ws[j].Names, p.warningName(i))
 		}
 	}
 	return ws

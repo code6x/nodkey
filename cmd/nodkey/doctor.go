@@ -181,27 +181,34 @@ const systemdTimeout = 10 * time.Second
 // writable by others.
 const systemPath = "/usr/bin:/bin:/usr/sbin:/sbin"
 
+// systemProgram finds a program in systemPath.
+func systemProgram(name string) (string, error) {
+	for _, dir := range filepath.SplitList(systemPath) {
+		if fi, err := os.Stat(filepath.Join(dir, name)); err == nil && fi.Mode().IsRegular() {
+			return filepath.Join(dir, name), nil
+		}
+	}
+	return "", errors.New(name + " is not in " + systemPath)
+}
+
 // output runs a program of systemd, found in systemPath, with a timeout,
 // and returns its stdout.
 func output(name string, args ...string) (string, error) {
-	path := ""
-	for _, dir := range filepath.SplitList(systemPath) {
-		if fi, err := os.Stat(filepath.Join(dir, name)); err == nil && fi.Mode().IsRegular() {
-			path = filepath.Join(dir, name)
-			break
-		}
-	}
-	if path == "" {
-		return "", errors.New(name + " is not in " + systemPath)
+	path, err := systemProgram(name)
+	if err != nil {
+		return "", err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), systemdTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, args...) //nolint:gosec // G204: path is systemctl or journalctl from systemPath; the arguments are fixed.
-	cmd.Env = []string{"PATH=" + systemPath, "LC_ALL=C", "SYSTEMD_PAGER=", "SYSTEMD_COLORS=0"}
+	cmd.Env = systemEnv
 	cmd.WaitDelay = time.Second
 	out, err := cmd.Output()
 	return string(out), err
 }
+
+// systemEnv is the whole environment of these programs.
+var systemEnv = []string{"PATH=" + systemPath, "LC_ALL=C", "SYSTEMD_PAGER=", "SYSTEMD_COLORS=0"}
 
 // realBrokerDoctorEnv is the BrokerEnv of a real broker host, for the
 // config at path. Outside the unit, ${CREDENTIALS_DIRECTORY} is not set:

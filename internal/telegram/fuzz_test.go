@@ -21,16 +21,16 @@ import (
 	"github.com/code6x/nodkey/internal/audit"
 )
 
-// FuzzParseData checks that parseData takes exactly "o:", "w:" or "d:"
+// FuzzParseData checks that parseData takes exactly "o:", "w:", "y:" or "d:"
 // and a request ID in its one canonical form, and nothing else.
 func FuzzParseData(f *testing.F) {
 	for _, s := range []string{
-		dataOnce + testID(1), dataWindow + testID(2), dataDeny + testID(3), "o:" + strings.Repeat("A", 22),
+		dataOnce + testID(1), dataWindow + testID(2), dataDeny + testID(3), dataConfirm + testID(4), "o:" + strings.Repeat("A", 22),
 		"o:" + strings.Repeat("A", 21) + "B", "x:" + testID(1), "o:k3f9", "", "o:", "o:" + testID(1) + "\n",
 	} {
 		f.Add(s)
 	}
-	shape := regexp.MustCompile(`^[owd]:[A-Za-z0-9_-]{22}$`)
+	shape := regexp.MustCompile(`^[owdy]:[A-Za-z0-9_-]{22}$`)
 	f.Fuzz(func(t *testing.T, data string) {
 		action, id, ok := parseData(data)
 		canonical := false
@@ -47,7 +47,8 @@ func FuzzParseData(f *testing.F) {
 			}
 			return
 		}
-		want := map[byte]audit.Answer{'o': audit.AnswerApproveOnce, 'w': audit.AnswerApproveWindow, 'd': audit.AnswerDeny}[data[0]]
+		want := map[byte]audit.Answer{'o': audit.AnswerApproveOnce, 'w': audit.AnswerApproveWindow, 'd': audit.AnswerDeny,
+			'y': approval.AnswerConfirm}[data[0]]
 		if action != want || id != data[2:] {
 			t.Fatalf("parseData(%q) = %q, %q", data, action, id)
 		}

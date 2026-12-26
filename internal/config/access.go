@@ -144,7 +144,13 @@ func (p Project) Rows() map[string]Row { return rowsOf(p.Clients, p.Rule, p.Acce
 // the [secret.*] entry when one wins, or else the project's.
 func (r ProjectRule) Row(client string) (Row, bool) {
 	row, ok := rowOf(r.Clients, r.Rule, r.Access, client)
-	return strongRow(row, r.strong), ok
+	// The client gets the warning of its own block of the project. A client
+	// with no row there gets the first one.
+	text := strongText(r.project.Rule, r.project.Access)
+	if pr, found := rowOf(r.project.Clients, r.project.Rule, r.project.Access, client); found && pr.Rule.Strong != "" {
+		text = pr.Rule.Strong
+	}
+	return strongRow(row, text), ok
 }
 
 // Row returns the row of client for the logins section's own rule.

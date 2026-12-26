@@ -277,3 +277,12 @@ func strongRow(r Row, text string) Row {
 	r.Rule = r.Rule.asStrong(text)
 	return r
 }
+
+// strongLogins returns the warnings of the logins that another section marks
+// as strong, by item ID. Every [logins.*] section has the same ones.
+func (b *Broker) strongLogins() map[string]string {
+	for _, l := range b.Logins {
+		return l.StrongItems
+	}
+	return nil
+}

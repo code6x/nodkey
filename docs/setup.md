@@ -47,6 +47,65 @@ a root shell that does not come through the agent's account
 13. [Upgrades and key changes](#13-upgrades-and-key-changes)
 14. [When something does not work](#14-when-something-does-not-work)
 
+**The guided setup** (new in 0.15.0). Once nodkey is installed on the
+broker host ([section 2](#2-get-nodkey)), run this there as root, in a
+terminal:
+
+```sh
+nodkey setup broker
+```
+
+It goes step by step, and asks for what it needs. Have these ready:
+
+- the token of a new Telegram bot from BotFather
+  ([section 4](#4-the-telegram-bot), step 1), and the phone;
+- if you use Bitwarden Secrets Manager, the access token of a machine
+  account ([section 5](#bws-bitwarden-secrets-manager), steps 1 to 3);
+- the address of the broker host on your private network;
+- the pin that `nodkey keygen` printed on the agent machine
+  ([section 11](#the-key-and-the-config-of-the-client)). You can add it
+  later too.
+
+| what the setup does | by hand |
+|---|---|
+| the user, the directories and the TLS key of the broker; it prints the pin that each client needs as `broker_pin` | [section 3](#3-the-broker-host) |
+| the bot token, and your user ID: you send the bot a code that the setup shows | [section 4](#4-the-telegram-bot) |
+| `bws`, a pinned release, and its token | [section 5](#5-stores) |
+| the first config, and an empty `known_hosts` | [section 7](#7-the-config-file) |
+| the systemd unit of your version, with a line for each credential | [section 8](#8-the-systemd-unit) |
+
+These stay with you: the other stores, SSH keys and their hosts
+([section 6](#6-ssh-keys-and-the-brokers-known_hosts)), a `[secret.NAME]`
+section for each secret, the safety of the accounts and the host
+([section 9](#9-account-and-host-safety)), and the start
+([section 10](#10-start-the-broker)). At the end, the setup lists what is
+still to do.
+
+You type a token with hidden input. The setup tries it at once, and stores
+it only when it works. For `bws`, it then lists the names and the IDs of
+the secrets that the token can read, never a value.
+
+You can stop the setup at any time and run it again: it goes on with what
+is missing. It never replaces a key, a credential, a config or a
+directory, and it stops when something is there but different. After you
+make a credential by hand, run it again: it adds the line to the unit. A
+unit with other settings is replaced only with `--replace-unit`; the old
+one is kept as `nodkey.service.old-1`.
+
+**Where am I in the setup?** At any time, run this as root on the broker
+host:
+
+```sh
+nodkey setup broker --check
+```
+
+It changes nothing. For each step of sections 2 to 10 it says `done`,
+`missing` or `different`, and for a step that is not done, how to fix it
+and which section to read. `different` means that something is there, but
+it does not work or is not as this guide makes it. It opens each
+credential to see that it works on this machine, and shows only its
+length, never the value.
+
 ## 1. Before you start
 
 You need:
@@ -253,6 +312,9 @@ newer release is out, and says so in one more line. `--offline` skips
 that.
 
 ## 3. The broker host
+
+`nodkey setup broker` does the steps of this section
+(see the guided setup at the top of this guide). This is how to do them by hand.
 
 ### The user and the directories
 
@@ -2066,6 +2128,9 @@ Then change it to fit your setup:
   made, and remove the others. systemd does not start the unit when one
   of these files is missing.
 - Change the paths if yours are different.
+- Put other settings of your own into a drop-in (`systemctl edit
+  nodkey`), so that the unit itself stays the one of your version, and
+  `nodkey setup broker --check` can compare it.
 - If the broker must reach Telegram through a proxy, set it as the
   comments in the unit say. Never use a proxy that inspects TLS: it sees
   the bot token. The check for a newer release
@@ -3571,6 +3636,23 @@ Things to know:
   only once: then wait 30 s between two runs.
 - An item with no seed, or a seed in a form that nodkey does not read,
   denies the request. The journal says which secret and what to fix.
+
+### A secret for an encrypted file in git: nodkey-seal
+
+A git repo often keeps secrets encrypted with age or sops. With the script
+`nodkey-seal`, the agent can put a value from your store into such a file
+and never see it in its chat or its logs:
+
+```sh
+nodkey run --secret SEAL_VALUE=db-password --reason "seal the new password of db-1" -- \
+  nodkey-seal --recipient age1HOST_KEY --recipient age1RECOVERY_KEY secrets/db-1.age
+```
+
+[contrib/seal/README.md](../contrib/seal/README.md) says how to install it,
+and what to check before you tap. Its limit: it does not stop a hostile
+agent that gets a tap. The command on the phone is what the agent claims,
+and the value is in the environment of a process on the agent machine for
+a short time (THREAT-MODEL.md T63).
 
 ### A job that runs later: nodkey preapprove
 

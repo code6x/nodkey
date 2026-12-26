@@ -172,6 +172,9 @@ type Approver struct {
 	now        func() time.Time // the clock of the limits; read with mu held; tests replace it
 
 	running atomic.Bool // Run runs
+	// received is when the newest updates came. Only the goroutine of Run
+	// uses it.
+	received time.Time
 
 	// editMu orders the edit that adds a Revoke button (End) and the edit
 	// that shows a result again after a late tap (ended), so that the
@@ -227,8 +230,8 @@ type sentMessage struct {
 	// counts only while the message has exactly these buttons. A Deny
 	// counts if it is the Deny among them.
 	keyboard [][]inlineButton
-	// text is the text of the message as Telegram showed it when it was
-	// sent. confirm is true once the message has the buttons for the second
+	// text is the text of the message with its formatting (message.shown),
+	// as Telegram showed it when it was sent. confirm is true once the message has the buttons for the second
 	// tap on a strong key (strong.go): keyboard is then those buttons,
 	// before the ones that Ask sent, and editDate the edit_date of that
 	// edit. confirmTried is true from the first try of the edit.
@@ -242,6 +245,10 @@ type sentMessage struct {
 	// message counts any more.
 	confirmAt time.Time
 	spoiled   bool
+	// firstTaps holds, by user, when the first tap of a strong key was
+	// handled, with its popup and the new buttons. In a group chat the
+	// buttons can be there before.
+	firstTaps map[int64]time.Time
 	// final is the HTML text that End gave the message, or "" before End.
 	final string
 	// held is true once End gave the message its Revoke button: the
@@ -529,7 +536,7 @@ func (a *Approver) sendTo(ctx context.Context, user int64, html string, kb inlin
 		return "", errors.New("telegram: sendMessage: the answer names another chat, or no message")
 	}
 	m := messageID(sent.Chat.ID, sent.MessageID)
-	a.remember(m, kb.InlineKeyboard, sent.Text)
+	a.remember(m, kb.InlineKeyboard, sent.shown())
 	return m, nil
 }
 
@@ -559,7 +566,7 @@ func (a *Approver) sendToGroup(ctx context.Context, chat int64, html string, kb 
 	m := messageID(sent.Chat.ID, sent.MessageID)
 	a.mu.Lock()
 	e := a.entryLocked(m)
-	e.keyboard, e.chat, e.text = kb.InlineKeyboard, chat, sent.Text
+	e.keyboard, e.chat, e.text = kb.InlineKeyboard, chat, sent.shown()
 	a.mu.Unlock()
 	a.join([]approval.MessageID{m})
 	return m, nil

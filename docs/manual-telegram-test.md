@@ -749,17 +749,18 @@ the client secret.
 ### Check 18: A strong key
 
 1. Terminal 1, press Ctrl-C. Terminal 3, mark `demo-always` as
-   strong: in the config of the broker, below its `ask = "always"`, add
+   strong: in the config of the broker, below its `ask = "always"`, remove
+   the lines `preapprove` and `standing`, if check 14 or 15 left them, and add
    `strong = "Test: can change <everything>"`. Start the broker again.
 2. Terminal 2, ask for `demo-always` as in check 1. The message starts with
    `🔴 STRONG KEY: Test: can change <everything>`, and has the buttons
    **Approve once** and **Deny**.
-3. Tap **Approve once**. The phone shows "Nothing is approved yet." The
+3. Tap **Approve once**. The phone shows "This tap approves nothing yet." The
    command does not run. The buttons are now **Yes, I expect this** and
    **Deny**, and the text of the message is the same.
-4. Tap **Yes, I expect this**. The command runs, the buttons go away, and
-   no alert comes. This shows that Telegram gives the same text and
-   `edit_date` in the answer to the edit and in the tap.
+4. Wait a second, and tap **Yes, I expect this**. The command runs, the buttons go away, and
+   no alert comes. This shows that Telegram gives the same text,
+   formatting and `edit_date` in the answer to the edit and in the tap.
 5. Ask again, tap **Approve once** two times as fast as you can, and then
    nothing. The command does not run. After the timeout the message shows
    `expired — denied`, and the client ends with exit code 77.
@@ -817,7 +818,7 @@ raw answer of the Bot API, and the lines of the log with `user_id` or
 | 15 | a use with the token file | no tap; exit 0; silent notice; the token file changed | | |
 | 15 | the old token again | exit 77; alarm with sound; `ended by an alarm` | | |
 | 15 | Revoke on a standing grant | `Revoked.`; button gone; `revoked by you` | | |
-| 18 | a strong key: the first tap | the warning is the first line; `Nothing is approved yet.`; new buttons; the command does not run | | |
+| 18 | a strong key: the first tap | the warning is the first line; `This tap approves nothing yet.`; new buttons; the command does not run | | |
 | 18 | the second tap | the command runs; buttons gone; no alert | | |
 | 18 | a double tap, then nothing | exit 77; `expired — denied` | | |
 | 16 | a 1Password store (optional) | the command gets the value; the requests for one fetch are written down (before and after `op service-account ratelimit`) | | |

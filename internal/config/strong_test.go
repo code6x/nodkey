@@ -2,6 +2,7 @@ package config
 
 import (
 	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -185,6 +186,11 @@ func TestStrongReload(t *testing.T) {
 	if err := was.ReloadFixed(next); err != nil {
 		t.Errorf("reload: %v", err)
 	}
+	bw := "[secret.console]\nstore = \"vault\"\nid = \"" + testItem + "\"\nclients = [\"laptop\"]\nask = \"always\"\n"
+	was, next = load(addLoginsEdit(bw+"\n"+loginsNoItems)), load(addLoginsEdit(bw+strongLine+"\n"+loginsNoItems))
+	if err := was.ReloadFixed(next); err == nil || !strings.Contains(err.Error(), "by the key strong") {
+		t.Errorf("reload with a strong section of the vault: %v; want an error that names the key strong", err)
+	}
 	project := "[project.ci]\nstore = \"main\"\nproject = \"" + testProject + "\"\nclients = [\"laptop\"]\nask = \"always\"\n"
 	was, next = load(addProject(project+"\n")), load(addProject(project+strongLine+"\n"))
 	id := was.Secrets["github-token"].ID
@@ -231,6 +237,62 @@ func TestStrongDiff(t *testing.T) {
 	add := edit{"[key.deploy]", "[secret.ci-one]\nstore = \"main\"\nid = \"00000000-0000-4000-8000-0000aaaabbbb\"\nclients = [\"laptop\"]\nask = \"always\"\n" + strongLine + "\n[key.deploy]"}
 	if changes := (diffCase{new: []edit{add}}).run(t); !hasLine(changes, `"ci-one"`, "strong") {
 		t.Errorf("a new strong secret: %+v", changes)
+	}
+}
+
+// TestStrongDiffLogins: a [secret.*] section makes a login strong; when it
+// goes, or loses strong, the line of the logins says so.
+func TestStrongDiffLogins(t *testing.T) {
+	item := "\n[[logins.web.items]]\nid = \"" + testItem + "\"\nclients = [\"laptop\"]\nask = \"always\"\n"
+	console := "[secret.console]\nstore = \"vault\"\nid = \"" + testItem + "\"\nclients = [\"laptop\"]\nask = \"always\"\n"
+	strong, plain := addLoginsEdit(console+strongLine+"\n"+loginsNoItems), addLoginsEdit(console+"\n"+loginsNoItems)
+	listed := addLoginsEdit(console + strongLine + "\n" + strings.Replace(loginsNoItems, "\n[key.deploy]", item+"\n[key.deploy]", 1))
+	if changes := (diffCase{old: []edit{listed}, new: []edit{{item, ""}}}).run(t); !hasLine(changes, "its own rule is removed", "strong = ") {
+		t.Errorf("the item is still strong, but no line says so: %+v", changes)
+	}
+	for name, c := range map[string]struct {
+		old, new []edit
+		want     string
+		widens   bool
+	}{
+		"no strong":                 {[]edit{strong}, []edit{{strongLine, ""}}, "is NO LONGER a strong key", true},
+		"no section":                {[]edit{strong}, []edit{{console + strongLine, ""}}, "is NO LONGER a strong key", true},
+		"added":                     {[]edit{plain}, []edit{{console, console + strongLine}}, "is now a strong key", false},
+		"no strong and no own rule": {[]edit{listed}, []edit{{strongLine, ""}, {item, ""}}, "is NO LONGER a strong key", true},
+	} {
+		changes := diffCase{old: c.old, new: c.new}.run(t)
+		i := slices.IndexFunc(changes, func(ch Change) bool {
+			return strings.Contains(ch.Text, `logins "web": login `) && strings.Contains(ch.Text, c.want)
+		})
+		if i < 0 || changes[i].Widens != c.widens {
+			t.Errorf("%s: no line with %q and widens %v in %+v", name, c.want, c.widens, changes)
+		}
+	}
+}
+
+// TestStrongProjectBlocks: a secret with an entry has the warning of the
+// block of the project that its client is in.
+func TestStrongProjectBlocks(t *testing.T) {
+	blocks := ""
+	for name, client := range map[string]string{"one": "laptop", "two": "backup-box"} {
+		blocks += "[access." + name + "]\nclients = [\"" + client + "\"]\nask = \"always\"\nstrong = \"Warning " + name + "\"\n\n"
+	}
+	b, err := loadBroker(newBrokerEnv(t).write(t, addProject(blocks+"[project.ci]\nstore = \"main\"\nproject = \""+testProject+
+		"\"\naccess = [\"one\", \"two\"]\n")), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := b.Secrets["github-token"]
+	s.Clients = []string{"laptop", "backup-box"}
+	b.Secrets["github-token"] = s
+	r, ok := b.RuleFor("ci", b.Secrets["github-token"].ID)
+	if !ok || r.Entry == "" {
+		t.Fatalf("rule %+v, %v", r, ok)
+	}
+	for client, want := range map[string]string{"laptop": "Warning one", "backup-box": "Warning two"} {
+		if row, ok := r.Row(client); !ok || row.Rule.Strong != want {
+			t.Errorf("%s: row %+v, %v; want %q", client, row, ok, want)
+		}
 	}
 }
 

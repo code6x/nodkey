@@ -171,6 +171,7 @@ func (a *Approver) poll(ctx context.Context, answer func(approval.Answer) error)
 			}
 			continue
 		}
+		a.received = a.pollTime()
 		a.endedReports(ctx)
 		previous := offset
 		// A batch entirely below the last ID starts a new sequence.
@@ -283,7 +284,8 @@ func (a *Approver) handle(ctx context.Context, u update, answer func(approval.An
 		// The first tap on a strong key. It is no foreign tap: the core
 		// noted it for the audit log.
 		a.answerTap(tctx, q, tapConfirm)
-		a.askConfirm(tctx, q, ans.RequestID)
+		a.askConfirm(ctx, tctx, q, ans.RequestID)
+		a.noteFirstTap(q)
 		return
 	}
 	decides := ans.Action == audit.AnswerApproveOnce || ans.Action == audit.AnswerApproveWindow ||

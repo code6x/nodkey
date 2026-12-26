@@ -280,6 +280,10 @@ func (e *pgEnv) runFake(t *testing.T, args ...string) {
 	}
 }
 
+// pgCommit is the commit of each script that run runs. A rollback takes it
+// back, unless extra has another PULLGATE_OLD_SHA.
+const pgCommit = "1111111111111111111111111111111111111111"
+
 // run runs a script of contrib/pullgate with the environment that pullgate
 // gives it, and returns its exit code and output.
 func (e *pgEnv) run(t *testing.T, script, tree, oldTree string) (int, string) {
@@ -296,7 +300,7 @@ func (e *pgEnv) run(t *testing.T, script, tree, oldTree string) (int, string) {
 	cmd.Env = []string{
 		"PATH=" + e.bin + ":/usr/local/bin:/usr/bin:/bin",
 		"PULLGATE_INSTANCE=nodkey-broker",
-		"PULLGATE_SHA=1111111111111111111111111111111111111111",
+		"PULLGATE_SHA=" + pgCommit,
 		"PULLGATE_TREE=" + tree,
 		"PULLGATE_OLD_TREE=" + oldTree,
 		"NKP_ETC=" + e.etc,
@@ -305,7 +309,7 @@ func (e *pgEnv) run(t *testing.T, script, tree, oldTree string) (int, string) {
 		"NKP_HEALTH_TIMEOUT=2",
 	}
 	if e.rollback {
-		cmd.Env = append(cmd.Env, "PULLGATE_ROLLBACK=1")
+		cmd.Env = append(cmd.Env, "PULLGATE_ROLLBACK=1", "PULLGATE_OLD_SHA="+pgCommit)
 	}
 	cmd.Env = append(cmd.Env, e.extra...)
 	out, err := cmd.CombinedOutput()

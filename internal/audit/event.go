@@ -619,6 +619,7 @@ const (
 	eventLoginTOTP     = "login_totp"
 )
 
+func (FirstTap) eventName() string       { return eventFirstTap }
 func (LoginList) eventName() string      { return eventLoginList }
 func (LoginTOTP) eventName() string      { return eventLoginTOTP }
 func (BrokerStarted) eventName() string  { return eventBrokerStarted }
@@ -628,7 +629,6 @@ func (ConfigReloaded) eventName() string { return eventConfigReload }
 func (Request) eventName() string        { return eventRequest }
 func (Decision) eventName() string       { return eventDecision }
 func (Approval) eventName() string       { return eventApproval }
-func (FirstTap) eventName() string       { return eventFirstTap }
 func (GrantUsed) eventName() string      { return eventGrantUsed }
 func (GrantStarted) eventName() string   { return eventGrantStarted }
 func (GrantEnded) eventName() string     { return eventGrantEnded }
