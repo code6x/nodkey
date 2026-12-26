@@ -651,8 +651,10 @@ Expected:
 1. Send `/pause` to the bot, in your private chat with it.
 2. Ask for a secret in terminal 2, as in check 2.
 3. Stop the broker, and start it again. Ask for the secret again.
-4. Send `/resume` to the bot. Wait a moment, then tap **▶️ Resume**.
+4. Send `/resume` to the bot two times. Wait a moment, then tap
+   **▶️ Resume** on the newest answer.
 5. Ask for the secret again, and tap **Deny**.
+6. Send `/grants` to the bot, and tap **Revoke all**.
 
 Expected:
 
@@ -662,10 +664,16 @@ Expected:
   the broker` and exits with 77 at once.
 - Step 3: an alert says `STILL PAUSED since` and the time. The request
   ends as in step 2.
-- Step 4: the answer to `/resume` says that the broker is paused, with
-  one button. Nothing changes before the tap. After it the phone shows
-  `Resumed.`, and an alert `RESUMED.` comes.
+- Step 4: each answer to `/resume` says that the broker is paused, with
+  one button. When the second answer comes, the first loses its button and
+  keeps its text. Nothing else changes before the tap. After it the phone
+  shows `Resumed. The broker takes requests again.`, and an alert
+  `RESUMED.` comes. The message you tapped now has the same text as the
+  phone showed, and **no button**.
 - Step 5: the message comes, as before the pause.
+- Step 6: the phone shows `Every grant ended: 0.`, and an alert says the
+  same. The answer to `/grants` now has only this text, and **no button**.
+- No alert says `Someone else changed`: the edits are the broker's own.
 
 ### Check 16: A 1Password store (optional)
 
@@ -856,6 +864,9 @@ raw answer of the Bot API, and the lines of the log with `user_id` or
 | 15b | `/pause` | alert `PAUSED`; the next request exits with 77 at once, no message | | |
 | 15b | a restart while paused | alert `STILL PAUSED since ...`; still exit 77 | | |
 | 15b | `/resume` and the button | `Resumed.` only after the tap; alert `RESUMED`; the next request asks | | |
+| 15b | the message after **▶️ Resume** | the text is `Resumed. The broker takes requests again.`; button gone; no alert about a changed message | | |
+| 15b | an older answer to `/resume` | button gone when the newer answer comes; the text stays | | |
+| 15b | **Revoke all** under `/grants` | `Every grant ended: 0.` on the phone and in the message; button gone | | |
 | 18 | a strong key: the first tap | the warning is the first line; `This tap approves nothing yet.`; new buttons; the command does not run | | |
 | 18 | the second tap | the command runs; buttons gone; no alert | | |
 | 18 | a double tap, then nothing | exit 77; `expired — denied` | | |

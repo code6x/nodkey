@@ -141,7 +141,8 @@ type Options struct {
 	// passed, unless someone else changed its message. A Deny on a
 	// message that someone else changed is passed, with cause
 	// edited_message, also when it counted: then this entry shows the
-	// edit next to the decision entry of the Deny. ForeignTap gets at
+	// edit next to the decision entry of the Deny. So is a Revoke all that
+	// counted on such a message. ForeignTap gets at
 	// most refusedTapsPerMinute presses of the approver in a minute, and
 	// as many of other users; Run logs how many more it dropped. The
 	// broker writes each to the audit log as a foreign_tap entry
@@ -157,10 +158,11 @@ type Options struct {
 	// (broker.Service.Pause): /pause calls it. It returns the text of the
 	// answer, or "" when it sent an alert to every approver. Resume ends
 	// the pause, after a tap on the button that /resume sends, and returns
-	// the text of the answer to the tap. Paused says whether the broker is
-	// paused, and since when: "" or a text such as " since 12:00" (DESIGN.md
-	// section 8, "The pause"). All three are set, or none. Run calls them
-	// from its own goroutine.
+	// the text of the answer to the tap, which the message then shows too.
+	// When it did not work, the text says to send /resume again. Paused
+	// says whether the broker is paused, and since when: "" or a text such
+	// as " since 12:00" (DESIGN.md section 8, "The pause"). All three are
+	// set, or none. Run calls them from its own goroutine.
 	Pause  func(user int64) string
 	Resume func(user int64) string
 	Paused func() (since string, paused bool)
@@ -210,10 +212,12 @@ type Approver struct {
 	source func() []approval.GrantInfo
 	// ids holds when the newest answers to /id were sent, to anyone.
 	ids []time.Time
-	// idBusy is true while an answer to /id is on its way, and idWait
-	// waits for it.
-	idBusy atomic.Bool
-	idWait sync.WaitGroup
+	// idBusy is true while an answer to /id is on its way. edits holds a
+	// value for each edit of an answer with a button that is on its way
+	// (editAnswer). background waits for all of them.
+	idBusy     atomic.Bool
+	edits      chan struct{}
+	background sync.WaitGroup
 	// allKey is the random value in the Revoke all button of the newest
 	// answer to /grants, and allMsg is that answer. "" when no such
 	// button counts: a new answer, or a tap that counted, ends the old
@@ -420,6 +424,7 @@ func newApprover(cfg config.Telegram, opts Options, read func(string) ([]byte, e
 		listed:      make(map[int64][]time.Time),
 		moreReports: make(map[int64]*reportWindow),
 		groups:      make(map[int64]bool),
+		edits:       make(chan struct{}, maxAnswerEdits),
 	}, nil
 }
 

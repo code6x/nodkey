@@ -85,9 +85,7 @@ func (a *Approver) command(ctx context.Context, m *message) {
 	key := ""
 	if a.revokeAll != nil && m.From.ID == a.userID {
 		key = newAllKey()
-		params.ReplyMarkup = &inlineKeyboard{InlineKeyboard: [][]inlineButton{{
-			{Text: revokeAllButton, CallbackData: dataRevokeAll + key},
-		}}}
+		params.ReplyMarkup = &inlineKeyboard{InlineKeyboard: revokeAllKeyboard(key)}
 	}
 	tctx, cancel := context.WithTimeout(ctx, tapTimeout)
 	defer cancel()
@@ -98,8 +96,10 @@ func (a *Approver) command(ctx context.Context, m *message) {
 	}
 	if key != "" && sent.MessageID > 0 && sent.Chat.ID == a.userID {
 		a.mu.Lock()
+		older := a.allMsg
 		a.allKey, a.allMsg = key, messageID(sent.Chat.ID, sent.MessageID)
 		a.mu.Unlock()
+		a.dropButton(ctx, older)
 	}
 }
 
@@ -252,7 +252,7 @@ func (a *Approver) tellID(ctx context.Context, user int64) {
 		a.idBusy.Store(false)
 		return
 	}
-	a.idWait.Go(func() {
+	a.background.Go(func() {
 		defer a.idBusy.Store(false)
 		defer func() {
 			if recover() != nil {

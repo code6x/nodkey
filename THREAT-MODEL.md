@@ -320,6 +320,14 @@ on such a message still counts, if it is the Deny button that the broker
 sent there: a Deny is safe whatever the message shows, so the pause and
 the end of grants after it still work (T8). The alert goes out then too,
 and the tap is written with cause `edited_message`, next to the Deny.
+**Revoke all** on an answer to `/grants` with a changed text or label
+counts in the same way, with the entry and the alert. A button with other
+data on that answer, or on the answer to `/resume`, does not count, and
+gives them too. For a message older than about 48 hours, or a deleted one,
+Telegram does not show what it looks like now. A tap on it that gives a
+right does not count. One that takes a right away counts, but without the
+alert, so an attacker who changes a message and waits that long can hide
+the change. They gain no right.
 When another program polls with the same token, Telegram reports a
 conflict. The broker logs an alert, sends an alert message, and stops
 taking answers: every request that waits for the person is denied. Then
@@ -2626,7 +2634,9 @@ and the alert and the log say who began the pause. Someone who uses the **first*
 account can also resume, as they can approve (T7). A stolen bot token
 gives neither (T6): Telegram says who sent a message, and the thief cannot
 send as the approver. When the thief changes the message with the Resume
-button, so that it says something else, the tap does not count. When the thief reads the messages first, a `/pause`
+button, so that it says something else, the tap does not count, and an
+alert says so (not for a message that is too old, T6). The broker edits that message itself only after its button
+ended, so its own edit never gives that alert. When the thief reads the messages first, a `/pause`
 may not reach the broker: no alert `PAUSED` comes then, so stop the
 broker on its host. Root or the broker user can remove the file; root is
 the root of trust (section 5). What a client got before the pause it

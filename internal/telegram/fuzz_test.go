@@ -161,6 +161,18 @@ func FuzzHandleUpdate(f *testing.F) {
 	}
 	seed(map[string]any{"update_id": 4, "callback_query": map[string]any{
 		"id": "cb", "from": map[string]any{"id": otherUserID}, "data": dataDeny + testID(2), "inline_message_id": "i"}})
+	for _, data := range []string{dataResume + testID(3), dataRevokeAll + "x", dataConfirm + testID(1), dataRevoke + testID(1)} {
+		q := maps.Clone(swapped["callback_query"].(map[string]any))
+		q["data"] = data
+		seed(map[string]any{"update_id": 7, "callback_query": q})
+	}
+	// A message that Telegram no longer shows to the bot.
+	for _, data := range []string{dataOnce + testID(1), dataDeny + testID(1), dataConfirm + testID(1), dataRevoke + testID(1),
+		dataOnce + testID(2), dataDeny + testID(2), dataRenew + testID(1)} {
+		seed(map[string]any{"update_id": 8, "callback_query": map[string]any{
+			"id": "cb", "from": map[string]any{"id": approverID}, "data": data,
+			"message": map[string]any{"message_id": 5, "date": 0, "chat": map[string]any{"id": approverID, "type": "private"}}}})
+	}
 	seed(map[string]any{"update_id": 5, "message": map[string]any{"text": "approve"}})
 
 	sent := messageID(approverID, 5)
@@ -199,17 +211,36 @@ func FuzzHandleUpdate(f *testing.F) {
 			}
 			return
 		}
-		valid := q.From.ID == approverID && q.InlineMessageID == "" && q.Message != nil && q.Message.MessageID > 0 &&
-			q.Message.Chat.Type == "private" && q.Message.Chat.ID == approverID && q.GameShortName == ""
+		valid := q.From.ID == approverID && !q.From.IsBot && q.InlineMessageID == "" && q.Message != nil && q.Message.MessageID > 0 &&
+			!forwarded(q.Message) && q.Message.Chat.Type == "private" && q.Message.Chat.ID == approverID && q.GameShortName == ""
 		action, id, dataOK := parseData(q.Data)
 		valid = valid && dataOK
-		ours := valid && known && q.Message.MessageID == 5 // this approver sent the message
-		waits := ours && !ended                            // and has not ended its request
-		changed := valid && (q.Message.EditDate != 0 || (waits && !sameKeyboard(kb, q.Message.ReplyMarkup)))
+		ours := valid && known && q.Message.MessageID == 5                  // this approver sent the message
+		waits := ours && !ended                                             // and has not ended its request
+		takes := action == audit.AnswerDeny || action == audit.AnswerRevoke // it only takes a right away
+		// A message that Telegram no longer shows is no sign of a change,
+		// but what gives a right does not count on it. A button that Ask
+		// did not send on it is a sign.
+		foreign := waits && q.Message.Date == 0 && (id != testID(1) || action == approval.AnswerConfirm || action == audit.AnswerRenew)
+		tooOld := valid && q.Message.Date == 0 && !takes && !foreign
+		var changed bool
+		switch {
+		case !valid || tooOld && waits:
+		case foreign:
+			changed = true
+		case action == audit.AnswerRevoke:
+			changed = waits // the message of such a request has no Revoke button
+		case q.Message.Date == 0:
+			changed = tooOld || (!waits && q.Message.EditDate != 0) // a late tap
+		default:
+			changed = q.Message.EditDate != 0 || (waits && !sameKeyboard(kb, q.Message.ReplyMarkup))
+		}
 		// A Deny is safe whatever the message shows: the Deny that Ask
 		// sent on a changed message whose request may wait still counts.
 		deny := changed && waits && q.Data == dataDeny+testID(1)
-		toCore := valid && (!changed || deny)
+		// A Yes on a message that has no such button comes too fast.
+		early := ours && !changed && !tooOld && action == approval.AnswerConfirm
+		toCore := valid && !early && (!changed || deny) && (!tooOld || !waits)
 
 		// The core gets exactly the valid presses on unchanged messages,
 		// and the Deny of its request on a changed one.
@@ -229,12 +260,21 @@ func FuzzHandleUpdate(f *testing.F) {
 			t.Fatalf("%d answers to a press with ID %q", n, q.ID)
 		}
 
+		// A Resume or Revoke all button on the message of the request.
+		forged := (isResume(q.Data) || isRevokeAll(q.Data)) && checkFrom(approverID, q) == "" &&
+			known && !ended && q.Message.MessageID == 5
+
 		// The cause of the report, and the update of the message.
 		var cause audit.TapCause
 		update := ""
 		switch {
+		case forged:
+			cause = audit.TapEditedMessage
 		case !valid:
 			cause = "any"
+		case early:
+		case tooOld && waits:
+			cause = audit.TapNoMessage
 		case changed && waits:
 			// Also a Deny that counted: the entry shows the edit.
 			cause = audit.TapEditedMessage
@@ -279,7 +319,7 @@ func FuzzHandleUpdate(f *testing.F) {
 		}
 		// An alert goes out only for a changed message whose request may
 		// wait, also when a Deny on it counted.
-		if alerts := len(mem.of("sendMessage")); (alerts == 1) != (changed && waits) || alerts > 1 {
+		if alerts := len(mem.of("sendMessage")); (alerts == 1) != (changed && waits || forged) || alerts > 1 {
 			t.Fatalf("%d alerts for cause %q", alerts, cause)
 		}
 	})

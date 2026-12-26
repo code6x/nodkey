@@ -795,6 +795,10 @@ other sessions in Telegram under **Settings → Devices**.
 | `/pause` | every approver (`user_id` or `user_ids`) | pauses the broker for everyone |
 | `/resume` | only the first approver of `user_ids` (or `user_id`) | answers with a **▶️ Resume** button; only a tap on it ends the pause |
 
+After the tap, the button goes, and the message shows the result. If it
+says `Still paused`, do what it says, then send `/resume` again. Each
+button works once, and only the one of the newest answer.
+
 While the broker is paused:
 
 - It refuses every new request, also one that a "never ask" rule or the
@@ -4290,9 +4294,11 @@ Things to know:
 - `warn_days` (default 7) before the end, a warning with a **Renew**
   button comes, with sound. Renew makes a new grant of the same length,
   from now, with the same secrets and windows. The job keeps its token
-  file: its next use gets the token of the new grant. A grant can be
-  renewed once, and a grant that is not longer than `warn_days` gets no
-  warning.
+  file: its next use gets the token of the new grant. Tap **Renew** within
+  two days of the warning: after that Telegram no longer shows the message
+  to the broker, so the tap does not count. Then make a new grant with
+  `nodkey preapprove`. A grant can be renewed once, and a grant that is not
+  longer than `warn_days` gets no warning.
 - The message of the grant has a **Revoke** button: it ends the grant at
   once. `nodkey preapprove --cancel ID`, as the job user, ends it too. A
   **Deny** of another request does not end a standing grant.

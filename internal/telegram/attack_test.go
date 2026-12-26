@@ -407,6 +407,43 @@ func TestChangedAlertIsRateLimited(t *testing.T) {
 	}
 }
 
+// TestCoreForgedAnswerButton: someone with the bot token puts a Resume or
+// a Revoke all button on the message of a request that waits. A press on it
+// is refused with a report and an alert, as for a forged Approve. The
+// request goes on waiting, and Deny still counts.
+func TestCoreForgedAnswerButton(t *testing.T) {
+	for _, data := range []string{dataOnce + testID(9), dataResume + newAllKey(), dataRevokeAll + newAllKey(), dataResume + "short"} {
+		t.Run(data[:2], func(t *testing.T) {
+			ce := newCoreEnv(t, newFake(t))
+			ch := ce.decide(secretsRequest("github-token"))
+			id, msg := ce.asked(t, 1)
+			ce.f.editByOther(msg, map[string]any{"inline_keyboard": [][]map[string]any{{
+				{"text": resumeButton, "callback_data": data},
+			}}}, false)
+			cb := ce.f.tap(goodTap(msg, data))
+			if got := ce.f.waitAnswer(cb).str("text"); got != tapChanged {
+				t.Errorf("the phone shows %q, want %q", got, tapChanged)
+			}
+			ce.f.waitHandled(cb)
+			if c := ce.f.callsOf("sendMessage"); len(c) != 2 || !strings.Contains(c[1].str("text"), "changed a message of the broker while its request waited") {
+				t.Errorf("%d messages, want the request and one alert", len(c))
+			}
+			if taps := ce.taps.all(); len(taps) != 1 || taps[0].Cause != audit.TapEditedMessage || taps[0].Data != data {
+				t.Errorf("reports %+v, want one with cause edited_message", taps)
+			}
+			if n := len(ce.f.callsOf("editMessageText")) + len(ce.f.callsOf("editMessageReplyMarkup")); n != 0 || len(ch) != 0 {
+				t.Errorf("%d edits, and the request ended: %t; want it to wait as before", n, len(ch) != 0)
+			}
+			if got := ce.f.waitAnswer(ce.f.tap(goodTap(msg, dataDeny+id))).str("text"); got != tapChangedDenied {
+				t.Errorf("Deny: the phone shows %q", got)
+			}
+			if r := waitResult(t, ch); r.Allowed {
+				t.Error("allowed")
+			}
+		})
+	}
+}
+
 // TestCoreRedeliveredTapKeepsResult: the broker approves a request, End
 // shows "approved", and the broker stops before its next getUpdates
 // confirmed the tap. After the restart, Telegram sends the tap again, with
