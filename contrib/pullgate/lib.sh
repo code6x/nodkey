@@ -9,6 +9,9 @@
 # Tests set them.
 
 NKP_ETC=${NKP_ETC:-/etc/sealtap}
+# The folder of nodkey, the name of sealtap up to 0.15.x: on a host that
+# "sealtap setup move" moved, a link to NKP_ETC.
+NKP_OLD_ETC=${NKP_OLD_ETC:-/etc/nodkey}
 NKP_UNIT=${NKP_UNIT:-sealtap.service}
 NKP_CREDENTIALS=${NKP_CREDENTIALS:-/etc/sealtap/credentials}
 NKP_HEALTH_TIMEOUT=${NKP_HEALTH_TIMEOUT:-60}
@@ -239,6 +242,18 @@ nkp_paths_plain() {
 			return 1
 		}
 	done
+}
+
+# nkp_known_hosts_ok: the live config names the known_hosts that apply.sh
+# installs. That is NKP_ETC/known_hosts, or the same file by its old path,
+# through the link of the move. The move leaves broker.toml as it was, and a
+# commit may not change this line (nkp_host_parts), so the old path is good
+# for as long as the link is there. Any other path fails.
+nkp_known_hosts_ok() {
+	nkp_kh=$(nkp_top_key "$NKP_ETC/broker.toml" known_hosts) || return 1
+	[ "$nkp_kh" != "$NKP_ETC/known_hosts" ] || return 0
+	[ "$nkp_kh" = "$NKP_OLD_ETC/known_hosts" ] && nkp_link=$(readlink "$NKP_OLD_ETC") &&
+		[ "${NKP_OLD_ETC%/*}/$nkp_link" = "$NKP_ETC" ]
 }
 
 # nkp_run ACTION reloads or restarts the broker.

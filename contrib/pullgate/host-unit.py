@@ -245,11 +245,15 @@ def setup(unit, stock):
 
 
 def load(path):
+    """The data file, with the names of today: as NKH_LOAD of host-lib.sh,
+    but no key that is used here has a path."""
     if path == "-":
         return None
     with open(path, encoding="utf-8") as f:
         d = yaml.safe_load(f)
-    return d if isinstance(d, dict) else {}
+    if not isinstance(d, dict):
+        return {}
+    return {"sealtap_" + k[7:] if isinstance(k, str) and k.startswith("nodkey_") else k: v for k, v in d.items()}
 
 
 def summary(new_yml, old_yml, unit, stock):

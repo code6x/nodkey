@@ -26,6 +26,7 @@ config from git with pullgate" and "The host instance".
 | `apply.sh` | root | broker config: installs the two files, and the changed credentials of `credentials/`, and reloads or restarts the broker; puts the old files back on a failure |
 | `health.sh` | root | both: waits for the broker to say that it runs the new config; with `--binary` (host), also that it runs the installed sealtap file. After a failed first apply, the broker instance puts the old config files back |
 | `lib.sh` | - | broker config: the shared part, such as the one rule for "reload or restart", and the credentials from `credentials/NAME.age` |
+| `moved-lib.sh` | - | both: is this host moved from nodkey, the old name of sealtap? |
 | `settings.default.toml` | - | the default host settings of the broker config instance (`credential_signers`, `credential_with_key`, `approvers_from_repo`); `setup.sh` writes them once |
 | `host-check.sh` | check user | host: `check-data` on `host.yml`, only the files of the data repo layout, the rules of the host |
 | `host-summary.sh` | check user | host: the `⚠` lines first, then the changed keys |
@@ -34,9 +35,12 @@ config from git with pullgate" and "The host instance".
 | `host-lib.sh` | - | host: the shared part |
 | `host-unit.py` | check user, root | host: the unit and its drop-ins against `sealtap_credentials`, `sealtap_memory_max` and `sealtap_ssh_keys`, for the check, the summary and setup |
 
-Both `apply` commands take one lock, so the two instances never restart
-the broker at the same time. A new version moves both instances to the
-recipe of that version only after its playbook passed.
+Both `apply` commands take one lock, `/run/nodkey-broker-apply.lock`, so the
+two instances never restart the broker at the same time. The lock keeps the
+name from before the rename: so an instance with this recipe and one that
+still has the recipe of nodkey never apply at the same time, and
+`sealtap setup move` takes the same lock. A new version moves both instances
+to the recipe of that version only after its playbook passed.
 
 **A new host.** On a host with no sealtap, the setup of the host instance
 installs sealtap: it gets and checks the Ansible recipe of its own version
@@ -53,20 +57,35 @@ name `sealtap` in `requires`: pullgate checks the programs of all instances
 before any setup runs.
 
 **A takeover.** The host instance also sets up on a host whose sealtap A
-is older than the recipe B, from 0.8.0 on (never a newer one). Until its
+is older than the recipe B, from 0.16.0 on (never a newer one). Until its
 first Apply updates sealtap to B, its scripts run `check-data` of the
 Ansible recipe of B with `--installed A`, take only `sealtap_version` B,
 and the first question starts with
-`⚠ sealtap A → B: Apply updates sealtap and restarts the broker; all grants end`
-(`short grants end` when A is newer than 0.14.0).
+`⚠ sealtap A → B: Apply updates sealtap and restarts the broker; short grants end`.
 The order: the host instance, its first Apply, then the broker config
 instance, which needs the recipe of the installed version (docs/setup.md,
 "Take over a host with an older sealtap").
 
+**A host with nodkey.** sealtap had the name nodkey up to 0.15.x. This recipe
+works only on a host that `sealtap setup move` moved. On any other host with
+nodkey, `setup.sh`, both checks and both applies stop before any change, and
+say how to move it: they never take such a host for a new, empty one. No
+commit and no tap can move a host. The owner pastes one block as root, which
+also gives both instances this recipe (docs/setup.md, "A broker host with
+pullgate"). After the move:
+
+- the instances keep their old names, such as `nodkey-broker`, with
+  `--recipe-instance sealtap-broker`;
+- `broker.toml` may keep the old paths, such as
+  `known_hosts = "/etc/nodkey/known_hosts"`: the move leaves a link there;
+- `host.yml` may keep the old key names, such as `nodkey_version`; the
+  question then says that they are old.
+
 Tests: `contrib_pullgate_linux_test.go`,
 `contrib_pullgate_host_linux_test.go`,
-`contrib_pullgate_newhost_linux_test.go` and
-`contrib_pullgate_takeover_linux_test.go` at the root of the module, and
+`contrib_pullgate_newhost_linux_test.go`,
+`contrib_pullgate_takeover_linux_test.go` and
+`contrib_pullgate_moved_linux_test.go` at the root of the module, and
 `test/ci.sh`: `pullgate bootstrap --recipe` of a pinned pullgate
 release on a test build, in a Debian 13 container with systemd, with a
 real broker (a fake bot token), a fake release server, a fake gh and a

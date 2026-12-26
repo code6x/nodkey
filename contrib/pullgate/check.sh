@@ -5,7 +5,9 @@
 # the owner gets the end of this output instead.
 set -u
 . "${0%/*}/lib.sh"
+. "${0%/*}/moved-lib.sh"
 
+nkm_moved || exit 1
 new=${PULLGATE_TREE:?PULLGATE_TREE is not set; pullgate sets it}
 
 if ! nkp_files_ok "$new"; then
@@ -19,8 +21,7 @@ if ! sealtap broker check --files "$new"; then
 	exit 1
 fi
 
-kh=$(nkp_top_key "$NKP_ETC/broker.toml" known_hosts)
-if [ "$kh" != "$NKP_ETC/known_hosts" ]; then
+if ! nkp_known_hosts_ok; then
 	echo "The live config in $NKP_ETC/broker.toml needs known_hosts = \"$NKP_ETC/known_hosts\" on one plain line for this recipe."
 	echo "Fix: change it on the host, as root (docs/setup.md, \"The config repo\")."
 	exit 1

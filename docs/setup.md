@@ -3023,7 +3023,7 @@ One `pullgate bootstrap --recipe` command sets up one or both
 - `setup.sh` runs once, as root, when `pullgate bootstrap --recipe`
   sets up an instance, before it writes the instance config. It checks
   what were steps by hand: the installed sealtap is the version of the
-  recipe (the host instance also takes an older one, from 0.8.0 on:
+  recipe (the host instance also takes an older one, from 0.16.0 on:
   [Take over a host with an older sealtap](#take-over-a-host-with-an-older-sealtap),
   and installs sealtap on a host that has none: [Set up a new host](#set-up-a-new-host));
   for the host instance, the unit is the unit of the release, or
@@ -3035,9 +3035,11 @@ One `pullgate bootstrap --recipe` command sets up one or both
   no unit: fix it, and run the same command again.
 
 The `apply` commands of both instances take one lock
-(`flock` on `/run/sealtap-broker-apply.lock`), so they never restart the
-broker at the same time. The broker config instance waits up to 46
-minutes for it, longer than an apply of the host instance may run.
+(`flock` on `/run/nodkey-broker-apply.lock`), so they never restart the
+broker at the same time. The lock keeps this old name for good: the recipe
+of nodkey and `sealtap setup move` take the same one. The broker config
+instance waits up to 46 minutes for it, longer than an apply of the host
+instance may run.
 
 #### What stays a step on the host
 
@@ -3168,7 +3170,9 @@ apply.sh installs only the two files.
 
 The recipe needs `known_hosts = "/etc/sealtap/known_hosts"` in
 `broker.toml`, and `audit_log = "..."` as one plain line at the top.
-That is the form of [section 7](#7-the-config-file).
+That is the form of [section 7](#7-the-config-file). On a host that was
+[moved from nodkey](#a-broker-host-with-pullgate), the old path
+`/etc/nodkey/known_hosts` is good too: it leads to the same file.
 
 #### Install
 
@@ -3228,7 +3232,7 @@ NAME` shows the recipe and its version in the line `recipe:`.
 **Updates.** With the host instance, a new `sealtap_version` in
 `host.yml` updates sealtap and moves both instances to the recipe of the
 new version ([The host instance](#the-host-instance)). A host with an
-older sealtap (from 0.8.0 on) can start with the host instance of a newer
+older sealtap (from 0.16.0 on) can start with the host instance of a newer
 recipe: [Take over a host with an older sealtap](#take-over-a-host-with-an-older-sealtap). Without it, after
 you update sealtap (section 13), move the instance to the recipe of the
 same version, as root:
@@ -3516,7 +3520,7 @@ the setup: keep it in a drop-in, such as `local.conf`.
   first:
   - `⚠ the last apply failed part way: a broker restart may be due`: a
     commit failed, and is held. The next apply finishes the work.
-  - `⚠ sealtap A → B: Apply updates sealtap and restarts the broker; all
+  - `⚠ sealtap A → B: Apply updates sealtap and restarts the broker; short
     grants end`: the first question of a takeover. With
     `sealtap_restart: false`, the line says only `Apply updates sealtap`,
     and the next line says that the restart is due, and you do it by hand.
@@ -3709,10 +3713,11 @@ Apply whose playbook passed removes it.
 
 A broker host that was set up by hand, on an older sealtap, moves to the
 host instance with no root shell after the setup. The host instance
-takes an installed sealtap A that is older than the recipe B, from 0.8.0
-on (the first release with an Ansible recipe). Never a newer one: the
-role never goes back. The broker config instance still needs the
-recipe of the installed version.
+takes an installed sealtap A that is older than the recipe B, from 0.16.0
+on, the first release with this name. Never a newer one: the role never
+goes back. A host that still runs nodkey moves to sealtap first
+([A broker host with pullgate](#a-broker-host-with-pullgate)). The broker
+config instance still needs the recipe of the installed version.
 
 The order:
 
@@ -3720,19 +3725,18 @@ The order:
    recipe of B, the version that you want, and only the line
    `--instance sealtap-host`. Its setup says
    `ok: sealtap A is installed; the first Apply updates it to B (the
-   broker restarts, all grants end)`, and gets the Ansible recipe of B.
-   With an A newer than 0.14.0, this text and the question of step 2 say
-   `short grants end`: the broker opens the scheduled and standing grants
-   again. They add `all grants if the broker still runs nodkey 0.14.0 or
-   older` when the broker may run an older binary than A.
-   It takes the stock unit of any release from 0.8.0 on, and says that
+   broker restarts, short grants end)`, and gets the Ansible recipe of B.
+   The broker opens the scheduled and standing grants again. This text and
+   the question of step 2 add `all grants if the broker still runs nodkey
+   0.14.0 or older` when the broker may run an older binary than A.
+   It takes the stock unit of any release from 0.16.0 on, and says that
    the first Apply replaces it with the unit of B. A unit changed by hand
    follows the rules of
    [The data repo of the host instance](#the-data-repo-of-the-host-instance):
    put its credentials and `MemoryMax` in `host.yml` first.
 2. The first commit of the data repo: `sealtap_version` must be B. A
    newer version comes in a later commit. The question starts with
-   `⚠ sealtap A → B: Apply updates sealtap and restarts the broker; all
+   `⚠ sealtap A → B: Apply updates sealtap and restarts the broker; short
    grants end`. Tap **Apply**: the playbook of B runs
    `sealtap update --version B` with the installed sealtap A, installs the
    unit of B, and restarts the broker. `health.sh --binary` checks that
@@ -4753,7 +4757,7 @@ with no restart).
 
 With the host instance of the pullgate recipe, change `sealtap_version`
 in `host.yml` instead ([The host instance](#the-host-instance)). A host
-that runs nodkey 0.8.0 or newer, set up by hand, moves to the host
+that runs sealtap 0.16.0 or newer, set up by hand, moves to the host
 instance with a takeover: the host instance first, its first Apply
 updates sealtap, then the broker config instance
 ([Take over a host with an older sealtap](#take-over-a-host-with-an-older-sealtap)).

@@ -7363,17 +7363,19 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
   scripts by `@RECIPE_DIR@`, the repo by `@REPO_URL@` and `@BRANCH@`, and
   set no mode, key or check user: pullgate sets `mode = "ask"` and those
   itself. Both `apply` commands take one lock, `flock` on
-  `/run/sealtap-broker-apply.lock`, so the two never restart the broker at
-  the same time. The host instance waits up to 25 minutes for it (an
-  apply of the broker config is short); the broker config instance up to
-  46 minutes, longer than the `apply_timeout` of the host instance (45
+  `/run/nodkey-broker-apply.lock`, so the two never restart the broker at
+  the same time. The lock keeps this name for good: on a host of nodkey, one
+  instance can have the new recipe and the other one the old, and
+  `sealtap setup move` takes the same lock (section 15). The host instance
+  waits up to 25 minutes for it (an apply of the broker config is short);
+  the broker config instance up to 46 minutes, longer than the `apply_timeout` of the host instance (45
   minutes), so its apply and its rollback do not fail while a long
   update runs. `setup.sh broker|host` is the recipe's setup: it runs
   once at the bootstrap, as root, before pullgate writes a config, and
   checks what were steps by hand: the installed sealtap is the version of
-  the recipe (the host instance also takes an older one, from 0.8.0 on:
-  a takeover, below); `broker.toml` and `known_hosts` are plain files, with the
-  `known_hosts` line and one `audit_log` line at the top; the check user
+  the recipe (the host instance also takes an older one, from 0.16.0 on:
+  a takeover, below); the host does not run nodkey; `broker.toml` and
+  `known_hosts` are plain files, with the `known_hosts` line and one `audit_log` line at the top; the check user
   (with no other group, as pullgate runs it) can read them, or run
   `sealtap`; for the host instance, the Ansible recipe of the installed
   version (`host-get-recipe.sh`) and the unit of its role; and
@@ -7430,23 +7432,38 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
   pinned pullgate release on a test build, in a Debian container with
   systemd, a real broker, a fake release server, a fake gh and a fake
   Telegram, and applies the first commit of both data repos.
+- **On a host with nodkey**, the old name of sealtap, `setup.sh`,
+  `check.sh`, `apply.sh`, `host-check.sh` and `host-apply.sh` stop first of
+  all, with the fix (`nkm_moved` in `moved-lib.sh`). A program
+  `/usr/local/bin/nodkey` that is not the link of the move is enough: the
+  move puts the link there in its last step, and `--back` takes it away in
+  its first. The check user can see this. Root also reads the phase in the
+  mark file. When a person removed that file, the link `/etc/nodkey` still
+  says that the host was moved, so the fix is `sealtap setup move --check`
+  and not the move. So such a host is never a new, empty host. After the move, the
+  recipe takes what stays: instances with their old names
+  (`--recipe-instance`), `known_hosts = "/etc/nodkey/known_hosts"` when
+  `/etc/nodkey` is the link of the move, and the old keys in `host.yml`. A
+  commit may not change the line `known_hosts` to the new path, as any other
+  path there. An instance that still has the recipe of nodkey stops
+  `host-apply.sh` before any change: else a new version would leave it
+  behind.
 - A **takeover** by the host instance: sealtap A is installed, older
-  than the recipe B, and not older than 0.8.0 (`NKH_OLDEST` in
-  `host-lib.sh`, the first release with an Ansible recipe). Never a newer
+  than the recipe B, and not older than 0.16.0 (`NKH_OLDEST` in
+  `host-lib.sh`, the first release with this name). Never a newer
   one: the role never goes back. `setup.sh host` says
   `sealtap A is installed; the first Apply updates it to B (the broker
-  restarts, all grants end)`, gets the Ansible recipe of B, and takes a
-  stock unit of any release from 0.8.0 on (`sealtap_stock_unit_sha256s`
+  restarts, short grants end)`, gets the Ansible recipe of B, and takes a
+  stock unit of any release from 0.16.0 on (`sealtap_stock_unit_sha256s`
   of B), or a unit changed by hand whose credentials and `MemoryMax` the data covers. Until the installed sealtap
   is B, `host-check.sh` and `host-apply.sh` run `check-data` of B with
   `--installed A`, and refuse any `sealtap_version` but B;
   `host-apply.sh` does not move this instance (it runs B already), only
   other instances of the recipe after the playbook. The first question
   starts with `⚠ sealtap A → B: Apply updates sealtap and restarts the
-  broker; all grants end` (with `sealtap_restart: false`:
+  broker; short grants end` (with `sealtap_restart: false`:
   `⚠ sealtap A → B: Apply updates sealtap` and the line of the restart by
-  hand). With an A newer than 0.14.0, these texts say `short grants end`:
-  the log of such an A shows which grants started, so the new broker opens
+  hand). The log of A shows which grants started, so the new broker opens
   the scheduled and standing grants again (section 8, "Grants after a
   restart"). When the broker may run an older binary than A, they add
   `all grants if the broker still runs nodkey 0.14.0 or older`.

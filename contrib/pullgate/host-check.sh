@@ -7,7 +7,9 @@
 # no question: the owner gets the end of this output.
 set -u
 . "${0%/*}/host-lib.sh"
+. "${0%/*}/moved-lib.sh"
 
+nkm_moved || exit 1
 new=${PULLGATE_TREE:?PULLGATE_TREE is not set; pullgate sets it}
 old=${PULLGATE_OLD_TREE:-}
 data=$new/host.yml

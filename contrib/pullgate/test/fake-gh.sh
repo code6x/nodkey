@@ -20,14 +20,14 @@ if [ "$*" = --version ]; then
 	exit 0
 fi
 [ "${1:-} ${2:-}" = "attestation verify" ] || die "unknown command"
-[ "$#" -ge 3 ] || die "no file"
-file=$3
-shift 3
-repo='' identity='' bundle='' github_hosted='' json=''
+shift 2
+# install.sh gives the file first, a new pullgate gives it last, after "--".
+file='' repo='' identity='' bundle='' github_hosted='' json=''
 while [ "$#" -gt 0 ]; do
 	case $1 in
 	--repo) repo=${2:?} ;;
 	--cert-identity) identity=${2:?} ;;
+	--cert-oidc-issuer) [ "${2:?}" = https://token.actions.githubusercontent.com ] || die "wrong --cert-oidc-issuer '$2'" ;;
 	--bundle) bundle=${2:?} ;;
 	--format)
 		[ "${2:?}" = json ] || die "unknown format $2"
@@ -38,10 +38,21 @@ while [ "$#" -gt 0 ]; do
 		shift
 		continue
 		;;
-	*) die "unknown argument $1" ;;
+	--)
+		if [ -n "$file" ] || [ "$#" -ne 2 ]; then die "not one file after --"; fi
+		file=$2
+		;;
+	-*) die "unknown argument $1" ;;
+	*)
+		[ -z "$file" ] || die "unknown argument $1"
+		file=$1
+		shift
+		continue
+		;;
 	esac
 	shift 2
 done
+[ -n "$file" ] || die "no file"
 [ "$repo" = "$(sed -n 1p "$expect")" ] || die "wrong --repo '$repo'"
 [ "$identity" = "$(sed -n 2p "$expect")" ] || die "wrong --cert-identity '$identity'"
 [ -n "$github_hosted" ] || die "no --deny-self-hosted-runners"
@@ -51,4 +62,6 @@ sum=${sum%% *}
 name=$(sed -n "3,\$s/^$sum  //p" "$expect")
 [ -n "$name" ] || die "$file is not a file that the test gave"
 [ -n "$json" ] || exit 0
-printf '[{"verificationResult":{"statement":{"subject":[{"name":"%s","digest":{"sha256":"%s"}}]}}}]\n' "$name" "$sum"
+printf '[{"verificationResult":{"statement":{"predicateType":"https://slsa.dev/provenance/v1","subject":[{"name":"%s","digest":{"sha256":"%s"}}]},' "$name" "$sum"
+# The certificate, which a newer pullgate reads too.
+printf '"signature":{"certificate":{"issuer":"https://token.actions.githubusercontent.com","subjectAlternativeName":"%s","sourceRepositoryURI":"https://github.com/%s","buildSignerURI":"%s","sourceRepositoryRef":"refs/heads/main","runnerEnvironment":"github-hosted"}}}}]\n' "$identity" "$repo" "$identity"

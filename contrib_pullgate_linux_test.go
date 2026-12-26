@@ -304,6 +304,10 @@ func (e *pgEnv) run(t *testing.T, script, tree, oldTree string) (int, string) {
 		"PULLGATE_TREE=" + tree,
 		"PULLGATE_OLD_TREE=" + oldTree,
 		"NKP_ETC=" + e.etc,
+		// The scripts look for nodkey, the old name, there, and not on this
+		// machine.
+		"NKP_OLD_ETC=" + filepath.Join(e.dir, "etc-nodkey"),
+		"NKM_ROOT=" + filepath.Join(e.dir, "root"),
 		"NKP_UNIT=sealtap.service",
 		"NKP_CREDENTIALS=" + filepath.Join(e.dir, "no-credentials"),
 		"NKP_HEALTH_TIMEOUT=2",

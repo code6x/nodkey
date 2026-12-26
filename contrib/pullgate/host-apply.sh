@@ -15,6 +15,7 @@
 set -u
 umask 022
 . "${0%/*}/host-lib.sh"
+. "${0%/*}/moved-lib.sh"
 
 new=${PULLGATE_TREE:?PULLGATE_TREE is not set; pullgate sets it}
 self=${PULLGATE_INSTANCE:?PULLGATE_INSTANCE is not set; pullgate sets it}
@@ -28,6 +29,8 @@ fail() {
 }
 
 [ "$(id -u)" = 0 ] || [ "$NKH_ROOT_UID" != 0 ] || fail "run it as root (pullgate runs it so)"
+# The role refuses such a host too, and nothing here ever moves one.
+why=$(nkm_moved) || fail "$why. Nothing was changed"
 work=$(mktemp -d /tmp/sealtap-host-apply.XXXXXX) || fail "cannot make a temporary directory in /tmp"
 trap 'rm -rf "$work"' EXIT
 

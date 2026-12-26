@@ -8,6 +8,7 @@
 #   /opt/test/*         this script, faketg.py, install.sh, the install.sh
 #                       of the tag of OLD (install-old.sh), and the
 #                       helpers of fake-attestation
+#   /opt/test/old       only when OLD is a test build: its files
 #   /usr/local/bin/pullgate   pullgate of the pinned release
 #
 # NEW is a published release: the first Apply runs "sealtap update
@@ -24,7 +25,8 @@
 # mode does not test: an Apply whose own "sealtap update" installs NEW.
 #
 # - A broker host set up by hand: sealtap OLD, installed with its own
-#   install.sh, the stock unit and a broker that runs.
+#   install.sh (a test build: put there by hand), the stock unit and a
+#   broker that runs.
 # - pullgate bootstrap --recipe of the host instance: its setup passes
 #   and says that the first Apply updates sealtap.
 # - The first commit is asked with the ⚠ line of the takeover, tapped and
@@ -42,14 +44,14 @@ new=$2
 fake=${3:-}
 t=/opt/test
 
-# The OLD side: a real release, from GitHub. Its address, file names and
-# attestation identity are the ones that it was published with, whatever
-# the NEW side has. Its install.sh and its sealtap update use them; the
-# test checks that.
-old_repo=code6x/nodkey
-old_tarball=nodkey_${old}_linux_amd64.tar.gz
-old_bundle=nodkey_${old}.sigstore.json
-old_identity=https://github.com/code6x/nodkey/.github/workflows/release.yml@refs/heads/main
+# The OLD side: a real release, from GitHub, or a test build. Its address,
+# file names and attestation identity are the ones that it was published
+# with, whatever the NEW side has. Its install.sh and its sealtap update use
+# them; the test checks that.
+old_repo=code6x/sealtap
+old_tarball=sealtap_${old}_linux_amd64.tar.gz
+old_bundle=sealtap_${old}.sigstore.json
+old_identity=https://github.com/code6x/sealtap/.github/workflows/release.yml@refs/heads/main
 
 # The NEW side: the recipe of this commit.
 new_repo=code6x/sealtap
@@ -89,41 +91,47 @@ runs_installed() {
 	[ "$(stat -L -c %d:%i "/proc/$pid/exe")" = "$(stat -c %d:%i /usr/local/bin/sealtap)" ]
 }
 
-# --- A broker host set up by hand, with nodkey OLD.
-grep -qxF "repo=$old_repo" "$t/install-old.sh" || fail "install.sh of nodkey $old does not use the repository $old_repo"
-grep -qxF "cert_identity=$old_identity" "$t/install-old.sh" || fail "install.sh of nodkey $old does not check the identity $old_identity"
-sh "$t/install-old.sh" --version "$old" >/tmp/install-old.out || {
+# --- A broker host set up by hand, with sealtap OLD.
+grep -qxF "repo=$old_repo" "$t/install-old.sh" || fail "install.sh of sealtap $old does not use the repository $old_repo"
+grep -qxF "cert_identity=$old_identity" "$t/install-old.sh" || fail "install.sh of sealtap $old does not check the identity $old_identity"
+if [ -d "$t/old" ]; then
+	# A test build: nobody signed it, so it comes by hand.
+	tar -xzf "$t/old/$old_tarball" -C /tmp sealtap
+	install -o root -g root -m 0755 /tmp/sealtap /usr/local/bin/sealtap
+else
+	sh "$t/install-old.sh" --version "$old" >/tmp/install-old.out || {
+		cat /tmp/install-old.out
+		fail "install.sh of sealtap $old failed"
+	}
 	cat /tmp/install-old.out
-	fail "install.sh of nodkey $old failed"
-}
-cat /tmp/install-old.out
-grep -qxF "Downloading $old_tarball, SHA256SUMS and $old_bundle." /tmp/install-old.out || fail "install.sh did not get the files of nodkey $old"
-grep -qF "The attestation is valid: the release workflow of $old_repo on main built this file." /tmp/install-old.out ||
-	fail "install.sh did not check the attestation of nodkey $old"
-[ "$(nodkey version --offline)" = "nodkey $old" ] || fail "nodkey $old is not installed"
-useradd --system --home-dir /var/lib/nodkey --shell /usr/sbin/nologin nodkey
-install -d -o root -g root -m 0755 /etc/nodkey
-install -d -o root -g root -m 0700 /etc/nodkey/credentials
-# The stock unit: the same file in every release from 0.8.0 on
+	grep -qxF "Downloading $old_tarball, SHA256SUMS and $old_bundle." /tmp/install-old.out || fail "install.sh did not get the files of sealtap $old"
+	grep -qF "The attestation is valid: the release workflow of $old_repo on main built this file." /tmp/install-old.out ||
+		fail "install.sh did not check the attestation of sealtap $old"
+fi
+[ "$(sealtap version --offline)" = "sealtap $old" ] || fail "sealtap $old is not installed"
+useradd --system --home-dir /var/lib/sealtap --shell /usr/sbin/nologin sealtap
+install -d -o root -g root -m 0755 /etc/sealtap
+install -d -o root -g root -m 0700 /etc/sealtap/credentials
+# The stock unit: the same file in every release from 0.16.0 on
 # (contrib/ansible/stock-units.txt).
 tar -xzf "$dist/sealtap_${new}_ansible.tar.gz" -C /tmp roles/sealtap/files/sealtap.service
-install -o root -g root -m 0644 /tmp/roles/sealtap/files/sealtap.service /etc/systemd/system/nodkey.service
-install -d -o root -g root -m 0700 /etc/nodkey/test
-nodkey keygen --out /etc/nodkey/test/broker-tls-key >/dev/null
-pin=$(nodkey keygen --out /root/client-tls-key)
-printf '123456789:%s\n' AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA >/etc/nodkey/test/telegram-token
-chown -R nodkey:nodkey /etc/nodkey/test
-chmod 0600 /etc/nodkey/test/*
-: >/etc/nodkey/known_hosts
-chmod 0644 /etc/nodkey/known_hosts
-cat >/etc/nodkey/broker.toml <<EOF
+install -o root -g root -m 0644 /tmp/roles/sealtap/files/sealtap.service /etc/systemd/system/sealtap.service
+install -d -o root -g root -m 0700 /etc/sealtap/test
+sealtap keygen --out /etc/sealtap/test/broker-tls-key >/dev/null
+pin=$(sealtap keygen --out /root/client-tls-key)
+printf '123456789:%s\n' AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA >/etc/sealtap/test/telegram-token
+chown -R sealtap:sealtap /etc/sealtap/test
+chmod 0600 /etc/sealtap/test/*
+: >/etc/sealtap/known_hosts
+chmod 0644 /etc/sealtap/known_hosts
+cat >/etc/sealtap/broker.toml <<EOF
 listen = "127.0.0.1:7743"
-tls_key = "/etc/nodkey/test/broker-tls-key"
-audit_log = "/var/lib/nodkey/audit.jsonl"
-known_hosts = "/etc/nodkey/known_hosts"
+tls_key = "/etc/sealtap/test/broker-tls-key"
+audit_log = "/var/lib/sealtap/audit.jsonl"
+known_hosts = "/etc/sealtap/known_hosts"
 
 [telegram]
-token_file = "/etc/nodkey/test/telegram-token"
+token_file = "/etc/sealtap/test/telegram-token"
 user_id = 123456789
 
 [updates]
@@ -132,19 +140,19 @@ check = false
 [client.test]
 pin = "$pin"
 EOF
-chmod 0644 /etc/nodkey/broker.toml
+chmod 0644 /etc/sealtap/broker.toml
 # The container cannot give the unit encrypted credentials: a drop-in
 # turns them off (the test key and token are plain files).
-install -d -m 0755 /etc/systemd/system/nodkey.service.d
-printf '[Service]\nLoadCredentialEncrypted=\n' >/etc/systemd/system/nodkey.service.d/test.conf
+install -d -m 0755 /etc/systemd/system/sealtap.service.d
+printf '[Service]\nLoadCredentialEncrypted=\n' >/etc/systemd/system/sealtap.service.d/test.conf
 systemctl daemon-reload
-systemctl enable --now nodkey
+systemctl enable --now sealtap
 wait_for 30 broker_runs || {
-	journalctl -u nodkey --no-pager | tail -n 30
-	fail "the broker of nodkey $old does not run"
+	journalctl -u sealtap --no-pager | tail -n 30
+	fail "the broker of sealtap $old does not run"
 }
-runs_installed || fail "the broker does not run /usr/local/bin/nodkey"
-ok "a broker host set up by hand: nodkey $old, a broker that runs"
+runs_installed || fail "the broker does not run /usr/local/bin/sealtap"
+ok "a broker host set up by hand: sealtap $old, a broker that runs"
 
 # The Ansible recipe of NEW in /opt, as host-get-recipe.sh puts it there
 # (it keeps a recipe that is there; the download is tested by the Go tests).
@@ -228,7 +236,7 @@ wait "$bpid" || {
 	fail "pullgate bootstrap --recipe failed"
 }
 cat "$boot"
-grep -q "^sealtap setup (sealtap-host): ok: sealtap $old is installed; the first Apply updates it to $new (the broker restarts, all grants end)$" "$boot" ||
+grep -q "^sealtap setup (sealtap-host): ok: sealtap $old is installed; the first Apply updates it to $new (the broker restarts, short grants end)$" "$boot" ||
 	fail "the setup did not take over sealtap $old"
 grep -q "^sealtap setup (sealtap-host): ok: .* is the stock unit of a release; the first Apply replaces it with the unit of sealtap $new$" "$boot" ||
 	fail "the setup did not take the stock unit"
@@ -274,7 +282,7 @@ if [ -n "$fake" ]; then
 		}
 		sleep 2
 	done
-	[ "$(nodkey version --offline)" = "nodkey $old" ] || fail "the refused Apply changed sealtap $old"
+	[ "$(sealtap version --offline)" = "sealtap $old" ] || fail "the refused Apply changed sealtap $old"
 	[ "$(systemctl show -P MainPID sealtap)" = "$before" ] || fail "the refused Apply restarted the broker"
 	ok "the first Apply refuses sealtap $new with the real gh: nobody signed it; sealtap $old stays, and the broker runs"
 
@@ -288,7 +296,7 @@ fi
 
 # --- The first commit: asked with the ⚠ line, tapped, applied.
 apply_tip "the first commit"
-grep -q -F "⚠ sealtap $old → $new: Apply updates sealtap and restarts the broker; all grants end" "$texts" ||
+grep -q -F "⚠ sealtap $old → $new: Apply updates sealtap and restarts the broker; short grants end" "$texts" ||
 	fail "the first question has no ⚠ line of the takeover"
 [ "$(sealtap version --offline)" = "sealtap $new" ] || fail "sealtap $new is not installed after the first Apply"
 wait_for 30 broker_runs || fail "the broker does not run after the first Apply"

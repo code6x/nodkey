@@ -37,10 +37,8 @@ case ${1:-} in
 	# Only a real YAML false counts, not the text "false".
 	norestart=
 	if [ -n "${PULLGATE_TREE:-}" ] && nkh_plain "$PULLGATE_TREE/host.yml" >/dev/null &&
-		"$NKH_PYTHON" -I -c '
-import sys, yaml
-with open(sys.argv[1], encoding="utf-8") as f:
-    d = yaml.safe_load(f)
+		"$NKH_PYTHON" -I -c "$NKH_LOAD"'
+d = load(sys.argv[1])
 sys.exit(0 if isinstance(d, dict) and d.get("sealtap_restart") is False else 1)
 ' "$PULLGATE_TREE/host.yml" 2>/dev/null; then
 		norestart=1

@@ -27,11 +27,12 @@ NKH_RELEASES=${NKH_RELEASES:-https://github.com/code6x/sealtap/releases/download
 NKH_VERSION_RE='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
 
 # The oldest installed sealtap that the host instance takes over: the
-# first release with an Ansible recipe (contrib/ansible/README.md). A
-# takeover runs the recipe of a newer release B with sealtap A installed,
-# until its first Apply updates sealtap to B (docs/setup.md, "Take over a
-# host with an older sealtap").
-NKH_OLDEST=0.8.0
+# first release with this name. A takeover runs the recipe of a newer
+# release B with sealtap A installed, until its first Apply updates sealtap
+# to B (docs/setup.md, "Take over a host with an older sealtap"). A host
+# with nodkey, the name before 0.16.0, is never taken over: a person moves
+# it first (moved-lib.sh).
+NKH_OLDEST=0.16.0
 
 # The mark of a new host: setup.sh writes it before it installs sealtap on
 # a host with none, and host-apply.sh removes it after the first Apply
@@ -295,15 +296,30 @@ nkh_check_data() {
 	"$NKH_PYTHON" -I "$1/check-data" --side broker --installed "$2" "$3"
 }
 
+# NKH_LOAD is the start of each Python program here that reads a data file.
+# load() gives the keys the names of today: the data repo of a host that was
+# moved from nodkey still has the old ones, nodkey_NAME and a path in
+# /etc/nodkey, and check-data takes them. host-unit.py has the same rule.
+NKH_LOAD='
+import sys, yaml
+def load(path):
+    with open(path, encoding="utf-8") as f:
+        d = yaml.safe_load(f)
+    if not isinstance(d, dict):
+        return d
+    d = {"sealtap_" + k[7:] if isinstance(k, str) and k.startswith("nodkey_") else k: v for k, v in d.items()}
+    c = d.get("sealtap_broker_config")
+    if isinstance(c, str) and c.startswith("/etc/nodkey/"):
+        d["sealtap_broker_config"] = "/etc/sealtap/" + c[12:]
+    return d
+'
+
 # nkh_value FILE KEY prints the value of KEY of a data file that passed
 # check-data: true or false for a bool, the text for a text, and an empty
 # line when the key is not there.
 nkh_value() {
-	"$NKH_PYTHON" -I -c '
-import sys, yaml
-with open(sys.argv[1], encoding="utf-8") as f:
-    d = yaml.safe_load(f)
-v = d.get(sys.argv[2], "")
+	"$NKH_PYTHON" -I -c "$NKH_LOAD"'
+v = load(sys.argv[1]).get(sys.argv[2], "")
 print(("true" if v else "false") if isinstance(v, bool) else v)
 ' "$1" "$2"
 }
@@ -418,11 +434,7 @@ sys.exit(0 if ok else 1)
 # differ from OLD (the last applied file). Against the installed version,
 # so a fix after a failed update (installed already) may change other keys.
 nkh_rules() {
-	"$NKH_PYTHON" -I -c '
-import sys, yaml
-def load(p):
-    with open(p, encoding="utf-8") as f:
-        return yaml.safe_load(f)
+	"$NKH_PYTHON" -I -c "$NKH_LOAD"'
 new = load(sys.argv[2])
 if new.get("sealtap_broker_config") != sys.argv[1]:
     print("sealtap_broker_config must be %s on the broker host, so the new sealtap checks the config before a restart" % sys.argv[1])
@@ -444,7 +456,9 @@ if len(sys.argv) > 3 and new.get("sealtap_version") != sys.argv[3]:
 # nkh_our_instances prints "NAME VERSION" for each pullgate instance whose
 # record (NKH_PGETC/NAME.recipe, written by pullgate bootstrap --recipe and
 # pullgate recipe use) says that it runs this recipe: code6x/sealtap,
-# sealtap_X.Y.Z_pullgate.tar.gz. A record that cannot be read is an error.
+# sealtap_X.Y.Z_pullgate.tar.gz. A record that cannot be read is an error,
+# and so is an instance that still has the recipe of nodkey: it would stay
+# on it for good, with scripts that look for nodkey.service.
 nkh_our_instances() {
 	"$NKH_PYTHON" -I -c '
 import glob, os, re, sys, tomllib
@@ -457,6 +471,10 @@ for p in sorted(glob.glob(os.path.join(sys.argv[1], "*.recipe"))):
             r = tomllib.load(f)
     except (OSError, ValueError) as e:
         print("cannot read the pullgate record %s: %s; run pullgate status %s" % (p, e, name))
+        sys.exit(1)
+    if r.get("repo") == "code6x/nodkey" and os.path.exists(p[: -len(".recipe")] + ".toml"):
+        print("the pullgate instance %s still has the recipe of nodkey, the old name of sealtap. Fix: as root, give it the recipe of sealtap,"
+              " as docs/setup.md section 13 says in \"A broker host with pullgate\"" % name)
         sys.exit(1)
     if r.get("repo") == "code6x/sealtap" and re.fullmatch(r"sealtap_[0-9]+\.[0-9]+\.[0-9]+_pullgate\.tar\.gz", str(r.get("file", ""))):
         v = str(r.get("version", ""))

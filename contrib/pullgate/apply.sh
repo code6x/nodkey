@@ -14,7 +14,13 @@
 set -u
 umask 077
 . "${0%/*}/lib.sh"
+. "${0%/*}/moved-lib.sh"
 
+# Before anything changes, also a note or a copy of an earlier apply.
+why=$(nkm_moved) || {
+	echo "sealtap apply: $why. Nothing was changed"
+	exit 1
+}
 new=${PULLGATE_TREE:?PULLGATE_TREE is not set; pullgate sets it}
 stage=$NKP_ETC/pullgate-new
 keep=$NKP_ETC/pullgate-old
@@ -64,10 +70,8 @@ nkp_files_ok "$new" || fail "fix the config repo"
 nkp_files_ok "$NKP_ETC" || fail "set up $NKP_ETC by hand first (docs/setup.md section 7)"
 # known_hosts goes to $NKP_ETC/known_hosts. check.sh refuses a commit that
 # moves it, so the live config must name that path.
-kh=$(nkp_top_key "$NKP_ETC/broker.toml" known_hosts) ||
-	fail "cannot read known_hosts = \"...\" at the top of $NKP_ETC/broker.toml; write it as one plain line"
-[ "$kh" = "$NKP_ETC/known_hosts" ] ||
-	fail "the live config has known_hosts = \"$kh\"; this recipe needs \"$NKP_ETC/known_hosts\""
+nkp_known_hosts_ok ||
+	fail "the live config $NKP_ETC/broker.toml needs known_hosts = \"$NKP_ETC/known_hosts\" at its top, on one plain line. Fix: change it as root (docs/setup.md, \"The config repo\")"
 
 # The same for the old credentials: only health.sh, or root, removes them.
 [ ! -e "$NKP_CRED_OLD" ] || {

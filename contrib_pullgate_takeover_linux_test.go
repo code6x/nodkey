@@ -15,11 +15,11 @@ import (
 // The tests of a takeover by the host instance of the pullgate recipe
 // (docs/setup.md, "Take over a host with an older sealtap"): sealtap A is
 // installed, older than the recipe B, from the oldest supported version
-// (NKH_OLDEST, 0.8.0) on. The scripts run the Ansible recipe of B until
-// the first Apply updates sealtap to B. The container test with a real
-// 0.8.0 is contrib/pullgate/test/takeover.sh.
+// (NKH_OLDEST, 0.16.0) on. The scripts run the Ansible recipe of B until
+// the first Apply updates sealtap to B. The container test is
+// contrib/pullgate/test/takeover.sh.
 
-const takeoverOldest = "0.8.0"
+const takeoverOldest = "0.16.0"
 
 // takeoverDir copies the scripts of contrib/pullgate into a new folder,
 // with the version v in the manifest: the recipe of release v.
@@ -76,7 +76,7 @@ func newTakeoverEnv(t *testing.T, inst string) (*hostEnv, string) {
 // check-data of the recipe's version B (so keys that the installed A
 // does not know pass), and takes only sealtap_version B.
 func TestPullgateHostTakeoverCheck(t *testing.T) {
-	for _, inst := range []string{takeoverOldest, "0.12.0"} {
+	for _, inst := range []string{takeoverOldest, "0.17.1"} {
 		t.Run(inst, func(t *testing.T) {
 			e, dir := newTakeoverEnv(t, inst)
 			check := func(yml string) (int, string) {
@@ -86,8 +86,7 @@ func TestPullgateHostTakeoverCheck(t *testing.T) {
 			if code, out := check(hostYML(hostNew)); code != 0 || !strings.Contains(out, "host.yml passed check-data of sealtap "+hostNew+" (sealtap_version "+hostNew+")") {
 				t.Errorf("sealtap_version B: exit %d, output:\n%s", code, out)
 			}
-			// sealtap_ssh_keys: a key that the check-data of 0.8.0 does not
-			// have. The check-data of B takes it.
+			// Other keys, with the check-data of B.
 			if code, out := check(hostYML(hostNew, "sealtap_ssh_keys:\n  - name: deploy\n")); code != 0 {
 				t.Errorf("a key of B: exit %d, output:\n%s", code, out)
 			}
@@ -99,8 +98,8 @@ func TestPullgateHostTakeoverCheck(t *testing.T) {
 				}
 			}
 			// Older than the installed one: check-data refuses it first.
-			if code, out := check(hostYML("0.7.0")); code != 1 || !strings.Contains(out, "older than the installed sealtap "+inst) {
-				t.Errorf("sealtap_version 0.7.0: exit %d, output:\n%s", code, out)
+			if code, out := check(hostYML("0.15.0")); code != 1 || !strings.Contains(out, "older than the installed sealtap "+inst) {
+				t.Errorf("sealtap_version 0.15.0: exit %d, output:\n%s", code, out)
 			}
 		})
 	}
@@ -121,11 +120,11 @@ func TestPullgateHostTakeoverCheck(t *testing.T) {
 		}
 	})
 	t.Run("older than the oldest", func(t *testing.T) {
-		// No takeover: the recipe of 0.7.0 is not there, so the check fails.
-		e, dir := newTakeoverEnv(t, "0.7.0")
+		// No takeover: the recipe of 0.15.0 is not there, so the check fails.
+		e, dir := newTakeoverEnv(t, "0.15.0")
 		tree := e.tree(t, hostYML(hostNew))
 		code, out := e.run(t, "host-check.sh", hostRun{dir: dir, tree: tree, changed: e.changed(t, tree)})
-		if code != 1 || !strings.Contains(out, "the Ansible recipe of sealtap 0.7.0 is not in") {
+		if code != 1 || !strings.Contains(out, "the Ansible recipe of sealtap 0.15.0 is not in") {
 			t.Errorf("exit %d, output:\n%s", code, out)
 		}
 	})
@@ -138,9 +137,7 @@ func TestPullgateHostTakeoverSummary(t *testing.T) {
 		name, more, inst string
 		first            []string
 	}{
-		{"a restart", "", takeoverOldest, []string{"⚠ sealtap " + takeoverOldest + " → " + hostNew + ": Apply updates sealtap and restarts the broker; all grants end"}},
-		{"a restart, the last version whose grants all end", "", "0.14.0", []string{"⚠ sealtap 0.14.0 → " + hostNew + ": Apply updates sealtap and restarts the broker; all grants end"}},
-		{"a restart, a later version", "", "0.14.1", []string{"⚠ sealtap 0.14.1 → " + hostNew + ": Apply updates sealtap and restarts the broker; short grants end"}},
+		{"a restart", "", takeoverOldest, []string{"⚠ sealtap " + takeoverOldest + " → " + hostNew + ": Apply updates sealtap and restarts the broker; short grants end"}},
 		{"a stale broker", "", "1.0.0", []string{"⚠ sealtap 1.0.0 → " + hostNew + ": Apply updates sealtap and restarts the broker; short grants end; all grants if the broker still runs nodkey 0.14.0 or older"}},
 		{"a stale broker, no restart", "sealtap_restart: false\n", "1.0.0", []string{
 			"⚠ sealtap 1.0.0 → " + hostNew + ": Apply updates sealtap",
@@ -153,7 +150,7 @@ func TestPullgateHostTakeoverSummary(t *testing.T) {
 		}},
 		{"no restart", "sealtap_restart: false\n", takeoverOldest, []string{
 			"⚠ sealtap " + takeoverOldest + " → " + hostNew + ": Apply updates sealtap",
-			"⚠ a broker restart is due, but sealtap_restart is false: the broker runs as before until you restart it by hand; then all grants end",
+			"⚠ a broker restart is due, but sealtap_restart is false: the broker runs as before until you restart it by hand; then short grants end",
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -284,15 +281,14 @@ func TestPullgateSetupTakeover(t *testing.T) {
 			"NKP_CREDENTIALS=" + pg.creds, "NKP_SETTINGS=" + pg.settings, "NKP_ROOT_UID=" + strconv.Itoa(os.Getuid()),
 		}})
 	}
-	// The live unit is the stock unit of the releases from 0.8.0 on.
+	// The live unit is the stock unit of the releases from 0.16.0 on.
 	stock := readFile(t, filepath.Join("contrib", "systemd", "sealtap.service"))
 	pgWrite(t, filepath.Join(e.dir, "sealtap.service"), string(stock))
 	for _, c := range []struct{ inst, started, ends string }{
-		{takeoverOldest, "@9999999999", "all grants end"},
-		{"0.12.0", "@9999999999", "all grants end"},
-		{"0.15.0", "@9999999999", "short grants end"},
+		{takeoverOldest, "@9999999999", "short grants end"},
+		{"0.17.1", "@9999999999", "short grants end"},
 		// The broker started before the installed file changed.
-		{"0.15.0", "@1767225600", "short grants end; all grants if the broker still runs nodkey 0.14.0 or older"},
+		{"0.17.1", "@1767225600", "short grants end; all grants if the broker still runs nodkey 0.14.0 or older"},
 	} {
 		inst, ends := c.inst, c.ends
 		pgWrite(t, filepath.Join(pg.fake, "started"), c.started+"\n")
@@ -315,7 +311,7 @@ func TestPullgateSetupTakeover(t *testing.T) {
 	}
 	pgWrite(t, filepath.Join(e.dir, "sealtap.service"), string(stock))
 	for _, c := range []struct{ role, inst, want string }{
-		{"host", "0.7.0", "sealtap 0.7.0 is installed, older than " + takeoverOldest + ", the oldest sealtap that the host instance takes over. Fix: as root, update sealtap to " + takeoverOldest + " or newer first"},
+		{"host", "0.15.0", "sealtap 0.15.0 is installed, older than " + takeoverOldest + ", the oldest sealtap that the host instance takes over. Fix: as root, update sealtap to " + takeoverOldest + " or newer first"},
 		{"host", "1.2.5", "this is the recipe of sealtap " + hostNew + ", but sealtap 1.2.5 is installed, which is newer: the host instance never goes back. Fix:"},
 		{"broker", takeoverOldest, "this is the recipe of sealtap " + hostNew + ", but sealtap " + takeoverOldest + " is installed. Fix: give the recipe of the installed version"},
 	} {

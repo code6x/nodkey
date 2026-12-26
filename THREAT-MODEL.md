@@ -2095,6 +2095,10 @@ What sealtap does:
   set no mode, deploy key, host key or check user: pullgate sets `ask`
   mode and those itself, so a recipe cannot turn the tap off. The
   recipe's setup checks the host before any config is written.
+- **A host with nodkey is not a new host.** The scripts of this recipe
+  stop before any change on a host that still has nodkey, the old name of
+  sealtap, or whose move stopped in the middle. So a commit and a tap can
+  neither set up a second broker next to it, nor move it (T69).
 - **The host instance runs only checked code, and moves forward
   only.** `host.yml` is data: `check-data` of the Ansible recipe of the
   installed sealtap allows only its keys, each with its type, and no
@@ -2114,14 +2118,14 @@ What sealtap does:
   by SHA-256) and the pullgate recipe before any change, and moves both
   instances to the new recipe only after the playbook passed: a script
   of a new version never runs with an older sealtap. One exception, the
-  **takeover** of a host with an older sealtap (from 0.8.0 on, never a
+  **takeover** of a host with an older sealtap (from 0.16.0 on, never a
   newer one): the scripts of the host instance of B run with sealtap A
   until the first Apply. They run sealtap only for `sealtap version
   --offline`; the playbook of B runs `sealtap update --version B` with A,
   as any update does, and checks the config with the new binary before a
   restart. Until then `sealtap_version` must be B, and the first question
   says `⚠ sealtap A → B: Apply updates sealtap and restarts the broker;
-  all grants end` (`short grants end` when A is newer than 0.14.0). A broker that runs an older binary than the file on
+  short grants end`. A broker that runs an older binary than the file on
   disk (an update by hand with no restart) is restarted by the role,
   and fails `health.sh --binary`; the role never restarts a broker that
   runs the file on disk with no other change. On a **new host** with no

@@ -209,6 +209,7 @@ func (e *hostEnv) run(t *testing.T, script string, r hostRun) (int, string) {
 		"NKH_ANSIBLE_PLAYBOOK=" + filepath.Join(e.bin, "ansible-playbook"),
 		"NKH_GH=" + filepath.Join(e.bin, "gh"),
 		"NKH_OPT=" + e.opt,
+		"NKM_ROOT=" + filepath.Join(e.dir, "root"),
 		"NKH_PGETC=" + e.pgetc,
 		"NKH_WORK=" + filepath.Join(e.dir, "work"),
 		"NKH_UNIT_FILE=" + filepath.Join(e.dir, "sealtap.service"),
@@ -357,7 +358,7 @@ func TestPullgateHostSummary(t *testing.T) {
 			"sealtap update --version " + hostNew},
 		{"an update from 0.14.0 that did not finish", e.tree(t, hostYML(hostOld)), e.tree(t, hostYML("0.14.0")), failed,
 			[]string{"⚠ the last apply failed part way: a broker restart may be due", "⚠ broker restart: all grants end"},
-			"The last apply did not finish after sealtap " + hostOld + " was installed"},
+			"sealtap " + hostOld + " was installed after the last apply that passed"},
 		{"the first apply", e.tree(t, hostYML(hostOld)), "", "",
 			[]string{"First apply: the values in host.yml."}, "  sealtap_version: " + hostOld},
 		{"a new SSH key", e.tree(t, hostYML(hostOld, "sealtap_ssh_keys:\n  - name: deploy\n")), old, "",
@@ -652,8 +653,15 @@ printf '%s' '`+out+`' | sed "s/SUM/$sum/"
 	}
 }
 
+// sharedLock is the lock of the applies of both instances. Every recipe of
+// nodkey, the old name of sealtap, takes the same one: with another name,
+// two applies could run at once while only one of the two instances has the
+// recipe of sealtap. Never change it.
+const sharedLock = "/run/nodkey-broker-apply.lock"
+
 // TestPullgateSharedLock: the apply commands of both templates take the
-// same lock, so the two applies never run at the same time.
+// same lock, so the two applies never run at the same time. The move from
+// nodkey takes it too.
 func TestPullgateSharedLock(t *testing.T) {
 	if _, err := exec.LookPath("flock"); err != nil {
 		skipOrFail(t, "flock is missing: %v", err)
@@ -672,9 +680,12 @@ func TestPullgateSharedLock(t *testing.T) {
 	}
 	host, broker := apply("sealtap-host.toml.in"), apply("sealtap-broker.toml.in")
 	for _, argv := range [][]string{host, broker} {
-		if len(argv) != 5 || argv[0] != "/usr/bin/flock" || argv[1] != "-w" || argv[3] != "/run/sealtap-broker-apply.lock" {
+		if len(argv) != 5 || argv[0] != "/usr/bin/flock" || argv[1] != "-w" || argv[3] != sharedLock {
 			t.Fatalf("the apply commands do not take the shared lock: %q and %q", host, broker)
 		}
+	}
+	if move := string(readFile(t, filepath.Join("internal", "setup", "movecheck_linux.go"))); !strings.Contains(move, `"`+sharedLock+`"`) {
+		t.Errorf("sealtap setup move does not take %s", sharedLock)
 	}
 	// The broker config waits longer for the lock than an apply of the
 	// host instance may run, so its apply and its rollback do not fail

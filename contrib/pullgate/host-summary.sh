@@ -115,7 +115,7 @@ if [ "$unit" = new ] && [ "$want" = "$inst" ]; then
 fi
 [ -z "$unitnote" ] || echo "$unitnote"
 if [ "$prev" != "$inst" ]; then
-	echo "The last apply did not finish after sealtap $inst was installed: a broker restart may be due."
+	echo "sealtap $inst was installed after the last apply that passed (by hand, or by an apply that did not finish): a broker restart may be due."
 fi
 if [ -n "$stale" ]; then
 	echo "The broker started before $NKH_SEALTAP changed: it may run an older binary, so the restart is due."
@@ -140,14 +140,10 @@ fi
 # The changed keys and values. check-data allows only the characters of a
 # version, a path, a bool, a size or a name, so a value is safe to show.
 # A list of credentials shows the names that come and go.
-"$NKH_PYTHON" -I -c '
-import sys, yaml
-with open(sys.argv[1], encoding="utf-8") as f:
-    new = yaml.safe_load(f)
-old = None
-if sys.argv[2]:
-    with open(sys.argv[2], encoding="utf-8") as f:
-        old = yaml.safe_load(f)
+# The names of nodkey count as the names of today, on both sides.
+"$NKH_PYTHON" -I -c "$NKH_LOAD"'
+new = load(sys.argv[1])
+old = load(sys.argv[2]) if sys.argv[2] else None
 def show(v):
     if v is None:
         return "(not set)"
@@ -175,4 +171,7 @@ for k in changed:
     print("  %s: %s → %s" % (k, show(old.get(k)), show(new.get(k))))
 ' "$data" "$oldfile" || exit 1
 
+if grep -Eq "^[\"']?nodkey_" "$data"; then
+	echo "host.yml still has key names of nodkey (nodkey_...). They work. Rename them to sealtap_... when you will not go back to nodkey."
+fi
 echo "Apply runs broker-host.yml of the sealtap $want Ansible recipe as root, with --connection local."

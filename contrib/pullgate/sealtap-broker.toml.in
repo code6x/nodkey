@@ -26,7 +26,10 @@ summary = ["@RECIPE_DIR@/summary.sh"]
 # up to 46 minutes for it: longer than an apply of the host instance may
 # run (apply_timeout = "45m" there), so a long update does not make this
 # apply, and its rollback, fail.
-apply = ["/usr/bin/flock", "-w", "2760", "/run/sealtap-broker-apply.lock", "@RECIPE_DIR@/apply.sh"]
+# The name of the lock is from the time when sealtap was nodkey, and stays
+# for good: every recipe of both names takes the same lock, so it counts
+# also while only one of the two instances has this recipe.
+apply = ["/usr/bin/flock", "-w", "2760", "/run/nodkey-broker-apply.lock", "@RECIPE_DIR@/apply.sh"]
 health = ["@RECIPE_DIR@/health.sh"]
 check_timeout = "2m"
 # apply.sh may restart the broker, health.sh waits up to 60s for it, and

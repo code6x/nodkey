@@ -24,6 +24,7 @@ set -u
 dir=${0%/*}
 . "$dir/lib.sh"
 . "$dir/host-lib.sh"
+. "$dir/moved-lib.sh"
 
 role=${1:-}
 case $role in
@@ -55,6 +56,13 @@ fi
 # The version of this recipe, from its manifest (pullgate checked that it
 # is the version of the release).
 recipe_v=$(sed -n 's/^version = "\([0-9.]*\)"$/\1/p' "$dir/pullgate-recipe.toml" | head -n 1)
+
+# A host with a broker of nodkey is not a new host, and not one of this
+# recipe yet: it must be moved first.
+why=$(nkm_moved) || {
+	bad "$why. This run changed nothing"
+	stop_failed
+}
 
 # old_broker_file prints a file of an earlier broker that is there: its
 # config, its known_hosts or its state. It fails when there is none.
@@ -228,9 +236,8 @@ if [ -n "$noconfig" ]; then
 	echo "sealtap setup ($name): note: a new host: there is no broker config in $NKP_ETC yet"
 elif why=$(nkp_files_ok "$NKP_ETC"); then
 	ok "$NKP_ETC/broker.toml and $NKP_ETC/known_hosts are plain files"
-	kh=$(nkp_top_key "$NKP_ETC/broker.toml" known_hosts) || kh=
-	if [ "$kh" = "$NKP_ETC/known_hosts" ]; then
-		ok "broker.toml has known_hosts = \"$NKP_ETC/known_hosts\" at its top"
+	if nkp_known_hosts_ok; then
+		ok "broker.toml has known_hosts = \"$(nkp_top_key "$NKP_ETC/broker.toml" known_hosts)\" at its top"
 	else
 		bad "broker.toml needs the line known_hosts = \"$NKP_ETC/known_hosts\" before its first [section], once, as one plain line. Fix: change it as root (docs/setup.md, \"The config repo\")"
 	fi
