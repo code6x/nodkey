@@ -32,6 +32,10 @@
 # run sets it. pullgate_recipe is not a tarball: it says that the
 # pullgate tarball is a recipe, with its own bundle name (check 6).
 #
+# The repository, the identity of the attestation and all names come from
+# scripts/release-check/facts.sh of this checkout, for VERSION, never from
+# the environment or from a file of the draft.
+#
 # It prints "ok: ..." or "FAILED: ..." for each check, and exits with 1
 # when one failed.
 
@@ -54,12 +58,21 @@ version_re=$(printf '%s' "$version" | sed 's/\./\\./g')
 [ -d "$dir" ] || die "$dir is not a folder"
 [ -f "$gh_tarball" ] || die "$gh_tarball does not exist"
 [ -f install.sh ] || die "run it at the root of the repository"
-repo=${GITHUB_REPOSITORY:-code6x/nodkey}
+# fact FACT prints a fact about this release. An unknown version stops the
+# script here (set -e): each fact is asked in an assignment of its own.
+fact() {
+	sh "$(dirname -- "$0")/release-check/facts.sh" "$version" "$1"
+}
+repo=$(fact repository)
+identity=$(fact identity)
+module=$(fact module)
+program=$(fact program)
+bundle=$(fact bundle)
+recipe_bundle=$(fact pullgate_bundle)
 # The commit of the release: this checkout, or NODKEY_VERIFY_COMMIT (only
 # the dry run sets it, for an older release).
 commit=${NODKEY_VERIFY_COMMIT:-$(git rev-parse HEAD)}
 printf '%s\n' "$commit" | grep -Eqx '[0-9a-f]{40}' || die "the commit '$commit' is not a full SHA-1"
-identity="https://github.com/${repo}/.github/workflows/release.yml@refs/heads/main"
 
 failed=0
 ok() { echo "ok: $*"; }
@@ -75,15 +88,13 @@ tarballs=
 recipe=
 for k in $kinds; do
 	case $k in
-	ansible | linux_amd64 | linux_arm64 | pullgate) tarballs="$tarballs nodkey_${version}_${k}.tar.gz" ;;
+	ansible | linux_amd64 | linux_arm64 | pullgate) tarballs="$tarballs $(fact "$k")" ;;
 	pullgate_recipe) recipe=1 ;;
 	*) die "NODKEY_VERIFY_KINDS: unknown kind '$k'" ;;
 	esac
 done
 case " $kinds " in *" linux_amd64 "*) ;; *) die "NODKEY_VERIFY_KINDS must have linux_amd64" ;; esac
 case " $kinds " in *" pullgate_recipe "*) case " $kinds " in *" pullgate "*) ;; *) die "NODKEY_VERIFY_KINDS: pullgate_recipe needs pullgate" ;; esac ;; esac
-bundle=nodkey_${version}.sigstore.json
-recipe_bundle=nodkey_${version}_pullgate.sigstore.json
 
 # 1. The names.
 tarball_lines=$(for t in $tarballs; do echo "$t"; done | LC_ALL=C sort)
@@ -130,18 +141,19 @@ fi
 # 4. The version in each binary.
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
+module_re=$(printf '%s' "$module" | sed 's/\./\\./g')
 for arch in amd64 arm64; do
-	t=nodkey_${version}_linux_${arch}.tar.gz
+	t=$(fact "linux_$arch")
 	case " $kinds " in *" linux_$arch "*) ;; *) continue ;; esac
 	mkdir -p "$work/$arch"
-	if ! tar -xzf "$dir/$t" -C "$work/$arch" nodkey 2>/dev/null; then
-		fail "4 $t has no file nodkey"
+	if ! tar -xzf "$dir/$t" -C "$work/$arch" "$program" 2>/dev/null; then
+		fail "4 $t has no file $program"
 		continue
 	fi
 	# With -trimpath the build info has no -ldflags, but Go puts in the
 	# version of the tag of a clean checkout, and the commit.
-	info=$(go version -m "$work/$arch/nodkey" 2>/dev/null) || info=
-	if printf '%s\n' "$info" | grep -Eq "^[[:space:]]+mod[[:space:]]+github\.com/code6x/nodkey[[:space:]]+v${version_re}([[:space:]]|\$)" &&
+	info=$(go version -m "$work/$arch/$program" 2>/dev/null) || info=
+	if printf '%s\n' "$info" | grep -Eq "^[[:space:]]+mod[[:space:]]+${module_re}[[:space:]]+v${version_re}([[:space:]]|\$)" &&
 		printf '%s\n' "$info" | grep -Eq "^[[:space:]]+build[[:space:]]+GOARCH=${arch}\$" &&
 		printf '%s\n' "$info" | grep -Eq "^[[:space:]]+build[[:space:]]+vcs.revision=${commit}\$" &&
 		printf '%s\n' "$info" | grep -Eq "^[[:space:]]+build[[:space:]]+vcs.modified=false\$"; then
@@ -150,20 +162,23 @@ for arch in amd64 arm64; do
 		fail "4 $t: the build info does not say v$version, $arch, commit $commit and a clean checkout"
 	fi
 done
-got=$("$work/amd64/nodkey" version --offline 2>&1) || got="(it does not run)"
-if [ "$got" = "nodkey $version" ]; then
+got=$("$work/amd64/$program" version --offline 2>&1) || got="(it does not run)"
+if [ "$got" = "$program $version" ]; then
 	ok "4 the amd64 binary says: $got"
 else
-	fail "4 the amd64 binary says '$got', want 'nodkey $version'"
+	fail "4 the amd64 binary says '$got', want '$program $version'"
 fi
 
-# 5. install.sh in a clean container.
+# 5. install.sh in a clean container. install.sh of this commit knows the
+# repository and the files of its own release only. For an older release
+# with other facts (a dry run), it does not find the files, and this check
+# fails.
 web=$work/web
-mkdir -p "$web/code6x/nodkey/releases/download/v$version" "$web/repos/code6x/nodkey/releases" \
+mkdir -p "$web/$repo/releases/download/v$version" "$web/repos/$repo/releases" \
 	"$web/cli/cli/releases/download/v2.102.0"
-cp "$dir"/* "$web/code6x/nodkey/releases/download/v$version/"
+cp "$dir"/* "$web/$repo/releases/download/v$version/"
 cp "$gh_tarball" "$web/cli/cli/releases/download/v2.102.0/"
-printf '{\n  "tag_name": "v%s"\n}\n' "$version" >"$web/repos/code6x/nodkey/releases/latest"
+printf '{\n  "tag_name": "v%s"\n}\n' "$version" >"$web/repos/$repo/releases/latest"
 cp install.sh "$work/install.sh"
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 \
 	-subj "/CN=nodkey verify CA" -keyout "$work/ca.key" -out "$work/ca.crt" 2>/dev/null
@@ -184,14 +199,14 @@ cp -r /work/web /srv/web
 (cd /srv/web && openssl s_server -quiet -accept 443 -WWW -cert /work/server.crt -key /work/server.key >/dev/null 2>&1) &
 sleep 1
 sh /work/install.sh --version "$1"
-/usr/local/bin/nodkey version --offline
+"/usr/local/bin/$2" version --offline
 INSIDE
 chmod -R go-w "$work"
 # debian:trixie, pinned, as in scripts/release-check/update-path.sh.
 image=debian:trixie@sha256:9c6e381421d0f48d1b8133e573f33c185ee16cbf505eda9c4a8a4791b25ea8a6
 if out=$(docker run --rm --add-host github.com:127.0.0.1 --add-host api.github.com:127.0.0.1 \
-	-v "$work:/work:ro" "$image" sh /work/inside.sh "$version" 2>&1) &&
-	[ "$(printf '%s\n' "$out" | tail -n 1)" = "nodkey $version" ]; then
+	-v "$work:/work:ro" "$image" sh /work/inside.sh "$version" "$program" 2>&1) &&
+	[ "$(printf '%s\n' "$out" | tail -n 1)" = "$program $version" ]; then
 	ok "5 install.sh installs the draft's tarball in a clean container, as root"
 else
 	fail "5 install.sh does not install the draft's tarball: $(printf '%s\n' "$out" | tail -n 5 | tr '\n' ' ')"
@@ -199,7 +214,8 @@ fi
 
 # 6. The pullgate recipe, and its bundle name.
 if [ -n "$recipe" ]; then
-	if out=$(sh scripts/release-check/recipe.sh "$dir/nodkey_${version}_pullgate.tar.gz" "$version" 2>&1); then
+	t=$(fact pullgate)
+	if out=$(sh scripts/release-check/recipe.sh "$dir/$t" "$version" 2>&1); then
 		ok "6 $(printf '%s\n' "$out" | tail -n 1 | sed 's/^ok: //')"
 	else
 		fail "6 the pullgate tarball is not a good recipe: $(printf '%s\n' "$out" | grep -v '^ok:' | head -n 5 | tr '\n' ' ')"

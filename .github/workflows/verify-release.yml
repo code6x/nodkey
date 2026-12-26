@@ -51,6 +51,10 @@ jobs:
     permissions:
       contents: read
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Only for the facts about the release (facts.sh).
+          persist-credentials: false
       - name: Download the files of the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -62,15 +66,17 @@ jobs:
             echo "::error::The version is not X.Y.Z."
             exit 1
           fi
+          repository="$(sh scripts/release-check/facts.sh "$VERSION" repository)"
+          pullgate="$(sh scripts/release-check/facts.sh "$VERSION" pullgate)"
           mkdir draft
-          gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --dir draft
-          t="draft/nodkey_${VERSION}_pullgate.tar.gz"
+          gh release download "v$VERSION" --repo "$repository" --dir draft
+          t="draft/$pullgate"
           case $BREAK in
           none) ;;
           tarball) printf x >>"$t" ;;
           tarball-and-sums)
             printf x >>"$t"
-            (cd draft && grep -v ' nodkey_.*_pullgate.tar.gz$' SHA256SUMS >sums && sha256sum "${t#draft/}" >>sums && mv sums SHA256SUMS) ;;
+            (cd draft && grep -vF " $pullgate" SHA256SUMS >sums && sha256sum "$pullgate" >>sums && mv sums SHA256SUMS) ;;
           extra-file) echo "not a file of the release" >draft/extra.txt ;;
           *) echo "::error::Unknown break '$BREAK'."; exit 1 ;;
           esac

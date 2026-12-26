@@ -14,6 +14,22 @@
 # debian:trixie, as root, where github.com and api.github.com are the
 # local server.
 #
+# The facts about each release come from facts.sh, by version. The server
+# has the files of the candidate's release, and also the files that the
+# older program looks for. The check first compares these facts of the
+# older release and of the candidate: the repository, the identity, the
+# module, the program, the instances of the pullgate recipe, and the file
+# names of the amd64 tarball and of the bundle. With another repository,
+# identity, program or file name, the older program cannot update itself
+# from the real release: that has only the candidate's files, with only the
+# candidate's identity. The cases could still pass here, because this
+# server has the files that the older program looks for, and the fake gh
+# does not look at the identity. So the check always fails when one of
+# these facts differs, with a text that says which, and a person must
+# decide how the users of the older release get the new one
+# (docs/releasing.md, "The facts about a release"). The cases still run, to
+# show what the older program does with the candidate.
+#
 # The candidate has no attestation: only the Release workflow on main can
 # sign one. So a fake gh stands for "gh attestation verify" here: it
 # passes when the bundle file was downloaded, and fails when the file
@@ -45,14 +61,43 @@ shift 2
 is_version "$version" || die "the version '$version' is not X.Y.Z"
 [ -f "$dist/SHA256SUMS" ] || die "$dist has no SHA256SUMS; build the candidate with scripts/build-release.sh first"
 
+facts=$(dirname -- "$0")/facts.sh
+# fact V FACT prints what the program of version V expects of the
+# candidate. For the candidate itself, it is the fact of its release. An
+# unknown version stops the script (set -e): each fact is asked in an
+# assignment of its own.
+fact() {
+	sh "$facts" "$1" "$2" "$version"
+}
+new_tarball=$(fact "$version" linux_amd64)
+[ -f "$dist/$new_tarball" ] || die "$dist has no $new_tarball; build the candidate with scripts/build-release.sh first"
+
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-mkdir -p "$work/web/code6x/nodkey/releases/download/v$version" "$work/web/repos/code6x/nodkey/releases" "$work/old"
-cp "$dist"/nodkey_*_linux_amd64.tar.gz "$dist/SHA256SUMS" "$work/web/code6x/nodkey/releases/download/v$version/"
-# A made-up bundle: only the fake gh reads it.
-echo '{"fake": "bundle of the release check"}' >"$work/web/code6x/nodkey/releases/download/v$version/nodkey_${version}.sigstore.json"
-printf '{\n  "tag_name": "v%s",\n  "draft": false\n}\n' "$version" >"$work/web/repos/code6x/nodkey/releases/latest"
+mkdir -p "$work/old"
+cp "$facts" "$work/facts.sh"
 
+# serve V puts the candidate on the server under the repository and the
+# names that the program of version V looks for.
+serve() {
+	repo=$(fact "$1" repository)
+	tarball=$(fact "$1" linux_amd64)
+	bundle=$(fact "$1" bundle)
+	rel=$work/web/$repo/releases/download/v$version
+	[ ! -e "$rel/$tarball" ] || return 0 # an earlier V has the same names
+	mkdir -p "$rel" "$work/web/repos/$repo/releases"
+	cp "$dist/$new_tarball" "$rel/$tarball"
+	[ -e "$rel/SHA256SUMS" ] || cp "$dist/SHA256SUMS" "$rel/SHA256SUMS"
+	if [ "$tarball" != "$new_tarball" ]; then
+		sed -n "s/  $new_tarball\$/  $tarball/p" "$dist/SHA256SUMS" >>"$rel/SHA256SUMS"
+	fi
+	# A made-up bundle: only the fake gh reads it.
+	echo '{"fake": "bundle of the release check"}' >"$rel/$bundle"
+	printf '{\n  "tag_name": "v%s",\n  "draft": false\n}\n' "$version" >"$work/web/repos/$repo/releases/latest"
+}
+serve "$version"
+
+failed=0
 olds=
 for old in "$@"; do
 	v=${old%%:*}
@@ -62,9 +107,21 @@ for old in "$@"; do
 	if ! is_version "$v" || [ ! -f "$bin" ] || [ ! -f "$script" ]; then
 		die "OLD $old: give VERSION:BIN:INSTALL_SH, with X.Y.Z and files that exist"
 	fi
-	cp "$bin" "$work/old/nodkey-$v"
+	cp "$bin" "$work/old/program-$v"
 	cp "$script" "$work/old/install-$v.sh"
 	olds="$olds $v"
+	serve "$v"
+	other=
+	for f in repository identity module program instances linux_amd64 bundle; do
+		was=$(fact "$v" "$f")
+		now=$(fact "$version" "$f")
+		[ "$was" = "$now" ] || other="$other; $f: $v expects $was, the candidate has $now"
+	done
+	if [ -n "$other" ]; then
+		program=$(fact "$v" program)
+		echo "FAILED: $program $v has other facts than the candidate $version$other. A person must decide how the users of $v get $version: docs/releasing.md, \"The facts about a release\""
+		failed=1
+	fi
 done
 
 # A CA of this run only, and the certificate of the server.
@@ -112,18 +169,20 @@ done
 GH
 chmod 755 /usr/local/bin/gh
 
-rel=$web/code6x/nodkey/releases/download/v$version
-cp "$rel/SHA256SUMS" /root/SHA256SUMS.good
-tarball=nodkey_${version}_linux_amd64.tar.gz
-cp "$rel/$tarball" /root/tarball.good
+# As in update-path.sh.
+fact() {
+	sh /work/facts.sh "$1" "$2" "$version"
+}
+new_program=$(fact "$version" program)
 failed=0
 pass() { echo "ok: $1"; }
 fail() {
 	echo "FAILED: $1: $2"
 	failed=1
 }
+# put_old OLD: the program of OLD is installed, under its own name.
 put_old() {
-	install -m 755 "/work/old/nodkey-$1" /usr/local/bin/nodkey
+	install -m 755 "/work/old/program-$1" "$bin"
 }
 restore() {
 	cp /root/SHA256SUMS.good "$rel/SHA256SUMS"
@@ -131,68 +190,77 @@ restore() {
 }
 # want_new CASE: the candidate is installed.
 want_new() {
-	got=$(/usr/local/bin/nodkey version --offline 2>&1) || true
-	if [ "$got" = "nodkey $version" ]; then pass "$1"; else fail "$1" "nodkey version says '$got'"; fi
+	got=$("$bin" version --offline 2>&1) || true
+	if [ "$got" = "$new_program $version" ]; then pass "$1"; else fail "$1" "$program version says '$got'"; fi
 }
 # want_refused CASE OLD CODE: the update failed, and the old file stays.
 want_refused() {
 	if [ "$3" -eq 0 ]; then
 		fail "$1" "it exited with 0"
-	elif cmp -s "/work/old/nodkey-$2" /usr/local/bin/nodkey; then
+	elif cmp -s "/work/old/program-$2" "$bin"; then
 		pass "$1"
 	else
-		fail "$1" "the old nodkey is gone"
+		fail "$1" "the old $program is gone"
 	fi
 }
 
 for old in "$@"; do
+	# What this old program looks for on the server, and its own name.
+	repo=$(fact "$old" repository)
+	program=$(fact "$old" program)
+	tarball=$(fact "$old" linux_amd64)
+	bin=/usr/local/bin/$program
+	rel=$web/$repo/releases/download/v$version
+	cp "$rel/SHA256SUMS" /root/SHA256SUMS.good
+	cp "$rel/$tarball" /root/tarball.good
+
 	put_old "$old"
-	if /usr/local/bin/nodkey update --gh /usr/local/bin/gh >"/root/log-$old" 2>&1; then
-		want_new "nodkey $old: nodkey update installs $version"
+	if "$bin" update --gh /usr/local/bin/gh >"/root/log-$old" 2>&1; then
+		want_new "$program $old: $program update installs $version"
 	else
-		fail "nodkey $old: nodkey update installs $version" "it failed: $(tail -n 3 "/root/log-$old" | tr '\n' ' ')"
+		fail "$program $old: $program update installs $version" "it failed: $(tail -n 3 "/root/log-$old" | tr '\n' ' ')"
 	fi
 	put_old "$old"
 	if sh "/work/old/install-$old.sh" --version "$version" --bin-dir /usr/local/bin --gh /usr/local/bin/gh >"/root/log-$old-sh" 2>&1; then
-		want_new "nodkey $old: its install.sh installs $version"
+		want_new "$program $old: its install.sh installs $version"
 	else
-		fail "nodkey $old: its install.sh installs $version" "it failed: $(tail -n 3 "/root/log-$old-sh" | tr '\n' ' ')"
+		fail "$program $old: its install.sh installs $version" "it failed: $(tail -n 3 "/root/log-$old-sh" | tr '\n' ' ')"
 	fi
 
 	put_old "$old"
 	sed "s/^[0-9a-f]\{64\}  $tarball\$/$(printf '%064d' 0)  $tarball/" /root/SHA256SUMS.good >"$rel/SHA256SUMS"
 	code=0
-	/usr/local/bin/nodkey update --gh /usr/local/bin/gh >/dev/null 2>&1 || code=$?
-	want_refused "nodkey $old: a wrong checksum is refused" "$old" "$code"
+	"$bin" update --gh /usr/local/bin/gh >/dev/null 2>&1 || code=$?
+	want_refused "$program $old: a wrong checksum is refused" "$old" "$code"
 	restore
 
 	put_old "$old"
 	grep -v " $tarball\$" /root/SHA256SUMS.good >"$rel/SHA256SUMS" || true
 	code=0
-	/usr/local/bin/nodkey update --gh /usr/local/bin/gh >/dev/null 2>&1 || code=$?
-	want_refused "nodkey $old: a missing checksum is refused" "$old" "$code"
+	"$bin" update --gh /usr/local/bin/gh >/dev/null 2>&1 || code=$?
+	want_refused "$program $old: a missing checksum is refused" "$old" "$code"
 	restore
 
 	put_old "$old"
 	rm -f "$rel/$tarball"
 	code=0
-	/usr/local/bin/nodkey update --gh /usr/local/bin/gh >/dev/null 2>&1 || code=$?
-	want_refused "nodkey $old: a missing file is refused" "$old" "$code"
+	"$bin" update --gh /usr/local/bin/gh >/dev/null 2>&1 || code=$?
+	want_refused "$program $old: a missing file is refused" "$old" "$code"
 	restore
 
 	put_old "$old"
 	printf 'x' >>"$rel/$tarball"
 	code=0
-	/usr/local/bin/nodkey update --gh /usr/local/bin/gh >/dev/null 2>&1 || code=$?
-	want_refused "nodkey $old: a changed file is refused" "$old" "$code"
+	"$bin" update --gh /usr/local/bin/gh >/dev/null 2>&1 || code=$?
+	want_refused "$program $old: a changed file is refused" "$old" "$code"
 	restore
 
 	put_old "$old"
 	code=0
 	: >/root/gh-fail
-	/usr/local/bin/nodkey update --gh /usr/local/bin/gh >/dev/null 2>&1 || code=$?
+	"$bin" update --gh /usr/local/bin/gh >/dev/null 2>&1 || code=$?
 	rm -f /root/gh-fail
-	want_refused "nodkey $old: a failed attestation check is refused" "$old" "$code"
+	want_refused "$program $old: a failed attestation check is refused" "$old" "$code"
 done
 exit "$failed"
 INSIDE
@@ -207,4 +275,5 @@ chmod -R go-w "$work"
 # shellcheck disable=SC2086
 docker run --rm --network bridge \
 	--add-host github.com:127.0.0.1 --add-host api.github.com:127.0.0.1 \
-	-v "$work:/work:ro" "$image" sh /work/inside.sh "$version" $olds
+	-v "$work:/work:ro" "$image" sh /work/inside.sh "$version" $olds || exit "$?"
+exit "$failed"
