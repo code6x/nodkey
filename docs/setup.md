@@ -3026,6 +3026,8 @@ One `pullgate bootstrap --recipe` command sets up one or both
   recipe (the host instance also takes an older one, from 0.16.0 on:
   [Take over a host with an older sealtap](#take-over-a-host-with-an-older-sealtap),
   and installs sealtap on a host that has none: [Set up a new host](#set-up-a-new-host));
+  the host does not run nodkey, the old name of sealtap
+  ([A broker host with pullgate](#a-broker-host-with-pullgate));
   for the host instance, the unit is the unit of the release, or
   differs from it only in `LoadCredentialEncrypted=` and `MemoryMax=`
   lines ("The host instance" below); `/etc/sealtap/broker.toml` and `known_hosts` are plain files,
@@ -3183,6 +3185,8 @@ package, or give `--gh PATH`): pullgate checks the attestation of the
 recipe with it. Run every step on the broker host, as root.
 
 A host with no sealtap yet: go to [Set up a new host](#set-up-a-new-host).
+A host that runs nodkey, the old name of sealtap: go to
+[A broker host with pullgate](#a-broker-host-with-pullgate).
 
 1. Install sealtap and set up the broker as sections 2 to 10 say. The
    broker must run with `/etc/sealtap/broker.toml`, and
@@ -4943,13 +4947,16 @@ the config and the key load.
 
 #### The broker host
 
+When pullgate manages this host, use
+[the block for it](#a-broker-host-with-pullgate) in place of these steps.
+
 Its folders, its user and its unit have the old name, and the move renames
 them. The nodkey broker runs until then. Before the move:
 
-1. Run no Ansible role on this host before the move, neither the old one nor
-   the new one, and no setup of the pullgate recipe. The new ones make
-   folders, a user and a unit with the new names, next to the old ones, and
-   then the move refuses to begin.
+1. Stop everything that writes the unit or the config of nodkey: a timer
+   with the old Ansible role, or
+   [a playbook of your own](#a-playbook-of-your-own). The new role and the
+   new pullgate recipe change nothing before the move: they stop, and say so.
 2. The broker must run nodkey 0.15.x, and must have started once with it. If
    `nodkey version` says an older one, run `nodkey update --version 0.15.0`
    and `systemctl restart nodkey` first. **This restart ends all grants**,
@@ -5047,8 +5054,8 @@ sealtap doctor broker
 ```
 
 With pullgate, the instances stay paused, because their recipe is the one
-of nodkey. Set them up again with the recipe of sealtap before you resume
-them.
+of nodkey. Give them the recipe of sealtap before you resume them: step 3 of
+[the block](#a-broker-host-with-pullgate) does it.
 
 **After the move, run no old Ansible role and no old recipe on this host.**
 The role of 0.15.0 stops at the program, because `/usr/local/bin/nodkey` is a
@@ -5089,6 +5096,258 @@ userdel nodkey
 Never use `userdel -r` here. The home directory of this user is
 `/var/lib/nodkey`, a link to the live files. If `getent group nodkey` still
 prints a line, run `groupdel nodkey` too.
+
+#### A broker host with pullgate
+
+This block moves a broker host whose broker config, and maybe its host
+settings, come from git with the pullgate recipe. You paste it once, as root.
+It needs no tap. It is safe to paste it again: it goes on where it stopped,
+and changes nothing on a host that is moved already.
+
+Before you paste it:
+
+1. The host must have nodkey 0.15.1. Update it as always, with a commit that
+   sets `nodkey_version: "0.15.1"`, and a tap.
+2. Do you have a playbook of your own that writes files of nodkey or of
+   pullgate on this host? Then read
+   [A playbook of your own](#a-playbook-of-your-own) first.
+3. Answer or skip the open questions of both instances, and merge nothing
+   into their two repos until the block says `DONE`.
+4. Check the names in the second line. On the left of each `:` is the name of
+   your instance, as `ls /etc/pullgate/*.toml` shows it. On the right is its
+   kind. Without a host instance, remove that pair.
+
+```sh
+cat >/root/sealtap-switch.new <<'EOF'
+V=0.16.0
+INSTANCES="nodkey-broker:sealtap-broker nodkey-host:sealtap-host"
+
+url=https://github.com/code6x/sealtap/releases/download/v$V/sealtap_${V}_pullgate.tar.gz
+recipe=/usr/local/lib/pullgate/recipes/code6x/sealtap/$V
+mark=/var/lib/sealtap-move/state.json
+ours=/root/sealtap-switch.paused
+stop() { echo "STOPPED: $1"; exit 1; }
+each() { for i in $INSTANCES; do pullgate status "${i%:*}" "$1" >/dev/null || return 1; done; }
+repo() { sed -n '/^\[repo\]/,/^\[/s/^ *'"$2"' *= *"\([^"]*\)".*/\1/p' "$1"; }
+sound() {
+  for i in $INSTANCES; do
+    bad=${i%:*}
+    ! grep -Eqs '^ *"(broken|in_progress)":' "/var/lib/pullgate/$bad/state.json" || return 1
+  done
+}
+
+main() {
+  echo "== 1. Check pullgate, and get the checked files of sealtap $V"
+  begun= phase= off= switched=yes now="nodkey runs as before" same="Nothing was changed."
+  [ "$(readlink /etc/nodkey)" != sealtap ] || begun=yes phase=moved
+  [ ! -e "$mark" ] || begun=yes phase=$(sed -n 's/^ *"phase": "\([a-z]*\)".*/\1/p' "$mark")
+  clean="Fix that first, and paste the block again."
+  if [ "$phase" = moved ]; then
+    now="this host is moved"
+  elif [ -n "$begun" ]; then
+    now="the move began, so maybe no broker runs: go on with sealtap setup move, or undo it with sealtap setup move --back"
+    same="This paste changed nothing, but $now."
+  elif [ -e "$ours" ]; then
+    now="nodkey runs as before, but pullgate is still paused"
+    same="This paste changed nothing, but pullgate is still paused."
+  fi
+  if [ -n "$begun" ] && { [ "$phase" != moved ] || [ -e "$ours" ]; }; then
+    clean="Check the host. Then run pullgate status NAME --resume && pullgate status NAME --pause, and paste the block again."
+  fi
+  sound || stop "$bad is broken, or an apply runs or was cut off. $same See why with pullgate status $bad. $clean"
+  set --
+  for i in $INSTANCES; do
+    n=${i%:*} f=/etc/pullgate/${i%:*}
+    [ -f "$f.toml" ] || stop "there is no $f.toml. $same Write the names of your instances into the block."
+    from=$(repo "$f.toml" url) hosts=$(repo "$f.toml" known_hosts)
+    [ -n "$from" ] || stop "cannot read url in [repo] of $f.toml. $same Write it as url = \"...\"."
+    [ ! -e "/var/lib/pullgate/$n/paused" ] || off=$n
+    grep -qs '^repo = "code6x/sealtap"' "$f.recipe" || switched=
+    set -- "$@" --instance "$n" --recipe-instance "${i#*:}" --repo "$from" ${hosts:+--known-hosts "$hosts"}
+  done
+  if [ "$phase" = moved ] && [ -n "$switched" ] && [ ! -e "$ours" ]; then
+    [ -z "$off" ] || stop "this host is moved, with the new recipe, but $off is paused. $same If you did not pause it, run pullgate status $off --resume."
+    echo "DONE: this host was moved before. $same"
+    exit
+  fi
+  if [ -z "$begun" ]; then
+    [ -z "$off" ] || [ -e "$ours" ] || stop "$off is paused. $same See why with pullgate status $off, then run pullgate status $off --resume."
+    [ "$(nodkey version --offline)" = "nodkey 0.15.1" ] || stop "this host does not have nodkey 0.15.1. $same Update nodkey first, with a commit and a tap."
+    pullgate doctor || stop "pullgate has a problem. $same Fix what it says above."
+  fi
+  have=$(sealtap version --offline 2>/dev/null)
+  have=${have#sealtap }
+  [ "$(printf '%s\n' "$have" "$V" | sort -V | tail -n 1)" = "$V" ] ||
+    stop "this host has sealtap $have, and the block does not put the older $V in its place. $same Write V=X.Y.Z with the version of the host into the block."
+  if [ -z "$begun" ] || [ "$have" != "$V" ]; then
+    pullgate recipe fetch "$url" && "$recipe/host-get-recipe.sh" "$V" &&
+      sh "/opt/sealtap-ansible-$V/roles/sealtap/files/install.sh" --version "$V" ||
+      stop "sealtap $V is not installed; $now. Fix what it says above."
+  fi
+
+  echo "== 2. Pause pullgate, and move the host"
+  next="Leave the instances paused, and paste the block again after that."
+  if [ -z "$begun" ]; then
+    next="Then run pullgate status NAME --resume for each instance, and paste the block again."
+    clean="Fix that. $next"
+  fi
+  touch "$ours" && each --pause || {
+    [ -n "$begun" ] || rm -f "$ours"
+    stop "cannot pause all instances; $now. Fix what it says above. $next"
+  }
+  sound || {
+    [ -n "$begun" ] || rm -f "$ours"
+    stop "$bad is broken, or an apply runs or was cut off, and pullgate is paused; $now. See why with pullgate status $bad. $clean"
+  }
+  if ! sealtap setup move; then
+    [ -z "$begun" ] && [ ! -e "$mark" ] || stop "the move is not done, and pullgate is paused. Do what it says above. To undo the move: sealtap setup move --back"
+    rm -f "$ours"
+    each --resume || stop "the move did not begin; nodkey runs as before, but an instance is still paused. Run pullgate status NAME --resume."
+    stop "the move did not begin; nodkey runs as before, and pullgate too. Fix what it says above."
+  fi
+
+  echo "== 3. Give the instances the recipe of sealtap"
+  pullgate bootstrap --add --recipe "$url" --replace-config "$@" ||
+    stop "sealtap runs, but pullgate is paused. Fix what it says above, then paste the block again."
+  each --resume && rm -f "$ours" || stop "sealtap runs, with the new recipe, but an instance is still paused. Fix what it says above, then paste the block again."
+  note=
+  sealtap doctor broker || note=" sealtap doctor broker names a problem above."
+  pullgate doctor || note="$note pullgate doctor names a problem above."
+  echo "DONE: this host runs sealtap $V, and pullgate has its recipe.$note"
+}
+main
+EOF
+mv -f /root/sealtap-switch.new /root/sealtap-switch.sh
+sh -n /root/sealtap-switch.sh &&
+  systemd-run --quiet --collect --unit=sealtap-switch -p Type=exec \
+    -p StandardOutput=truncate:/root/sealtap-switch.log -p StandardError=inherit \
+    sh /root/sealtap-switch.sh &&
+  tail -n +1 -f /root/sealtap-switch.log | sed '/^DONE/q;/^STOPPED/q'
+```
+
+**What it runs.** Only commands of pullgate and sealtap. pullgate gets the
+recipe of sealtap, and checks its SHA-256 and its build attestation, as at
+each update. The checked recipe gets the Ansible recipe with the same
+checks, and the `install.sh` in it installs sealtap, which it checks too. So
+nothing runs as root that was not checked. Then `sealtap setup move` moves
+the host, and one command gives both instances the new recipe:
+
+```sh
+pullgate bootstrap --add --recipe URL --replace-config \
+  --instance nodkey-broker --recipe-instance sealtap-broker --repo CONFIG_REPO \
+  --instance nodkey-host --recipe-instance sealtap-host --repo HOST_REPO
+```
+
+It runs the setup of both instances first. Only when both pass, it writes
+their configs. The instances keep their names, their repos, their deploy
+keys, their approvers and what they applied last.
+
+**What you see.** The lines of the three steps, and at the end one line that
+begins with `DONE` or `STOPPED`. The phone gets the message of the new
+broker that it started. No client can get a secret between the stop of the
+old broker and the start of the new one
+([The broker host](#the-broker-host) says how long). The grants of an
+"Approve N min" tap end.
+
+**If the connection dies**, nothing happens to the move: systemd runs it, not
+your shell. A block that was cut in the middle of the paste does nothing. Log
+in again, and see the rest with:
+
+```sh
+tail -n +1 -f /root/sealtap-switch.log | sed '/^DONE/q;/^STOPPED/q'
+```
+
+If the machine itself restarts in the middle, paste the block again.
+
+**If the line with `DONE` names a problem**, the host is moved, and both
+instances have the new recipe. A problem that `sealtap doctor broker` names
+can be from before the move, such as a swap that is not encrypted. pullgate
+had no problem before the move. The lines above say how to fix each one.
+
+**If it says `STOPPED`:**
+
+| it stopped in | what runs now | what to do |
+|---|---|---|
+| step 1, first paste | nodkey, and pullgate as before | fix what it says, paste the block again |
+| step 1, when an earlier paste began the move | what the line says; maybe no broker | run `sealtap setup move`, then paste the block again; or [go back](#going-back) |
+| step 2, `cannot pause`, or `is broken` | what the line says; maybe pullgate is paused | do what the line says. When the move began, leave no instance resumed before the block says `DONE`: its old recipe does not know the move |
+| step 2, `the move did not begin` | nodkey, and pullgate as before | fix what it says, paste the block again |
+| step 2, `the move is not done` | maybe no broker | do what the lines above it say, paste the block again; or [go back](#going-back) |
+| step 3 | sealtap; pullgate is paused, maybe with the new recipe | fix what it says, paste the block again; or [go back](#going-back) |
+
+**If the move does not begin because of an open line of the audit log**, and
+you know why the line does not match, such as a power cut, run the move by
+hand with the head of this line ([The broker host](#the-broker-host)). Then
+paste the block again: it goes on with step 3.
+
+```sh
+pullgate status nodkey-broker --pause
+pullgate status nodkey-host --pause
+sealtap setup move --accept-open SEQ:HASH
+```
+
+**After `DONE`:**
+
+1. Change the version in `host.yml`, with nothing else in this commit, and tap
+   Apply. Until then, `host.yml` names an older version than the installed
+   one, and each commit of this repo is refused:
+
+   ```yaml
+   nodkey_version: "0.16.0"
+   ```
+
+   The old key names go on to work, and so do the old paths, such as
+   `nodkey_broker_config: /etc/nodkey/broker.toml`. Change `nodkey_` to
+   `sealtap_` in all keys in a later commit, when you are sure that you will
+   not go back: the recipe of nodkey refuses the new names.
+2. The config repo needs no change. Leave `known_hosts` and `audit_log` in
+   `broker.toml` as they are, with the old paths: the links of the move lead to
+   the files, and a commit may not change these two lines. If you want the new
+   paths, change them in the live file and in the repo in the same way, as in
+   [What stays a step on the host](#what-stays-a-step-on-the-host).
+3. Change the CI of the two repos to the release files of sealtap, if it uses
+   the ones of nodkey.
+
+#### A playbook of your own
+
+These are the cases where a tool of your own, outside of our role and our
+recipe, writes files on the broker host. Stop it before the move, such as its
+timer, and start it again only with the changes.
+
+**It writes a drop-in** such as `/etc/systemd/system/nodkey.service.d/local.conf`,
+or restarts `nodkey.service`. The move renames the drop-in that is there, and
+changes the names in it. After the move, your tool must write
+`/etc/systemd/system/sealtap.service.d/local.conf`, with `/etc/sealtap` and
+`/var/lib/sealtap`, and must restart `sealtap.service`. In this order:
+
+1. Stop the tool.
+2. Move the host.
+3. Look at the new file, and make your tool write the same one:
+   `cat /etc/systemd/system/sealtap.service.d/local.conf`.
+4. Start the tool again.
+
+If it runs with the old names after the move, it writes a drop-in for a unit
+that is masked, so your change does nothing. Remove this file again: `--back`
+refuses files that it does not know.
+
+**It writes the config of the pullgate listener**,
+`/etc/pullgate/listener.toml`. pullgate keeps a record of this file, and
+`pullgate bootstrap --add` refuses to work when the file is another one. The
+block sees this in step 1, before it changes anything: `pullgate doctor` says
+`bootstrap drift`. First, before the block, check that every line of the file
+is yours. Then run this as root, in a terminal, and answer it (pullgate 0.16.0
+or newer):
+
+```sh
+pullgate listener accept
+```
+
+The move and the block do not change what your tool writes there. The block
+adds no instance, so the list of instances stays.
+
+**It runs our role of nodkey** in a play. Change the path of the role and the
+names of its settings, and set `sealtap_move: true` for one run, or move the host
+by hand: [contrib/ansible/README.md](../contrib/ansible/README.md#from-the-role-of-nodkey).
 
 #### Going back
 
@@ -5156,6 +5415,41 @@ systemctl --user enable --now nodkey-ssh-agent
 
 nodkey reads only `~/.config/nodkey`. If you renamed this folder to
 `~/.config/sealtap`, rename it back, with the paths in the files.
+
+**On a broker host with pullgate**, pullgate must go back too. See the line
+`recipe:` of `pullgate status NAME`. In the middle of the move, both instances
+still have the recipe of `code6x/nodkey`, and are paused. Then this is all:
+
+```sh
+sealtap setup move --back
+rm -f /root/sealtap-switch.paused
+pullgate status nodkey-broker --resume
+pullgate status nodkey-host --resume
+```
+
+After `DONE`, and maybe after a stop in step 3, an instance has the recipe of
+`code6x/sealtap`. Write the URLs of your two repos into this, and run it as
+root:
+
+```sh
+pullgate status nodkey-broker --pause
+pullgate status nodkey-host --pause
+sealtap setup move --back
+pullgate bootstrap --add --replace-config \
+  --recipe https://github.com/code6x/nodkey/releases/download/v0.15.1/nodkey_0.15.1_pullgate.tar.gz \
+  --instance nodkey-broker --repo CONFIG_REPO \
+  --instance nodkey-host --repo HOST_REPO
+rm -f /root/sealtap-switch.paused
+pullgate status nodkey-broker --resume
+pullgate status nodkey-host --resume
+```
+
+Go on with the next command only when the one before it said no error. If a
+repo is not on github.com, add `--known-hosts FILE` after its URL, with the
+file that `known_hosts` names in `/etc/pullgate/NAME.toml`. If
+`host.yml` has `nodkey_version: "0.16.0"` already, the next commit must set
+`"0.15.1"` again, and the old names of the keys, if you changed them. The
+instance does not ask again for a commit that is applied.
 
 When you are sure that you will not go back, you may remove
 `/var/lib/sealtap-move`, with the old program and the old unit in it. Leave

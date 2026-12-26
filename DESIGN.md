@@ -6512,6 +6512,20 @@ No text of these commands tells a person to remove `/etc/sealtap` or
 `/var/lib/sealtap`. When an audit log is there, `--check` says to keep both
 folders and to find out which broker the clients use.
 
+**Nothing else moves a host.** The Ansible role and the pullgate recipe of
+sealtap (section 18) have no copy of these steps. Both look for nodkey
+before any change, and stop with a fix on a host that is not moved, or not
+to the end. The role runs `sealtap setup move --check` and then the move
+only with the setting `sealtap_move`, which is not a key of its data file. The
+recipe never runs the move. So no commit, no tap and no timer moves a host by
+accident: the move stops the broker and ends the short grants, and a person
+must be there when it cannot go on. For a host with pullgate, docs/setup.md
+section 13 has one block for root. systemd runs it, so it goes on when the
+connection of the person ends. It has no logic of its own for the move: it
+checks pullgate, gets the checked files, pauses both instances, runs the
+move, and gives both instances the new recipe with one `pullgate bootstrap
+--add --replace-config`. Each step can run again.
+
 `sealtap update` refuses in the middle of a move, so that one version does
 the whole move; `install.sh` by hand still works, for a release that fixes
 the move itself. All of them work as before when the move is done.

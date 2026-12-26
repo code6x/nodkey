@@ -2,6 +2,7 @@ package sealtap
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -280,5 +281,246 @@ func TestPullgateHealthOldNames(t *testing.T) {
 		if code, out := e.run(t, "health.sh", tree, ""); code != want || want == 0 && !strings.Contains(out, "sealtap_restart is false: restart it as root") {
 			t.Errorf("%q: exit %d, want %d; output:\n%s", yml, code, want, out)
 		}
+	}
+}
+
+// moveBlock is the script in the block of docs/setup.md section 13, "A broker
+// host with pullgate", with the paths below dir. The whole block, with a
+// real pullgate and a real move, is contrib/pullgate/test/move.sh.
+func moveBlock(t *testing.T, dir string) string {
+	t.Helper()
+	b, err := os.ReadFile("docs/setup.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, ok1 := strings.Cut(string(b), "\ncat >/root/sealtap-switch.new <<'EOF'\n")
+	script, after, ok2 := strings.Cut(rest, "\nEOF\n")
+	if !ok1 || !ok2 {
+		t.Fatal("docs/setup.md has no block that writes /root/sealtap-switch.new")
+	}
+	// What starts the script comes after its end, and it is one function: so
+	// a paste that was cut starts nothing, also when the whole block follows.
+	if strings.Contains(script, "systemd-run") || !strings.HasSuffix(script, "\n}\nmain") ||
+		!strings.HasPrefix(after, "mv -f /root/sealtap-switch.new /root/sealtap-switch.sh\nsh -n /root/sealtap-switch.sh &&\n  systemd-run ") {
+		t.Error("the block must start the script only after its last line and after sh -n")
+	}
+	cut := script[:strings.Index(script, "== 2.")]
+	if err := exec.CommandContext(t.Context(), "sh", "-n", "-c", cut+"\ncat >/root/sealtap-switch.new <<'EOF'\n"+script).Run(); err == nil { //nolint:gosec // the script of docs/setup.md
+		t.Error("sh -n takes a script of a paste that was cut and a whole one after it")
+	}
+	for _, p := range []string{"/etc/pullgate/", "/etc/nodkey", "/root/", "/var/lib/", "/usr/local/lib/pullgate/", "/opt/"} {
+		if !strings.Contains(script, p) {
+			t.Fatalf("the block does not name %s: change this test with it", p)
+		}
+		script = strings.ReplaceAll(script, p, dir+p)
+	}
+	return script
+}
+
+// TestMoveBlock runs the script of the block with a fake pullgate and a fake
+// sealtap: which commands run, in which order, and what it says last. Before
+// the move began, each failure leaves nodkey and pullgate as they are.
+func TestMoveBlock(t *testing.T) {
+	const (
+		fetch     = "pullgate recipe fetch https://github.com/code6x/sealtap/releases/download/v0.16.0/sealtap_0.16.0_pullgate.tar.gz"
+		getRole   = "host-get-recipe.sh 0.16.0"
+		install   = "install.sh --version 0.16.0"
+		move      = "sealtap setup move"
+		bootstrap = "pullgate bootstrap --add --recipe https://github.com/code6x/sealtap/releases/download/v0.16.0/sealtap_0.16.0_pullgate.tar.gz --replace-config" +
+			" --instance nodkey-broker --recipe-instance sealtap-broker --repo ssh://git@github.com/owner/config.git" +
+			" --instance nodkey-host --recipe-instance sealtap-host --repo ssh://git@github.com/owner/host-data.git --known-hosts /etc/pullgate/nodkey-host.known_hosts"
+	)
+	both := func(what string) []string {
+		return []string{"pullgate status nodkey-broker --" + what, "pullgate status nodkey-host --" + what}
+	}
+	join := func(l ...[]string) []string {
+		var all []string
+		for _, x := range l {
+			all = append(all, x...)
+		}
+		return all
+	}
+	get := []string{"pullgate doctor", fetch, getRole, install}
+	rest := join([]string{bootstrap}, both("resume"), []string{"sealtap doctor broker", "pullgate doctor"})
+	file := func(path, text string) func(t *testing.T, dir string) {
+		return func(t *testing.T, dir string) { pgWrite(t, filepath.Join(dir, path), text) }
+	}
+	// begun is a host where an earlier paste stopped in the move, with this
+	// phase, and with sealtap VERSION.
+	begun := func(phase, version string) func(t *testing.T, dir string) {
+		return func(t *testing.T, dir string) {
+			movePhase(t, dir, phase)
+			file("have", version)(t, dir)
+			file("var/lib/pullgate/nodkey-host/paused", "")(t, dir)
+			file("var/lib/pullgate/nodkey-broker/paused", "")(t, dir)
+		}
+	}
+	// done is a host where the block came to its end.
+	done := func(version string) func(t *testing.T, dir string) {
+		return func(t *testing.T, dir string) {
+			movePhase(t, dir, "moved")
+			file("have", version)(t, dir)
+			for _, n := range []string{"nodkey-broker", "nodkey-host"} {
+				file("etc/pullgate/"+n+".recipe", "url = \"https://example.com\"\nrepo = \"code6x/sealtap\"\n")(t, dir)
+			}
+		}
+	}
+	for _, c := range []struct {
+		name string
+		host func(t *testing.T, dir string)
+		fail string // this command fails
+		want string // the start of the last line
+		run  []string
+	}{
+		{"all is well", nil, "", "DONE: this host runs sealtap 0.16.0", join(get, both("pause"), []string{move}, rest)},
+		{"the program is there already", file("have", "0.16.0"), "", "DONE: this host runs sealtap 0.16.0", join(get, both("pause"), []string{move}, rest)},
+		{"an older program is there", file("have", "0.9.0"), "", "DONE: this host runs sealtap 0.16.0", join(get, both("pause"), []string{move}, rest)},
+		{"a newer program is there", file("have", "0.16.1"), "", "STOPPED: this host has sealtap 0.16.1, and the block does not put the older 0.16.0 in its place. Nothing was changed.", get[:1]},
+		{"another version of nodkey", file("nodkey", "0.15.0"), "", "STOPPED: this host does not have nodkey 0.15.1. Nothing was changed.", nil},
+		{"an instance that is not there", func(t *testing.T, dir string) {
+			if err := os.Remove(filepath.Join(dir, "etc/pullgate/nodkey-host.toml")); err != nil {
+				t.Fatal(err)
+			}
+		}, "", "STOPPED: there is no DIR/etc/pullgate/nodkey-host.toml. Nothing was changed.", nil},
+		{"a config with no repo", file("etc/pullgate/nodkey-host.toml", "[other]\nurl = \"https://example.com\"\n[repo]\nbranch = \"main\"\n[more]\nurl = \"https://example.com\"\n"), "",
+			"STOPPED: cannot read url in [repo] of DIR/etc/pullgate/nodkey-host.toml. Nothing was changed.", nil},
+		{"a paused instance", file("var/lib/pullgate/nodkey-host/paused", ""), "", "STOPPED: nodkey-host is paused. Nothing was changed.", nil},
+		{"a broken instance", file("var/lib/pullgate/nodkey-host/state.json", "{\n  \"broken\": {\n    \"sha\": \"\"\n  }\n}\n"), "", "STOPPED: nodkey-host is broken, or an apply runs or was cut off. Nothing was changed.", nil},
+		{"an apply that was cut off", file("var/lib/pullgate/nodkey-broker/state.json", "{\n  \"last_tip\": \"\",\n  \"in_progress\": {}\n}\n"), "", "STOPPED: nodkey-broker is broken, or an apply runs or was cut off. Nothing was changed.", nil},
+		{"a problem of pullgate", nil, "pullgate doctor", "STOPPED: pullgate has a problem. Nothing was changed.", get[:1]},
+		{"a recipe that fails its check", nil, fetch, "STOPPED: sealtap 0.16.0 is not installed; nodkey runs as before.", get[:2]},
+		{"a role that fails its check", nil, getRole, "STOPPED: sealtap 0.16.0 is not installed; nodkey runs as before.", get[:3]},
+		{"a program that fails its check", nil, install, "STOPPED: sealtap 0.16.0 is not installed; nodkey runs as before.", get},
+		{"an apply that breaks in the last moment", file("breaks", ""), "", "STOPPED: nodkey-broker is broken, or an apply runs or was cut off, and pullgate is paused; nodkey runs as before.", join(get, both("pause"))},
+		{"a pause that fails", nil, both("pause")[1], "STOPPED: cannot pause all instances; nodkey runs as before.", join(get, both("pause"))},
+		{"a move that is refused", nil, move, "STOPPED: the move did not begin; nodkey runs as before, and pullgate too.", join(get, both("pause"), []string{move}, both("resume"))},
+		{"a move that is refused, and a resume that fails", file("no-resume", ""), move, "STOPPED: the move did not begin; nodkey runs as before, but an instance is still paused.", join(get, both("pause"), []string{move}, both("resume")[:1])},
+		{"a move that stops in the middle", file("begin", ""), move, "STOPPED: the move is not done, and pullgate is paused.", join(get, both("pause"), []string{move})},
+		{"a recipe that does not fit", nil, bootstrap, "STOPPED: sealtap runs, but pullgate is paused. Fix what it says above, then paste the block again.", join(get, both("pause"), []string{move, bootstrap})},
+		{"a resume that fails", nil, both("resume")[0], "STOPPED: sealtap runs, with the new recipe, but an instance is still paused.", join(get, both("pause"), []string{move, bootstrap}, both("resume")[:1])},
+		// A problem that a doctor names can be from before the move.
+		{"a problem of the broker at the end", nil, "sealtap doctor broker", "DONE: this host runs sealtap 0.16.0, and pullgate has its recipe. sealtap doctor broker names a problem above.", join(get, both("pause"), []string{move}, rest)},
+		// The next paste: it needs no download when the program is there, and
+		// never says that nodkey runs.
+		{"it goes on when the machine stopped before the move began", func(t *testing.T, dir string) {
+			file("root/sealtap-switch.paused", "")(t, dir)
+			file("var/lib/pullgate/nodkey-host/paused", "")(t, dir)
+			file("var/lib/pullgate/nodkey-broker/paused", "")(t, dir)
+		}, "", "DONE: this host runs sealtap 0.16.0", join(get, both("pause"), []string{move}, rest)},
+		{"it does not go on, and says that pullgate is still paused", func(t *testing.T, dir string) {
+			file("root/sealtap-switch.paused", "")(t, dir)
+			file("var/lib/pullgate/nodkey-host/paused", "")(t, dir)
+		}, "pullgate doctor", "STOPPED: pullgate has a problem. This paste changed nothing, but pullgate is still paused.", get[:1]},
+		{"it goes on in the move", begun("move", "0.16.0"), "", "DONE: this host runs sealtap 0.16.0", join(both("pause"), []string{move}, rest)},
+		{"it goes on after the move", begun("moved", "0.16.0"), "", "DONE: this host runs sealtap 0.16.0", join(both("pause"), []string{move}, rest)},
+		{"it goes on with a newer version", begun("move", "0.15.99"), "", "DONE: this host runs sealtap 0.16.0", join(get[1:], both("pause"), []string{move}, rest)},
+		{"it goes on, and the download fails", begun("move", "0.15.99"), fetch, "STOPPED: sealtap 0.16.0 is not installed; the move began, so maybe no broker runs: go on with sealtap setup move", get[1:2]},
+		{"it goes on, and the pause fails", begun("other", "0.16.0"), both("pause")[0], "STOPPED: cannot pause all instances; the move began, so maybe no broker runs", both("pause")[:1]},
+		{"it goes on in the way back", begun("back", "0.16.0"), move, "STOPPED: the move is not done, and pullgate is paused.", join(both("pause"), []string{move})},
+		{"it goes on, and an instance is broken", func(t *testing.T, dir string) {
+			begun("move", "0.16.0")(t, dir)
+			file("var/lib/pullgate/nodkey-host/state.json", "{\n  \"broken\": {}\n}\n")(t, dir)
+		}, "", "STOPPED: nodkey-host is broken, or an apply runs or was cut off. This paste changed nothing, but the move began, so maybe no broker runs: go on with sealtap setup move, or undo it with sealtap setup move --back." +
+			" See why with pullgate status nodkey-host. Check the host. Then run pullgate status NAME --resume && pullgate status NAME --pause, and paste the block again.", nil},
+		{"only one instance has the new recipe", func(t *testing.T, dir string) {
+			done("0.16.0")(t, dir)
+			if err := os.Remove(filepath.Join(dir, "etc/pullgate/nodkey-host.recipe")); err != nil {
+				t.Fatal(err)
+			}
+		}, "", "DONE: this host runs sealtap 0.16.0", join(both("pause"), []string{move}, rest)},
+		// pullgate bootstrap wrote the configs, and failed after that.
+		{"it goes on when the block left both instances paused", func(t *testing.T, dir string) {
+			done("0.16.0")(t, dir)
+			file("root/sealtap-switch.paused", "")(t, dir)
+			file("var/lib/pullgate/nodkey-host/paused", "")(t, dir)
+			file("var/lib/pullgate/nodkey-broker/paused", "")(t, dir)
+		}, "", "DONE: this host runs sealtap 0.16.0", join(both("pause"), []string{move}, rest)},
+		{"the host is moved, and the state of the move was removed", func(t *testing.T, dir string) {
+			done("0.16.0")(t, dir)
+			if err := os.RemoveAll(filepath.Join(dir, "var/lib/sealtap-move")); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink("sealtap", filepath.Join(dir, "etc/nodkey")); err != nil {
+				t.Fatal(err)
+			}
+		}, "", "DONE: this host was moved before. Nothing was changed.", nil},
+		{"the host is moved", done("0.16.0"), "", "DONE: this host was moved before. Nothing was changed.", nil},
+		{"the host is moved, and has a newer version", done("0.17.0"), "", "DONE: this host was moved before. Nothing was changed.", nil},
+		{"the host is moved, and an instance is paused", func(t *testing.T, dir string) {
+			done("0.17.0")(t, dir)
+			file("var/lib/pullgate/nodkey-host/paused", "")(t, dir)
+		}, "", "STOPPED: this host is moved, with the new recipe, but nodkey-host is paused. Nothing was changed.", nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			bin := filepath.Join(dir, "bin")
+			// fake NAME: a program that writes its call, and fails when it is
+			// $FAIL. more is what it does before that.
+			fake := func(more string) string {
+				return "#!/bin/sh\ncall=\"${0##*/} $*\"\necho \"$call\" >>\"$DIR/calls\"\n" + more + "[ \"$call\" != \"$FAIL\" ]\n"
+			}
+			recipe := "$DIR/usr/local/lib/pullgate/recipes/code6x/sealtap/0.16.0"
+			role := "$DIR/opt/sealtap-ansible-0.16.0/roles/sealtap/files"
+			for path, text := range map[string]string{
+				"bin/pullgate": fake("[ \"$1\" != recipe ] || [ \"$call\" = \"$FAIL\" ] || { mkdir -p \"" + recipe + "\" && cp \"$DIR/get\" \"" + recipe + "/host-get-recipe.sh\"; }\n[ ! -e \"$DIR/breaks\" ] || [ \"$3\" != --pause ] || printf '{\\n  \"broken\": {}\\n}\\n' >\"$DIR/var/lib/pullgate/$2/state.json\"\n[ ! -e \"$DIR/no-resume\" ] || [ \"$3\" != --resume ] || exit 1\n"),
+				"bin/nodkey":   "#!/bin/sh\nv=0.15.1\n[ ! -e \"$DIR/nodkey\" ] || v=$(cat \"$DIR/nodkey\")\necho \"nodkey $v\"\n",
+				"bin/sealtap":  "#!/bin/sh\nif [ \"$1\" = version ]; then [ -e \"$DIR/have\" ] && echo \"sealtap $(cat \"$DIR/have\")\"; exit; fi\n" + strings.TrimPrefix(fake("if [ \"$call\" = \""+move+"\" ] && { [ \"$call\" != \"$FAIL\" ] || [ -e \"$DIR/begin\" ]; }; then mkdir -p \"$DIR/var/lib/sealtap-move\" && : >\"$DIR/var/lib/sealtap-move/state.json\"; fi\n"), "#!/bin/sh\n"),
+				"get":          fake("[ \"$call\" = \"$FAIL\" ] || { mkdir -p \"" + role + "\" && cp \"$DIR/install\" \"" + role + "/install.sh\"; }\n"),
+				"install":      fake(""),
+			} {
+				pgWrite(t, filepath.Join(dir, path), text)
+				if err := os.Chmod(filepath.Join(dir, path), 0o700); err != nil { //nolint:gosec // a fake program of the test
+					t.Fatal(err)
+				}
+			}
+			for name, repo := range map[string]string{"nodkey-broker": "config", "nodkey-host": "host-data"} {
+				// pullgate wants the host keys again for a repo that is not
+				// on github.com.
+				hosts := ""
+				if name == "nodkey-host" {
+					hosts = "known_hosts = \"/etc/pullgate/nodkey-host.known_hosts\"\n"
+				}
+				pgWrite(t, filepath.Join(dir, "etc/pullgate", name+".toml"),
+					"[other]\nurl = \"https://example.com\"\n\n[repo]\n# url = \"no\"\nurl = \"ssh://git@github.com/owner/"+repo+".git\"\nbranch = \"main\"\n"+hosts+"\n[more]\nurl = \"https://example.com\"\n")
+			}
+			pgWrite(t, filepath.Join(dir, "root/.profile"), "")
+			for _, name := range []string{"nodkey-broker", "nodkey-host"} {
+				pgWrite(t, filepath.Join(dir, "var/lib/pullgate", name, "state.json"), "{\n  \"last_tip\": \"\"\n}\n")
+			}
+			if c.host != nil {
+				c.host(t, dir)
+			}
+			pgWrite(t, filepath.Join(dir, "calls"), "")
+			cmd := exec.CommandContext(t.Context(), "sh", "-c", moveBlock(t, dir)) //nolint:gosec // the script of docs/setup.md
+			cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "DIR=" + dir, "FAIL=" + c.fail}
+			out, err := cmd.CombinedOutput()
+			lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+			last := lines[len(lines)-1]
+			if want := strings.ReplaceAll(c.want, "DIR", dir); !strings.HasPrefix(last, want) || (err == nil) != strings.HasPrefix(want, "DONE") {
+				t.Errorf("the last line is %q (%v), want %q", last, err, want)
+			}
+			// The mark that the block paused the instances goes with the
+			// pause, and when a person must resume them: a later paste must
+			// not resume an instance that the owner paused.
+			_, err = os.Stat(filepath.Join(dir, "root/sealtap-switch.paused"))
+			byHand := strings.Contains(last, "Then run pullgate status NAME --resume for each instance") ||
+				strings.Contains(last, "but an instance is still paused. Run pullgate status NAME --resume")
+			if err == nil && (strings.HasPrefix(last, "DONE") || byHand || strings.HasSuffix(last, "and pullgate too. Fix what it says above.")) {
+				t.Errorf("/root/sealtap-switch.paused is still there after %q", last)
+			}
+			if _, err := os.Stat(filepath.Join(dir, "var/lib/sealtap-move")); err == nil && byHand {
+				t.Errorf("the move began, but the block says to resume pullgate: %q", last)
+			}
+			if n := strings.Count("\n"+string(out), "\nDONE") + strings.Count("\n"+string(out), "\nSTOPPED"); n != 1 {
+				t.Errorf("%d lines say how it ended, want 1; output:\n%s", n, out)
+			}
+			b, err := os.ReadFile(filepath.Join(dir, "calls")) //nolint:gosec // a file of the test
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, want := strings.TrimSpace(string(b)), strings.Join(c.run, "\n"); got != want {
+				t.Errorf("it ran:\n%s\nwant:\n%s", got, want)
+			}
+		})
 	}
 }
