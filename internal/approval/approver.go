@@ -146,6 +146,9 @@ type Prompt struct {
 
 	// Client is the client name.
 	Client string
+	// ClientPin is the pin of the key of a KindPair request, else "".
+	// Client is then the name that root chose on the broker host.
+	ClientPin string
 	// Secrets are the secret names of a secrets request.
 	Secrets []string
 	// Key is the key name of an SSH request.

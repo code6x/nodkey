@@ -73,12 +73,13 @@ type pending struct {
 	// secret its rule and the end of its ID.
 	labels []string
 
-	hostKey       string   // KindSSHLogin: the host key in SSH wire form
-	user          string   // KindSSHLogin, KindSSHGrant: the remote user
-	grantHostKeys []string // KindSSHGrant: the host keys of the hosts, in SSH wire form
-	grantEnds     moment   // KindSSHGrant: when its grants end
-	plan          *grant   // KindPreapprove: the grant that an approval starts
-	origin        string   // KindWebLogin, and a login pre-approval: the claimed https origin
+	hostKey       string     // KindSSHLogin: the host key in SSH wire form
+	user          string     // KindSSHLogin, KindSSHGrant: the remote user
+	grantHostKeys []string   // KindSSHGrant: the host keys of the hosts, in SSH wire form
+	pin           config.Pin // KindPair: the pin of the new client
+	grantEnds     moment     // KindSSHGrant: when its grants end
+	plan          *grant     // KindPreapprove: the grant that an approval starts
+	origin        string     // KindWebLogin, and a login pre-approval: the claimed https origin
 	login         *LoginPrompt
 
 	start, deadline moment
@@ -185,6 +186,9 @@ func (p *pending) basePrompt(now moment) Prompt {
 		Once:          p.once,
 		WindowMinutes: p.windowMinutes,
 	}
+	if p.kind == audit.KindPair {
+		pr.ClientPin = p.pin.String()
+	}
 	if p.kind == audit.KindSSHGrant {
 		pr.GrantEnds = p.grantEnds.wall
 	}
@@ -243,6 +247,10 @@ func (c *Core) Decide(ctx context.Context, r *Request) *Result {
 	p.makeParts()
 	p.planParts()
 	p.noTap = r.NoTap
+	if p.kind == audit.KindPair {
+		// After the end of the pairing, an approval would add nothing.
+		p.deadline = earlier(p.deadline, moment{mono: p.start.mono.Add(r.NotAfter.Sub(p.start.wall)), wall: r.NotAfter})
+	}
 	if p.kind == audit.KindSSHGrant {
 		// Its grants end at a fixed time. After it, an approval would
 		// grant nothing, so the request ends then too.

@@ -619,7 +619,6 @@ func TestNewServerRefuses(t *testing.T) {
 		want    string
 	}{
 		{"no handler", broker.cert, ok, nil, "needs a handler"},
-		{"no clients", broker.cert, nil, handler, "no [client.*] section"},
 		{"a client with the broker's pin", broker.cert,
 			clientTable(map[string]config.Pin{"laptop": broker.pin}), handler, "the broker's own TLS key"},
 		{"two clients with one pin", broker.cert,
