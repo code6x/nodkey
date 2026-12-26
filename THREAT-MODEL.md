@@ -204,7 +204,8 @@ another message ID, so its buttons do not count. (A forwarded copy has
 no buttons at all: the manual test of issue #17 showed this on
 2026-10-15.) An Approve on a message that was edited, or
 whose buttons are not the ones the broker sent, never counts, because
-the broker never edits a message while its request waits (T6). A Deny
+the broker never edits a message while its request waits (T6), except
+for the second tap on a strong key, and it knows that edit (T61). A Deny
 there still counts: a Deny is safe whatever the message shows. A second
 tap does not change the result that a message shows, and after a
 restart, the broker only removes the buttons of an old message and keeps
@@ -307,8 +308,9 @@ the polling, so a slow disk does not stop the answers; it drops more
 than 64 waiting entries, and logs how many. An attacker can also edit a message that
 waits for an answer, to show other names, or swap the labels of its
 buttons, so that the person approves without knowing it. The broker
-never edits a waiting message, so it refuses every Approve on an edited
-message or on one with other buttons, writes it with cause
+edits a waiting message only for the second tap on a strong key (T61), so
+it refuses every Approve on a message with any other edit
+or with other buttons, writes it with cause
 `edited_message`, and sends an alert, at most one in 10 minutes. A Deny
 on such a message still counts, if it is the Deny button that the broker
 sent there: a Deny is safe whatever the message shows, so the pause and
@@ -2554,6 +2556,54 @@ head file together so that they agree, or put both back from a backup. Root
 is the root of trust (section 5). `nodkey audit verify --anchors` against
 the journal still shows such a change. Low, with a copy of the journal on
 another machine.
+
+**T61. The person approves a very strong key by habit.**
+A request for a token that can change a whole account looks like the
+request for a small one. The owner marks such a key with `strong` in the
+broker's config (DESIGN.md section 8, "Strong keys").
+What it stops:
+- **A tap by habit, by mistake, or a double tap.** The first line of the
+  message says what the key can do. One tap releases nothing: the person
+  must tap another button, at least 1 second after it came. With no second tap the
+  request is denied.
+- **A client that plays the warning down.** The text comes only from the
+  config. The words of the client come after it, below "claimed by the
+  agent", with no line breaks and cut to their limits, so they cannot
+  push it away or stand before it.
+- **Access without a tap.** A strong key has no window, no scheduled and no
+  standing grant. A config that sets both does not load.
+- **A way around, by another name.** Another section of the config for the
+  same item gets the warning too, or the config does not load. What the
+  broker learns only at the request, a login in a collection or a secret
+  of a strong project that has its own section, is asked as a strong key,
+  and no grant covers it.
+- **An edit between the taps.** With the bot token, someone could change
+  the text or the labels while the person reads. The broker compares each
+  later tap with what Telegram answered to its own edit: the text
+  with its formatting, the buttons and the `edit_date`. An Approve on anything else does not count,
+  and the alert of T6 goes out.
+What it does not stop:
+- A person who does not read taps twice. The warning helps only when few
+  keys have it.
+- The agent can still write a false reason, also with the same emoji. It
+  stands below the warning, after `reason:`.
+- After the second tap, the command has the value, as with any secret
+  (section 5).
+- An approver's stolen Telegram account can tap twice as well. Use
+  `required_approvals` against that.
+- A key that the owner did not mark. Also, a `[secret.*]` section whose
+  item is in a strong `[project.*]` or `[logins.*]` collection, and is not
+  listed in `[[logins.*.items]]`, gets no
+  warning when a client asks for it by its own name, and its own window
+  or grants still work: the broker does not know that they are the same
+  until it asks the store. Mark both.
+- In a group chat, the buttons for the second tap are there for everyone
+  once one person has tapped. Telegram does not say when a tap was made. So
+  when it brings the second tap of a fast double tap more than a second
+  late, that tap can count.
+- An edit that puts back the exact text and buttons in the same second as
+  the edit of the broker has the same `edit_date`. The person then saw a
+  false text only for less than a second.
 
 **T62. The setup command shows, loses or changes a secret.**
 `nodkey setup broker` (DESIGN.md section 15) runs as root on the broker

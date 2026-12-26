@@ -35,6 +35,9 @@ var errLeft = errors.New("approval: the request ended in a panic")
 type item struct {
 	ref  ref
 	rule config.Rule
+	// through is the project secret that was asked for, when ref is the
+	// [secret.*] entry whose rule it has. The project can make it strong.
+	through ref
 	// access is the [access.*] block of the row that gave rule, or "" for
 	// a section in the old form.
 	access string
@@ -166,6 +169,7 @@ func (p *pending) basePrompt(now moment) Prompt {
 		HostKey:       p.subject.HostKey,
 		RemoteUser:    p.subject.RemoteUser,
 		Access:        p.access,
+		Strong:        p.warnings(),
 		Claim:         p.claim,
 		Expires:       now.wall.Add(left),
 		TimeLeft:      left,
@@ -354,7 +358,9 @@ func (c *Core) begin(p *pending) *Result {
 		res.vias = vias
 		return res
 	}
-	if g := c.findScheduled(p, now); g != nil {
+	// A strong key always asks, also when a grant of the [secret.*] entry of
+	// a secret in a strong project would cover it.
+	if g := c.findScheduled(p, now); g != nil && !p.strong() {
 		// Each use of a scheduled grant sends a notice, as a use of a
 		// "never ask" rule does, and counts toward the same limit. A use
 		// that the limit stops is not taken.
@@ -743,13 +749,19 @@ func (c *Core) answer(a Answer) error {
 		return ErrExpired
 	}
 	tap := partTap{userID: a.UserID, answer: a.Action, at: now}
+	asked := a // with the button that was tapped
 	switch a.Action {
 	case audit.AnswerApproveOnce:
 		if !pt.once {
 			return ErrNotAllowed
 		}
+	case AnswerConfirm:
+		if !pt.once || !p.strong() {
+			return ErrNotAllowed
+		}
+		a.Action, tap.answer = audit.AnswerApproveOnce, audit.AnswerApproveOnce
 	case audit.AnswerApproveWindow:
-		if pt.windowMinutes < 1 {
+		if pt.windowMinutes < 1 || p.strong() {
 			return ErrNotAllowed
 		}
 		tap.windowMinutes = pt.windowMinutes
@@ -774,6 +786,9 @@ func (c *Core) answer(a Answer) error {
 				d.All = pt.approvedBy()
 			}
 			return p.partError(i, d)
+		}
+		if p.strong() && !pt.confirmed(asked, now) {
+			return ErrConfirm
 		}
 		c.decisions++
 		tap.seq = c.decisions
@@ -1014,6 +1029,13 @@ func (c *Core) newResult(p *pending) *Result {
 	var counted [][]partTap
 	var needs []int
 	var chats []int64
+	var firsts [][]firstTap
+	if p.strong() {
+		s.Strong = p.strongNames()
+		for _, pt := range p.parts {
+			firsts = append(firsts, slices.Clone(pt.first))
+		}
+	}
 	for _, pt := range p.parts {
 		var taps []partTap
 		if pt.need > 1 {
@@ -1041,6 +1063,7 @@ func (c *Core) newResult(p *pending) *Result {
 		parts:       p.partInfos(),
 		partSecrets: p.allPartSecrets(),
 		counted:     counted,
+		firstTaps:   firsts,
 		needs:       needs,
 		chats:       chats,
 		core:        c,

@@ -124,7 +124,7 @@ func isBase64URL(c byte) bool {
 	return 'A' <= c && c <= 'Z' || 'a' <= c && c <= 'z' || '0' <= c && c <= '9' || c == '-' || c == '_'
 }
 
-// parseData reads button data strictly: "o:", "w:", "d:", "r:" or "n:", and a
+// parseData reads button data strictly: "o:", "w:", "y:", "d:", "r:" or "n:", and a
 // request ID. Anything else is not valid.
 func parseData(data string) (audit.Answer, string, bool) {
 	if len(data) != dataLen {
@@ -136,6 +136,8 @@ func parseData(data string) (audit.Answer, string, bool) {
 		action = audit.AnswerApproveOnce
 	case dataWindow:
 		action = audit.AnswerApproveWindow
+	case dataConfirm:
+		action = approval.AnswerConfirm
 	case dataDeny:
 		action = audit.AnswerDeny
 	case dataRevoke:
@@ -293,6 +295,9 @@ func checkPromptBody(p approval.Prompt, notice bool) error {
 		return bad("a standing use outside a secrets or SSH login request")
 	}
 	if err := checkLoginPrompt(p, notice); err != nil {
+		return err
+	}
+	if err := checkStrong(p, notice); err != nil {
 		return err
 	}
 	if err := checkParts(p, notice); err != nil {
@@ -495,7 +500,7 @@ func claimedOf(p approval.Prompt) claimedValues {
 // to c.
 func body(p approval.Prompt, notice bool, cv claimedValues, c caps) *text {
 	t := &text{}
-	t.write(title(p, notice))
+	t.write(strongLines(p) + title(p, notice))
 	if notice {
 		if p.Kind == audit.KindPreapprove {
 			t.write("\nnot used: grant " + p.GrantID + " ended with " + strconv.Itoa(p.UsesLeft) + " of " +

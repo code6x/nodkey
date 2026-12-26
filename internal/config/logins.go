@@ -19,6 +19,10 @@ type Logins struct {
 	// Items are the rules of single items, by item ID in lower case. The
 	// rule of an item replaces the collection's rule completely.
 	Items map[string]LoginItemRule
+	// StrongItems are the warnings of the items that another section marks
+	// as strong, by item ID in lower case (spreadStrong). The broker learns
+	// only from the vault which logins the collection has.
+	StrongItems map[string]string
 }
 
 // LoginItemRule is a [[logins.NAME.items]] table: the rule of one item.
@@ -42,7 +46,7 @@ func (l Logins) RuleFor(id string) (clients []string, rule Rule, ok bool) {
 	if r, found := l.Items[strings.ToLower(id)]; found {
 		return r.Clients, r.Rule, true
 	}
-	return l.Clients, l.Rule, true
+	return l.Clients, l.Rule.asStrong(l.StrongItems[strings.ToLower(id)]), true
 }
 
 type (

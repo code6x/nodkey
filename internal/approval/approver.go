@@ -184,6 +184,11 @@ type Prompt struct {
 	// one login.
 	Login *LoginPrompt
 
+	// Strong are the warnings of a request for a strong key, from the
+	// config (DESIGN.md section 8, "Strong keys"). The message starts with
+	// them. A tap on Once is then only the first of two (ErrConfirm).
+	Strong []StrongWarning
+
 	// Claim is the claimed part.
 	Claim Claim
 

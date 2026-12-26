@@ -101,7 +101,7 @@ func secretItem(p *pending, name string, projects map[string]ProjectSecret) (it 
 		block = ", access " + row.Access
 	}
 	if pr.Entry != "" {
-		return item{ref: ref{name: pr.Entry}, rule: row.Rule, access: row.Access, approvers: row.Approvers, chat: row.RequestChatID, need: row.Need()}, row, shown + " (rule of secret " +
+		return item{ref: ref{name: pr.Entry}, through: projectRef(ps.Section, ps.ID), rule: row.Rule, access: row.Access, approvers: row.Approvers, chat: row.RequestChatID, need: row.Need()}, row, shown + " (rule of secret " +
 			pr.Entry + block + ", ID …" + idEnd(ps.ID) + ")", true
 	}
 	if row.Rule.Ask == config.AskNever {
