@@ -5,8 +5,11 @@
 
 It listens with TLS on 127.0.0.1:443, for any token. For each message with
 a button "Approve...", it appends a line to DIR/asks, and taps that button
-as the user OWNER, unless there is a file DIR/no-tap. It is a test program
-only: never use it with a real broker.
+as the user OWNER, unless there is a file DIR/no-tap. It taps each button
+"Resume". A file DIR/do is one thing that the owner does, and goes away:
+"revoke" taps the newest button "Revoke" of a grant, and each other text is
+a message to the bot, such as "/pause". It is a test program only: never
+use it with a real broker.
 """
 
 import json
@@ -20,7 +23,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 CERT, KEY, OWNER, DIR = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
 
 lock = threading.Condition()
-state = {"message": int(time.time()), "update": int(time.time()), "updates": []}
+state = {"message": int(time.time()), "update": int(time.time()), "updates": [], "revoke": None}
 
 
 def tap(message_id, chat, markup, data):
@@ -32,6 +35,31 @@ def tap(message_id, chat, markup, data):
         "message": {"message_id": message_id, "date": 1, "text": "the text",
                     "chat": {"id": chat, "type": "private"}, "reply_markup": markup}}})
     lock.notify_all()
+
+
+def owner_does():
+    """Does what the file DIR/do says, again and again."""
+    path = DIR + "/do"
+    while True:
+        time.sleep(0.1)
+        try:
+            with open(path, encoding="utf-8") as f:
+                what = f.read().strip()
+        except FileNotFoundError:
+            continue
+        with lock:
+            if what == "revoke":
+                if state["revoke"]:
+                    tap(*state["revoke"])
+            else:
+                state["message"] += 1
+                state["update"] += 1
+                state["updates"].append({"update_id": state["update"], "message": {
+                    "message_id": state["message"], "date": int(time.time()), "text": what,
+                    "from": {"id": OWNER, "is_bot": False, "first_name": "Test"},
+                    "chat": {"id": OWNER, "type": "private"}}})
+                lock.notify_all()
+        os.remove(path)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -49,6 +77,7 @@ class Handler(BaseHTTPRequestHandler):
         elif method == "getChat":
             result = {"id": chat, "type": "private"}
         elif method.startswith("editMessage"):
+            self.keep_revoke(req.get("message_id", 0), chat, req.get("reply_markup") or {})
             result = {"message_id": req.get("message_id", 0), "date": 1, "text": "the text", "chat": {"id": chat, "type": "private"}}
         elif method == "sendMessage":
             markup = req.get("reply_markup") or {}
@@ -57,6 +86,10 @@ class Handler(BaseHTTPRequestHandler):
                 message_id = state["message"]
             result = {"message_id": message_id, "date": 1, "text": "the text", "chat": {"id": chat, "type": "private"}}
             for row in markup.get("inline_keyboard") or []:
+                if row and "Resume" in row[0].get("text", ""):
+                    with lock:
+                        tap(message_id, chat, markup, row[0]["callback_data"])
+                    break
                 if row and "Approve" in row[0].get("text", ""):
                     threading.Thread(target=self.approve, args=(message_id, chat, markup, row[0]["callback_data"]), daemon=True).start()
                     break
@@ -79,6 +112,13 @@ class Handler(BaseHTTPRequestHandler):
             tap(message_id, chat, markup, data)
 
     @staticmethod
+    def keep_revoke(message_id, chat, markup):
+        for row in markup.get("inline_keyboard") or []:
+            if row and row[0].get("text", "") == "Revoke":
+                with lock:
+                    state["revoke"] = (message_id, chat, markup, row[0]["callback_data"])
+
+    @staticmethod
     def updates(offset, timeout):
         def due():
             state["updates"] = [u for u in state["updates"] if u["update_id"] >= offset]
@@ -95,5 +135,6 @@ ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 ctx.load_cert_chain(CERT, KEY)
 server = ThreadingHTTPServer(("127.0.0.1", 443), Handler)
 server.daemon_threads = True
+threading.Thread(target=owner_does, daemon=True).start()
 server.socket = ctx.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
 server.serve_forever()

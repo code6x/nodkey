@@ -10,6 +10,8 @@
 #   - files that someone edited: --back is refused while the broker runs, and
 #     the fix of the text works;
 #   - --back: the old broker runs with its data;
+#   - a pause of the broker stays on over the move and --back, and a grant
+#     that a person ended never opens again;
 #   - a broker that runs already, with a weaker sandbox than its files say: it
 #     starts again, both ways;
 #   - a new broker that does not start, and repairs of its unit;
@@ -103,6 +105,8 @@ host moved
 host by-hand
 host edited
 host back
+host paused
+host ended
 
 # A kill at each point, one after the other, and the same command goes on.
 for point in $move_points; do

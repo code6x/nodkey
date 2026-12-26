@@ -3166,8 +3166,8 @@ What could go wrong, and what stops it:
 - **The way back brings an old state back.** `--back` renames the same
   folders again, so the broker of nodkey goes on with the log as it is now,
   not with an old copy. Grants that were used up or revoked after the move
-  stay so. It checks the hash of each kept file, and refuses when sealtap
-  wrote entries that nodkey may not know.
+  stay so, and so does a pause of the broker. It checks the hash of each kept
+  file, and refuses when sealtap wrote entries that nodkey may not know.
 - **An apply of the config repo runs in the middle.** The move refuses
   active instances of pullgate and unfinished applies, and holds the lock of
   the applies, with the old and the new name, until it ends.

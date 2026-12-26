@@ -7130,6 +7130,8 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
   checks that no other call to Telegram, and no output of `sealtap`, holds
   claimed text: a reason, a word of a command line, the working
   directory, or the variable name. Guards make sure that there was
+  It also pauses the broker and ends grants on the phone, before and after the
+  move: the pause stays on, and no ended grant opens again, in both ways.
   something to find: the broker handed out the secret (a `secret_sent`
   entry), and SSH logins went through the wrapper. So a `-run` filter
   that leaves out the cases makes the search fail, not pass.

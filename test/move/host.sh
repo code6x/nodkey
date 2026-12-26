@@ -13,6 +13,8 @@
 #   sh /opt/host.sh broken          the new broker does not start, and is repaired
 #   sh /opt/host.sh role            the old Ansible role, in the middle of the move
 #   sh /opt/host.sh back            --back, and what must hold after it
+#   sh /opt/host.sh paused          a pause of the broker, over the move and --back
+#   sh /opt/host.sh ended           grants that a person ended, over the move and --back
 #   sh /opt/host.sh kill WAY POINT DELAY   a kill in the middle (killat.py)
 #   sh /opt/host.sh booted          what must hold after a restart in the middle
 #
@@ -86,6 +88,38 @@ use_grant() {
 		fail "the standing grant does not work: $(cat /tmp/use)"
 	[ "$got" = "$(cat "$dir/secret.sum")" ] || fail "the grant gave another value"
 	[ "$(asked)" = "$asks" ] || fail "the grant asked for a tap"
+	rm -f /run/faketg/no-tap
+}
+
+# owner_does TEXT: "revoke", or a message to the bot (faketg.py).
+owner_does() {
+	printf '%s\n' "$1" >/run/faketg/.do
+	mv /run/faketg/.do /run/faketg/do
+}
+
+# wait_for TEXT COMMAND...: up to 10 seconds.
+wait_for() {
+	text=$1
+	shift
+	for _ in $(seq 50); do
+		if "$@" >/dev/null 2>&1; then return; fi
+		sleep 0.2
+	done
+	fail "$text"
+}
+
+# no_grant TOKEN TEXT: the grant of this file gives nothing, asks nobody, and
+# the client says TEXT.
+no_grant() {
+	touch /run/faketg/no-tap
+	asks=$(asked)
+	# shellcheck disable=SC2016 # the shell of the command expands it
+	as_agent nodkey run --config "$client/.config/nodkey/client.toml" --grant-token "$1" \
+		--secret V=tool-secret --reason "$job" -- sh -c 'printf %s "$V" | sha256sum' >/tmp/got 2>/tmp/use &&
+		fail "$1 gives the secret: it must not"
+	[ ! -s /tmp/got ] || fail "the command ran with $1"
+	grep -q -e "$2" /tmp/use || fail "a use of $1 says: $(cat /tmp/use)"
+	[ "$(asked)" = "$asks" ] || fail "a use of $1 asked for a tap"
 	rm -f /run/faketg/no-tap
 }
 
@@ -231,14 +265,17 @@ PY
 # grant: a new standing grant, with one tap. Its window has now in it. A
 # grant has at most 10 uses, so a long test needs more than one.
 grant() {
+	new_grant "$client/token"
+	use_grant
+}
+new_grant() { # TOKEN: the file for the token
 	hour=$(date +%-H)
 	window=$(printf '%02d:00-%02d:00' "$hour" "$((hour + 8))")
 	[ "$hour" -lt 16 ] || window=16:00-23:59
-	rm -f "$client/token"
+	rm -f "$1"
 	as_agent nodkey preapprove --secret tool-secret --daily "$window" --until "$(date -d '+3 days' +%Y-%m-%dT00:00)" \
-		--uses 10 --grant-token "$client/token" --reason "$job" >"$dir/grant" 2>/tmp/preapprove ||
+		--uses 10 --grant-token "$1" --reason "$job" >"$dir/grant" 2>/tmp/preapprove ||
 		fail "no standing grant: $(cat /tmp/preapprove)"
-	use_grant
 }
 
 check() {
@@ -541,6 +578,91 @@ back() {
 	pass "--back: the old broker runs with its data and its grant"
 }
 
+# paused: a pause that was on before the move is on after it, after a start
+# again and after --back, and a pause from after the move is on after --back.
+# Only the owner ends it.
+pause_file=/var/lib/nodkey/audit.jsonl.paused
+still_paused() { # UNIT
+	one_broker "$1"
+	[ "$(stat -c '%a %s' $pause_file) $(sha256sum <$pause_file)" = "$pause" ] || fail "the file of the pause changed"
+	no_grant "$client/token" 'paused the broker'
+}
+pause() {
+	owner_does /pause
+	wait_for 'the broker does not pause' test -s $pause_file
+	pause="$(stat -c '%a %s' $pause_file) $(sha256sum <$pause_file)"
+}
+resume() {
+	owner_does /resume
+	wait_for 'the broker does not resume' test ! -e $pause_file
+	no_grant "$client/token" denied # a pause ends every grant for good
+	grant
+}
+paused() {
+	pause
+	still_paused nodkey
+	sealtap setup move >/tmp/out 2>&1 || fail "the move of a paused broker: $(cat /tmp/out)"
+	still_paused sealtap
+	systemctl restart sealtap
+	still_paused sealtap
+	sealtap setup move --back >/tmp/out 2>&1 || fail "--back of a paused broker: $(cat /tmp/out)"
+	still_paused nodkey
+	resume
+	sealtap setup move >/tmp/out 2>&1 || fail "the move: $(cat /tmp/out)"
+	one_broker sealtap
+	use_grant
+	pause
+	still_paused sealtap
+	sealtap setup move --back >/tmp/out 2>&1 || fail "--back of a paused broker: $(cat /tmp/out)"
+	still_paused nodkey
+	resume
+	audit nodkey
+	pass "a pause of the broker stays on over the move and --back, until the owner ends it"
+}
+
+# ended: a grant that a person ended, before or after the move, never opens
+# again: not after the move, not after --back, and not after a kill in the
+# middle of them. The other grant goes on.
+revokes() { grep '"grant_ended"' /var/lib/nodkey/audit.jsonl | grep -c '"cause":"revoked"' || :; }
+one_more_revoke() { [ "$(revokes)" = $((count + 1)) ]; }
+revoked_grant() { # TOKEN: a new grant, that the owner ends on the phone
+	new_grant "$client/$1"
+	count=$(revokes)
+	owner_does revoke
+	wait_for 'a tap on Revoke does not end the grant' one_more_revoke
+}
+still_ended() { # UNIT TOKEN...
+	one_broker "$1"
+	shift
+	for token in "$@"; do no_grant "$client/$token" denied; done
+}
+ended() {
+	revoked_grant ended-1
+	still_ended nodkey ended-1
+	sealtap setup move >/tmp/out 2>&1 || fail "the move: $(cat /tmp/out)"
+	revoked_grant ended-2
+	still_ended sealtap ended-1 ended-2
+	use_grant
+	kill_at back mark:back:start 0
+	sealtap setup move --back >/tmp/out 2>&1 || fail "--back: $(cat /tmp/out)"
+	still_ended nodkey ended-1 ended-2
+	use_grant
+	kill_at move mark:move:start 0
+	sealtap setup move --back >/tmp/out 2>&1 || fail "--back: $(cat /tmp/out)"
+	still_ended nodkey ended-1 ended-2
+	use_grant
+	sealtap setup move >/tmp/out 2>&1 || fail "the move: $(cat /tmp/out)"
+	sealtap revoke --all >/tmp/out 2>&1 || fail "sealtap revoke --all: $(cat /tmp/out)"
+	still_ended sealtap ended-1 ended-2 token
+	sealtap setup move --back >/tmp/out 2>&1 || fail "--back: $(cat /tmp/out)"
+	still_ended nodkey ended-1 ended-2 token
+	systemctl restart nodkey
+	still_ended nodkey ended-1 ended-2 token
+	audit nodkey
+	pass "a grant that a person ended, before or after the move, stays ended over the move, --back and a kill"
+	grant
+}
+
 # kill_at WAY POINT DELAY: a kill -9 of the move, or of --back, at this
 # point. A kill that comes too late is a failure of the test: else nothing
 # would show that a point is tested.
@@ -585,7 +707,7 @@ booted() {
 }
 
 case ${1:-} in
-setup | grant | check | move | moved | edited | broken | role | back | booted) "$1" ;;
+setup | grant | check | move | moved | edited | broken | role | back | booted | paused | ended) "$1" ;;
 by-hand) by_hand ;;
 kill) kill_at "$2" "$3" "$4" ;;
 weaker) weaker "$2" ;;
