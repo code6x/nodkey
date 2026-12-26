@@ -4958,7 +4958,7 @@ them. The nodkey broker runs until then. Before the move:
    [a playbook of your own](#a-playbook-of-your-own). The new role and the
    new pullgate recipe change nothing before the move: they stop, and say so.
 2. The broker must run nodkey 0.15.x, and must have started once with it. If
-   `nodkey version` says an older one, run `nodkey update --version 0.15.0`
+   `nodkey version` says an older one, run `nodkey update --version 0.15.1`
    and `systemctl restart nodkey` first. **This restart ends all grants**,
    also the standing ones and the scheduled ones: a broker before 0.15 did
    not write what 0.15 needs to bring them back. Approve again what you

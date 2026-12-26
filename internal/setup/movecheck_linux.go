@@ -139,7 +139,7 @@ var nodkeyVersion = regexp.MustCompile(`^nodkey ([0-9A-Za-z.+-]{1,64})\n?$`)
 // has other settings.
 var movableVersion = regexp.MustCompile(`^0\.15\.[0-9]{1,9}$`)
 
-const updateNodkey = "as root, update nodkey first: nodkey update --version 0.15.0, then systemctl restart nodkey"
+const updateNodkey = "as root, update nodkey first: nodkey update --version 0.15.1, then systemctl restart nodkey"
 
 // lookAtMove looks at a machine whose move did not begin. It returns the
 // state for the mark file, or nil when there is nothing to move.
