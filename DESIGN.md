@@ -8,7 +8,7 @@ command that the agent runs, not to the agent.
 
 The keys and the access to the secret stores live on a trusted machine. The
 agent never holds them. A secret value goes only into the environment of
-one approved command, and nodkey never puts it into the agent's chat. The
+one approved command, or into a private file in memory for it, and nodkey never puts it into the agent's chat. The
 agent writes that command, so a bad command can still print or send the
 value, and the agent can read it from the command's environment while it
 runs ([THREAT-MODEL.md section 5](THREAT-MODEL.md#5-what-nodkey-does-not-promise)).
@@ -44,7 +44,8 @@ what it protects against, and what it does not.
 2. An SSH private key never leaves the broker. The broker signs; the client
    only forwards.
 3. nodkey never prints a secret value. A value goes only into the
-   environment of the one command that asked for it.
+   environment of the one command that asked for it, or, with
+   `--secret-file`, into a private file in memory for that command.
 4. Each message shows what the broker checked (verified) apart from what the
    agent says (claimed).
 5. Plain `ssh`, `git` and Ansible work through `nodkey ssh-agent` with no
@@ -268,7 +269,9 @@ nodkey run --secret GH_TOKEN=github-token \
    in the order of the request and with the same names, each 1 byte to
    64 KiB and without a NUL byte. Otherwise the command does not run, and
    the client exits with 69. Then the client adds `GH_TOKEN=<value>` to
-   its own environment, in place of a variable of the same name, and runs
+   its own environment, in place of a variable of the same name (for a
+   `--secret-file`, the path of the file with the value; see "Secrets as
+   files" below), and runs
    the command: the path of step 1, with the arguments as the agent gave
    them. The command's exit code is the exit code of `nodkey run`. How it
    runs the command depends on the options and on the output:
@@ -519,6 +522,65 @@ The list has limits:
   list stops mistakes, and simple tricks with the name that the person
   sees. It does not stop a hostile agent (THREAT-MODEL.md section 5,
   item 1).
+
+### Secrets as files
+
+Issue #32. Some tools want a file and not a variable, for example a
+kubeconfig:
+
+```sh
+nodkey run --secret-file KUBECONFIG=kubeconfig -- kubectl get pods
+```
+
+`--secret-file VAR=NAME` is a `--secret` with one difference: the command
+gets the value in a private file in memory, and `VAR` has the path of the
+file. The value is not in the environment.
+
+- **The file** is a `memfd` (`memfd_create`, Linux 3.17), and the path is
+  `/proc/self/fd/N`. The file has no name in any directory, so there is
+  nothing to remove later. It holds exactly the bytes of the value, with
+  the mode `0400`. The rules of a value hold here too: at most 64 KiB, and
+  no NUL byte, so a binary file does not work. nodkey seals it before the command starts
+  (`F_SEAL_WRITE` and the others), so nobody can change it. On Linux 6.3
+  and newer it can never be made executable.
+- **Who can open it:** the command, and each process that has the file
+  descriptor from it. Another process of the same user can open it through
+  `/proc/PID/fd` of the command, as it can read `/proc/PID/environ`. It
+  cannot open it through nodkey, which is not dumpable (section 16). So the
+  file is as private as a variable, not more (THREAT-MODEL.md T65). Another
+  user cannot.
+- **When it is gone:** the kernel frees it when the last process that holds
+  it ends. That is the end of the command and of the programs that it
+  started and left behind. A crash or `kill -9` of the command or of nodkey
+  changes nothing here: no file is left on any path. When `kill -9` ends a
+  nodkey that masks, the command goes on (step 7), and so does its file.
+  As all memory, the file can go to swap; use encrypted swap or none.
+- **`N` is 100 or higher.** Shell scripts use low numbers for their own
+  files.
+- **A program that closes its inherited file descriptors** cannot open the
+  path, or cannot pass it on: it gets "No such file or directory". `ssh`
+  does that at its start (for SSH keys, use `nodkey ssh-agent`), and `sudo`,
+  and Python's `subprocess` for its children, unless it gets
+  `close_fds=False`. A program that a daemon starts, such as a container,
+  does not have the file descriptor either.
+- **No way back to the disk.** nodkey makes the files, still empty, before
+  it sends the request, and checks that the path works. It makes them only
+  after it marked itself as not dumpable, so no other process of the user
+  can open one before it is filled. When it cannot (no
+  `memfd_create`, no `/proc`, no free file descriptor, or another system
+  than Linux on amd64 or arm64), it stops with exit 69, and nobody is
+  asked. When it cannot write the value after the approval, such as with
+  no free memory, the command does not run (69 too).
+- **The mask** replaces the whole content of the file, also without its
+  line breaks at the end. A tool that prints a part of the file, such as the
+  token in a kubeconfig, shows that part. For such a tool, make the part
+  a secret of its own too.
+- **The request** has `"kind": "file"` (`api.KindFile`) for the variable.
+  The rules, the grants, the checks of the name of the variable and the
+  audit entries are those of a `--secret`. The message shows
+  `as: KUBECONFIG (file)`, in the claimed part: it is what the client says
+  that it does. An older broker refuses the field (400), and nodkey then
+  says that the broker may need an update. A `--totp` is never a file.
 
 ### TOTP codes
 
@@ -4439,7 +4501,7 @@ nodkey broker age-keygen --with-key KEY [--identity FILE]
 nodkey broker age-recipient [--identity FILE]
 nodkey broker age-check FILE...
 nodkey broker age-to-cred --name NAME --with-key KEY [--identity FILE] FILE OUT
-nodkey run [--secret VAR=NAME]... [--totp VAR=NAME] [--grant-token FILE] [--reason TEXT] [--mask | --no-mask] [--config FILE] -- COMMAND [ARGS...]
+nodkey run [--secret VAR=NAME]... [--secret-file VAR=NAME]... [--totp VAR=NAME] [--grant-token FILE] [--reason TEXT] [--mask | --no-mask] [--config FILE] -- COMMAND [ARGS...]
 nodkey ssh-agent [--socket PATH] [--grant-token FILE] [--config FILE]
 nodkey ssh-grant --key NAME --user USER --host NAME... --for DURATION [--reason TEXT] [--config FILE]
 nodkey preapprove (--secret NAME... | --key NAME --user USER --host NAME...) --until TIME --uses N [--from TIME] [--reason TEXT]
@@ -4831,8 +4893,9 @@ tries again. More cases:
 - 69: the client config or the TLS key cannot be read or is not valid
   (a client config that is missing points to `docs/setup.md`, section 11),
   as then the broker cannot be reached; nodkey cannot mark itself as not
-  dumpable (section 16); the broker sends no answer within the deadline
-  of 15 minutes (section 5); a `200` whose body is not a valid answer, or
+  dumpable (section 16); nodkey cannot make or write the file in memory of
+  a `--secret-file` (section 5, "Secrets as files"); the broker sends no
+  answer within the deadline of 15 minutes (section 5); a `200` whose body is not a valid answer, or
   whose answer does not fit the request, such as a missing value, an
   empty one, or one with a NUL byte (section 5, step 7): the person
   approved, and the broker is at fault; more than 4 informational

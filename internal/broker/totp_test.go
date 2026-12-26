@@ -161,12 +161,18 @@ func TestTOTPRefused(t *testing.T) {
 	}, time.Now)
 	two := totpRequest("A", "npm-otp")
 	two.Secrets = append(two.Secrets, api.SecretRef{Var: "B", Name: "other-otp", Kind: api.KindTOTP})
+	asFile := secretsRequest("NPM_OTP", "npm-otp")
+	asFile.Secrets[0].Kind = api.KindFile
+	deniedFile := secretsRequest("LD_PRELOAD", "db-password")
+	deniedFile.Secrets[0].Kind = api.KindFile
 	cases := []struct {
 		name   string
 		client string
 		req    api.SecretsRequest
 	}{
 		{"totp secret as a plain secret", "laptop", secretsRequest("NPM_OTP", "npm-otp")},
+		{"totp secret as a file", "laptop", asFile},
+		{"a file in a variable of the deny list", "laptop", deniedFile},
 		{"a plain secret as totp", "laptop", totpRequest("DB", "db-password")},
 		{"two codes", "laptop", two},
 		{"another client", "ci", totpRequest("NPM_OTP", "only-laptop")},

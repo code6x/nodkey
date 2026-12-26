@@ -946,7 +946,7 @@ func TestKeyWindow(t *testing.T) {
 	}
 }
 
-// TestSecretRefKind: "kind" is optional. "totp" is the only kind; any
+// TestSecretRefKind: "kind" is optional. "totp" and "file" are the kinds; any
 // other value, a null, a number and two kinds are refused. A SecretRef
 // with no kind is written with no "kind" field, as before.
 func TestSecretRefKind(t *testing.T) {
@@ -954,8 +954,12 @@ func TestSecretRefKind(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"var":"A","name":"a","kind":"totp"}`), &r); err != nil || r.Kind != KindTOTP {
 		t.Errorf("kind totp: %+v, %v", r, err)
 	}
+	if err := json.Unmarshal([]byte(`{"var":"A","name":"a","kind":"file"}`), &r); err != nil || r.Kind != KindFile {
+		t.Errorf("kind file: %+v, %v", r, err)
+	}
 	for _, bad := range []string{
 		`{"var":"A","name":"a","kind":"TOTP"}`,
+		`{"var":"A","name":"a","kind":"File"}`,
 		`{"var":"A","name":"a","kind":""}`,
 		`{"var":"A","name":"a","kind":"password"}`,
 		`{"var":"A","name":"a","kind":null}`,

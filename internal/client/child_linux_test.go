@@ -35,6 +35,9 @@ const (
 	childAddr = "NODKEY_TEST_CHILD_BROKER"     // the broker's address
 	childPin  = "NODKEY_TEST_CHILD_BROKER_PIN" // the pin of the broker's key
 	childKey  = "NODKEY_TEST_CHILD_KEY"        // the client's key file
+	// childCannotHide makes notDumpable fail, and say how many files of
+	// --secret-file are open then.
+	childCannotHide = "NODKEY_TEST_CHILD_CANNOT_HIDE"
 )
 
 // helperArg is the first argument of the test binary when it runs as the
@@ -79,12 +82,16 @@ func childLoad(string) (*Broker, error) {
 // childRun runs nodkey run as Run does, with the real signals and the real
 // execve, but with the key file and the broker of the test (childLoad).
 func childRun(args []string) int {
+	hide := notDumpable
+	if os.Getenv(childCannotHide) != "" {
+		hide = func() error { return fmt.Errorf("test: %d files in memory", memFDs("self")) }
+	}
 	r := runner{
 		load:        childLoad,
 		configPath:  func() (string, error) { return "test", nil },
 		environ:     os.Environ,
 		exec:        checkedExec,
-		notDumpable: notDumpable,
+		notDumpable: hide,
 		masked:      runMasked,
 		terminal:    onTerminal,
 	}

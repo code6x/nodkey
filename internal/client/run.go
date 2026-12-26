@@ -39,7 +39,7 @@ const (
 )
 
 // runUsage is the help of nodkey run.
-const runUsage = `Usage: nodkey run [--secret VAR=NAME]... [--totp VAR=NAME] [--grant-token FILE] [--reason TEXT] [--mask | --no-mask] [--config FILE] -- COMMAND [ARGS...]
+const runUsage = `Usage: nodkey run [--secret VAR=NAME]... [--secret-file VAR=NAME]... [--totp VAR=NAME] [--grant-token FILE] [--reason TEXT] [--mask | --no-mask] [--config FILE] -- COMMAND [ARGS...]
 
 Ask the broker for secrets, and wait until a person approves the request
 on the phone. Then run COMMAND, with the value of the secret NAME in the
@@ -53,6 +53,13 @@ environment variable VAR. nodkey never prints a value.
                      secret KEY of a project of the broker, or PROJECT/ID
                      for the secret of that project with the ID (a UUID),
                      also when its key is not a valid name.
+  --secret-file VAR=NAME
+                     as --secret, but VAR gets the path of a private,
+                     read-only file in memory that holds the value, for a
+                     tool that wants a file, such as KUBECONFIG. The file
+                     is gone when COMMAND and the programs that it started
+                     have ended; it is never on the disk. Linux only. Each
+                     one counts as one of the 32 secrets.
   --totp VAR=NAME    the current TOTP code of the secret NAME, a secret of
                      the broker with totp = true, such as a code for
                      "npm publish --otp". The broker makes the code; the
@@ -245,13 +252,22 @@ func (r runner) run(ctx context.Context, args []string, w io.Writer, beforeExec 
 	if err := r.notDumpable(); err != nil {
 		return fail(stderr, exitUnavailable, "cannot mark nodkey as not dumpable: "+err.Error())
 	}
+	// Make the files of --secret-file, still empty, before anyone is asked:
+	// on a system that cannot, there is no tap. Never do it before
+	// notDumpable: until then, another process of the user can open the
+	// file through /proc/PID/fd and keep it open.
+	files, err := newSecretFiles(o.secrets)
+	if err != nil {
+		return fail(stderr, exitUnavailable, err.Error())
+	}
+	defer files.close()
 	// A request with a token is never sent again (postWith sends once).
 	ans, err := postWith[api.SecretsAnswer](ctx, b, api.PathSecrets, body, func(code string) {
 		_, _ = fmt.Fprintf(stderr, "nodkey: waiting for approval (request %s)\n", code)
 	}, hdr)
 	if err != nil {
 		if ctx.Err() == nil {
-			err = totpHint(err, o.secrets)
+			err = kindHint(err, o.secrets)
 		}
 		return requestFailed(ctx, stderr, err)
 	}
@@ -264,7 +280,7 @@ func (r runner) run(ctx context.Context, args []string, w io.Writer, beforeExec 
 		}
 		return fail(stderr, exitUnavailable, err.Error())
 	}
-	envv, err := commandEnv(env, o.secrets, ans)
+	envv, err := commandEnv(env, o.secrets, ans, files)
 	switch {
 	case err != nil:
 	case r.fixedConfig:
@@ -279,9 +295,7 @@ func (r runner) run(ctx context.Context, args []string, w io.Writer, beforeExec 
 	mask := o.mask || (!o.noMask && !r.terminal())
 	var values [][]byte
 	if err == nil && mask {
-		for _, s := range ans.Secrets {
-			values = append(values, bytes.Clone(s.Value))
-		}
+		values = files.maskValues(ans)
 	}
 	defer func() {
 		for _, v := range values {
@@ -290,13 +304,16 @@ func (r runner) run(ctx context.Context, args []string, w io.Writer, beforeExec 
 	}()
 	ans.Clear() // best effort: envv holds the values as Go strings
 	if err != nil {
-		// The person approved, and the broker sent a wrong answer: as for
-		// an answer that is not valid.
+		// The person approved, and the broker sent a wrong answer, as for
+		// an answer that is not valid; or a file in memory failed.
 		return fail(stderr, exitUnavailable, err.Error())
 	}
 	beforeExec()
 	if ctx.Err() != nil {
 		return cancelled(ctx, stderr)
+	}
+	if err := files.inherit(); err != nil {
+		return fail(stderr, exitUnavailable, err.Error())
 	}
 	if mask {
 		return r.masked(path, o.command, envv, values, stderr)
@@ -429,7 +446,7 @@ type runOptions struct {
 }
 
 // parseArgs reads the arguments of nodkey run: the options, "--", and the
-// command. Options are --secret VAR=NAME, which may repeat, --mask, --no-mask, and --reason
+// command. Options are --secret and --secret-file VAR=NAME, which may repeat, --mask, --no-mask, and --reason
 // TEXT, each also with one dash and with "=" before the value, as the flag
 // package reads them. The command must come after "--", so that its own
 // options are never read as options of nodkey run.
@@ -451,13 +468,13 @@ func parseArgs(args []string) (*runOptions, error) {
 			case len(o.command) == 0:
 				return nil, errors.New(`no command after "--"`)
 			case len(o.secrets) == 0:
-				return nil, errors.New("give at least one --secret VAR=NAME or --totp VAR=NAME")
+				return nil, errors.New("give at least one --secret VAR=NAME, --secret-file VAR=NAME or --totp VAR=NAME")
 			}
 			return o, nil
 		}
 		name, value, hasValue := splitOption(arg)
 		switch name {
-		case "secret", "totp", "reason", "grant-token", "config":
+		case "secret", "secret-file", "totp", "reason", "grant-token", "config":
 		case "mask":
 			switch {
 			case hasValue:
@@ -532,11 +549,14 @@ func parseArgs(args []string) (*runOptions, error) {
 			hasTOTP = true
 			ref.Kind = api.KindTOTP
 		}
+		if name == "secret-file" {
+			ref.Kind = api.KindFile
+		}
 		switch {
 		case vars[ref.Var]:
 			return nil, fmt.Errorf("--%s: the variable %s is given twice", name, ref.Var)
 		case len(o.secrets) == api.MaxSecrets:
-			return nil, fmt.Errorf("at most %d --secret and --totp options", api.MaxSecrets)
+			return nil, fmt.Errorf("at most %d --secret, --secret-file and --totp options", api.MaxSecrets)
 		}
 		vars[ref.Var] = true
 		o.secrets = append(o.secrets, ref)
@@ -545,18 +565,27 @@ func parseArgs(args []string) (*runOptions, error) {
 		`nodkey run --secret GH_TOKEN=github-token -- gh release create v1.2.0`)
 }
 
-// totpHint adds a hint to the 400 answer of a request with --totp: a
-// broker older than --totp refuses the field "kind" (DESIGN.md section 5,
-// "TOTP codes"). Any other error is returned as it is.
-func totpHint(err error, refs []api.SecretRef) error {
+// kindHint adds a hint to the 400 answer of a request with --totp or
+// --secret-file: a broker older than the option refuses the field "kind"
+// or its value (DESIGN.md section 5). Any other error is returned as it is.
+func kindHint(err error, refs []api.SecretRef) error {
 	var e *Error
-	if !errors.As(err, &e) || e.Status != http.StatusBadRequest ||
-		!slices.ContainsFunc(refs, func(r api.SecretRef) bool { return r.Kind == api.KindTOTP }) {
+	if !errors.As(err, &e) || e.Status != http.StatusBadRequest {
 		return err
 	}
+	has := func(kind string) bool {
+		return slices.ContainsFunc(refs, func(r api.SecretRef) bool { return r.Kind == kind })
+	}
 	c := *e
-	c.text += "; --totp needs a broker that hands out TOTP codes: " +
-		"if the broker is older than this client, update it (docs/setup.md, section 2)"
+	switch {
+	case has(api.KindFile):
+		c.text += "; --secret-file needs a broker that knows it: "
+	case has(api.KindTOTP):
+		c.text += "; --totp needs a broker that hands out TOTP codes: "
+	default:
+		return err
+	}
+	c.text += "if the broker is older than this client, update it (docs/setup.md, section 2)"
 	return &c
 }
 
@@ -573,7 +602,7 @@ func splitOption(arg string) (name, value string, hasValue bool) {
 	return strings.Cut(s, "=")
 }
 
-// parseSecret reads the value of --secret or --totp (opt): VAR=NAME. A
+// parseSecret reads the value of --secret, --secret-file or --totp (opt): VAR=NAME. A
 // TOTP code is never a project secret, so --totp takes only NAME.
 func parseSecret(opt, value string) (api.SecretRef, error) {
 	v, name, ok := strings.Cut(value, "=")
@@ -581,6 +610,8 @@ func parseSecret(opt, value string) (api.SecretRef, error) {
 	switch {
 	case !ok && opt == "totp":
 		return api.SecretRef{}, errors.New("--totp needs VAR=NAME, such as NPM_OTP=npm-otp")
+	case !ok && opt == "secret-file":
+		return api.SecretRef{}, errors.New("--secret-file needs VAR=NAME, such as KUBECONFIG=kubeconfig")
 	case !ok:
 		return api.SecretRef{}, errors.New("--secret needs VAR=NAME, such as GH_TOKEN=github-token")
 	case !api.ValidVar(v):
@@ -594,8 +625,8 @@ func parseSecret(opt, value string) (api.SecretRef, error) {
 	case opt == "totp" && !grantNamePattern.MatchString(name):
 		return api.SecretRef{}, fmt.Errorf("--totp %s=...: the secret name must be NAME, %s", v, grantNameRule)
 	case len(name) > api.MaxSecretName || !validSecretName(name):
-		return api.SecretRef{}, fmt.Errorf("--secret %s=...: the secret name must be NAME or PROJECT/KEY, "+
-			"each part %s", v, grantNameRule)
+		return api.SecretRef{}, fmt.Errorf("--%s %s=...: the secret name must be NAME or PROJECT/KEY, "+
+			"each part %s", opt, v, grantNameRule)
 	}
 	return api.SecretRef{Var: v, Name: name}, nil
 }
@@ -737,14 +768,15 @@ func encodeRequest(req api.SecretsRequest) ([]byte, error) {
 // commandEnv checks the broker's answer against the request, and returns
 // the environment for the command: env without the variables of secrets,
 // and then each variable with its value, in the order of secrets. So a
-// value replaces a variable of the same name.
+// value replaces a variable of the same name. For a --secret-file, the
+// value goes into its file of files, and the variable gets the path.
 //
 // The answer must have exactly one value for each variable, in the same
 // order and with the same names, each 1 byte to api.MaxValue bytes,
 // without a NUL byte (the environment cannot hold one), and at most
 // api.MaxValues bytes together. Otherwise the command must not run. An
 // error never holds a value, or a name from the answer.
-func commandEnv(env []string, secrets []api.SecretRef, ans *api.SecretsAnswer) ([]string, error) {
+func commandEnv(env []string, secrets []api.SecretRef, ans *api.SecretsAnswer, files secretFiles) ([]string, error) {
 	if len(ans.Secrets) != len(secrets) {
 		return nil, fmt.Errorf("the answer of the broker has %d values for %d variables",
 			len(ans.Secrets), len(secrets))
@@ -764,6 +796,10 @@ func commandEnv(env []string, secrets []api.SecretRef, ans *api.SecretsAnswer) (
 			return nil, fmt.Errorf("the answer of the broker has a value with a NUL byte for %s", want)
 		}
 	}
+	shown, err := files.fill(ans)
+	if err != nil {
+		return nil, err
+	}
 	drop := make(map[string]bool, len(secrets))
 	for _, s := range secrets {
 		drop[s.Var] = true
@@ -774,7 +810,7 @@ func commandEnv(env []string, secrets []api.SecretRef, ans *api.SecretsAnswer) (
 			out = append(out, kv)
 		}
 	}
-	for _, s := range ans.Secrets {
+	for _, s := range shown.Secrets {
 		out = append(out, s.Var+"="+string(s.Value))
 	}
 	return out, nil

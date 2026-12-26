@@ -64,7 +64,7 @@ access to another machine and asks a person before each use.
    broker refuses a list where two names share one key.
 5. **No value in the agent's output by accident.** nodkey has no command
    that prints a secret. Values go only into the environment of the one
-   command.
+   command, or into a private file in memory for it (T65).
 6. **A record.** Every request and decision is in a hash-chained log, and
    nothing is approved unless its record is on disk first. A grant from an
    "Approve N min" tap starts only after its decision is on disk.
@@ -74,9 +74,10 @@ access to another machine and asks a person before each use.
 Read this part carefully. These are real limits.
 
 1. **After approval, the secret is on the agent machine.** It is in the
-   environment of the command. The command runs as the agent's user, so a
-   hostile agent can read it from that process while it runs (for example
-   from `/proc/PID/environ`); it needs no root. It can also ask for it with
+   environment of the command, or in a file in its memory (T65). The
+   command runs as the agent's user, so a hostile agent can read it from
+   that process while it runs (for example from `/proc/PID/environ`); it
+   needs no root. It can also ask for it with
    a command that prints it. The message shows the command, but the
    command is claimed and a script can hide what it does. nodkey limits
    *when* and *which* secret; it does not stop a hostile agent from
@@ -476,7 +477,8 @@ Risk that remains: real; outside nodkey.
 **T14. The agent keeps a secret after approval.** See section 5, item 1.
 With `--no-mask` (and by default on a terminal), `nodkey run` itself
 keeps no value: it replaces itself with the command (`execve`), so the
-value is only in the environment of the command. When it masks the
+value is only in the environment of the command, or in its file in memory
+(`--secret-file`, T65). When it masks the
 output (the default), it holds the values while the command runs, to
 mask them, and stays not dumpable. Before it asks, it marks itself not
 dumpable, so it writes no core dump while it holds the values, also when
@@ -2712,6 +2714,33 @@ decides what arrives together, so it can put a login that it wants to hide
 between harmless ones. So the key is off by default. Keep it off where one
 key opens hosts of a very different weight, or give those hosts a key of
 their own.
+
+**T65. A secret in a file is read by another program, or stays on the
+machine.**
+`nodkey run --secret-file` gives the command a file with the value
+(DESIGN.md section 5, "Secrets as files"). A usual temporary file would be
+open to each process of the user, would survive a crash, and could reach a
+backup.
+What nodkey does:
+- **The file is in memory and has no name** (`memfd`). No process finds it
+  in a directory. It is sealed, so no process can change what the command
+  reads. nodkey makes it only after it marked itself as not dumpable, so no
+  other process can open it early and wait for the value.
+- **Nothing is left** after a crash or `kill -9`: the kernel frees the file
+  when the last process that holds it ends.
+- **It never falls back to the disk.** A system without such a file gets an
+  error before anyone is asked.
+- **The message says it**: `as: KUBECONFIG (file)`. It is claimed, as the
+  command line is: a client can say one and do the other. The value and the
+  client are the same in both cases.
+What nodkey does not do:
+- Hide the file from the agent. The agent runs as the same user, so it can
+  open `/proc/PID/fd/N` of the command while it runs, as it can read its
+  environment (section 5, item 1). The command can copy the file.
+- Mask a part of the file. A tool that prints one line of it shows that
+  line to the agent.
+- Keep the file out of swap, as for all memory of the command.
+Risk that remains: as for a secret in a variable.
 
 ## 7. Assumptions
 
