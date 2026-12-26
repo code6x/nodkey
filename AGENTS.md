@@ -3,11 +3,11 @@
 nodkey lets an AI coding agent use a secret or an SSH key only after a
 person approves that one request on a phone. nodkey never puts the
 secret into the agent's chat: the value goes only into the environment
-of the one approved command, on the agent machine, and an SSH private
-key never leaves the broker (the client gets only a signature). The
+of the one approved command, or with `--secret-file` into a private file in
+memory for it, on the agent machine, and an SSH private key never leaves the broker (the client gets only a signature). The
 agent writes that command, so a bad command can still print or send the
-value, and the agent can read it from the command's environment while
-it runs (THREAT-MODEL.md section 5). Read [DESIGN.md](DESIGN.md) and
+value, and the agent can read it from the command's environment or file
+while it runs (THREAT-MODEL.md section 5). Read [DESIGN.md](DESIGN.md) and
 [THREAT-MODEL.md](THREAT-MODEL.md) before you change code. They are the
 rules the code must follow.
 
@@ -30,7 +30,7 @@ Planned. Each v1 issue adds its part.
   runs it through `.github/workflows/verify-release.yml` on the files of
   the draft, before it publishes (docs/releasing.md "The verify gate").
 - `cmd/nodkey/` - the one binary. Subcommands: `broker`, `try`, `run`,
-  `ssh-agent`, `ssh-grant`, `preapprove`, `agent-browser-plugin`, `keygen`,
+  `ssh-agent`, `ssh-grant`, `preapprove`, `agent-browser-plugin`, `keygen`, `pair`,
   `audit verify`, `update`, `version`, `doctor`.
   `nodkey broker` starts the broker's parts in a fixed order, and stops
   them in a fixed order (DESIGN.md section 15). Its tests run it in a
@@ -49,6 +49,8 @@ Planned. Each v1 issue adds its part.
     section 10).
   - `internal/grantkey/` - the token of a standing grant: make, parse,
     hash, and hide it in every format (DESIGN.md section 8).
+  - `internal/pair/` - the one-time code and the proofs of a pairing:
+    `nodkey broker pair` and `nodkey pair` (DESIGN.md section 10).
   - `internal/totp/` - TOTP codes made on the broker (RFC 6238) from the
     `login.totp` field of a Bitwarden item (DESIGN.md section 21).
   - `internal/loginmatch/` - the page URL of a website login and
