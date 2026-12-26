@@ -104,9 +104,10 @@ Planned. Each v1 issue adds its part.
   `contrib_pullgate_host_linux_test.go` and
   `contrib_pullgate_moved_linux_test.go`, at the root of the module, and
   `contrib/pullgate/test/ci.sh`, which runs `pullgate bootstrap --recipe`
-  in a container with systemd. The release packs it (not `test/`) as
-  `sealtap_VERSION_pullgate.tar.gz`; `scripts/release-check/recipe.sh`
-  checks it.
+  in a container with systemd. With `move`, it runs the block of
+  docs/setup.md for a broker host of nodkey, so change both together. The
+  release packs it (not `test/`) as `sealtap_VERSION_pullgate.tar.gz`;
+  `scripts/release-check/recipe.sh` checks it.
 - `contrib/ansible/` - the Ansible recipe: the role `roles/sealtap` (broker
   or agent side), the playbooks `broker-host.yml` and `agent-host.yml`
   for a data file, `check-data`, and `build.sh`, which makes the recipe

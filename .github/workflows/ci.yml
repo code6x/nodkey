@@ -86,7 +86,7 @@ jobs:
           # The scripts of the pullgate recipe source lib.sh from their own
           # directory.
           (cd contrib/pullgate && "$dir/shellcheck-${SHELLCHECK_VERSION}/shellcheck" --shell=sh -x -- *.sh)
-          "$dir/shellcheck-${SHELLCHECK_VERSION}/shellcheck" --shell=sh contrib/pullgate/test/ci.sh contrib/pullgate/test/inside.sh contrib/pullgate/test/takeover.sh contrib/pullgate/test/newhost.sh contrib/pullgate/test/fake-gh.sh contrib/pullgate/test/fake-gh-setup.sh
+          "$dir/shellcheck-${SHELLCHECK_VERSION}/shellcheck" --shell=sh contrib/pullgate/test/ci.sh contrib/pullgate/test/inside.sh contrib/pullgate/test/takeover.sh contrib/pullgate/test/newhost.sh contrib/pullgate/test/move.sh contrib/pullgate/test/fake-gh.sh contrib/pullgate/test/fake-gh-setup.sh
           "$dir/shellcheck-${SHELLCHECK_VERSION}/shellcheck" --shell=sh contrib/ansible/build.sh contrib/ansible/test/ci.sh contrib/ansible/test/sign-setup.sh contrib/ansible/test/test-cert.sh contrib/ansible/test/local-github.sh
           "$dir/shellcheck-${SHELLCHECK_VERSION}/shellcheck" --shell=sh contrib/seal/sealtap-seal test/e2e/testdata/setup/test.sh test/e2e/testdata/sshd/entrypoint.sh
           # The release build and the checks of the Release check workflow.
@@ -134,19 +134,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      # Two old releases with a Sigstore bundle: the test installs OLD from
-      # GitHub and updates it to NEXT, with every check. They do not change
+      # A real release of nodkey, the old name of sealtap: its role sets up
+      # the two hosts that the role of this commit moves. It does not change
       # with a new release: the rest of the test uses a build of this
       # commit, because CI tests this commit, and does not depend on which
       # releases are published.
-      ANSIBLE_TEST_OLD: 0.6.0
-      ANSIBLE_TEST_NEXT: 0.7.0
+      ANSIBLE_TEST_OLD: 0.14.0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # The test takes the install.sh and the unit of the two old
-          # releases from their tags.
+          # The test builds the last nodkey, 0.15.1, from its commit.
           fetch-depth: 0
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -167,15 +165,16 @@ jobs:
           ansible-lint --strict --profile production .
       - name: Build a test release
         # The one build of the release files, as a version that is never
-        # published.
-        run: sh scripts/build-release.sh 9.9.9 "${RUNNER_TEMP}/dist"
+        # published. "sealtap setup move --back" works only with 0.16.X.
+        run: sh scripts/build-release.sh 0.16.99 "${RUNNER_TEMP}/dist"
       - name: The role in a Debian container with systemd
         # contrib/ansible/test/ci.sh: both sides, a second run with no
         # change, the unit of this commit, a wrong SHA-256, a build that
-        # the real gh refuses, an older version, two real releases, and the
-        # SSH keys of the broker, with a broker that signs an SSH login. It
-        # removes the containers and the image.
-        run: sh contrib/ansible/test/ci.sh "${RUNNER_TEMP}/dist" 9.9.9 "$ANSIBLE_TEST_OLD" "$ANSIBLE_TEST_NEXT"
+        # the real gh refuses, an older version, the SSH keys of the broker,
+        # with a broker that signs an SSH login, and the move of a broker
+        # host and of an agent machine from nodkey, and back. It removes the
+        # containers and the image.
+        run: sh contrib/ansible/test/ci.sh "${RUNNER_TEMP}/dist" 0.16.99 "$ANSIBLE_TEST_OLD"
 
   pullgate-recipe:
     name: pullgate recipe
@@ -201,31 +200,60 @@ jobs:
         # each data repo is applied. It removes the container and the image.
         run: sh contrib/pullgate/test/ci.sh "${RUNNER_TEMP}/dist" 1.2.3
 
+  pullgate-move:
+    name: pullgate recipe on a host of nodkey
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The test needs the tag of nodkey 0.14.0, and builds the last
+          # nodkey, 0.15.1, from its commit.
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: The block of docs/setup.md in a Debian container with systemd
+        # contrib/pullgate/test/ci.sh with move (move.sh): the real recipe of
+        # nodkey 0.14.0 sets up both instances, then the block of
+        # docs/setup.md section 13 moves the host to sealtap, a commit of
+        # each repo is applied, and the host goes back. The build has the
+        # version of the block. The attestations are fake.
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^V=\([0-9.]*\)$/\1/p' docs/setup.md)
+          sh scripts/build-release.sh "$version" "${RUNNER_TEMP}/dist"
+          sh contrib/pullgate/test/ci.sh "${RUNNER_TEMP}/dist" "$version" move
+
   pullgate-takeover:
     name: pullgate recipe takeover (${{ matrix.old }})
     # These legs do the real check of the build attestation, so they need a
     # published release of the new version (TAKEOVER_NEW). To turn them
     # off, write false here. Then no leg shows that an Apply updates sealtap
-    # by itself, with the real check, and none takes over a host with 0.8.0,
-    # the oldest supported version: open an issue to turn them on again.
+    # by itself, with the real check, and none takes over a host with a real
+    # release of the oldest supported version: open an issue to turn them on
+    # again.
     # With pullgate-new-host off too, no leg shows that the install.sh of
     # this commit accepts a real attestation, only the verify gate of a
     # release does. The job pullgate-this-commit goes on without them.
-    if: true
+    # Off since the rename: this needs two published releases with the name
+    # sealtap. Turn it on after the release of 0.17.0.
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         # The oldest sealtap that the host instance takes over (NKH_OLDEST
-        # in contrib/pullgate/host-lib.sh), and a nearer release.
-        old: ["0.8.0", "0.12.0"]
+        # in contrib/pullgate/host-lib.sh). Later: a nearer release too.
+        old: ["0.16.0"]
     env:
       # A published release, newer than each old one: the first Apply gets
       # it from GitHub with "sealtap update" of the old sealtap. The scripts
       # and the Ansible recipe are those of a test build with its version.
       # Update it by hand after a release.
-      TAKEOVER_NEW: 0.13.0
+      TAKEOVER_NEW: 0.17.0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -253,7 +281,9 @@ jobs:
     # false here. Then no leg shows that the setup of a new host installs
     # sealtap by itself: open an issue to turn it on again. See
     # pullgate-takeover for what is lost with both off.
-    if: true
+    # Off since the rename: this needs a published release with the name
+    # sealtap. Turn it on after the release of 0.16.0.
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -261,7 +291,7 @@ jobs:
       # from GitHub with the install.sh of the role. The scripts and the
       # Ansible recipe are those of a test build with its version. Update
       # it by hand after a release, as TAKEOVER_NEW.
-      NEW_HOST_VERSION: 0.14.0
+      NEW_HOST_VERSION: 0.16.0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -292,29 +322,35 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The old side is a real release, with the real check.
-          - leg: takeover from 0.12.0
-            mode: 0.12.0
+          # The old side is a build of this commit too, put there by hand:
+          # no release has the name sealtap yet. After the release of
+          # 0.16.0, write mode: 0.16.0, for a real old side.
+          - leg: takeover from a build
+            mode: old-dist
           - leg: new host
             mode: new-host
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # The test takes the install.sh of the old release from its tag.
-          fetch-depth: 0
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - name: Build a test release
-        # A version that is never published.
-        run: sh scripts/build-release.sh 9.9.9 "${RUNNER_TEMP}/dist"
+      - name: Build two test releases
+        # Versions that are never published.
+        run: |
+          set -euo pipefail
+          sh scripts/build-release.sh 9.9.8 "${RUNNER_TEMP}/old-dist"
+          sh scripts/build-release.sh 9.9.9 "${RUNNER_TEMP}/dist"
       - name: The recipe in a Debian container with systemd
         # contrib/pullgate/test/ci.sh with fake-attestation (takeover.sh and
         # newhost.sh).
         env:
           MODE: ${{ matrix.mode }}
-        run: sh contrib/pullgate/test/ci.sh "${RUNNER_TEMP}/dist" 9.9.9 "$MODE" fake-attestation
+        run: |
+          set -euo pipefail
+          if [ "$MODE" = old-dist ]; then MODE=${RUNNER_TEMP}/old-dist; fi
+          sh contrib/pullgate/test/ci.sh "${RUNNER_TEMP}/dist" 9.9.9 "$MODE" fake-attestation
 
   vuln:
     runs-on: ubuntu-latest

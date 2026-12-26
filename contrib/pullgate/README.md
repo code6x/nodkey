@@ -97,13 +97,14 @@ sh contrib/pullgate/test/ci.sh /tmp/dist 1.2.3
 ```
 
 With a third argument OLD, `test/ci.sh` runs `test/takeover.sh`
-instead: the takeover of a host with sealtap OLD, set up by hand. The
-version of the test build must then be a published release, newer than
-OLD: the first Apply gets it from GitHub with `sealtap update` of OLD.
+instead: the takeover of a host with sealtap OLD, set up by hand. OLD is a
+published release, or the folder of a test build of it. The version of the
+test build must then be a published release, newer than OLD: the first Apply
+gets it from GitHub with `sealtap update` of OLD.
 
 ```sh
-sh scripts/build-release.sh 0.13.0 /tmp/dist
-sh contrib/pullgate/test/ci.sh /tmp/dist 0.13.0 0.8.0
+sh scripts/build-release.sh 0.17.0 /tmp/dist
+sh contrib/pullgate/test/ci.sh /tmp/dist 0.17.0 0.16.0
 ```
 
 With `new-host` as the third argument, it runs `test/newhost.sh`: a host
@@ -111,8 +112,8 @@ with no sealtap. The version must be a published release here too: the
 setup installs it from GitHub.
 
 ```sh
-sh scripts/build-release.sh 0.14.0 /tmp/dist
-sh contrib/pullgate/test/ci.sh /tmp/dist 0.14.0 new-host
+sh scripts/build-release.sh 0.16.0 /tmp/dist
+sh contrib/pullgate/test/ci.sh /tmp/dist 0.16.0 new-host
 ```
 
 With `fake-attestation` as the last argument, after OLD or `new-host`,
@@ -123,6 +124,17 @@ the attestation that passes there is a fake one; the two runs above do
 the real one.
 
 ```sh
+sh scripts/build-release.sh 9.9.8 /tmp/old
 sh scripts/build-release.sh 9.9.9 /tmp/dist
-sh contrib/pullgate/test/ci.sh /tmp/dist 9.9.9 0.12.0 fake-attestation
+sh contrib/pullgate/test/ci.sh /tmp/dist 9.9.9 /tmp/old fake-attestation
+```
+
+With `move` as the third argument, it runs `test/move.sh`: the real recipe
+of nodkey 0.14.0 sets up a host, and the block of docs/setup.md moves it to
+sealtap, and back. The version must be the one in the block. The attestations
+of the two recipes are fake there too.
+
+```sh
+sh scripts/build-release.sh 0.16.0 /tmp/dist
+sh contrib/pullgate/test/ci.sh /tmp/dist 0.16.0 move
 ```
