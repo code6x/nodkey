@@ -470,6 +470,10 @@ choose_version() {
 # the installed file is not checked.
 check_installed() {
 	installed=
+	replaces=
+	if [ -e "$target" ]; then
+		replaces=1
+	fi
 	if [ -f "$target" ] && [ -x "$target" ]; then
 		installed_out=$("$target" version </dev/null 2>/dev/null) || installed_out=
 		installed=${installed_out#sealtap }
@@ -712,7 +716,8 @@ print_restart() {
 	if done_out=$("$target" version </dev/null); then
 		say "Done. $target version says: $done_out"
 	fi
-	if print_move; then
+	# A sealtap that was here before can run already, next to nodkey.
+	if print_move && [ -z "$replaces" ]; then
 		return 0
 	fi
 	say "Restart what still runs the old version; this script restarts nothing:"

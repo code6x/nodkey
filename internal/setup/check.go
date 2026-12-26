@@ -127,7 +127,8 @@ func (h *Host) checkFolders() []Step {
 			s.State, s.Detail = Different, "cannot look at it"
 		case !fi.IsDir():
 			s.State, s.Detail = Different, "it is not a folder"
-			s.Fix = "look at what is there, move it away as root, then: " + strings.TrimPrefix(s.Fix, "as root: ")
+			s.Fix = "look at what is there: a link can lead to the live files of a broker. If it does, put that folder itself here. " +
+				"If nothing needs it, move it away as root, then: " + strings.TrimPrefix(s.Fix, "as root: ")
 		case fi.Mode().Perm() != f.mode:
 			s.State, s.Detail = Different, fmt.Sprintf("it has mode %04o, not %04o", fi.Mode().Perm(), f.mode)
 		default:

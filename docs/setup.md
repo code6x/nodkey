@@ -4933,17 +4933,19 @@ the config and the key load.
 Its folders, its user and its unit have the old name, and the move renames
 them. The nodkey broker runs until then. Before the move:
 
-1. The broker must run nodkey 0.15.x, and must have started once with it.
-   Else a restart ends all standing grants. If `nodkey version` says
-   an older one, run `nodkey update --version 0.15.0` and
-   `systemctl restart nodkey` first.
-2. With the pullgate recipe, pause each instance, such as with
+1. Run no Ansible role on this host before the move, neither the old one nor
+   the new one, and no setup of the pullgate recipe. The new ones make
+   folders, a user and a unit with the new names, next to the old ones, and
+   then the move refuses to begin.
+2. The broker must run nodkey 0.15.x, and must have started once with it. If
+   `nodkey version` says an older one, run `nodkey update --version 0.15.0`
+   and `systemctl restart nodkey` first. **This restart ends all grants**,
+   also the standing ones and the scheduled ones: a broker before 0.15 did
+   not write what 0.15 needs to bring them back. Approve again what you
+   still need. The move itself then keeps these grants.
+3. With the pullgate recipe, pause each instance, such as with
    `pullgate status nodkey-broker --pause`, and wait until no apply is in
    progress.
-3. With Ansible, do not run the old role on this host any more. After the
-   move, it would put the old unit back and start it. That stops sealtap,
-   and the old broker does not start either: every request is refused until
-   you run `systemctl start sealtap`.
 4. Run `sealtap setup move --check` as root, and fix what it names. It
    also checks the whole audit log with the journal. If it says that an open
    line does not match, and you know why, such as a power cut, add
@@ -4956,7 +4958,9 @@ Then run the move, as root:
 sealtap setup move
 ```
 
-It stops the broker of nodkey, renames `/etc/nodkey`, `/var/lib/nodkey`, the
+It looks at everything again before it stops the broker, so when something
+stands in the way, it says so and changes nothing. Then it stops the broker
+of nodkey, renames `/etc/nodkey`, `/var/lib/nodkey`, the
 user and the unit with its drop-ins, starts `sealtap.service`, and checks the
 audit log again. The old names of the folders and of the program stay as
 links, and `nodkey.service` is masked, so it cannot start.
@@ -4976,7 +4980,18 @@ pre-approvals, as at each restart.
 **When it stopped in the middle**, such as after a power cut, run
 `sealtap setup move` again. It goes on where it stopped. Until then, no
 broker runs, also after a restart of the machine, and nothing is lost.
-`sealtap doctor broker` says so too. Two brokers never run at once.
+`sealtap doctor broker`, as root, says so too. Two brokers never run at once.
+
+A power cut can take the last lines of the journal. Then the move stops at the
+check of the audit log, because the last entry has no anchor. In this case,
+as root:
+
+1. Run `sealtap setup move --back`. The broker of nodkey runs again.
+2. Run `sealtap setup move --check`. It says that the open line of this
+   start does not match. See the line with
+   `journalctl -u nodkey -u sealtap -o cat | grep "audit open"`.
+3. If the power cut is the reason, run the move with the head of that line:
+   `sealtap setup move --accept-open SEQ:HASH`.
 
 After the move, check the host, and make one request from a client:
 
@@ -4987,6 +5002,45 @@ sealtap doctor broker
 With pullgate, the instances stay paused, because their recipe is the one
 of nodkey. Set them up again with the recipe of sealtap before you resume
 them.
+
+**After the move, run no old Ansible role and no old recipe on this host.**
+The role of 0.15.0 stops at the program, because `/usr/local/bin/nodkey` is a
+link now, and changes nothing. But if something puts `nodkey.service` back
+and starts it, that stops sealtap. On most systems, the old unit does not
+start either: the user `nodkey` is gone, or systemd refuses
+`/var/lib/nodkey`, which is a link now (exit code 238). Then every request is
+refused, and nothing is lost. On Ubuntu 24.04, the old unit can run, when
+there is a user `nodkey` again: then it is the only broker, but without your
+drop-ins, and the files in `/var/lib/sealtap` belong to that user until
+sealtap starts again.
+`sealtap doctor broker` says that the old unit is there again. Find out what
+put it back, and stop that. Then, as root:
+
+```sh
+systemctl disable --now nodkey.service
+mv /etc/systemd/system/nodkey.service /root/
+systemctl mask nodkey.service
+systemctl start sealtap.service
+```
+
+If there is a folder `/etc/systemd/system/nodkey.service.d` too, move it away
+in the same way. Never remove `/etc/sealtap` or `/var/lib/sealtap`: they have
+the live config, the keys and the audit log.
+
+An old role can also make the user `nodkey` again, with another user ID.
+sealtap does not use it, but `--back` refuses to start as long as it is
+there. Start sealtap first, as above: that takes back its files in
+`/var/lib/sealtap`. Then look at what this user has, and remove it, as root:
+
+```sh
+ps -u nodkey
+find / -xdev -user nodkey
+userdel nodkey
+```
+
+Never use `userdel -r` here. The home directory of this user is
+`/var/lib/nodkey`, a link to the live files. If `getent group nodkey` still
+prints a line, run `groupdel nodkey` too.
 
 #### Going back
 
@@ -4999,7 +5053,9 @@ sealtap setup move --back
 
 It puts every name and every old file back. On the broker host, it stops
 sealtap first, and starts the broker of nodkey at the end. The audit log
-goes on, with the entries that sealtap wrote.
+goes on, with the entries that sealtap wrote. If you changed the unit or a
+drop-in after the move, the change stays, with the old names. When something
+stands in the way, the command says so before it stops sealtap.
 
 It refuses after an update to a newer sealtap than the one that made the
 move: nodkey may not know what that one wrote, and then all grants end.

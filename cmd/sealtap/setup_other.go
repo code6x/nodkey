@@ -11,3 +11,5 @@ import (
 var errNotLinux = errors.New("the broker runs on Linux only")
 
 func runAs(setup.User, string, []string, string, []string) ([]byte, error) { return nil, errNotLinux }
+
+func syncDisks() {}

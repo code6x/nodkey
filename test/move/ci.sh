@@ -1,6 +1,6 @@
 #!/bin/sh
-# ci.sh tests sealtap setup move end to end, in a Debian 13 container with
-# systemd and a real broker of nodkey 0.15.0: with encrypted credentials, a
+# ci.sh tests sealtap setup move end to end, in a container with systemd
+# and a real broker of nodkey 0.15.0: with encrypted credentials, a
 # drop-in, a standing grant and an audit log with its anchors in the
 # journal (host.sh has the parts):
 #
@@ -8,10 +8,16 @@
 #   - the move: the pin, the grant, the sandbox and the audit chain hold;
 #   - the old unit, started by hand, never runs next to the new broker;
 #   - --back: the old broker runs with its data;
+#   - what the Ansible role of nodkey 0.15.0 does, in the middle of the
+#     move: a new user nodkey stands in the way of --back, and --back says so
+#     while the new broker still runs;
 #   - a kill at each step, of the move and of --back, also with a restart
 #     of the machine after it; then the same command goes on.
 #
-#   sh test/move/ci.sh
+#   sh test/move/ci.sh [IMAGE]
+#
+# IMAGE is the base image, such as debian:bookworm-slim or ubuntu:24.04. It
+# needs apt. Without it, the test uses the Debian 13 of the Dockerfile.
 #
 # It builds nodkey 0.15.0 from its last commit, so the checkout needs that
 # commit, and sealtap 0.16.0 from the files that are here. It needs Go,
@@ -21,6 +27,11 @@
 
 set -eu
 
+if [ $# -gt 1 ]; then
+	echo 'ci.sh: give at most one base image, such as: sh test/move/ci.sh ubuntu:24.04 (exit 64)' >&2
+	exit 64
+fi
+base=${1:-}
 old_commit=2e84a4f7898ef5c94dc608094896eb1e3e9b8e52
 cd "$(dirname "$0")/../.."
 work=$(mktemp -d)
@@ -44,7 +55,7 @@ git archive "$old_commit" | tar -xf - -C "$work/old"
 (cd "$work/old" && CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags '-X main.version=0.15.0' -o "$work/bin/nodkey" ./cmd/nodkey)
 CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags '-X main.version=0.16.0' -o "$work/bin/sealtap" ./cmd/sealtap
 
-docker build -q -t "$image" test/move >/dev/null
+docker build -q -t "$image" ${base:+--build-arg "base=$base"} test/move >/dev/null
 # wait_boot: wait for the systemd of the container.
 wait_boot() {
 	state=''
@@ -96,6 +107,11 @@ for step in program start unit user folders audit stop keep; do
 		;;
 	esac
 done
+host back
+host grant
+host kill move start 0
+host role
+host moved
 host back
 for delay in 0.05 0.2 0.5 1; do
 	host kill move stop "$delay"

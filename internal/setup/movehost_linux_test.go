@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -43,8 +44,9 @@ type fakeBroker struct {
 	unit     string
 	exe      string
 	log      *audit.Logger
-	stopping int // looks until it is off
-	starting int // looks until it is ready
+	text     string // the unit and its drop-ins at its start
+	stopping int    // looks until it is off
+	starting int    // looks until it is ready
 }
 
 // moveHost is a machine with nodkey 0.15.0 and its broker, in a folder,
@@ -54,6 +56,7 @@ type moveHost struct {
 	*fakeHost
 	loaded  map[string]fakeUnit
 	brokers map[string]*fakeBroker
+	loops   map[string]bool          // units that failed, and that Restart= starts again and again
 	journal map[string]*bytes.Buffer // the journal of each unit
 	order   []string                 // the lines of all units: "UNIT LINE"
 	procs   []Process                // other processes
@@ -64,6 +67,17 @@ type moveHost struct {
 	show    map[string]string // properties that systemctl show gets wrong
 	busy    bool              // usermod fails
 	after   func(what string) // each change of the move
+	onStop  func(unit string) // systemctl stop of a unit that runs
+	synced  []*disk           // what each sync wrote to the disk
+	changes []string          // the changes of the last during
+	// What a wrong status file has, if it is not "" or 0.
+	statusConfig, statusResult string
+	statusPID                  int
+	alone                      bool // only the move changes the machine, so rules looks at more
+	// systemd 255 follows a link for StateDirectory=. The versions before and
+	// after it that we know (252, 257, 259) refuse it.
+	follows bool
+	stateOf uint32 // the user ID that systemd gave the state folder to
 }
 
 // privateDir returns a new folder with no folder on the way that others can
@@ -99,8 +113,8 @@ func newMoveHost(t *testing.T) *moveHost {
 	if os.Getuid() == 0 {
 		t.Skip("the fake broker's user must not be root")
 	}
-	m := &moveHost{fakeHost: newHostIn(t, privateDir(t)), loaded: map[string]fakeUnit{}, brokers: map[string]*fakeBroker{},
-		journal: map[string]*bytes.Buffer{}, pid: 1000, show: map[string]string{}, mounts: "20 1 0:1 / / rw - ext4 /dev/sda1 rw\n"}
+	m := &moveHost{fakeHost: newHostIn(t, privateDir(t)), loaded: map[string]fakeUnit{}, brokers: map[string]*fakeBroker{}, loops: map[string]bool{},
+		journal: map[string]*bytes.Buffer{}, pid: 1000, alone: true, show: map[string]string{}, mounts: "20 1 0:1 / / rw - ext4 /dev/sda1 rw\n"}
 	h := m.Host
 	h.Version = "0.16.0"
 	uid, gid := strconv.Itoa(os.Getuid()), strconv.Itoa(os.Getgid())
@@ -119,7 +133,7 @@ func newMoveHost(t *testing.T) *moveHost {
 		return nil, fs.ErrNotExist
 	}
 	h.Run = m.run
-	h.MoveEnv = MoveEnv{Journal: m.readJournal, Processes: m.processes, Sleep: func(time.Duration) { m.tick() },
+	h.MoveEnv = MoveEnv{Journal: m.readJournal, Processes: m.processes, Sleep: func(time.Duration) { m.tick() }, Sync: func() { m.synced = append(m.synced, m.disk()) },
 		Installed: func(p string) (string, error) {
 			data, err := os.ReadFile(p) //nolint:gosec // G304: a file of the test.
 			return string(data), err
@@ -238,10 +252,14 @@ func (m *moveHost) load(unit string) fakeUnit {
 		return fakeUnit{state: "masked"}
 	}
 	u := fakeUnit{state: "loaded", path: path, text: m.read(path)}
-	files, _ := filepath.Glob(m.Root + path + ".d/*.conf")
-	for _, f := range files {
-		u.dropIns = append(u.dropIns, strings.TrimPrefix(f, m.Root))
-		u.text += "\n" + m.read(strings.TrimPrefix(f, m.Root))
+	for _, dir := range []string{unitsDir, "/run/systemd/system", "/usr/lib/systemd/system"} {
+		for _, name := range []string{unit, "service"} {
+			files, _ := filepath.Glob(m.Root + dir + "/" + name + ".d/*.conf")
+			for _, f := range files {
+				u.dropIns = append(u.dropIns, strings.TrimPrefix(f, m.Root))
+				u.text += "\n" + m.read(strings.TrimPrefix(f, m.Root))
+			}
+		}
 	}
 	return u
 }
@@ -254,6 +272,9 @@ func (m *moveHost) reload() {
 
 // tick is one look of the move at a unit.
 func (m *moveHost) tick() {
+	for unit := range m.loops {
+		_ = m.start(unit)
+	}
 	for unit, b := range m.brokers {
 		if b.stopping > 0 {
 			if b.stopping--; b.stopping == 0 {
@@ -270,6 +291,7 @@ func (m *moveHost) tick() {
 }
 
 func (m *moveHost) kill(unit string) {
+	delete(m.loops, unit)
 	if b := m.brokers[unit]; b != nil {
 		_ = b.log.Close()
 		delete(m.brokers, unit)
@@ -282,18 +304,39 @@ func (m *moveHost) status(b *fakeBroker) {
 	if err != nil {
 		m.t.Fatal(err)
 	}
+	pid, result := b.pid, "started"
+	if m.statusConfig != "" {
+		config = []byte(m.statusConfig)
+	}
+	if m.statusResult != "" {
+		result = m.statusResult
+	}
+	if m.statusPID != 0 {
+		pid = m.statusPID
+	}
 	sum := sha256.Sum256(config)
-	data, _ := json.Marshal(map[string]any{"pid": b.pid, "start": b.pid, "result": "started", "config_sha256": hex.EncodeToString(sum[:])})
+	data, _ := json.Marshal(map[string]any{"pid": pid, "start": b.pid, "result": result, "config_sha256": hex.EncodeToString(sum[:])})
 	m.write(oldState+"/reload-status.json", string(data)+"\n", 0o600)
 }
 
-// start starts the broker of a unit: with the text that systemd has
-// loaded, the user that is there, the audit log at its path, and its lock.
+// start starts the broker of a unit. When the program ends at once, systemd
+// starts it again later (Restart=on-failure).
 func (m *moveHost) start(unit string) error {
-	u := m.loaded[unit]
-	if u.state != "loaded" {
-		return errors.New("the unit is " + u.state)
+	if state := m.loaded[unit].state; state != "loaded" {
+		delete(m.loops, unit)
+		return errors.New("the unit is " + state)
 	}
+	err := m.exec(unit)
+	if m.loops[unit] = true; err == nil {
+		delete(m.loops, unit)
+	}
+	return err
+}
+
+// exec starts the program of a unit: with the text that systemd has loaded,
+// the user that is there, the audit log at its path, and its lock.
+func (m *moveHost) exec(unit string) error {
+	u := m.loaded[unit]
 	if m.brokers[unit] != nil {
 		return nil
 	}
@@ -307,8 +350,21 @@ func (m *moveHost) start(unit string) error {
 		}
 	}
 	name := strings.TrimSuffix(unit, ".service")
-	if _, found, err := m.passwd(name); err != nil || !found {
-		return errors.New("no user " + name)
+	user, found, err := m.passwd(name)
+	if err != nil || !found {
+		return errors.New("no user " + name + ": exit code 217")
+	}
+	switch dir := "/var/lib/" + name; {
+	case !m.exists(dir): // StateDirectory= makes it
+		if err := os.Mkdir(m.Root+dir, 0o700); err != nil {
+			return err
+		}
+	case !m.isDir(dir) && !m.follows:
+		return errors.New("StateDirectory= is a link: exit code 238")
+	}
+	m.stateOf = user.UID
+	if !m.exists("/etc/" + name + "/broker.toml") {
+		return errors.New("no config")
 	}
 	exe, err := filepath.EvalSymlinks(m.Root + "/usr/local/bin/" + name)
 	if err != nil {
@@ -324,7 +380,7 @@ func (m *moveHost) start(unit string) error {
 		return err
 	}
 	m.pid++
-	m.brokers[unit] = &fakeBroker{pid: m.pid, unit: unit, exe: exe, log: log, starting: 2}
+	m.brokers[unit] = &fakeBroker{pid: m.pid, unit: unit, exe: exe, log: log, text: u.text, starting: 2}
 	return nil
 }
 
@@ -378,12 +434,19 @@ func (m *moveHost) run(name string, args []string, in []byte) ([]byte, error) {
 	case "systemctl show":
 		return m.showUnit(unit, strings.TrimPrefix(args[1], "--property=")), nil
 	case "systemctl stop":
+		delete(m.loops, unit)
 		if b := m.brokers[unit]; b != nil {
 			b.stopping = 2
+			if m.onStop != nil {
+				m.onStop(unit)
+			}
 		}
 		return nil, nil
 	case "systemctl start":
-		return nil, m.start(unit)
+		if err := m.start(unit); err != nil && !m.loops[unit] {
+			return nil, err
+		}
+		return nil, nil // with --no-block, it does not wait
 	case "systemctl enable":
 		if m.loaded[unit].state != "loaded" {
 			return nil, errors.New("cannot enable")
@@ -391,19 +454,61 @@ func (m *moveHost) run(name string, args []string, in []byte) ([]byte, error) {
 		if !m.enabled(unit) {
 			m.link("../"+unit, multiUser+"/"+unit)
 		}
+		for _, alias := range m.aliases(unit) {
+			m.remove(alias)
+			m.link(unitsDir+"/"+unit, alias)
+		}
 		return nil, nil
 	case "systemctl disable":
 		m.remove(multiUser + "/" + unit)
+		for _, alias := range m.aliases(unit) {
+			m.remove(alias)
+		}
 		return nil, nil
 	case "usermod --login":
 		if len(args) != 5 || args[2] != "--home" || m.busy {
 			return nil, errors.New("wrong arguments")
 		}
+		m.holdsLock(name)
 		return nil, m.account("/etc/passwd", args[4], func(f []string) { f[0], f[5] = args[1], args[3] })
 	case "groupmod --new-name":
+		m.holdsLock(name)
 		return nil, m.account("/etc/group", args[2], func(f []string) { f[0] = args[1] })
 	}
 	return nil, errors.New("no such program: " + call)
+}
+
+// aliases returns the paths of the other names of a unit, from [Install].
+func (m *moveHost) aliases(unit string) []string {
+	var out []string
+	for _, s := range unitSettings(m.loaded[unit].text) {
+		if s.key == "[Install] Alias" {
+			out = append(out, unitsDir+"/"+s.value)
+		}
+	}
+	return out
+}
+
+// holdsLock checks that a program that the move starts now has the lock of
+// the setup: it goes on when the move is killed, and the next run must wait
+// for it.
+func (m *moveHost) holdsLock(name string) {
+	m.t.Helper()
+	fds, err := os.ReadDir("/proc/self/fd")
+	if err != nil {
+		m.t.Fatal(err)
+	}
+	for _, e := range fds {
+		// What a new program gets: a file without FD_CLOEXEC.
+		fd, err := strconv.Atoi(e.Name())
+		if target, lerr := os.Readlink("/proc/self/fd/" + e.Name()); err != nil || lerr != nil || target != m.Root+lockPath {
+			continue
+		}
+		if flags, _, errno := syscall.Syscall(syscall.SYS_FCNTL, uintptr(fd), syscall.F_GETFD, 0); errno == 0 && flags&syscall.FD_CLOEXEC == 0 {
+			return
+		}
+	}
+	m.t.Errorf("%s does not get the lock %s", name, lockPath)
 }
 
 func (m *moveHost) account(path, name string, change func(f []string)) error {
@@ -439,6 +544,9 @@ func (m *moveHost) showUnit(unit, properties string) []byte {
 	if disk := m.load(unit); disk.state != u.state || disk.text != u.text {
 		p["NeedDaemonReload"] = "yes"
 	}
+	if m.loops[unit] {
+		p["ActiveState"] = "activating"
+	}
 	if b := m.brokers[unit]; b != nil {
 		p["ActiveState"], p["MainPID"] = "active", strconv.Itoa(b.pid)
 		if b.stopping > 0 {
@@ -446,13 +554,21 @@ func (m *moveHost) showUnit(unit, properties string) []byte {
 		}
 	}
 	var out strings.Builder
+	more := map[string][]string{} // a line for each value
 	for _, s := range unitSettings(u.text) {
 		_, key, _ := strings.Cut(s.key, "] ")
-		if key == "ExecStart" {
-			p[key] = "{ path=/usr/local/bin/x ; argv[]=" + s.value + " ; ignore_errors=no ; pid=0 }"
-		} else {
+		switch {
+		case strings.HasPrefix(key, "Exec"):
+			more[key] = append(more[key], "{ path="+strings.Fields(s.value)[0]+" ; argv[]="+s.value+" ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid="+
+				p["MainPID"]+" ; code=(null) ; status=0/0 }")
+		case strings.HasPrefix(key, "LoadCredential"):
+			more[key] = append(more[key], s.value)
+		default:
 			p[key] = s.value
 		}
+	}
+	for key, values := range more {
+		p[key] = strings.Join(values, "\n"+key+"=")
 	}
 	for key, value := range m.show {
 		if name, prop, _ := strings.Cut(key, " "); name == unit {
@@ -520,4 +636,143 @@ func diff(a, b map[string]string) []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// disk is what is on the disk of the machine: every file, folder and link.
+type disk struct {
+	paths []string // in the order of WalkDir
+	files map[string]diskFile
+}
+
+type diskFile struct {
+	mode fs.FileMode
+	data string // the content of a file, or where a link leads to
+}
+
+// disk reads the disk. The audit log is not part of it: the broker syncs
+// each entry by itself.
+func (m *moveHost) disk() *disk {
+	m.t.Helper()
+	d := &disk{files: map[string]diskFile{}}
+	err := filepath.WalkDir(m.Root, func(p string, e fs.DirEntry, err error) error {
+		if err != nil || p == m.Root || strings.HasPrefix(e.Name(), "audit.jsonl") {
+			return err
+		}
+		path := strings.TrimPrefix(p, m.Root)
+		if path == "/run" {
+			return filepath.SkipDir
+		}
+		fi, err := e.Info()
+		if err != nil {
+			return err
+		}
+		f := diskFile{mode: fi.Mode()}
+		switch {
+		case fi.Mode()&fs.ModeSymlink != 0:
+			f.data, err = os.Readlink(p)
+		case fi.Mode().IsRegular():
+			var data []byte
+			data, err = os.ReadFile(p) //nolint:gosec // G304, G122: a file of the test.
+			f.data = string(data)
+		}
+		d.paths = append(d.paths, path)
+		d.files[path] = f
+		return err
+	})
+	if err != nil {
+		m.t.Fatal(err)
+	}
+	return d
+}
+
+// powerCut is a power cut that loses every change since the disk d, but not
+// the mark file, which has its own sync, and not the audit log. Then the
+// machine starts again.
+func (m *moveHost) powerCut(d *disk) {
+	m.t.Helper()
+	for _, unit := range []string{oldUnit, doctor.Unit} {
+		m.kill(unit)
+	}
+	mark, markErr := os.ReadFile(m.Root + moveMark)
+	log := map[string]string{}
+	for _, dir := range []string{oldState, stateDir} {
+		names, _ := filepath.Glob(m.Root + dir + "/audit.jsonl*")
+		for _, p := range names {
+			log[filepath.Base(p)] = m.read(strings.TrimPrefix(p, m.Root))
+		}
+	}
+	entries, err := os.ReadDir(m.Root)
+	if err != nil {
+		m.t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.Name() != "run" {
+			m.remove("/" + e.Name())
+		}
+	}
+	for _, path := range d.paths {
+		f := d.files[path]
+		switch {
+		case f.mode.IsDir():
+			err = os.MkdirAll(m.Root+path, 0o700)
+		case f.mode&fs.ModeSymlink != 0:
+			err = os.Symlink(f.data, m.Root+path)
+		default:
+			err = os.WriteFile(m.Root+path, []byte(f.data), 0o600)
+		}
+		if err == nil && f.mode&fs.ModeSymlink == 0 {
+			err = os.Chmod(m.Root+path, f.mode.Perm())
+		}
+		if err != nil {
+			m.t.Fatal(err)
+		}
+	}
+	if markErr == nil {
+		if !m.isDir(moveDir) {
+			if err := os.Mkdir(m.Root+moveDir, 0o700); err != nil {
+				m.t.Fatal(err)
+			}
+		}
+		m.write(moveMark, string(mark), 0o600)
+	} else {
+		m.remove(moveMark)
+	}
+	state := oldState
+	if m.isDir(stateDir) {
+		state = stateDir
+	}
+	for name, data := range log {
+		m.write(state+"/"+name, data, 0o600)
+	}
+	m.reboot()
+}
+
+// role is the old Ansible role of nodkey 0.15.0: it makes the user and the
+// group nodkey if they are not there, with new IDs, puts the stock unit in
+// its place, also over a mask, and starts it.
+func (m *moveHost) role() {
+	m.t.Helper()
+	if fi, err := os.Lstat(m.Root + oldBinary); err != nil || !fi.Mode().IsRegular() {
+		return // it stops at a link
+	}
+	if _, found, _ := m.Host.group(oldName); !found {
+		m.write("/etc/group", m.read("/etc/group")+"nodkey:x:990:\n", 0o644)
+	}
+	if _, found, _ := m.passwd(oldName); !found {
+		m.write("/etc/passwd", m.read("/etc/passwd")+"nodkey:x:991:990::/var/lib/nodkey:/usr/sbin/nologin\n", 0o644)
+	}
+	if !m.exists(oldEtc) {
+		m.write(oldEtc+"/credentials/x", "", 0o600)
+	}
+	if !m.isPlain(oldUnitPath) {
+		m.remove(oldUnitPath)
+	}
+	m.write(oldUnitPath, oldStockUnit(m.t), 0o644)
+	m.reload()
+	if !m.enabled(oldUnit) {
+		m.link("../"+oldUnit, multiUser+"/"+oldUnit)
+	}
+	_ = m.start(oldUnit)
+	m.tick()
+	m.tick()
 }

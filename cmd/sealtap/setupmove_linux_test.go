@@ -5,8 +5,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -39,6 +41,7 @@ func moveEnv(t *testing.T) (env setupEnv, root string) {
 				return string(data), err
 			},
 			Sleep: func(time.Duration) {},
+			Sync:  func() {},
 		}}
 	return setupEnv{harden: func() error { return nil }, host: func() *setup.Host { return host }}, root
 }
@@ -108,6 +111,93 @@ func TestSetupMoveNeedsRootAndHardening(t *testing.T) {
 		if code, stdout, stderr := runMove(t, env); code != exitFailure || stdout != "" || !strings.Contains(stderr, want) {
 			t.Errorf("%d, %q, %q, want %q", code, stdout, stderr, want)
 		}
+	}
+}
+
+// TestRealSetupHost: the real host has every part that the move needs, and
+// each one is the real one.
+func TestRealSetupHost(t *testing.T) { // not parallel: it sets the umask and the environment
+	t.Setenv("CREDENTIALS_DIRECTORY", "")
+	umask := syscall.Umask(0o022)
+	t.Cleanup(func() { syscall.Umask(umask) })
+	env := realSetupHost().MoveEnv
+	same := func(name string, got, want any) {
+		if reflect.ValueOf(got).Pointer() != reflect.ValueOf(want).Pointer() {
+			t.Errorf("MoveEnv.%s is not the real one", name)
+		}
+	}
+	same("Journal", env.Journal, auditJournal)
+	same("Sleep", env.Sleep, time.Sleep)
+	same("Sync", env.Sync, syncDisks)
+	if env.Processes == nil || env.Installed == nil {
+		t.Error("a part of MoveEnv is missing")
+	}
+}
+
+// TestJournalOfBothUnits: the move reads the journal of both units, all of
+// it, and an error of journalctl is an error.
+func TestJournalOfBothUnits(t *testing.T) {
+	dir := t.TempDir()
+	journalctl := filepath.Join(dir, "journalctl")
+	script := func(end string) {
+		text := "#!/bin/sh\nprintf '%s\\n' \"$@\" >\"" + dir + "/args\"\necho 'audit anchor 1:" + strings.Repeat("a", 64) + "'\n" + end
+		if err := os.WriteFile(journalctl, []byte(text), 0o700); err != nil { //nolint:gosec // G306: a program of the test.
+			t.Fatal(err)
+		}
+	}
+	script("")
+	lines, err := readJournalOf(journalctl, []string{"nodkey.service", "sealtap.service"})
+	if err != nil || len(lines) != 1 {
+		t.Errorf("%d lines, %v", len(lines), err)
+	}
+	args, err := os.ReadFile(filepath.Join(dir, "args")) //nolint:gosec // G304: a file of the test.
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Fields(string(args))
+	slices.Sort(got)
+	if want := []string{"--no-pager", "--output=cat", "--quiet", "--unit=nodkey.service", "--unit=sealtap.service"}; !slices.Equal(got, want) {
+		t.Errorf("journalctl got %q, want %q", got, want)
+	}
+	script("exit 1\n")
+	if _, err := readJournalOf(journalctl, []string{"nodkey.service"}); err == nil {
+		t.Error("a journalctl that fails passes")
+	}
+}
+
+// TestDoctorOldBroker: sealtap doctor broker looks for nodkey on the
+// machine, and then says only what to do about it.
+func TestDoctorOldBroker(t *testing.T) { // not parallel: it sets moveRoot
+	t.Setenv("CREDENTIALS_DIRECTORY", "")
+	old := moveRoot
+	t.Cleanup(func() { moveRoot = old })
+	moveRoot = t.TempDir()
+	if p := realBrokerDoctorEnv("/nonexistent/broker.toml").OldBroker(); p != nil {
+		t.Fatalf("no nodkey, and it says %+v", p)
+	}
+	doctor := func() (int, string) {
+		var out, errOut bytes.Buffer
+		code := run([]string{"doctor", "broker"}, strings.NewReader(""), &out, &errOut)
+		return code, out.String() + errOut.String()
+	}
+	if err := os.MkdirAll(filepath.Join(moveRoot, "etc/nodkey"), 0o755); err != nil { //nolint:gosec // G301: like the real folder.
+		t.Fatal(err)
+	}
+	if code, out := doctor(); code != exitFailure || !strings.Contains(out, "this machine has a broker of nodkey") || !strings.Contains(out, "sealtap setup move --check") {
+		t.Errorf("with nodkey: %d, %q", code, out)
+	}
+	if err := os.Remove(filepath.Join(moveRoot, "etc/nodkey")); err != nil {
+		t.Fatal(err)
+	}
+	// Without root, a mark that cannot be read says nothing about the move.
+	markMove(t, "moved")
+	dir := filepath.Join(moveRoot, "var/lib/sealtap-move")
+	if err := os.Chmod(dir, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) //nolint:gosec // G302: a folder.
+	if code, out := doctor(); os.Getuid() != 0 && (code != exitFailure || !strings.Contains(out, "run this as root") || strings.Contains(out, "--back")) {
+		t.Errorf("a mark that cannot be read: %d, %q", code, out)
 	}
 }
 

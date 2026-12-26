@@ -64,6 +64,8 @@ type MoveEnv struct {
 	Installed func(path string) (string, error)
 	// Sleep waits between two looks at a unit.
 	Sleep func(d time.Duration)
+	// Sync writes every change of the files to the disks, as sync does.
+	Sync func()
 }
 
 // Process is what the move needs to know about a process.
@@ -174,9 +176,11 @@ type moveState struct {
 	Files []keptFile `json:"files,omitempty"`
 	// DropIns is the mode of the folder of the drop-ins, or 0.
 	DropIns fs.FileMode `json:"drop_ins,omitempty"`
+	// DropInPaths are the drop-ins that systemd must show for the new unit.
+	DropInPaths []string `json:"drop_in_paths,omitempty"`
 	// Restore, once --back has set it, are the unit and the drop-ins that it
 	// puts back: those of Files, or a file that was changed after the move,
-	// with the old names.
+	// with the old names. New and NewSHA256 are the file that it read.
 	Restore []keptFile `json:"restore,omitempty"`
 	// UserWants is where the old link in userWantsDir leads to.
 	UserWants string `json:"user_wants,omitempty"`
@@ -194,8 +198,16 @@ type keptFile struct {
 	NewSHA256 string `json:"new_sha256,omitempty"`
 }
 
-// errNoMove is the error of readMove when there is no mark file.
-var errNoMove = errors.New("there is no move on this machine")
+// The errors of readMove.
+var (
+	// errNoMove: there is no mark file.
+	errNoMove = errors.New("there is no move on this machine")
+	// errMarkRead: there is one, and this user cannot read it.
+	errMarkRead = errors.New("cannot read " + moveMark + ", which says whether the move from nodkey is finished; run this as root")
+	// errMarkFormat: this sealtap does not know what it says.
+	errMarkFormat = errors.New(moveMark + " is not a mark file of this version of sealtap; use the sealtap that began the move, " +
+		"or a newer one, and see " + docsMove)
+)
 
 // readMove reads the mark file.
 func (h *Host) readMove() (*moveState, error) {
@@ -204,7 +216,7 @@ func (h *Host) readMove() (*moveState, error) {
 		return nil, errNoMove
 	}
 	if err != nil {
-		return nil, errors.New("cannot read " + moveMark + "; run this as root")
+		return nil, errMarkRead
 	}
 	defer func() { _ = f.Close() }()
 	st := new(moveState)
@@ -213,8 +225,7 @@ func (h *Host) readMove() (*moveState, error) {
 	if err := dec.Decode(st); err != nil || st.Format != moveFormat ||
 		!slices.Contains([]string{kindBroker, kindClient}, st.Kind) ||
 		!slices.Contains([]string{phaseMove, phaseMoved, phaseBack}, st.Phase) {
-		return nil, errors.New(moveMark + " is not a mark file of this version of sealtap; use the sealtap that began the move, " +
-			"or a newer one, and see " + docsMove)
+		return nil, errMarkFormat
 	}
 	return st, nil
 }
@@ -257,27 +268,73 @@ func (h *Host) nodkeyTraces() []string {
 // machine. A second broker must never be set up there.
 func (h *Host) MoveStep() *Step {
 	s := &Step{Name: "nodkey", State: Different, Docs: docsMove}
-	if what, unfinished := h.MoveUnfinished(); unfinished {
-		s.Detail = what + ", and must be finished or undone first"
+	st, err := h.readMove()
+	switch {
+	case errors.Is(err, errNoMove):
+	case errors.Is(err, errMarkRead):
+		// The folder of a finished move is only for root too, so nothing is
+		// known here.
+		s.Detail, s.Fix, _ = strings.Cut(err.Error(), "; ")
+		return s
+	case err != nil:
+		s.Detail, s.Fix, _ = strings.Cut(err.Error(), "; ")
+		return s
+	case st.Phase == phaseMove:
+		s.Detail = "the move from nodkey stopped at the step " + st.Step + ", and must be finished or undone first"
 		s.Fix = "as root: sealtap setup move to go on, or sealtap setup move --back to undo it"
-		if strings.HasPrefix(what, "the way back") {
-			s.Fix = "as root: sealtap setup move --back to go on"
-		}
+		return s
+	case st.Phase == phaseBack:
+		s.Detail = "the way back to nodkey stopped at the step " + st.Step + ", and must be finished first"
+		s.Fix = "as root: sealtap setup move --back to go on"
 		return s
 	}
 	found := h.nodkeyTraces()
 	if len(found) == 0 {
 		return nil
 	}
+	if st != nil || h.hasMoved() {
+		s.Detail = "this machine was moved to sealtap, and " + strings.Join(found, ", ") + " of nodkey is there again. " +
+			"The live folders are " + etcDir + " and " + stateDir + ": keep them"
+		s.Fix = strings.Join(h.oldIsBackFix(found), "; ")
+		return s
+	}
 	s.Detail = "this machine has a broker of nodkey, the old name of sealtap (" + strings.Join(found, ", ") +
 		"), and must not get a second one"
 	s.Fix = "as root: sealtap setup move --check, which changes nothing; then sealtap setup move"
-	if _, err := h.readMove(); err == nil {
-		s.Detail = strings.Join(found, ", ") + " of nodkey is there again, after the move to sealtap"
-		s.Fix = "find out what put it back, such as an old version of the Ansible role or of the pullgate recipe, and stop that; " +
-			"then move it away as root, and run systemctl mask " + oldUnit
-	}
 	return s
+}
+
+// hasMoved reports whether the folders of the broker were moved: an old
+// name is the link that the move leaves. It stays when the person has
+// removed the folder of the move.
+func (h *Host) hasMoved() bool {
+	return h.isLink(oldEtc, userName) || h.isLink(oldState, userName)
+}
+
+// oldIsBackFix says what to do on a moved machine where found of nodkey is
+// there again.
+func (h *Host) oldIsBackFix(found []string) []string {
+	fix := []string{"find out what put it back, such as an old Ansible role or pullgate recipe, and stop that"}
+	if slices.Contains(found, oldUnitPath) {
+		fix = append(fix, "as root: systemctl disable --now "+oldUnit, "move "+oldUnitPath+" away, and "+oldUnitPath+".d if it is there",
+			"systemctl mask "+oldUnit)
+	}
+	for _, p := range [][2]string{{oldEtc, etcDir}, {oldState, stateDir}} {
+		old, now := p[0], p[1]
+		if !slices.Contains(found, old) {
+			continue
+		}
+		if fi, err := os.Lstat(h.Root + now); err != nil || !fi.IsDir() {
+			return []string{now + " is not there, so " + old + " can have the live files: find out where they are before you change anything"}
+		}
+		fix = append(fix, "move "+old+" to another place as root, look at what is in it, and make the link again: ln -s "+userName+" "+old)
+	}
+	return append(fix, "systemctl start "+doctor.Unit)
+}
+
+func (h *Host) isLink(path, target string) bool {
+	got, err := os.Readlink(h.Root + path)
+	return err == nil && got == target
 }
 
 // MoveProblem is MoveStep for sealtap doctor broker.
@@ -421,6 +478,44 @@ func oldUnitText(text string) string {
 		b.WriteString(line)
 	}
 	return toNodkey.renameUnit(b.String())
+}
+
+// namesLeft returns the keys of the settings of a unit of nodkey in which
+// rename misses the bare name of the user or of a folder, or takes a line
+// that goes on for a setting of its own: such as StateDirectory= with a
+// value of two lines, a tab or quotes. The unit would get half of its names
+// changed.
+func namesLeft(text string) []string {
+	bare := []string{"User", "Group", "StateDirectory", "ConfigurationDirectory"}
+	var keys []string
+	add := func(key string) {
+		if !slices.Contains(keys, key) {
+			keys = append(keys, key)
+		}
+	}
+	for _, s := range unitSettings(toSealtap.renameUnit(text)) {
+		_, key, _ := strings.Cut(s.key, "] ")
+		if !slices.Contains(bare, key) {
+			continue
+		}
+		for word := range strings.FieldsSeq(s.value) {
+			word = strings.Trim(word, `"'`)
+			if rest, ok := strings.CutPrefix(word, oldName); ok && (rest == "" || rest[0] == '/' || rest[0] == ':') {
+				add(key)
+			}
+		}
+	}
+	goesOn := false
+	for line := range strings.Lines(text) {
+		line = strings.TrimRight(line, "\r\n")
+		if m := unitLine.FindStringSubmatch(line); goesOn && m != nil && toSealtap.rename(line) != toSealtap.renamePaths(line) {
+			add(m[2])
+		}
+		if t := strings.TrimSpace(line); t == "" || t[0] != '#' && t[0] != ';' {
+			goesOn = strings.HasSuffix(line, "\\")
+		}
+	}
+	return keys
 }
 
 // oldNamesLeft returns the keys of the settings in the unit text that still

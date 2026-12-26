@@ -258,7 +258,7 @@ func realBrokerDoctorEnv(path string) doctor.BrokerEnv {
 			return names, err
 		},
 		SystemdVersion: func() (string, error) { return output("systemctl", "--version") },
-		OldBroker:      new(setup.Host).MoveProblem,
+		OldBroker:      (&setup.Host{Root: moveRoot}).MoveProblem,
 		Paused: func(auditLog string) (string, bool) {
 			st, on := pause.Read(pause.Path(auditLog))
 			return st.SinceText(), on

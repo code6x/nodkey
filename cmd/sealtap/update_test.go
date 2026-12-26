@@ -26,9 +26,9 @@ type scriptRun struct {
 // which returns code. It returns what the script got.
 func fakeUpdate(t *testing.T, euid int, exe string, code int) *scriptRun {
 	t.Helper()
-	oldEuid, oldExe, oldRun, oldMove := geteuid, executable, runInstallScript, moveUnfinished
-	t.Cleanup(func() { geteuid, executable, runInstallScript, moveUnfinished = oldEuid, oldExe, oldRun, oldMove })
-	moveUnfinished = func() (string, bool) { return "", false }
+	oldEuid, oldExe, oldRun, oldRoot := geteuid, executable, runInstallScript, moveRoot
+	t.Cleanup(func() { geteuid, executable, runInstallScript, moveRoot = oldEuid, oldExe, oldRun, oldRoot })
+	moveRoot = t.TempDir()
 	got := &scriptRun{}
 	geteuid = func() int { return euid }
 	executable = func() (string, error) { return exe, nil }
@@ -130,12 +130,25 @@ func TestUpdateNeedsRoot(t *testing.T) {
 	}
 }
 
+// markMove writes the mark file of a move from nodkey into moveRoot.
+func markMove(t *testing.T, phase string) {
+	t.Helper()
+	dir := filepath.Join(moveRoot, "var/lib/sealtap-move")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	mark := `{"format":1,"kind":"broker","phase":"` + phase + `","step":"user","version":"0.16.0"}`
+	if err := os.WriteFile(filepath.Join(dir, "state.json"), []byte(mark), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestUpdateInAMove: one version does the whole move from nodkey, so in the
 // middle of it only --notes works.
 func TestUpdateInAMove(t *testing.T) {
 	link, _ := installedSealtap(t)
 	got := fakeUpdate(t, 0, link, exitOK)
-	moveUnfinished = func() (string, bool) { return "the move from nodkey stopped at the step user", true }
+	markMove(t, "move")
 	var stdout, stderr bytes.Buffer
 	if code := run([]string{"update"}, strings.NewReader(""), &stdout, &stderr); code != exitFailure || got.calls != 0 {
 		t.Errorf("exit code %d, %d runs of the script", code, got.calls)

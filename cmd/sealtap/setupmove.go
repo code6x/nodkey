@@ -124,13 +124,18 @@ func auditJournal(units []string) ([]audit.JournalLine, error) {
 	if err != nil {
 		return nil, err
 	}
+	return readJournalOf(path, units)
+}
+
+// readJournalOf is auditJournal with the journalctl at path.
+func readJournalOf(path string, units []string) ([]audit.JournalLine, error) {
 	args := []string{"--output=cat", "--no-pager", "--quiet"}
 	for _, u := range units {
 		args = append(args, "--unit="+u)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), journalTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, path, args...) //nolint:gosec // G204: journalctl from systemPath, with fixed units.
+	cmd := exec.CommandContext(ctx, path, args...)
 	cmd.Env = systemEnv
 	cmd.WaitDelay = time.Second
 	out, err := cmd.StdoutPipe()

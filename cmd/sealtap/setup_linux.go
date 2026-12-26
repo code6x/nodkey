@@ -45,3 +45,6 @@ func runAs(u setup.User, program string, args []string, home string, env []strin
 // maxAnswer is the most output of a program of runAs: the list of bws holds
 // every value of a project.
 const maxAnswer = 32 << 20
+
+// syncDisks writes every change of the files to the disks.
+func syncDisks() { syscall.Sync() }

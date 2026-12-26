@@ -7,6 +7,7 @@ package setup
 import (
 	"fmt"
 	"io"
+	"io/fs"
 	"net/netip"
 	"strings"
 
@@ -124,6 +125,9 @@ type Host struct {
 	MoveEnv MoveEnv
 
 	changed func(what string) // a test stops the move here, after each change
+	// device returns the file system of a file, in place of fileDevice in a
+	// test.
+	device func(path string, fi fs.FileInfo) uint64
 }
 
 // Complete reports whether every step that is not optional is done.

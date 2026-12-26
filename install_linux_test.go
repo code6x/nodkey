@@ -712,11 +712,13 @@ func TestInstallNextToNodkey(t *testing.T) {
 		installed string // of sealtap, or ""
 		link      bool   // nodkey is a link to sealtap
 		move      bool   // the script names the next step
+		restart   bool   // the script says what to restart
 	}{
-		{"nodkey only", "", false, true},
-		{"nodkey and an older sealtap", "0.16.0", false, true},
-		{"nodkey and this sealtap", "0.17.0", false, true},
-		{"after the move", "0.16.0", true, false},
+		{"nodkey only", "", false, true, false},
+		{"nodkey and an older sealtap", "0.16.0", false, true, true},
+		{"nodkey and a sealtap from the source", "dev", false, true, true},
+		{"nodkey and this sealtap", "0.17.0", false, true, false},
+		{"after the move", "0.16.0", true, false, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			in := newInstaller(t)
@@ -738,7 +740,8 @@ func TestInstallNextToNodkey(t *testing.T) {
 			if r.code != 0 || r.stderr != "" {
 				t.Fatalf("exit code %d, stderr %q", r.code, r.stderr)
 			}
-			if strings.Contains(r.stdout, next) != tt.move || strings.Contains(r.stdout, "systemctl restart") == tt.move {
+			if strings.Contains(r.stdout, next) != tt.move || strings.Contains(r.stdout, "systemctl restart sealtap\n") != tt.restart ||
+				strings.Contains(r.stdout, "each sealtap ssh-agent") != tt.restart {
 				t.Errorf("stdout:\n%s", r.stdout)
 			}
 			after := files(t, in.bin)
@@ -750,6 +753,20 @@ func TestInstallNextToNodkey(t *testing.T) {
 			}
 			in.checkTmpGone()
 		})
+	}
+}
+
+// TestInstallFirstRelease: the first release with the name sealtap is not
+// too old, with --version and as the newest one.
+func TestInstallFirstRelease(t *testing.T) {
+	for _, args := range [][]string{nil, {"--version", "0.16.0"}} {
+		in := newInstaller(t)
+		in.latest("v0.16.0")
+		in.release("0.16.0", says("sealtap 0.16.0"))
+		r := in.run(append([]string{"--gh", in.gh}, args...)...)
+		if r.code != 0 || r.stderr != "" || !strings.Contains(files(t, in.bin)["sealtap"], "sealtap 0.16.0") {
+			t.Errorf("%q: exit code %d, stderr %q", args, r.code, r.stderr)
+		}
 	}
 }
 

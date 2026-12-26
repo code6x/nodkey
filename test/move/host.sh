@@ -3,10 +3,12 @@
 # root. It is a test program: never run it on a real machine.
 #
 #   sh /opt/host.sh setup           a broker and a client of nodkey 0.15.0
+#   sh /opt/host.sh grant           a new standing grant
 #   sh /opt/host.sh check           the refusals, --check, and what others say
 #   sh /opt/host.sh move            the move, with the time without a broker
 #   sh /opt/host.sh moved           what must hold after the move
 #   sh /opt/host.sh by-hand         someone starts the old unit
+#   sh /opt/host.sh role            the old Ansible role, in the middle of the move
 #   sh /opt/host.sh back            --back, and what must hold after it
 #   sh /opt/host.sh kill PHASE STEP DELAY   a kill in the middle
 #   sh /opt/host.sh booted          what must hold after a restart in the middle
@@ -17,6 +19,7 @@ dir=/opt/test          # what the test keeps, also over a restart
 client=/home/agent     # the account with the client
 port=7743
 job='nightly job'
+old_unit=/var/lib/sealtap-move/kept/1-nodkey.service # the unit before the move
 
 fail() {
 	printf 'FAIL: %s\n' "$*" >&2
@@ -179,19 +182,25 @@ TOML
 	systemctl enable --now --quiet nodkey
 	one_broker nodkey
 
-	# A standing grant, with one tap. Its window has now in it.
-	hour=$(date +%-H)
-	window=$(printf '%02d:00-%02d:00' "$hour" "$((hour + 8))")
-	[ "$hour" -lt 16 ] || window=16:00-23:59
-	as_agent nodkey preapprove --secret tool-secret --daily "$window" --until "$(date -d '+3 days' +%Y-%m-%dT00:00)" \
-		--uses 10 --grant-token "$client/token" --reason "$job" >"$dir/grant" 2>/tmp/preapprove ||
-		fail "no standing grant: $(cat /tmp/preapprove)"
-	use_grant
+	grant
 	systemctl restart nodkey # a second start, with the grant from the log
 	one_broker nodkey
 	use_grant
 	audit nodkey
 	pass "a broker of $(nodkey version), with a standing grant"
+}
+
+# grant: a new standing grant, with one tap. Its window has now in it. A
+# grant has at most 10 uses, so a long test needs more than one.
+grant() {
+	hour=$(date +%-H)
+	window=$(printf '%02d:00-%02d:00' "$hour" "$((hour + 8))")
+	[ "$hour" -lt 16 ] || window=16:00-23:59
+	rm -f "$client/token"
+	as_agent nodkey preapprove --secret tool-secret --daily "$window" --until "$(date -d '+3 days' +%Y-%m-%dT00:00)" \
+		--uses 10 --grant-token "$client/token" --reason "$job" >"$dir/grant" 2>/tmp/preapprove ||
+		fail "no standing grant: $(cat /tmp/preapprove)"
+	use_grant
 }
 
 check() {
@@ -219,7 +228,7 @@ check() {
 	other=$!
 	sleep 0.2
 	sealtap setup move >/tmp/out 2>&1 && fail "the move began with a process of the user"
-	grep -q "the process $other runs as the user nodkey" /tmp/out || fail "the refusal says: $(cat /tmp/out)"
+	grep -q "the process $other runs as the user of the broker" /tmp/out || fail "the refusal says: $(cat /tmp/out)"
 	kill "$other"
 	tree | cmp -s - "$dir/before" || fail "a refused move changed something"
 	one_broker nodkey
@@ -268,28 +277,118 @@ moved() {
 	pass "moved: the pin, the grant, the sandbox and the audit chain hold"
 }
 
-by_hand() {
-	systemctl start nodkey 2>/dev/null && fail "the masked unit started"
-	one_broker sealtap
-	# Someone, or an old role, puts the unit back and starts it.
-	rm /etc/systemd/system/nodkey.service
-	cp /opt/nodkey.service /etc/systemd/system/nodkey.service
+# old_role: what the Ansible role of nodkey 0.15.0 does on a broker host:
+# the group and the user, the folders, the unit in place of the mask, and a
+# start. The role stops before all this when nodkey is a link to sealtap.
+old_role() { # UNIT: the file of the unit
+	getent group nodkey >/dev/null || groupadd --system nodkey
+	getent passwd nodkey >/dev/null ||
+		useradd --system --gid nodkey --home-dir /var/lib/nodkey --no-create-home --shell /usr/sbin/nologin nodkey 2>/dev/null
+	install -d -m 0755 /etc/nodkey
+	install -d -m 0700 /etc/nodkey/credentials
+	rm -f /etc/systemd/system/nodkey.service
+	install -m 0644 "$1" /etc/systemd/system/nodkey.service
 	systemctl daemon-reload
-	systemctl start nodkey 2>/dev/null || :
+	systemctl enable --quiet nodkey
+	systemctl restart nodkey 2>/dev/null || :
+}
+
+# old_unit_started: the old unit was started, with a user nodkey that has
+# another ID. There is never a second broker. systemd refuses the link of the
+# state folder and changes no owner, but systemd 255 follows it: then the old
+# unit runs the only broker, and its files belong to the new user.
+old_unit_started() { # OWNER of the live state folder before it
 	for _ in $(seq 30); do
 		[ "$(brokers)" -le 1 ] || fail "two brokers run"
 		sleep 0.1
 	done
-	[ "$(systemctl is-active nodkey)" != active ] || fail "the old broker runs with the new name of its user"
-	sealtap doctor broker 2>&1 | grep -q 'is there again, after the move' || fail "doctor broker does not see the old unit"
-	systemctl stop nodkey 2>/dev/null || :
-	rm /etc/systemd/system/nodkey.service
-	systemctl mask --quiet nodkey
+	if [ "$(systemctl show -p MainPID --value nodkey)" != 0 ]; then
+		version=$(systemctl --version | sed -n '1s/^systemd \([0-9]*\).*/\1/p')
+		[ "$version" = 255 ] || fail "systemd $version runs the old broker on the moved folders"
+		[ "$(systemctl is-active sealtap)" != active ] || fail "both units run"
+		return
+	fi
+	status=$(systemctl show -p ExecMainStatus --value nodkey)
+	[ "$status" = 238 ] || fail "nodkey.service ended with $status, not with 238 (STATE_DIRECTORY)"
+	owned "$1"
+}
+owned() { # OWNER of the live state folder and of what is in it
+	[ "$(stat -c %u:%g /var/lib/sealtap)" = "$1" ] || fail "the owner of the state folder changed"
+	[ -z "$(find /var/lib/sealtap ! -uid "${1%:*}")" ] || fail "a file of the state folder changed its owner"
+}
+
+no_old_user() { # as the texts say
+	userdel nodkey
+	getent group nodkey >/dev/null && groupdel nodkey
+	[ -d /var/lib/sealtap/stores ] || fail "userdel took the live files"
+}
+
+by_hand() {
+	systemctl start nodkey 2>/dev/null && fail "the masked unit started"
+	one_broker sealtap
+	# Someone puts the unit and the user back, and starts it.
+	owner=$(stat -c %u:%g /var/lib/sealtap)
+	old_role "$old_unit"
+	old_unit_started "$owner"
+	sealtap doctor broker >/tmp/out 2>&1 || :
+	for want in 'was moved to sealtap, and /etc/systemd/system/nodkey.service of nodkey is there again' 'systemctl disable --now nodkey.service' \
+		'systemctl mask nodkey.service' 'systemctl start sealtap.service'; do
+		grep -q "$want" /tmp/out || fail "doctor broker does not say '$want': $(cat /tmp/out)"
+	done
+	runuser -u agent -- sealtap doctor broker >/tmp/out 2>&1 || :
+	grep -q 'run this as root' /tmp/out || fail "doctor broker without root says: $(cat /tmp/out)"
+	grep -q -e '--back' /tmp/out && fail "doctor broker without root names --back: $(cat /tmp/out)"
+	systemctl disable --now --quiet nodkey 2>/dev/null || :
+	mv /etc/systemd/system/nodkey.service /root/
+	systemctl mask --quiet nodkey 2>/dev/null
 	systemctl start sealtap
 	one_broker sealtap
+	owned "$owner"
+	sealtap setup move --check >/tmp/out 2>&1 || fail "--check: $(cat /tmp/out)"
+	grep -q 'there is a user nodkey again' /tmp/out || fail "--check does not name the new user: $(cat /tmp/out)"
+	no_old_user
 	use_grant
 	audit sealtap
 	pass "the old unit, started by hand, never runs next to the new one"
+}
+
+# role: the move was killed after it renamed the user, and then the old
+# Ansible role runs.
+role() {
+	if [ ! -L /var/lib/nodkey ] || [ -L /usr/local/bin/nodkey ]; then
+		fail "the kill came too early or too late"
+	fi
+	owner=$(stat -c %u:%g /var/lib/sealtap)
+	# A role with another unit than the one before the move.
+	{ cat "$old_unit" && echo '# Another version.'; } >/root/other.service
+	old_role /root/other.service
+	old_unit_started "$owner"
+	for back in '' --back; do
+		# shellcheck disable=SC2086 # no argument when it is empty
+		sealtap setup move $back >/tmp/out 2>&1 && fail "setup move $back went on next to an unknown unit"
+		grep -q 'something put /etc/systemd/system/nodkey.service there' /tmp/out || fail "setup move $back says: $(cat /tmp/out)"
+	done
+	systemctl disable --now --quiet nodkey 2>/dev/null || :
+	mv /etc/systemd/system/nodkey.service /root/
+	systemctl mask --quiet nodkey 2>/dev/null
+	# The same unit as before the move: then the move masks it again itself.
+	old_role "$old_unit"
+	old_unit_started "$owner"
+	refused=0
+	for goes_on in yes no; do
+		pid=$(systemctl show -p MainPID --value sealtap)
+		sealtap setup move --back >/tmp/out 2>&1 && fail "--back began next to a new user nodkey"
+		grep -q 'there is a user nodkey with the user ID' /tmp/out || fail "--back says: $(cat /tmp/out)"
+		grep -q 'userdel nodkey (never with -r' /tmp/out || fail "--back does not name the fix: $(cat /tmp/out)"
+		[ "$(systemctl show -p MainPID --value sealtap)" = "$pid" ] || fail "the refused --back stopped the broker"
+		refused=$((refused + 1))
+		[ "$goes_on" = no ] || sealtap setup move >"$dir/said" 2>&1 || fail "the move after the old role: $(cat "$dir/said")"
+	done
+	one_broker sealtap
+	owned "$owner"
+	grep -q 'there is a user nodkey again' "$dir/said" || fail "the move does not name the new user: $(cat "$dir/said")"
+	no_old_user
+	pass "the old role in the middle: --back was refused $refused times with its fix, the running broker stayed, and the move went on"
 }
 
 back() {
@@ -338,7 +437,7 @@ booted() {
 }
 
 case ${1:-} in
-setup | check | move | moved | back | booted) "$1" ;;
+setup | grant | check | move | moved | role | back | booted) "$1" ;;
 by-hand) by_hand ;;
 kill) kill_at "$2" "$3" "$4" ;;
 *)

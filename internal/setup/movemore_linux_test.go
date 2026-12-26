@@ -140,7 +140,7 @@ func TestMoveClientRefuses(t *testing.T) {
 	m = newClient(t)
 	_, _ = m.move(MoveOptions{}, slices.Index(newClient(t).mustMove(MoveOptions{}), "mark move program"))
 	m.write(oldBinary, "nodkey 0.13.0\n", 0o755)
-	if _, err := m.move(MoveOptions{}, -1); err == nil || !strings.Contains(err.Error(), "changed after the move began") {
+	if _, err := m.move(MoveOptions{}, -1); err == nil || !strings.Contains(err.Error(), "is another program than the one that the move keeps a copy of") {
 		t.Errorf("another program in the middle: %v", err)
 	}
 }
@@ -183,37 +183,88 @@ func at(t *testing.T, what string) int {
 	return i
 }
 
-// TestMoveOldUnitIsBack: something puts the old unit back in the middle.
+// TestMoveOldUnitIsBack: something puts the old unit back in the middle. The
+// same unit is masked again; another one stops the move, both ways.
 func TestMoveOldUnitIsBack(t *testing.T) {
+	put := func(m *moveHost, text string) {
+		m.alone = false
+		m.remove(oldUnitPath)
+		m.write(oldUnitPath, text, 0o644)
+		m.reload()
+	}
 	for _, step := range []string{"audit", "folders", "user", "unit", "start"} {
 		m := newMoveHost(t)
 		_, _ = m.move(MoveOptions{}, at(t, "mark move "+step))
-		m.remove(oldUnitPath)
-		m.write(oldUnitPath, oldStockUnit(t), 0o644)
-		m.reload()
-		if _, err := m.move(MoveOptions{}, -1); err == nil || !strings.Contains(err.Error(), "is not stopped and masked any more") {
-			t.Errorf("at the step %s: %v", step, err)
+		put(m, oldStockUnit(t)+"# another one\n")
+		for _, opts := range []MoveOptions{{}, {Back: true}} {
+			before := m.tree()
+			var refused MoveRefused
+			if _, err := m.move(opts, -1); !errors.As(err, &refused) || !strings.Contains(err.Error(), "something put "+oldUnitPath+" there") {
+				t.Errorf("at the step %s, Move(%+v): %v", step, opts, err)
+			}
+			if d := diff(before, m.tree()); len(d) > 0 {
+				t.Errorf("at the step %s, the refused Move(%+v) changed %q", step, opts, d)
+			}
 		}
-		m.remove(oldUnitPath)
-		m.link("/dev/null", oldUnitPath)
-		m.reload()
+		put(m, oldStockUnit(t))
 		m.mustMove(MoveOptions{})
+		if !strings.Contains(strings.Join(m.said, "\n"), "but the step stop is not done any more") {
+			t.Errorf("at the step %s, it said %q", step, m.said)
+		}
 		m.runs(doctor.Unit)
+		m.audited()
 	}
-	// After the move.
+	// At the last step, sealtap runs: the move cannot mask the unit again, as
+	// it would have to stop sealtap.
+	again := newMoveHost(t)
+	_, _ = again.move(MoveOptions{}, at(t, "mark move program"))
+	put(again, oldStockUnit(t))
+	again.refused(MoveOptions{}, "something put "+oldUnitPath+" there")
+	again.runs(doctor.Unit)
+	// In the same run, between two steps.
 	m := newMoveHost(t)
+	m.after = func(what string) {
+		if what == "linked "+oldEtc {
+			m.after = nil
+			put(m, oldStockUnit(t))
+			_ = m.start(oldUnit) // it fails, and systemd starts it again and again
+		}
+	}
+	if err := m.Move(MoveOptions{}, func(string) {}); err == nil || !strings.Contains(err.Error(), "is not stopped and masked any more") ||
+		!strings.Contains(err.Error(), "No broker runs now") {
+		t.Errorf("in the same run: %v", err)
+	}
 	m.mustMove(MoveOptions{})
-	m.remove(oldUnitPath)
-	m.write(oldUnitPath, oldStockUnit(t), 0o644)
-	if _, err := m.move(MoveOptions{}, -1); err == nil || !strings.Contains(err.Error(), "is there again, after the move") {
-		t.Errorf("Move: %v", err)
+	m.runs(doctor.Unit)
+
+	// After the move, also when the folder of the move is gone. No fix
+	// takes the live folders away.
+	for _, gone := range []bool{false, true} {
+		m = newMovedHost(t)
+		if gone {
+			m.remove(moveDir)
+		}
+		put(m, oldStockUnit(t))
+		_, err := m.move(MoveOptions{}, -1)
+		r, cerr := m.MoveCheck(nil)
+		if err == nil || cerr != nil || len(r.Refusals) != 1 {
+			t.Fatalf("Move: %v; MoveCheck: %+v, %v", err, r, cerr)
+		}
+		s := m.MoveStep()
+		checkStep(t, s)
+		for _, text := range []string{err.Error(), r.Refusals[0].String(), s.Detail + s.Fix} {
+			for _, want := range []string{"this machine was moved to sealtap, and " + oldUnitPath + " of nodkey is there again", "keep them",
+				"systemctl disable --now nodkey.service", "systemctl mask nodkey.service", "systemctl start sealtap.service"} {
+				if !strings.Contains(text, want) {
+					t.Errorf("no %q in %q", want, text)
+				}
+			}
+		}
 	}
-	r, err := m.MoveCheck(nil)
-	if err != nil || len(r.Refusals) != 1 || !strings.Contains(r.Refusals[0].What, "is there again, after the move") {
-		t.Errorf("MoveCheck: %+v, %v", r, err)
-	}
-	// systemd reads it, and someone starts it: no user nodkey, no broker.
-	m.reload()
+	// Someone starts it, also with a user nodkey: no old broker runs on the
+	// links.
+	m.role()
+	m.write("/etc/passwd", m.read("/etc/passwd")+"nodkey:x:991:990::/var/lib/nodkey:/usr/sbin/nologin\n", 0o644)
 	if err := m.start(oldUnit); err == nil {
 		t.Error("the old unit starts")
 	}
@@ -287,6 +338,12 @@ func (m *moveHost) cut() audit.Anchor {
 	m.kill(oldUnit)
 	m.order = m.order[:len(m.order)-1]
 	m.mustStart(oldUnit)
+	return m.openHead()
+}
+
+// openHead returns the head of the newest open line of the journal.
+func (m *moveHost) openHead() audit.Anchor {
+	m.t.Helper()
 	for _, line := range slices.Backward(m.order) {
 		if _, head, ok := strings.Cut(line, "audit open "); ok {
 			a, err := audit.ParseAnchor(strings.Fields(head)[0])
@@ -330,9 +387,59 @@ func TestMoveAuditStops(t *testing.T) {
 		t.Error("the folders moved all the same")
 	}
 	m.runs("")
+	if text := err.Error(); !strings.Contains(text, "After a power cut") ||
+		strings.Index(text, "sealtap setup move --back") > strings.Index(text, "sealtap setup move --accept-open SEQ:HASH") {
+		t.Errorf("the error does not say what to do: %v", err)
+	}
 	m.order = lines
 	m.mustMove(MoveOptions{Back: true})
 	m.runs(oldUnit)
+
+	// The power cut took the last lines of the journal. What the error says
+	// brings the move to its end.
+	_, _ = m.move(MoveOptions{}, at(t, "mark move audit"))
+	m.order = m.order[:len(m.order)-1]
+	if _, err := m.move(MoveOptions{}, -1); err == nil {
+		t.Fatal("a lost anchor passes")
+	}
+	m.mustMove(MoveOptions{Back: true})
+	m.runs(oldUnit)
+	r, err := m.MoveCheck(nil)
+	if text := MoveRefused(r.Refusals).Error(); err != nil || len(r.Refusals) != 1 ||
+		!strings.Contains(text, "passes with --accept-open SEQ:HASH") || !strings.Contains(text, `grep "audit open"`) {
+		t.Fatalf("--check: %+v, %v", r, err)
+	}
+	m.mustMove(MoveOptions{Accept: []audit.Anchor{m.openHead()}})
+	m.runs(doctor.Unit)
+}
+
+// TestMoveKeepsInstall: a target and another name that a drop-in names under
+// [Install] come with the new unit.
+func TestMoveKeepsInstall(t *testing.T) {
+	m := newMoveHost(t)
+	alias := unitsDir + "/broker.service"
+	m.write(oldUnitPath+".d/install.conf", "[Install]\nWantedBy=backup.target\nAlias=broker.service\n", 0o644)
+	m.link(oldUnitPath, alias)
+	m.write(unitsDir+"/backup.target.wants/x", "", 0o644)
+	m.link("../"+oldUnit, unitsDir+"/backup.target.wants/"+oldUnit)
+	m.reload()
+	if r, err := m.MoveCheck(nil); err != nil || len(r.Refusals) > 0 {
+		t.Errorf("MoveCheck: %+v, %v", r, err)
+	}
+	if err := m.during(MoveOptions{}, "disabled "+oldUnit, func() {
+		if m.exists(alias) {
+			t.Error("the old unit is still enabled with its other name")
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !m.isLink(alias, unitPath) || m.exists(unitsDir+"/backup.target.wants/"+oldUnit) {
+		t.Error("the links of [Install] did not move")
+	}
+	m.mustMove(MoveOptions{Back: true})
+	if !m.isLink(alias, oldUnitPath) {
+		t.Error("the other name did not come back")
+	}
 }
 
 // TestMoveBackKeepsChanges: what a person changed in the new unit after the
@@ -340,6 +447,7 @@ func TestMoveAuditStops(t *testing.T) {
 func TestMoveBackKeepsChanges(t *testing.T) {
 	m := newMoveHost(t)
 	m.mustMove(MoveOptions{})
+	m.alone = false
 	m.write(unitPath, strings.Replace(m.read(unitPath), "\n[Service]\n", "\n[Service]\nLoadCredentialEncrypted=new:/etc/sealtap/credentials/new.cred\n", 1), 0o644)
 	m.write(unitPath+".d/new.conf", "[Service]\nReadOnlyPaths=/etc/sealtap/x\n", 0o640)
 	m.remove(unitPath + ".d/local.conf")

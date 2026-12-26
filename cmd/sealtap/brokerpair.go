@@ -121,6 +121,20 @@ Exit codes: 0 the client is paired, 1 it is not, 64 wrong usage.
 // instance with the old name.
 var pullgateBrokers = []string{"/etc/pullgate-recipes/sealtap-broker", "/etc/pullgate-recipes/nodkey-broker"}
 
+// managedConfigs are the paths of the config that this recipe writes. On a
+// host that was moved, /etc/nodkey is a link to /etc/sealtap.
+var managedConfigs = []string{defaultBrokerConfig, "/etc/nodkey/broker.toml"}
+
+// isManagedConfig reports whether path is one of managedConfigs, also by
+// another name of the same file.
+func isManagedConfig(path string) bool {
+	fi, err := os.Stat(path)
+	return slices.ContainsFunc(managedConfigs, func(managed string) bool {
+		other, oerr := os.Stat(managed)
+		return path == managed || err == nil && oerr == nil && os.SameFile(fi, other)
+	})
+}
+
 // pullgateWritesConfig reports whether one of these folders is there. When
 // it cannot tell, it says yes: then the config stays as it is.
 func pullgateWritesConfig(folders []string) bool {
@@ -169,7 +183,7 @@ func runBrokerPair(args []string, stdout, stderr io.Writer) int {
 	if fi, err := os.Lstat(*path); err != nil || !fi.Mode().IsRegular() {
 		*printOnly = true
 	}
-	if *path == defaultBrokerConfig && pullgateWritesConfig(pullgateBrokers) {
+	if isManagedConfig(*path) && pullgateWritesConfig(pullgateBrokers) {
 		*printOnly = true
 	}
 	if tmp := *path + pairTempSuffix; !*printOnly {

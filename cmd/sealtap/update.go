@@ -65,8 +65,9 @@ var (
 	// runInstallScript runs the install script with the arguments and the
 	// environment, and returns its exit code, as runScript does.
 	runInstallScript = runScript
-	// moveUnfinished says whether a move from nodkey stopped in the middle.
-	moveUnfinished = new(setup.Host).MoveUnfinished
+	// moveRoot is the root folder in which sealtap update and sealtap
+	// doctor broker look for a move from nodkey: "" is /.
+	moveRoot = ""
 )
 
 // versionPattern is a version X.Y.Z, as install.sh accepts it: three
@@ -146,7 +147,7 @@ func runUpdate(args []string, stdout, stderr io.Writer) int {
 	}
 	// One version does the whole move from nodkey. install.sh by hand stays
 	// possible, for a release that fixes the move itself.
-	if what, unfinished := moveUnfinished(); unfinished && !*notes {
+	if what, unfinished := (&setup.Host{Root: moveRoot}).MoveUnfinished(); unfinished && !*notes {
 		return fail(stderr, exitFailure, what+"; as root, finish it first with this version: sealtap setup move, or sealtap setup move --back; "+
 			"to put another version there all the same, run install.sh of that release (docs/setup.md section 2)")
 	}

@@ -36,24 +36,38 @@ const maxProgram = 1 << 30
 type moveStepDef struct {
 	name     string
 	do, undo func(*mover) error
+	// canDo and canUndo find what would stop do and undo. They change
+	// nothing, and run for every step that is left before the first change:
+	// what stands in the way must be found while a broker still runs.
+	canDo, canUndo func(*mover, *refusals)
+	// done and undone report whether the step has nothing left to do, or to
+	// undo. nil is a step that changes nothing.
+	done, undone func(*mover) bool
 }
 
 // The steps of the move (DESIGN.md section 15). --back goes through them
-// in the reverse order.
+// in the reverse order. movestate_linux.go has what they look at.
 var (
 	brokerSteps = []moveStepDef{
-		{"keep", (*mover).keep, (*mover).forget},
-		{"stop", (*mover).stopOld, (*mover).startOld},
-		{"audit", (*mover).checkAudit, func(*mover) error { return nil }},
-		{"folders", (*mover).moveFolders, (*mover).moveFoldersBack},
-		{"user", (*mover).renameUser, (*mover).renameUserBack},
-		{"unit", (*mover).writeUnit, (*mover).removeUnit},
-		{"start", (*mover).startNew, (*mover).stopNew},
-		{"program", (*mover).linkProgram, (*mover).putProgramBack},
+		{name: "keep", do: (*mover).keep, undo: (*mover).forget},
+		{name: "stop", do: (*mover).stopOld, undo: (*mover).startOld,
+			canDo: (*mover).canStopOld, canUndo: (*mover).canStartOld, done: (*mover).oldIsOff, undone: (*mover).oldIsBack},
+		{name: "audit", do: (*mover).checkAudit, undo: func(*mover) error { return nil }},
+		{name: "folders", do: (*mover).moveFolders, undo: (*mover).moveFoldersBack,
+			canDo: (*mover).canMoveFolders, canUndo: (*mover).canMoveFolders, done: (*mover).foldersMoved, undone: (*mover).foldersBack},
+		{name: "user", do: (*mover).renameUser, undo: (*mover).renameUserBack,
+			canDo: (*mover).canRenameUser, canUndo: (*mover).canRenameUserBack, done: (*mover).userRenamed, undone: (*mover).userBack},
+		{name: "unit", do: (*mover).writeUnit, undo: (*mover).removeUnit,
+			canDo: (*mover).canWriteUnit, canUndo: (*mover).canRemoveUnit, done: (*mover).unitWritten, undone: (*mover).unitGone},
+		{name: "start", do: (*mover).startNew, undo: (*mover).stopNew,
+			done: (*mover).newRuns, undone: (*mover).newIsOff},
+		{name: "program", do: (*mover).linkProgram, undo: (*mover).putProgramBack,
+			canDo: (*mover).canLinkProgram, canUndo: (*mover).canPutProgramBack, undone: (*mover).programBack},
 	}
 	clientSteps = []moveStepDef{
-		{"keep", (*mover).keep, (*mover).forget},
-		{"program", (*mover).linkProgram, (*mover).putProgramBack},
+		{name: "keep", do: (*mover).keep, undo: (*mover).forget},
+		{name: "program", do: (*mover).linkProgram, undo: (*mover).putProgramBack,
+			canDo: (*mover).canLinkProgram, canUndo: (*mover).canPutProgramBack, undone: (*mover).programBack},
 	}
 )
 
@@ -121,9 +135,13 @@ func (h *Host) Move(opts MoveOptions, say func(string)) error {
 }
 
 func (m *mover) forward(accept []audit.Anchor) error {
+	at := 0
 	switch {
-	case m.st == nil, m.st.Phase == phaseMove && m.st.Step == "keep":
+	case m.st == nil, m.nothingChanged():
 		// Nothing changed yet: begin, and look at everything again.
+		if m.st != nil && len(accept) == 0 {
+			accept = m.accepted()
+		}
 		st, report := m.h.lookAtMove(accept)
 		if len(report.Refusals) > 0 {
 			return MoveRefused(report.Refusals)
@@ -143,7 +161,8 @@ func (m *mover) forward(accept []audit.Anchor) error {
 		m.say("There is nothing to do: this machine was moved from nodkey to sealtap already")
 		return nil
 	default:
-		if refused := m.h.refuseAgain(m.st); len(refused) > 0 {
+		var refused []Refusal
+		if at, refused = m.goOn(); len(refused) > 0 {
 			return MoveRefused(refused)
 		}
 		if len(accept) > 0 {
@@ -152,20 +171,26 @@ func (m *mover) forward(accept []audit.Anchor) error {
 				m.st.Accept = append(m.st.Accept, a.String())
 			}
 		}
-		m.say("The move stopped at the step " + m.st.Step + ". It goes on from there.")
+		steps := stepsOf(m.st.Kind)
+		if step := steps[at].name; step == m.st.Step {
+			m.say("The move stopped at the step " + step + ". It goes on from there.")
+		} else {
+			m.say("The move stopped at the step " + m.st.Step + ", but the step " + step + " is not done any more, such as after a power cut, " +
+				"or because something put the old unit back. The move goes on from the step " + step + ".")
+		}
 	}
 	steps := stepsOf(m.st.Kind)
-	at := stepIndex(steps, m.st.Step)
-	if at < 0 {
-		return errors.New(moveMark + " names a step that this sealtap does not know; use the sealtap that began the move")
-	}
-	for _, s := range steps[at:] {
-		if err := m.stillOff(s.name); err != nil {
-			return m.stopped(m.st.Step, err)
+	for i, s := range steps[at:] {
+		before := m.st.Step
+		if err := m.stillOff(s.name, i > 0); err != nil {
+			return m.stopped(before, err)
 		}
-		m.st.Phase, m.st.Step, m.st.Reached = phaseMove, s.name, s.name
+		m.st.Phase, m.st.Step = phaseMove, s.name
+		if stepIndex(steps, m.st.Reached) < stepIndex(steps, s.name) {
+			m.st.Reached = s.name
+		}
 		if err := m.save(); err != nil {
-			return err
+			return m.stopped(before, err)
 		}
 		if err := s.do(m); err != nil {
 			return m.stopped(s.name, err)
@@ -173,7 +198,8 @@ func (m *mover) forward(accept []audit.Anchor) error {
 	}
 	m.st.Phase, m.st.Step = phaseMoved, ""
 	if err := m.save(); err != nil {
-		return err
+		m.st.Phase = phaseMove
+		return m.stopped(steps[len(steps)-1].name, err)
 	}
 	m.say("The move is done. " + goBackText)
 	for _, n := range m.h.moveNotes(m.st) {
@@ -183,20 +209,12 @@ func (m *mover) forward(accept []audit.Anchor) error {
 }
 
 // stillOff checks, before each step in which no broker may run, that nothing
-// put the unit of nodkey back after the step "stop".
-func (m *mover) stillOff(step string) error {
-	if !slices.Contains([]string{"audit", "folders", "user", "unit", "start"}, step) {
+// put the unit of nodkey back after the step "stop" of this run.
+func (m *mover) stillOff(step string, inThisRun bool) error {
+	if !inThisRun || !slices.Contains([]string{"audit", "folders", "user", "unit", "start"}, step) || m.oldIsOff() {
 		return nil
 	}
-	p, err := m.h.show(oldUnit, "ActiveState")
-	if err != nil {
-		return err
-	}
-	if !m.h.isLink(oldUnitPath, "/dev/null") || !off(p.first("ActiveState")) {
-		return errors.New(oldUnit + " is not stopped and masked any more: something put it back, such as an old Ansible role; stop that, then as root: " +
-			"systemctl stop " + oldUnit + ", move " + oldUnitPath + " away if it is a file, and systemctl mask " + oldUnit)
-	}
-	return nil
+	return errors.New(oldUnit + " is not stopped and masked any more: something put it back, such as an old Ansible role; stop that first")
 }
 
 // goBackText says how long the way back is open.
@@ -209,10 +227,23 @@ func (m *mover) stopped(step string, err error) error {
 	if m.st.Phase == phaseMove {
 		where += ", or sealtap setup move --back to undo it"
 	}
-	if m.st.Kind == kindBroker && step != "keep" && step != "program" {
-		where += ". Until then, no request may be answered"
+	if m.st.Kind == kindBroker && !m.h.hasBroker(oldUnit) && !m.h.hasBroker(doctor.Unit) {
+		where += ". No broker runs now: every request is refused until then"
 	}
 	return fmt.Errorf("%w%s", err, where)
+}
+
+// hasBroker reports whether a broker of the unit runs now.
+func (h *Host) hasBroker(unit string) bool {
+	p, err := h.show(unit, "MainPID")
+	return err == nil && !slices.Contains([]string{"", "0"}, p.first("MainPID"))
+}
+
+// runs reports whether systemd has started the unit, and not stopped it. A
+// unit that fails, and that systemd starts again and again, runs too.
+func (h *Host) runs(unit string) bool {
+	p, err := h.show(unit, "ActiveState")
+	return err == nil && !off(p.first("ActiveState"))
 }
 
 func (m *mover) back() error {
@@ -228,24 +259,17 @@ func (m *mover) back() error {
 		}
 		return errors.New("there is no move to undo on this machine: " + moveMark + " is not there")
 	}
-	if m.st.Phase != phaseBack {
-		if refused := m.h.refuseBack(m.st); len(refused) > 0 {
-			return MoveRefused(refused)
-		}
+	at, refused := m.goBack()
+	if len(refused) > 0 {
+		return MoveRefused(refused)
 	}
 	steps := stepsOf(m.st.Kind)
-	at := stepIndex(steps, m.st.Step)
-	if m.st.Phase == phaseMoved {
-		at = len(steps) - 1
-	}
-	if at < 0 {
-		return errors.New(moveMark + " names a step that this sealtap does not know; use the sealtap that began the move")
-	}
 	kind, active := m.st.Kind, m.st.Active
 	for ; at >= 0; at-- {
+		before := m.st.Step
 		m.st.Phase, m.st.Step = phaseBack, steps[at].name
 		if err := m.save(); err != nil {
-			return err
+			return m.stopped(before, err)
 		}
 		if err := steps[at].undo(m); err != nil {
 			return m.stopped(steps[at].name, err)
@@ -262,8 +286,12 @@ func (m *mover) back() error {
 	return nil
 }
 
-// save writes the mark file, before each step.
+// save writes the mark file, before each step. The mark stands for all the
+// steps before it, so their changes must be on the disk first: programs such
+// as usermod and systemctl do not sync every folder that they change, and
+// /var can be another file system than /etc.
 func (m *mover) save() error {
+	m.h.MoveEnv.Sync()
 	if _, err := os.Lstat(m.h.Root + moveDir); errors.Is(err, fs.ErrNotExist) {
 		if err := m.h.makeFolder(folder{moveDir, 0o700}); err != nil {
 			return errors.New("cannot make " + moveDir + "; check /var/lib and the free space as root")
@@ -329,25 +357,32 @@ func (m *mover) keep() error {
 			return err
 		}
 		m.st.Sandbox = sandbox
+		if m.st.DropInPaths, err = h.dropIns(oldUnit); err != nil {
+			return err
+		}
 	}
 	m.say("Kept a copy of each file that the move replaces in " + keptDir)
 	return nil
 }
 
-// forget removes the folder of the move: the mark file first, so that a
-// folder without it is only a rest.
+// forget removes the folder of the move. The mark file goes only when
+// everything before it is on the disk. A folder without it is only a rest.
 func (m *mover) forget() error {
-	for _, path := range []string{keptDir, moveMark, moveDir} {
-		if path == moveDir {
-			if err := m.removeTemps(); err != nil {
-				return err
-			}
-		}
+	m.h.MoveEnv.Sync()
+	for _, path := range []string{keptDir, moveMark} {
 		if err := os.RemoveAll(m.h.Root + path); err != nil {
 			return errors.New("cannot remove " + path + "; remove " + moveDir + " as root")
 		}
 		m.h.did("removed " + path)
 	}
+	if err := m.removeTemps(); err != nil {
+		return err
+	}
+	if err := os.Remove(m.h.Root + moveDir); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		m.say("Note: " + moveDir + " stays, because something is in it that the move did not make")
+		return nil
+	}
+	m.h.did("removed " + moveDir)
 	return syncDir(m.h.Root + filepath.Dir(moveDir))
 }
 
@@ -410,11 +445,9 @@ func (m *mover) file(path string) (keptFile, bool) {
 func (m *mover) stopOld() error {
 	h := m.h
 	m.say("Stopping the old broker. From now on, no request is answered until the new one runs")
-	unit, _ := m.file(oldUnitPath)
-	masked := h.isLink(oldUnitPath, "/dev/null")
-	if !masked {
-		if sum, err := h.hashFile(oldUnitPath); err != nil || sum != unit.SHA256 {
-			return errors.New(oldUnitPath + " changed after the move began, or it is not there; run sealtap setup move --back, then begin again")
+	if !h.isLink(oldUnitPath, "/dev/null") {
+		if err := m.oldUnitChanged(); err != nil {
+			return err
 		}
 		if err := h.stopUnit(oldUnit); err != nil {
 			return err
@@ -422,10 +455,26 @@ func (m *mover) stopOld() error {
 		if err := h.disable(oldUnit); err != nil {
 			return err
 		}
+		// The stop can take minutes, and a person can have changed the unit in
+		// this time. The mask would lose that.
+		if err := m.oldUnitChanged(); err != nil {
+			return err
+		}
 		if err := h.putLink("/dev/null", oldUnitPath); err != nil {
 			return err
 		}
 		h.did("masked " + oldUnit)
+	}
+	// The links of "systemctl enable" can be there again after a power cut.
+	links, err := h.wantedBy(oldUnit)
+	if err != nil {
+		return err
+	}
+	for _, path := range links {
+		if err := os.Remove(h.Root + path); err != nil {
+			return errors.New("cannot remove " + path + "; check it as root")
+		}
+		h.did("removed " + path)
 	}
 	for _, f := range unitFiles(m.st.Files) {
 		if f.Path == oldUnitPath {
@@ -436,7 +485,7 @@ func (m *mover) stopOld() error {
 			continue
 		}
 		if err != nil || sum != f.SHA256 {
-			return errors.New(f.Path + " changed after the move began; run sealtap setup move --back, then begin again")
+			return errors.New(f.Path + changedText)
 		}
 		if err := os.Remove(h.Root + f.Path); err != nil {
 			return errors.New("cannot remove " + f.Path + "; check it as root")
@@ -468,6 +517,42 @@ func (m *mover) stopOld() error {
 	return nil
 }
 
+// changedText is the end of the error for a file of the old unit that is not
+// the one that the move keeps a copy of.
+const changedText = " changed after the move began, and the move would lose the change. Undo the move, which keeps the change, " +
+	"with sealtap setup move --back; then begin again"
+
+// oldUnitChanged compares the unit of nodkey and its drop-ins with what the
+// move keeps a copy of.
+func (m *mover) oldUnitChanged() error {
+	for _, f := range unitFiles(m.st.Files) {
+		sum, err := m.h.hashFile(f.Path)
+		if errors.Is(err, fs.ErrNotExist) && f.Path != oldUnitPath && m.st.Reached != "stop" {
+			continue // the move removed it already, and only the unit is back
+		}
+		if err != nil || sum != f.SHA256 {
+			return errors.New(f.Path + changedText)
+		}
+	}
+	names, err := m.h.dirNames(oldUnitPath + ".d")
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		if _, known := m.file(oldUnitPath + ".d/" + name); !known {
+			return errors.New(oldUnitPath + ".d/" + name + changedText)
+		}
+	}
+	return nil
+}
+
+// isGone reports whether the way back must write the old file f: it is not
+// there, or what the move put in its place is.
+func (m *mover) isGone(f keptFile) bool {
+	return !m.h.exists(f.Path) || f.Path == oldUnitPath && m.h.isLink(f.Path, "/dev/null") ||
+		f.Path == oldBinary && m.h.isLink(f.Path, filepath.Base(binaryPath))
+}
+
 // startOld puts the unit of nodkey back, and starts it if it ran before.
 func (m *mover) startOld() error {
 	h := m.h
@@ -479,28 +564,36 @@ func (m *mover) startOld() error {
 			return err
 		}
 	}
+	changed := false
 	for _, f := range m.st.Restore {
+		if !m.isGone(f) {
+			if sum, err := h.hashFile(f.Path); err != nil || sum != f.SHA256 {
+				m.say(f.Path + " changed after the move began: it stays as it is now")
+			}
+			continue
+		}
 		data, err := m.keptText(f)
 		if err != nil {
 			return err
 		}
-		sum, err := h.hashFile(f.Path)
-		if err == nil && sum == f.SHA256 {
-			continue // it is there
-		}
-		if err == nil {
-			m.say(f.Path + " changed after the move began: it stays as it is now")
-			continue
-		}
+		changed = true
 		if _, err := h.put(f.Path, strings.NewReader(string(data)), f.Mode, f.GID); err != nil {
 			return err
 		}
 		h.did("put back " + f.Path)
+		m.say("Put " + f.Path + " back")
 	}
 	if err := h.reloadSystemd(); err != nil {
 		return err
 	}
 	h.did("reloaded")
+	if changed {
+		// A broker that something started before has the settings without
+		// this file.
+		if err := h.stopUnit(oldUnit); err != nil {
+			return err
+		}
+	}
 	if m.st.Enabled {
 		if _, err := h.Run("systemctl", []string{"enable", "--", oldUnit}, nil); err != nil {
 			return errors.New("systemctl enable " + oldUnit + " failed; run it as root, and see what it says")
@@ -523,9 +616,15 @@ func (m *mover) checkAudit() error {
 	if _, err := m.h.Run("journalctl", []string{"--sync"}, nil); err != nil {
 		return errors.New("journalctl --sync failed; run it as root, and see what it says")
 	}
-	what, err := m.h.verifyAudit(m.st.AuditLog, m.accepted(), true)
+	path := m.st.AuditLog
+	if rest, ok := strings.CutPrefix(path, oldState+"/"); ok && !m.h.exists(oldState) {
+		path = stateDir + "/" + rest // a kill between the rename and the link
+	}
+	what, err := m.h.verifyAudit(path, m.accepted(), true)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w. After a power cut, the journal can lack the last lines of the old broker. Then, as root: sealtap setup move --back, "+
+			"which starts it again; sealtap setup move --check, which says that its open line does not match, and how to see it; "+
+			"and with the head of that line: sealtap setup move --accept-open SEQ:HASH", err)
 	}
 	m.say("Checked the audit log: " + what)
 	return nil
@@ -567,6 +666,12 @@ func (m *mover) moveFoldersBack() error {
 	return nil
 }
 
+const notAsLeft = " are not as the move left them; look at both as root, and remove neither: one of them has the files of the broker"
+
+// findLive says how to go on after notAsLeft.
+const findLive = "find out which one has the files from before the move: its broker.toml is yours, and its audit.jsonl begins with the oldest entry. " +
+	"The other one can have a record too, so do not remove it: move it to another place as root, and run this again"
+
 // moveFolder renames a folder in one step, and leaves a link in its place.
 func (h *Host) moveFolder(from, to string) error {
 	link := filepath.Base(to)
@@ -583,7 +688,7 @@ func (h *Host) moveFolder(from, to string) error {
 		h.did("renamed " + from)
 	}
 	if !h.isDir(to) || h.exists(from) {
-		return errors.New(from + " and " + to + " are not as the move left them; look at both as root: one of them must be the folder with the files")
+		return errors.New(from + " and " + to + notAsLeft)
 	}
 	if err := h.putLink(link, from); err != nil {
 		return err
@@ -605,7 +710,7 @@ func (h *Host) moveFolderBack(from, to string) error {
 		h.did("removed the link " + from)
 	}
 	if !h.isDir(to) || h.exists(from) {
-		return errors.New(from + " and " + to + " are not as the move left them; look at both as root: one of them must be the folder with the files")
+		return errors.New(from + " and " + to + notAsLeft)
 	}
 	if err := os.Rename(h.Root+to, h.Root+from); err != nil {
 		return errors.New("cannot rename " + to + " to " + from + "; check both as root")
@@ -728,7 +833,7 @@ func (m *mover) writeUnit() error {
 		return err
 	}
 	h.did("reloaded")
-	if err := h.sameSandbox(m.st.Sandbox); err != nil {
+	if err := h.sameSandbox(m.st); err != nil {
 		// Nobody may start a unit with less protection.
 		if rerr := os.Remove(h.Root + unitPath); rerr != nil {
 			return fmt.Errorf("%w; and %s cannot be removed: remove it as root", err, unitPath)
@@ -753,8 +858,7 @@ func (m *mover) removeUnit() error {
 	}
 	if len(m.st.Restore) == 0 {
 		restore := unitFiles(m.st.Files)
-		if m.st.Reached == "start" || m.st.Reached == "program" {
-			// The unit was complete, so what is there now counts.
+		if m.unitWasComplete() { // so what is there now counts
 			var err error
 			if restore, err = m.changedUnit(); err != nil {
 				return err
@@ -765,29 +869,27 @@ func (m *mover) removeUnit() error {
 			return err
 		}
 	}
-	if m.st.Reached == "unit" {
-		// It was never complete, so no person changed it. A file that the
-		// move did not write is not ours to remove.
-		for _, f := range unitFiles(m.st.Files) {
-			if sum, err := h.hashFile(f.New); !errors.Is(err, fs.ErrNotExist) && (err != nil || sum != f.NewSHA256) {
-				return errors.New(f.New + " is there, and the move did not write it; look at it, move it away as root")
-			}
-		}
-	}
-	// The unit first: without it, systemd ignores its drop-ins.
-	if err := os.Remove(h.Root + unitPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return errors.New("cannot remove " + unitPath + "; check it as root")
-	}
-	h.did("removed " + unitPath)
 	names, err := h.dirNames(unitPath + ".d")
 	if err != nil {
 		return err
 	}
+	// The unit first: without it, systemd ignores its drop-ins.
+	paths := []string{unitPath}
 	for _, name := range names {
-		if err := os.Remove(h.Root + unitPath + ".d/" + name); err != nil {
-			return errors.New("cannot remove " + unitPath + ".d/" + name + "; check it as root")
+		paths = append(paths, unitPath+".d/"+name)
+	}
+	for _, path := range paths {
+		if !h.exists(path) {
+			continue
 		}
-		h.did("removed " + name)
+		if !m.isRestored(path) {
+			return errors.New(path + " changed, or is new, since --back read the unit, and --back would lose it; keep what you need of it, " +
+				"move it away as root, then run sealtap setup move --back again")
+		}
+		if err := os.Remove(h.Root + path); err != nil {
+			return errors.New("cannot remove " + path + "; check it as root")
+		}
+		h.did("removed " + path)
 	}
 	if err := h.removeEmpty(unitPath + ".d"); err != nil {
 		return err
@@ -797,6 +899,20 @@ func (m *mover) removeUnit() error {
 	}
 	h.did("reloaded")
 	return nil
+}
+
+// unitWasComplete reports whether the move wrote the whole unit, so that a
+// person could change it.
+func (m *mover) unitWasComplete() bool { return m.st.Reached == "start" || m.st.Reached == "program" }
+
+// isRestored reports whether the file at path of the new unit is one that
+// --back has read, and that did not change since.
+func (m *mover) isRestored(path string) bool {
+	if path == unitPath && m.h.isLink(path, "/dev/null") {
+		return true // a mask that a person made has nothing to keep
+	}
+	sum, err := m.h.hashFile(path)
+	return err == nil && slices.ContainsFunc(m.st.Restore, func(f keptFile) bool { return f.New == path && f.NewSHA256 == sum })
 }
 
 // changedUnit returns the unit and the drop-ins as they are now, with the
@@ -841,7 +957,8 @@ func (m *mover) changedUnit() ([]keptFile, error) {
 		case isUnitText(path):
 			text = toNodkey.renameUnit(text)
 		}
-		f := keptFile{Path: old, Kept: "changed-" + strconv.Itoa(i) + "-" + filepath.Base(old), Mode: fi.Mode().Perm(), GID: fileGroup(fi), SHA256: sumOf([]byte(text))}
+		f := keptFile{Path: old, Kept: "changed-" + strconv.Itoa(i) + "-" + filepath.Base(old), Mode: fi.Mode().Perm(), GID: fileGroup(fi),
+			SHA256: sumOf([]byte(text)), New: path, NewSHA256: sumOf(data)}
 		if _, err := h.put(keptDir+"/"+f.Kept, strings.NewReader(text), 0o600, f.GID); err != nil {
 			return nil, err
 		}
@@ -851,6 +968,15 @@ func (m *mover) changedUnit() ([]keptFile, error) {
 	}
 	if len(names) > 0 && m.st.DropIns == 0 {
 		m.st.DropIns = 0o755
+	}
+	if !h.exists(unitPath) {
+		// The whole unit is gone, such as after a power cut: its drop-ins
+		// that are gone too come back with it.
+		for _, f := range unitFiles(m.st.Files) {
+			if !slices.ContainsFunc(out, func(o keptFile) bool { return o.Path == f.Path }) {
+				out = slices.Insert(out, 0, f)
+			}
+		}
 	}
 	return out, nil
 }
@@ -926,6 +1052,15 @@ func (m *mover) linkProgram() error {
 
 func (m *mover) moveUserUnit(f keptFile) error {
 	h := m.h
+	changed := func() error {
+		if sum, err := h.hashFile(f.Path); !errors.Is(err, fs.ErrNotExist) && (err != nil || sum != f.SHA256) {
+			return errors.New(f.Path + changedText)
+		}
+		return nil
+	}
+	if err := changed(); err != nil {
+		return err
+	}
 	switch sum, err := h.hashFile(f.New); {
 	case err == nil && sum == f.NewSHA256: // it is there
 	case !errors.Is(err, fs.ErrNotExist):
@@ -947,10 +1082,18 @@ func (m *mover) moveUserUnit(f keptFile) error {
 			}
 			h.did("enabled " + newUserUnit)
 		}
-		if err := os.Remove(h.Root + userWantsDir + "/" + oldUserUnit); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return errors.New("cannot remove " + userWantsDir + "/" + oldUserUnit + "; check it as root")
+		if old := userWantsDir + "/" + oldUserUnit; h.exists(old) {
+			if !h.isLink(old, m.st.UserWants) {
+				return errors.New(old + changedText)
+			}
+			if err := os.Remove(h.Root + old); err != nil {
+				return errors.New("cannot remove " + old + "; check it as root")
+			}
+			h.did("disabled " + oldUserUnit)
 		}
-		h.did("disabled " + oldUserUnit)
+	}
+	if err := changed(); err != nil {
+		return err
 	}
 	if err := os.Remove(h.Root + f.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return errors.New("cannot remove " + f.Path + "; check it as root")
@@ -1183,11 +1326,6 @@ func (h *Host) isPlain(path string) bool {
 	return err == nil && fi.Mode().IsRegular()
 }
 
-func (h *Host) isLink(path, target string) bool {
-	got, err := os.Readlink(h.Root + path)
-	return err == nil && got == target
-}
-
 // The units.
 
 // unitProps are properties of a unit, as systemctl show prints them. A
@@ -1386,6 +1524,11 @@ var sandboxSettings = []string{
 	"StandardInput", "StandardOutput", "StandardError", "LogRateLimitIntervalUSec", "LogRateLimitBurst", "LogNamespace",
 	"Type", "Restart", "RestartUSec", "RestartPreventExitStatus", "TimeoutStopUSec", "KillMode",
 	"SELinuxContext", "AppArmorProfile", "SmackProcessLabel",
+	// The commands: a line in a drop-in can add a program of root.
+	"ExecCondition", "ExecStartPre", "ExecStart", "ExecStartPost", "ExecReload", "ExecStop", "ExecStopPost", "RootDirectoryStartOnly", "PermissionsStartOnly",
+	// The credentials, and what journald gets of the anchors.
+	"LoadCredential", "LoadCredentialEncrypted", "ImportCredential", "ImportCredentialEx", "SetCredential", "SetCredentialEncrypted",
+	"LogLevelMax", "LogFilterPatterns",
 }
 
 // sandbox returns the SHA-256 of each of these settings of a unit, with the
@@ -1402,15 +1545,28 @@ func (h *Host) sandbox(unit string) (map[string]string, error) {
 	out := map[string]string{}
 	for key, values := range p {
 		if slices.Contains(sandboxSettings, key) {
+			for i, v := range values {
+				// What follows in Exec* is about the process that ran.
+				values[i], _, _ = strings.Cut(v, " ; start_time=")
+			}
 			out[key] = sumOf([]byte(strings.ReplaceAll(strings.Join(values, "\n"), oldName, userName)))
 		}
 	}
 	return out, nil
 }
 
-// sameSandbox checks that systemd loaded the new unit with the settings of
-// the old one.
-func (h *Host) sameSandbox(want map[string]string) error {
+// dropIns returns the drop-ins of a unit that systemd has loaded.
+func (h *Host) dropIns(unit string) ([]string, error) {
+	p, err := h.show(unit, "DropInPaths")
+	if err != nil {
+		return nil, err
+	}
+	return strings.Fields(p.first("DropInPaths")), nil
+}
+
+// sameSandbox checks that systemd loaded the new unit with the drop-ins and
+// the settings of the old one.
+func (h *Host) sameSandbox(st *moveState) error {
 	p, err := h.show(doctor.Unit, "LoadState", "FragmentPath", "NeedDaemonReload")
 	if err != nil {
 		return err
@@ -1418,13 +1574,28 @@ func (h *Host) sameSandbox(want map[string]string) error {
 	if p.first("LoadState") != "loaded" || p.first("FragmentPath") != unitPath || p.first("NeedDaemonReload") == "yes" {
 		return errors.New("systemd did not load " + unitPath + "; see systemctl status " + doctor.Unit)
 	}
-	have, err := h.sandbox(doctor.Unit)
+	have, err := h.dropIns(doctor.Unit)
+	if err != nil {
+		return err
+	}
+	var want []string
+	for _, path := range st.DropInPaths {
+		if name, ok := strings.CutPrefix(path, oldUnitPath+".d/"); ok {
+			path = unitPath + ".d/" + name
+		}
+		want = append(want, path)
+	}
+	if !slices.Equal(have, want) {
+		return errors.New("systemd has other drop-ins for " + doctor.Unit + " than the move made: it has " + someOf(have) + ", and should have " + someOf(want) +
+			"; see systemctl cat " + doctor.Unit + ", and move away as root what is not yours")
+	}
+	settings, err := h.sandbox(doctor.Unit)
 	if err != nil {
 		return err
 	}
 	var other []string
 	for _, key := range sandboxSettings {
-		if have[key] != want[key] {
+		if settings[key] != st.Sandbox[key] {
 			other = append(other, key)
 		}
 	}

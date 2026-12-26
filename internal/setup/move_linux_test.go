@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"sealtap.dev/sealtap/contrib/systemd"
 	"sealtap.dev/sealtap/internal/audit"
@@ -40,6 +42,9 @@ func (m *moveHost) move(opts MoveOptions, at int) (changes []string, err error) 
 		}
 	}()
 	err = m.Move(opts, func(s string) { m.said = append(m.said, s) })
+	if refused := (MoveRefused)(nil); err != nil && !errors.As(err, &refused) && utf8.RuneCountInString(err.Error()) > 1800 {
+		m.t.Errorf("the command cuts this error: %v", err)
+	}
 	return changes, err
 }
 
@@ -59,16 +64,21 @@ func (m *moveHost) rules(what string) {
 	if len(m.brokers) > 1 {
 		m.t.Fatalf("after %q, two brokers run", what)
 	}
-	if m.isPlain(oldUnitPath) && m.exists(unitPath) {
+	if m.alone && m.isPlain(oldUnitPath) && m.exists(unitPath) {
 		m.t.Fatalf("after %q, systemd can start both units", what)
 	}
-	if m.enabled(oldUnit) && m.enabled(doctor.Unit) {
+	for _, unit := range []string{oldUnitPath, unitPath} {
+		if m.alone && m.isPlain(unit) && !m.isPlain(unit+".d/local.conf") {
+			m.t.Fatalf("after %q, systemd can start %s without its drop-in", what, unit)
+		}
+	}
+	if m.alone && m.enabled(oldUnit) && m.enabled(doctor.Unit) {
 		m.t.Fatalf("after %q, both units are enabled", what)
 	}
 	for path, mode := range map[string]fs.FileMode{oldState: 0o700, stateDir: 0o700, moveDir: 0o700, keptDir: 0o700,
 		oldEtc + "/credentials": 0o700, oldState + "/stores": 0o700,
 		oldUnitPath + ".d/local.conf": 0o600, unitPath + ".d/local.conf": 0o600, moveMark: 0o600} {
-		if fi, err := os.Stat(m.Root + path); err == nil && fi.Mode().Perm() != mode {
+		if fi, err := os.Lstat(m.Root + path); err == nil && fi.Mode()&fs.ModeSymlink == 0 && fi.Mode().Perm() != mode && (m.alone || path != moveDir) {
 			m.t.Fatalf("after %q, %s has mode %04o, want %04o", what, path, fi.Mode().Perm(), mode)
 		}
 	}
@@ -105,6 +115,15 @@ func (m *moveHost) runs(unit string) {
 	}
 	if len(m.brokers) != 1 || m.brokers[unit] == nil {
 		m.t.Fatalf("want only the broker of %q, got %v", unit, m.brokers)
+	}
+}
+
+// current checks that the broker of unit started with the unit and the
+// drop-ins that are there now.
+func (m *moveHost) current(unit string) {
+	m.t.Helper()
+	if m.runs(unit); m.brokers[unit].text != m.load(unit).text {
+		m.t.Fatalf("the broker of %s runs with the old settings\n%s", unit, m.brokers[unit].text)
 	}
 }
 
@@ -447,8 +466,51 @@ func TestMoveRefuses(t *testing.T) {
 		}, "the user nodkey is root"},
 		{"a process of the user", func(m *moveHost) {
 			m.procs = []Process{{PID: 77, UID: m.RootUID, Exe: "/bin/sh", Cgroup: "0::/user.slice"}}
-		}, "the process 77 runs as the user nodkey, but not in nodkey.service"},
+		}, "the process 77 runs as the user of the broker, but not in its unit"},
 		{"no systemd", func(m *moveHost) { m.remove("/run/systemd") }, "systemd does not run"},
+		{"an account tool runs", func(m *moveHost) { m.write("/etc/gshadow.lock", "1", 0o600) }, "/etc/gshadow.lock is there"},
+		{"the state folder of another user", func(m *moveHost) {
+			m.write("/etc/passwd", strings.Replace(m.read("/etc/passwd"), "nodkey:x:"+strconv.Itoa(os.Getuid()), "nodkey:x:991", 1), 0o644)
+		}, oldState + " does not belong to the user ID 991"},
+		{"the config folder on another file system", func(m *moveHost) {
+			m.device = func(path string, _ fs.FileInfo) uint64 { return uint64(len(path) / len(oldEtc)) }
+		}, oldEtc + " is on another file system than /etc"},
+		{"the state folder on another file system", func(m *moveHost) {
+			m.device = func(path string, _ fs.FileInfo) uint64 { return uint64(len(path) / len(oldState)) }
+		}, oldState + " is on another file system than /var/lib"},
+		{"units that it wants", func(m *moveHost) {
+			m.write(unitsDir+"/"+oldUnit+".wants/x", "", 0o644)
+		}, unitsDir + "/nodkey.service.wants is there: nodkey.service starts the units in it"},
+		{"units that it requires", func(m *moveHost) {
+			m.write("/usr/lib/systemd/system/"+oldUnit+".requires/x", "", 0o644)
+		}, "/usr/lib/systemd/system/nodkey.service.requires is there"},
+		{"units that it upholds", func(m *moveHost) {
+			m.write("/run/systemd/system/"+oldUnit+".upholds/x", "", 0o644)
+		}, "/run/systemd/system/nodkey.service.upholds is there"},
+		{"another unit wants it", func(m *moveHost) {
+			m.write(unitsDir+"/backup.target.wants/x", "", 0o644)
+			m.link("../"+oldUnit, unitsDir+"/backup.target.wants/"+oldUnit)
+		}, unitsDir + "/backup.target.wants/nodkey.service is there, and " + oldUnitPath + " does not name backup.target under [Install]"},
+		{"another unit requires it", func(m *moveHost) {
+			m.write(unitsDir+"/multi-user.target.requires/x", "", 0o644)
+			m.link("../"+oldUnit, unitsDir+"/multi-user.target.requires/"+oldUnit)
+		}, unitsDir + "/multi-user.target.requires/nodkey.service is there"},
+		{"another name of the unit", func(m *moveHost) {
+			m.link(oldUnit, unitsDir+"/broker.service")
+		}, unitsDir + "/broker.service is a link to nodkey.service, and " + oldUnitPath + " does not name it as Alias="},
+		{"the new unit in /run", func(m *moveHost) { m.write("/run/systemd/system/"+doctor.Unit, "x", 0o644) }, "/run/systemd/system/sealtap.service is there already"},
+		{"a drop-in of the new unit in /usr/lib", func(m *moveHost) {
+			m.write("/usr/lib/systemd/system/"+doctor.Unit+".d/x.conf", "x", 0o644)
+		}, "/usr/lib/systemd/system/sealtap.service.d is there already"},
+		{"units that the new unit wants", func(m *moveHost) { m.write(unitsDir+"/"+doctor.Unit+".wants/x", "x", 0o644) }, "sealtap.service.wants is there already"},
+		{"a state folder in two lines", func(m *moveHost) {
+			unit(m, "StateDirectory=nodkey nodkey/stores", "StateDirectory=nodkey \\\n  nodkey/stores")
+		}, "has the name nodkey in StateDirectory in a form that the move cannot change"},
+		{"a user in quotes", func(m *moveHost) {
+			m.write(oldUnitPath+".d/user.conf", "[Service]\nGroup=\"nodkey\"\n", 0o600)
+			m.reload()
+			m.show[oldUnit+" Group"] = oldName
+		}, "user.conf has the name nodkey in Group in a form"},
 		{"no usermod", func(m *moveHost) { m.fail["usermod --help"] = true }, "the program usermod is not there"},
 		{"a file at the place of the mark", func(m *moveHost) { m.write(moveDir, "x", 0o600) }, moveDir + " is there, and is not a folder of root"},
 		{"both units of the ssh-agent", func(m *moveHost) {
@@ -483,9 +545,7 @@ func TestMoveRefuses(t *testing.T) {
 				t.Errorf("the refused move changed %q", d)
 			}
 			for _, x := range r.Refusals {
-				if x.Fix == "" || strings.Contains(x.Fix, "sudo") {
-					t.Errorf("the refusal %q has the fix %q", x.What, x.Fix)
-				}
+				checkFix(t, x)
 			}
 		})
 	}

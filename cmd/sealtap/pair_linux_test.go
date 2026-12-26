@@ -459,6 +459,38 @@ func TestPairPrint(t *testing.T) {
 	e.mustExit(exitOK)
 }
 
+// TestPairPullgate: the old recipe of pullgate writes the config, and the
+// person names it by another path, such as /etc/nodkey/broker.toml on a host
+// that was moved. Then sealtap broker pair does not change it.
+func TestPairPullgate(t *testing.T) { // not parallel: it sets variables
+	oldConfigs, oldFolders := managedConfigs, pullgateBrokers
+	t.Cleanup(func() { managedConfigs, pullgateBrokers = oldConfigs, oldFolders })
+	e := startListening(t, brokerOptions{})
+	e.stderr.wait(t, lineListening)
+	link := filepath.Join(t.TempDir(), "etc")
+	if err := os.Symlink(filepath.Dir(e.cfgPath), link); err != nil {
+		t.Fatal(err)
+	}
+	recipe := t.TempDir()
+	managedConfigs = []string{filepath.Join(recipe, "broker.toml"), filepath.Join(link, filepath.Base(e.cfgPath))}
+	pullgateBrokers = []string{filepath.Join(recipe, "sealtap-broker"), recipe}
+	before := readFile(t, e.cfgPath)
+	code, opener := openPairing(t, e, "web-1")
+	joined := pairClient(e, filepath.Join(e.dir, "a"), code)
+	tapPairing(t, e, 0, "o:")
+	if r := waitPair(t, e, joined); r.code != exitOK {
+		t.Fatalf("sealtap pair: exit %d, stderr %q", r.code, r.errOut)
+	}
+	if r := waitPair(t, e, opener); r.code != exitOK || !strings.Contains(r.out, "This command does not change the config") {
+		t.Errorf("sealtap broker pair: exit %d, stdout %q, stderr %q", r.code, r.out, r.errOut)
+	}
+	if readFile(t, e.cfgPath) != before {
+		t.Error("it changed the config that the recipe writes")
+	}
+	e.signal(syscall.SIGINT)
+	e.mustExit(exitOK)
+}
+
 // TestPairManInTheMiddle: someone who ends the TLS connection of the client
 // and opens one of their own to the broker gets nothing from either side.
 func TestPairManInTheMiddle(t *testing.T) {
