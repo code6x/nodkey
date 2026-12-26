@@ -200,6 +200,8 @@ if [ "$old" = move ]; then
 	docker exec "$ct" sh /opt/new/move.sh after "$v" "$move_old" "$move_last"
 	exit 0
 fi
+	# The old inside.sh reads this file at once, maybe before it is there.
+	docker exec "$ct" install -D -m 0644 /dev/null /srv/work/bootstrap.out
 docker exec "$ct" install -d -o root -g root -m 0755 /opt/test
 docker cp "$dist" "$ct:/opt/test/dist"
 for f in inside.sh takeover.sh newhost.sh faketg.py fake-gh.sh fake-gh-setup.sh; do

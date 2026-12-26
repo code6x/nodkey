@@ -156,6 +156,7 @@ wait_for 20 port_open "$rel" || fail "the fake release server did not start"
 # --- The one command of docs/setup.md, with the test options.
 url=http://127.0.0.1:$rel/code6x/sealtap/releases/download/v$v/sealtap_${v}_pullgate.tar.gz
 boot=/srv/work/bootstrap.out
+: >"$boot" # it is read below, maybe before the command starts
 printf '123:a-test-token-made-by-the-test\n' |
 	pullgate bootstrap --token-stdin --api-url "http://127.0.0.1:$tg" \
 		--recipe "$url" --gh /usr/local/lib/sealtap-test/gh \
