@@ -8,6 +8,10 @@
 [Unit]
 Description=sealtap ssh-agent: SSH logins with the keys of the broker
 ConditionUser={{ sealtap_ssh_agent_user }}
+# nodkey is the old name of sealtap: its agent stops before this one
+# starts, and never runs next to it. This one also serves the old socket.
+Conflicts=nodkey-ssh-agent.service
+After=nodkey-ssh-agent.service
 
 [Service]
 ExecStart=/usr/local/bin/sealtap ssh-agent

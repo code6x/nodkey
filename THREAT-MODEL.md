@@ -2193,6 +2193,11 @@ What sealtap does:
   one, so a change of the version cannot take a host back to an older
   release with a known bug. It installs only the version of its own
   release, with the unit of the same tag.
+- **It never moves a host from nodkey by accident.** On a host that still
+  has nodkey, the old name of sealtap, the role stops before any change, also
+  before the install. Only `sealtap_move: true` in the play or on the command
+  line lets it run `sealtap setup move`, after its `--check`. The data file
+  cannot set it. A move that stopped in the middle always stops the role (T69).
 - **The data file is only data.** The playbooks copy the file to a
   private directory, run `check-data` on the copy, and read the same
   copy with `include_vars name:` into one variable: only known keys,

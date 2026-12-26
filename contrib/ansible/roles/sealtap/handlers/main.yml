@@ -39,7 +39,8 @@
 
 # Only when the user manager of the account runs. As the account, it
 # needs no D-Bus. It reads the unit again, and starts the agent, or
-# starts it again with the new binary.
+# starts it again with the new binary. An agent of nodkey that still runs
+# stops first (Conflicts= in the unit).
 - name: Restart sealtap ssh-agent of the account
   ansible.builtin.shell: |
     set -eu

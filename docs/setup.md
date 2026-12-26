@@ -4835,6 +4835,11 @@ A nodkey does not know the new name. When the other side is a newer
 sealtap, a nodkey broker or client calls it `nodkey 0.16.0`, and tells you
 to run `nodkey update`. That command cannot do it: follow the steps below.
 
+With the Ansible role, one run of the new role with `-e sealtap_move=true`
+does the steps below on a machine
+([contrib/ansible/README.md](../contrib/ansible/README.md#from-the-role-of-nodkey)).
+Without it, the role stops on a machine with nodkey, and changes nothing.
+
 #### First, on each machine
 
 1. Get a root shell as in [section 2](#2-get-sealtap). Download the new
@@ -4882,8 +4887,10 @@ to run `nodkey update`. That command cannot do it: follow the steps below.
    becomes `sealtap-ssh-agent.service`. The move restarts nothing, and never
    writes into a home directory. It names what it finds there.
 3. If `nodkey ssh-agent` runs as a user service, it goes on with the old
-   program until it stops. With the unit of the Ansible role, restart the
-   machine, or run this as the user of the agent:
+   program until it stops. With the unit of the Ansible role, run the new
+   role now ([README](../contrib/ansible/README.md#from-the-role-of-nodkey)),
+   which stops the old agent and starts the new one. Or run this as the user
+   of the agent:
 
    ```sh
    systemctl --user stop nodkey-ssh-agent

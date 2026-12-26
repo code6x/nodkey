@@ -16,6 +16,35 @@
       (contrib/ansible/README.md, "Get the role").
     quiet: true
 
+# A play that was written for the role of nodkey. A setting that nobody
+# reads is dangerous: nodkey_restart: false would not hold the restart, and
+# nodkey_side: broker would set up an agent. The same value under both names
+# is fine: such a play can serve hosts before and after the move.
+- name: Refuse a setting that has only the old name
+  ansible.builtin.assert:
+    that:
+      - lookup('ansible.builtin.vars', 'nodkey_' ~ item, default=omit) | string | regex_replace('^/etc/nodkey/', '/etc/sealtap/')
+        == lookup('ansible.builtin.vars', 'sealtap_' ~ item) | string | regex_replace('^/etc/nodkey/', '/etc/sealtap/')
+    fail_msg: >-
+      sealtap role: the setting nodkey_{{ item }} has the old name, and
+      sealtap_{{ item }} does not have the same value. Nothing was changed.
+      Set sealtap_{{ item }} in place of nodkey_{{ item }}
+      (contrib/ansible/README.md, "From the role of nodkey").
+    quiet: true
+  loop: "{{ sealtap_settings_of_nodkey | select('in', nodkey_names) | list }}"
+  vars:
+    nodkey_names: "{{ lookup('ansible.builtin.varnames', '^nodkey_', wantlist=True) | map('regex_replace', '^nodkey_', '') | list }}"
+    sealtap_settings_of_nodkey:
+      - side
+      - restart
+      - broker_config
+      - ssh_agent_user
+      - ssh_agent_linger
+      - ssh_keys
+      - ssh_key_with_key
+      - credentials
+      - memory_max
+
 - name: Check sealtap_side
   ansible.builtin.assert:
     that:
@@ -43,6 +72,7 @@
   ansible.builtin.assert:
     that:
       - sealtap_restart is boolean
+      - sealtap_move | string | lower in ['true', 'false']
       - sealtap_ssh_agent_linger is boolean
       - sealtap_broker_config is string
       - sealtap_broker_config == '' or sealtap_broker_config is match('^/[^\n]*$')
@@ -50,8 +80,8 @@
       - sealtap_ssh_agent_user == '' or sealtap_ssh_agent_user is match('^[a-z_][a-z0-9_-]{0,31}$')
       - sealtap_ssh_agent_user != 'root'
     fail_msg: >-
-      sealtap role: a setting has a wrong value. sealtap_restart and
-      sealtap_ssh_agent_linger are true or false; sealtap_broker_config is
+      sealtap role: a setting has a wrong value. sealtap_restart, sealtap_move
+      and sealtap_ssh_agent_linger are true or false; sealtap_broker_config is
       empty or an absolute path; sealtap_ssh_agent_user is empty or the name
       of an account other than root. See contrib/ansible/README.md,
       "Settings".
@@ -114,6 +144,11 @@
       role").
     quiet: true
 
+# Before any change: a host with nodkey is moved only when sealtap_move says
+# so, and never when a move stopped in the middle.
+- name: Look for nodkey
+  ansible.builtin.include_tasks: nodkey.yml
+
 - name: Read the installed sealtap
   ansible.builtin.include_tasks: installed.yml
 
@@ -148,12 +183,32 @@
       {{ 'install' if sealtap_installed == ''
          else ('update' if sealtap_installed is version(sealtap_version, '<') else 'none') }}
 
+# The rest of the role needs a moved host, so check mode ends here.
+- name: Say in check mode that the host would be moved
+  ansible.builtin.debug:
+    msg: >-
+      sealtap: would install sealtap {{ sealtap_version }} and move this host
+      from nodkey with "sealtap setup move". The changes after that cannot be
+      shown before the move.
+  changed_when: true
+  when:
+    - ansible_check_mode
+    - sealtap_move_due
+
+- name: End the check mode before the move
+  ansible.builtin.meta: end_role
+  when:
+    - ansible_check_mode
+    - sealtap_move_due
+
 # sealtap_credentials and sealtap_memory_max: every check before any
-# change. Without them, the role does what it did before.
+# change. Without them, the role does what it did before. On a host with
+# nodkey, the files are in /etc/sealtap only after the move.
 - name: Check the credentials and MemoryMax of the data
   ansible.builtin.include_tasks: unit-data.yml
   when:
     - sealtap_side == 'broker'
+    - not sealtap_move_due
     - sealtap_credentials | length > 0 or sealtap_memory_max != ''
 
 - name: Show the change in check mode
@@ -272,11 +327,15 @@
     - sealtap_side == 'broker'
     - sealtap_running_exe.stdout | default('') == 'old'
 
+# Not before a move of the broker: no broker of sealtap runs yet, and the
+# move starts it.
 - name: Note that a restart is due
   ansible.builtin.include_tasks: restart-due.yml
-  when: >-
-    sealtap_install_run is changed or sealtap_update_run is changed
-    or sealtap_running_exe.stdout | default('') == 'old'
+  when:
+    - not (sealtap_move_due and sealtap_side == 'broker')
+    - >-
+      sealtap_install_run is changed or sealtap_update_run is changed
+      or sealtap_running_exe.stdout | default('') == 'old'
 
 - name: Read the version of the new sealtap
   ansible.builtin.command: /usr/local/bin/sealtap version
@@ -296,6 +355,17 @@
     quiet: true
   when:
     - not ansible_check_mode or sealtap_action == 'none'
+
+- name: Move the host from nodkey to sealtap
+  ansible.builtin.include_tasks: move.yml
+  when: sealtap_move_due
+
+# The state of the role of nodkey: only its mark of a restart. The move
+# started the broker again, and the agent side restarts the agent below.
+- name: Remove the state of the role of nodkey
+  ansible.builtin.file:
+    path: /var/lib/nodkey-ansible
+    state: absent
 
 - name: Set up the broker side
   ansible.builtin.include_tasks: broker.yml

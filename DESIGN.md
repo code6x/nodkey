@@ -7597,12 +7597,32 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
     the setting or the credential, never a value of the unit. A
     `MemoryMax=` of such a unit that the data does not keep gets a
     warning. Without both keys, the role works as before.
+  - **A host with nodkey**, the old name of sealtap: `tasks/nodkey.yml`
+    looks for the program, the folders and the units of nodkey that are not
+    the links of the move, and at the phase in the mark file of
+    `sealtap setup move` (section 15). It is before the first change, also
+    before the install. Something of nodkey and no `sealtap_move: true`: the
+    role stops. The phase `move` or `back`, a mark file that it cannot read,
+    or something of nodkey after a finished move: it stops, also with
+    `sealtap_move`. Else `tasks/move.yml` runs `sealtap setup move --check`
+    and `sealtap setup move` with the new program, looks again, and the role
+    goes on. A move starts the broker with the new program and unit, so its
+    restart mark goes; the mark folder of the old role goes too.
+  - **Old names.** `check-data` and the playbooks take each key also with
+    its old name (`nodkey_version`), and a path in `/etc/nodkey/`, but not
+    both names of one key. The data repo of a host still has them on the day
+    of the move, `sealtap setup move --back` needs them again, and a commit
+    can change them only after the move. A setting of a play with only the old
+    name stops the role: Ansible gives a play each variable, so the role would
+    not see that, for example, `nodkey_restart: false` does nothing.
   - Agent side, with `sealtap_ssh_agent_user`: the user unit
     `/etc/systemd/user/sealtap-ssh-agent.service` with `ConditionUser=`,
     enabled for all accounts by a link in
     `/etc/systemd/user/default.target.wants`, and linger for the
-    account. The role never writes into a home directory, which the
-    agent can change (a link there would turn a write as root into a
+    account. It has `Conflicts=` and `After=` for `nodkey-ssh-agent.service`,
+    as the unit of the broker has for `nodkey.service`: after a move, the old
+    agent, which still runs, stops before the new one starts. The role never
+    writes into a home directory, which the agent can change (a link there would turn a write as root into a
     write anywhere). With no account, it removes the unit and its link.
   - The playbooks take the path of the data file
     (`-e sealtap_data_file=PATH`), copy it to a private temporary
@@ -7623,8 +7643,11 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
     `build.sh`; `contrib/ansible/test/ci.sh`, in the CI job `ansible`,
     runs both sides in a Debian stable container with systemd. It uses a
     build of the commit, which the real gh must refuse, so the test puts
-    that binary on the host by hand. With two real old releases, the role
-    also does the install and the update itself, with every check. For the
+    that binary on the host by hand. It also moves a broker host and an
+    agent machine that the real role of nodkey 0.14.0 set up, and goes back.
+    An install and an update by the role itself, with the real check of an
+    attestation, need two releases with the name sealtap: the test comes with
+    them. For the
     SSH keys, a broker in that container
     signs a real SSH login with a key that the role made, approved by a
     fake ntfy server (`test/fake-ntfy.py`, `test/sign-setup.sh`). CI runs `ansible-lint` with the `production`

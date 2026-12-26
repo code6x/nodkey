@@ -19,36 +19,47 @@
 #     a missing credential, a drop-in of the host, and a unit changed by
 #     hand.
 #
-# With OLD and NEXT, two real releases, from GitHub, with every check of
-# install.sh: a first run installs OLD, and NEXT goes in with sealtap update.
+# With OLD, a real release of nodkey, the name of sealtap up to 0.15.x: the
+# real role of OLD, from its release, sets up a broker host and an agent
+# machine, with every check of its install.sh. Then nodkey 0.15.1 comes, as
+# "sealtap setup move" needs it, and the role of NEW takes the host:
 #
-#   sh contrib/ansible/test/ci.sh DIST NEW OLD NEXT
+#   - without sealtap_move, it stops, and changes nothing;
+#   - a move that is refused, and a move that stopped in the middle, stop it;
+#   - with sealtap_move, it moves the host, the broker signs as before, the
+#     agent has one ssh-agent, and a second run changes nothing;
+#   - after "sealtap setup move --back", the role of 0.15.1 works again.
+#
+#   sh contrib/ansible/test/ci.sh DIST NEW OLD
 #
 # DIST holds the files of a test build of NEW:
 #   sh scripts/build-release.sh NEW DIST
-# OLD and NEXT are X.Y.Z, both with a Sigstore bundle, OLD older than NEXT,
-# and NEXT older than NEW. Any two will do: they do not change with a new
-# release. Their address, file names and attestation identity are those in
-# the install.sh of their own tag, not the ones of this commit.
+# NEW must be 0.16.X for the way back: "--back" is refused with another
+# version. OLD is X.Y.Z, such as 0.14.0, the last release before 0.15. It does
+# not change with a new release.
 #
 # Only the release workflow can sign a release, and no test goes around
-# the check: the real gh refuses NEW here. So ci.sh puts the binary of NEW
-# on the host by hand, and the role does the rest.
+# the check: the real gh refuses NEW here. So ci.sh puts the binaries of NEW
+# and of nodkey 0.15.1 on the host by hand, and the role does the rest. What
+# it does not test: a role whose own install.sh or "sealtap update" installs a
+# release. That needs two releases of sealtap: test it when they are there.
 #
-# It runs from the root of a git checkout with the tags vOLD and vNEXT. It
-# needs Docker, curl and network access, and removes the containers and
-# the image that it makes.
+# It runs from the root of a git checkout with the last commit of nodkey
+# 0.15 (old_commit). It needs Go, Docker, curl and network access, and
+# removes the containers and the image that it makes.
 
 set -eu
 
-[ "$#" -eq 4 ] || {
-	echo 'ci.sh: give DIST, NEW, OLD and NEXT, such as: sh contrib/ansible/test/ci.sh dist 9.9.9 0.6.0 0.7.0 (exit 64)' >&2
+[ "$#" -eq 3 ] || {
+	echo 'ci.sh: give DIST, NEW and OLD, such as: sh contrib/ansible/test/ci.sh dist 0.16.99 0.14.0 (exit 64)' >&2
 	exit 64
 }
 dist=$1
 new=$2
 old=$3
-next=$4
+last=0.15.1
+old_commit=2e84a4f7898ef5c94dc608094896eb1e3e9b8e52
+older=0.16.0
 [ -f "$dist/sealtap_${new}_ansible.tar.gz" ] || {
 	echo "ci.sh: $dist has no sealtap_${new}_ansible.tar.gz; build it first: sh scripts/build-release.sh $new $dist" >&2
 	exit 1
@@ -73,12 +84,10 @@ pass() {
 	printf 'PASS: %s\n' "$*"
 }
 
-# build VERSION: the role of this commit for a real release, with the
-# install.sh and the unit of its tag.
-build() {
-	mkdir -p "$work/tag-$1"
-	git archive "v$1" install.sh contrib/systemd/nodkey.service | tar -x -C "$work/tag-$1"
-	sh contrib/ansible/build.sh "$1" "$work/tag-$1" "$work/recipe-$1" >/dev/null
+# get_old FILE: a file of the real release OLD of nodkey.
+get_old() {
+	curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$work/$1" \
+		"https://github.com/code6x/nodkey/releases/download/v$old/$1"
 }
 
 # start NAME: a new container with systemd, and the recipes in /opt. The
@@ -104,7 +113,7 @@ start() {
 	# systemd mounts the credentials of a unit from a child process: the
 	# mounts of the container must be shared, as on a host.
 	docker exec "$ct" mount --make-rshared /
-	for v in "$old" "$next" "$new"; do docker cp "$work/recipe-$v" "$ct:/opt/recipe-$v"; done
+	for v in "$old" "$last" "$older" "$new"; do docker cp -q "$work/recipe-$v" "$ct:/opt/recipe-$v"; done
 	docker cp "$work/data" "$ct:/opt/data"
 	docker cp contrib/ansible/test/test-cert.sh "$ct:/opt/test-cert.sh"
 }
@@ -116,14 +125,13 @@ put_new() {
 	docker exec "$1" rm /opt/sealtap
 }
 
-# refuse_new CT VERSION HAVE: the role of NEW does not install NEW from a
-# local release server with a wrong SHA-256, with no attestation, or with
-# the real attestation of another file. The checks are those of the
-# install.sh of VERSION, with the real gh. HAVE is the installed version,
-# or none: it stays.
+# refuse_new CT: the role of NEW does not install NEW from a local release
+# server with a wrong SHA-256, with no attestation, or with the real
+# attestation of another file. The checks are those of the install.sh of
+# this commit, with the real gh.
 refuse_new() {
-	rn_ct=$1 rn_have=$3
-	rn_sh=/opt/recipe-$2/roles/sealtap/files/install.sh
+	rn_ct=$1
+	rn_sh=/opt/recipe-$new/roles/sealtap/files/install.sh
 	rn_repo=$(docker exec "$rn_ct" sed -n 's/^repo=//p' "$rn_sh")
 	rn_rel=/srv/local-github/$rn_repo/releases/download/v$new
 	docker cp "$dist" "$rn_ct:/opt/dist"
@@ -136,7 +144,7 @@ refuse_new() {
 	docker exec "$rn_ct" cp /opt/dist/SHA256SUMS "$rn_rel/SHA256SUMS"
 
 	refused "no attestation" "$unproven" "unsupported media type"
-	docker cp "$work/next.sigstore.json" "$rn_ct:$rn_rel/sealtap_${new}.sigstore.json"
+	docker cp "$work/nodkey_$old.sigstore.json" "$rn_ct:$rn_rel/sealtap_${new}.sigstore.json"
 	refused "the attestation of another file" "$unproven" "verifying with issuer"
 	docker exec "$rn_ct" sh /opt/local-github.sh stop
 	docker exec "$rn_ct" rm -rf /opt/dist
@@ -153,12 +161,8 @@ refused() {
 	for rn_error in "$@"; do
 		grep -q -F "$rn_error" "$work/out" || { show; fail "no error '$rn_error' for $rn_what of sealtap $new"; }
 	done
-	if [ "$rn_have" = none ]; then
-		docker exec "$rn_ct" test ! -e /usr/local/bin/sealtap || fail "$rn_what installed sealtap $new"
-	else
-		[ "$(installed "$rn_ct")" = "sealtap $rn_have" ] || fail "$rn_what changed sealtap $rn_have"
-	fi
-	pass "sealtap $new with $rn_what is refused (installed: $rn_have)"
+	docker exec "$rn_ct" test ! -e /usr/local/bin/sealtap || fail "$rn_what installed sealtap $new"
+	pass "sealtap $new with $rn_what is refused, and nothing is installed"
 }
 
 # unit_is CT FILE WHAT: the unit on the host is FILE.
@@ -195,9 +199,13 @@ no_change() {
 play() {
 	p_ct=$1 p_version=$2 p_side=$3 p_data=$4
 	shift 4
+	case $p_version in
+	"$old" | "$last") p_name=nodkey ;;
+	*) p_name=sealtap ;;
+	esac
 	docker exec "$p_ct" ansible-playbook -i localhost, --connection local \
 		"/opt/recipe-$p_version/playbooks/$p_side-host.yml" \
-		-e "sealtap_data_file=/opt/data/$p_data" "$@" >"$work/out" 2>&1
+		-e "${p_name}_data_file=/opt/data/$p_data" "$@" >"$work/out" 2>&1
 }
 
 recap_changed() {
@@ -220,23 +228,27 @@ installed() {
 }
 
 (cd "$dist" && sha256sum --strict -c --quiet SHA256SUMS) || fail "the files in $dist are not the ones of its SHA256SUMS; build them again"
+git cat-file -e "$old_commit^{commit}" 2>/dev/null || fail "the checkout has no commit $old_commit; get it with: git fetch --unshallow"
 docker build -q -t "$image" contrib/ansible/test >/dev/null
-build "$old"
-build "$next"
+# The real release OLD: its role, and its attestation of other files.
+for f in "nodkey_${old}_ansible.tar.gz" "nodkey_$old.sigstore.json" SHA256SUMS; do get_old "$f"; done
+(cd "$work" && grep "  nodkey_${old}_ansible.tar.gz\$" SHA256SUMS | sha256sum --strict -c --quiet -) || fail "the SHA-256 of the role of nodkey $old is wrong"
+mkdir "$work/recipe-$old"
+tar -xzf "$work/nodkey_${old}_ansible.tar.gz" -C "$work/recipe-$old"
+# nodkey 0.15.1: its program and its role, from its last commit.
+mkdir "$work/last"
+git archive "$old_commit" | tar -xf - -C "$work/last"
+(cd "$work/last" && CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags "-X main.version=$last" -o "$work/nodkey" ./cmd/nodkey &&
+	sh contrib/ansible/build.sh "$last" . "$work/recipe-$last" >/dev/null)
+sh contrib/ansible/build.sh "$older" . "$work/recipe-$older" >/dev/null
 mkdir "$work/recipe-$new"
 tar -xzf "$dist/sealtap_${new}_ansible.tar.gz" -C "$work/recipe-$new"
 tar -xzf "$dist/sealtap_${new}_linux_amd64.tar.gz" -C "$work" sealtap
-# A real attestation, but of another file: the one of NEXT.
-old_repo=$(sed -n 's/^repo=//p' "$work/tag-$next/install.sh")
-curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$work/next.sigstore.json" \
-	"https://github.com/$old_repo/releases/download/v$next/nodkey_${next}.sigstore.json"
 
 mkdir -p "$work/data"
 printf 'sealtap_version: "%s"\nsealtap_broker_config: ""\n' "$new" >"$work/data/broker-new.yml"
-printf 'sealtap_version: "%s"\n' "$old" >"$work/data/broker-old.yml"
-printf 'sealtap_version: "%s"\nsealtap_broker_config: ""\n' "$next" >"$work/data/broker-next.yml"
+printf 'sealtap_version: "%s"\n' "$older" >"$work/data/broker-old.yml"
 printf 'sealtap_version: "%s"\nsealtap_ssh_agent_user: example-user\n' "$new" >"$work/data/agent-new.yml"
-printf 'sealtap_version: "%s"\nsealtap_ssh_agent_user: example-user\n' "$next" >"$work/data/agent-next.yml"
 printf 'sealtap_version: "%s"\nsealtap_install_sh_sha256: "%s"\n' "$new" \
 	0000000000000000000000000000000000000000000000000000000000000000 >"$work/data/broker-unknown-key.yml"
 
@@ -260,10 +272,37 @@ pass "broker: the user, /etc/sealtap and the empty /etc/sealtap/credentials"
 no_change "$ct" "$new" broker broker-new.yml
 pass "broker: a second run, and a run with --check --diff, change nothing"
 
-play "$ct" "$old" broker broker-old.yml && { show; fail "an older version was not refused"; }
+play "$ct" "$older" broker broker-old.yml && { show; fail "an older version was not refused"; }
 grep -q "is older than the installed sealtap $new" "$work/out" || { show; fail "no error for the older version"; }
 [ "$(installed "$ct")" = "sealtap $new" ] || fail "the older version changed sealtap"
-pass "broker: an older version is refused, and sealtap $new stays"
+# The role in a play of its own, without the data file: its own check
+# refuses the older version too.
+role_play() { # FILE VERSION LINES: a play with the role of VERSION and these settings.
+	printf -- '- name: The role\n  hosts: all\n  roles:\n    - role: /opt/recipe-%s/roles/sealtap\n      vars:\n%s' "$2" "$3" >"$work/$1"
+	docker cp -q "$work/$1" "$ct:/opt/data/$1"
+	docker exec "$ct" ansible-playbook -i localhost, --connection local "/opt/data/$1" >"$work/out" 2>&1
+}
+role_play role-old.yml "$older" '        sealtap_side: broker
+' && { show; fail "the role took an older version"; }
+grep -q "which is newer than sealtap_version $older" "$work/out" || { show; fail "no error of the role for the older version"; }
+[ "$(installed "$ct")" = "sealtap $new" ] || fail "the older role changed sealtap"
+pass "broker: an older version is refused, by check-data and by the role alone, and sealtap $new stays"
+
+# A play that was written for the role of nodkey.
+role_play role-names.yml "$new" '        nodkey_side: broker
+        nodkey_restart: false
+' && { show; fail "the role took settings with the old names"; }
+grep -q 'the setting nodkey_side has the old name' "$work/out" || { show; fail "no error for the setting nodkey_side"; }
+grep -q 'the setting nodkey_restart has the old name' "$work/out" || { show; fail "no error for the setting nodkey_restart"; }
+[ "$(recap_changed)" = 0 ] || { show; fail "the role with old settings changed something"; }
+role_play role-both.yml "$new" '        nodkey_side: broker
+        sealtap_side: broker
+        nodkey_version: 0.15.1
+        nodkey_broker_config: ""
+        nodkey_restart: true
+' || { show; fail "the role refused a play with the same settings under both names"; }
+[ "$(recap_changed)" = 0 ] || { show; fail "the role with both names changed something"; }
+pass "broker: a setting that has only its old name is refused, and the same setting under both names passes"
 
 # A restart that a failed run left due is done by the next run.
 docker exec "$ct" sh -c 'install -d -m 0700 /var/lib/sealtap-ansible && touch /var/lib/sealtap-ansible/restart-due'
@@ -640,52 +679,7 @@ pass "a wrong SHA-256 of install.sh fails, and installs nothing"
 
 # --- A build that the release workflow did not sign: install.sh of this
 # commit refuses it.
-refuse_new "$ct" "$new" none
-
-# --- Two real releases, from GitHub: OLD with install.sh, then NEXT
-# through sealtap update.
-play "$ct" "$old" broker broker-old.yml || { show; fail "the first run with nodkey $old failed"; }
-[ "$(result 'Run install.sh')" = changed ] || { show; fail "the first run did not run install.sh"; }
-[ "$(installed "$ct")" = "nodkey $old" ] || fail "sealtap version is not nodkey $old"
-unit_is "$ct" "$work/tag-$old/contrib/systemd/nodkey.service" "the tag v$old"
-broker_files "$ct"
-no_change "$ct" "$old" broker broker-old.yml
-pass "a first run installs the real release $old and the unit of its tag, and a second run changes nothing"
-
-play "$ct" "$next" broker broker-next.yml || { show; fail "the update to nodkey $next failed"; }
-[ "$(result 'Update sealtap with the installed sealtap')" = changed ] || { show; fail "the update did not use sealtap update"; }
-[ "$(result 'Run install.sh')" = skipping ] || { show; fail "the update ran install.sh"; }
-[ "$(installed "$ct")" = "nodkey $next" ] || fail "the update did not install nodkey $next"
-unit_is "$ct" "$work/tag-$next/contrib/systemd/nodkey.service" "the tag v$next"
-pass "an update from the real release $old to $next goes through sealtap update"
-
-# The role in a play of its own, without the data file: its own check
-# refuses the older version too.
-cat >"$work/role-old.yml" <<EOF
-- name: The role of nodkey $old
-  hosts: all
-  roles:
-    - role: /opt/recipe-$old/roles/sealtap
-      vars:
-        sealtap_side: broker
-EOF
-docker cp "$work/role-old.yml" "$ct:/opt/role-old.yml"
-docker exec "$ct" ansible-playbook -i localhost, --connection local /opt/role-old.yml >"$work/out" 2>&1 &&
-	{ show; fail "the role took an older version"; }
-grep -q "which is newer than sealtap_version $old" "$work/out" || { show; fail "no error of the role for the older version"; }
-[ "$(installed "$ct")" = "nodkey $next" ] || fail "the older role changed sealtap"
-pass "the role alone refuses an older version too"
-
-# --- From the real release NEXT to this commit: sealtap update of NEXT
-# refuses a build that is not signed. With the binary of NEW put there by
-# hand, the role takes over the host.
-refuse_new "$ct" "$next" "$next"
-put_new "$ct"
-play "$ct" "$new" broker broker-new.yml || { show; fail "the role of sealtap $new failed on a host of nodkey $next"; }
-[ "$(installed "$ct")" = "sealtap $new" ] || fail "sealtap version is not sealtap $new"
-unit_is "$ct" contrib/systemd/sealtap.service "this commit"
-no_change "$ct" "$new" broker broker-new.yml
-pass "the role of sealtap $new takes a host that the real release $next set up"
+refuse_new "$ct"
 
 # --- The agent side.
 start agent
@@ -701,13 +695,8 @@ agent_files() {
 	docker exec "$1" test ! -e /etc/systemd/system/sealtap.service || fail "the agent side installed the broker unit"
 	docker exec "$1" test ! -e /home/example-user/.config || fail "the role wrote into the home directory"
 }
-play "$ct" "$next" agent agent-next.yml || { show; fail "the first run of the agent side failed"; }
-[ "$(installed "$ct")" = "nodkey $next" ] || fail "sealtap version is not nodkey $next"
-agent_files "$ct"
-no_change "$ct" "$next" agent agent-next.yml
-pass "agent: the first run installs the real release $next and the user unit, and a second run changes nothing"
 
-# The same first run with this commit, on a host with no agent yet.
+# The first run, on a host with no agent yet.
 start agent-new
 ct="sealtap-ansible-agent-new-$$"
 put_new "$ct"
@@ -726,5 +715,217 @@ play "$ct" "$new" agent agent-none.yml || { show; fail "the agent run without an
 docker exec "$ct" test ! -e /etc/systemd/user/sealtap-ssh-agent.service || fail "the user unit is still there"
 docker exec "$ct" test ! -L /etc/systemd/user/default.target.wants/sealtap-ssh-agent.service || fail "the link of the user unit is still there"
 pass "agent: without an account, the agent stops and the user unit is removed"
+
+# --- A broker host of nodkey, made with the real role of nodkey OLD.
+start move
+ct="sealtap-ansible-move-$$"
+docker cp -q contrib/ansible/test/fake-ntfy.py "$ct:/opt/fake-ntfy.py"
+sed -e 's/sealtap/nodkey/g' -e 's/SEALTAP/NODKEY/g' contrib/ansible/test/sign-setup.sh >"$work/sign-setup-old.sh"
+docker cp -q "$work/sign-setup-old.sh" "$ct:/opt/sign-setup-old.sh"
+old_data() { # FILE VERSION [LINES]: a data file with the old names of the keys.
+	printf 'nodkey_version: "%s"\n%s' "$2" "${3:-}" >"$work/$1"
+	docker cp -q "$work/$1" "$ct:/opt/data/$1"
+}
+broker_lines='nodkey_broker_config: /etc/nodkey/broker.toml
+nodkey_ssh_keys:
+  - name: deploy
+nodkey_credentials: [broker-tls-key, ntfy-token]
+nodkey_memory_max: "900M"
+'
+# put_last: nodkey 0.15.1 by hand, and its role does the rest.
+put_last() {
+	docker cp -q "$work/nodkey" "$ct:/opt/nodkey"
+	docker exec "$ct" install -o root -g root -m 0755 /opt/nodkey /usr/local/bin/nodkey
+}
+running_broker() { docker exec "$ct" systemctl show -p MainPID --value "$1.service"; }
+# snapshot: every file, folder and link of nodkey and sealtap on the host,
+# but the program sealtap and what a running broker writes.
+snapshot() {
+	docker exec "$ct" sh -c 'for p in /etc/nodkey /etc/sealtap /var/lib/nodkey /var/lib/sealtap /var/lib/nodkey-ansible /var/lib/sealtap-ansible \
+			/var/lib/sealtap-move /etc/systemd/system /etc/systemd/user /usr/local/bin; do
+		[ -e "$p" ] || [ -L "$p" ] || continue
+		find "$p" ! -type s ! -name sealtap -printf "%p %y %m %U:%G %l\n"
+		find "$p" -type f ! -name sealtap ! -name "reload-status.json" ! -name "audit.jsonl*" -exec sha256sum {} +
+	done | sort; cut -d: -f1,3,4,6,7 /etc/passwd | sort'
+}
+# stops WHAT ERROR [ARGS...]: the role of NEW stops with this error, and
+# the host and the broker are as before.
+stops() {
+	st_what=$1 st_error=$2
+	shift 2
+	snapshot >"$work/before"
+	st_pid=$(running_broker "$unit")
+	play "$ct" "$new" broker move.yml "$@" && { show; fail "move: $st_what did not stop the role"; }
+	grep -q -F "$st_error" "$work/out" || { show; fail "move: no error '$st_error' with $st_what"; }
+	[ "$(recap_changed)" = 0 ] || { show; fail "move: the role changed something with $st_what"; }
+	snapshot | diff "$work/before" - >&2 || fail "move: the role changed the host with $st_what"
+	[ "$(running_broker "$unit")" = "$st_pid" ] || fail "move: the broker was restarted with $st_what"
+	pass "move: $st_what stops the role before any change"
+}
+# old_login SOCKET: a login of an agent whose scripts have the old names.
+old_login() {
+	docker exec "$ct" runuser -u example-user -- env HOME=/home/example-user \
+		SSH_AUTH_SOCK="$1" NODKEY_REASON="ansible test" \
+		ssh -4 -o BatchMode=yes -o UserKnownHostsFile=/etc/nodkey/known_hosts \
+		-o HostKeyAlgorithms=ssh-ed25519 deploy@localhost echo signed-in >"$work/out" 2>&1 &&
+		grep -qx signed-in "$work/out"
+}
+socket=/home/example-user/run/nodkey/agent.sock
+
+old_data keys-old.yml "$old" 'nodkey_ssh_keys:
+  - name: deploy
+'
+play "$ct" "$old" broker keys-old.yml || { show; fail "move: the real role of nodkey $old failed"; }
+[ "$(docker exec "$ct" /usr/local/bin/nodkey version | head -n 1)" = "nodkey $old" ] || fail "move: nodkey $old is not installed"
+docker exec "$ct" sh /opt/sign-setup-old.sh >"$work/out" 2>&1 || { show; fail "move: the setup of the broker failed"; }
+old_data broker-old-names.yml "$old" "$broker_lines"
+play "$ct" "$old" broker broker-old-names.yml || { show; fail "move: the second run of the role of nodkey $old failed"; }
+wait_broker
+old_login "$socket" || { show; fail "move: no login with nodkey $old"; }
+pass "move: the real role of nodkey $old, from its release, sets up a broker that signs"
+
+old_data move.yml "$new" "$broker_lines"
+unit=nodkey
+stops "a host with nodkey, without sealtap_move," 'this host has nodkey, the old name of sealtap (/etc/nodkey, /etc/systemd/system/nodkey.service, /usr/local/bin/nodkey, /var/lib/nodkey), and is not moved to sealtap'
+docker exec "$ct" test ! -e /usr/local/bin/sealtap || fail "move: the role installed sealtap without sealtap_move"
+printf '%ssealtap_move: true\n' "$(cat "$work/move.yml")
+" >"$work/move-key.yml"
+docker cp -q "$work/move-key.yml" "$ct:/opt/data/move-key.yml"
+play "$ct" "$new" broker move-key.yml && { show; fail "move: sealtap_move in the data file passed"; }
+grep -q 'the key sealtap_move is not a key of the broker side' "$work/out" || { show; fail "move: no error for sealtap_move in the data file"; }
+pass "move: the data file cannot start a move"
+
+# nodkey 0.14.0 cannot be moved: the check of the move says so.
+put_new "$ct"
+stops "nodkey $old with sealtap_move" '"sealtap setup move --check" says that this host cannot be moved yet' -e sealtap_move=true
+put_last
+old_data last.yml "$last" "$broker_lines"
+play "$ct" "$last" broker last.yml || { show; fail "move: the role of nodkey $last failed"; }
+docker exec "$ct" systemctl restart nodkey.service
+wait_broker
+play "$ct" "$last" broker last.yml || { show; fail "move: the second run of the role of nodkey $last failed"; }
+[ "$(recap_changed)" = 0 ] || { show; fail "move: the second run of the role of nodkey $last changed something"; }
+
+# A file that the move does not know: the check refuses, nodkey stays.
+docker exec "$ct" install -d -m 0755 /etc/sealtap
+docker exec "$ct" sh -c 'echo test >/etc/sealtap/other-file'
+stops "a move that is refused" '"sealtap setup move --check" says that this host cannot be moved yet. nodkey was not changed and works as before' -e sealtap_move=true
+docker exec "$ct" rm -r /etc/sealtap
+
+snapshot >"$work/before"
+pid=$(running_broker nodkey)
+play "$ct" "$new" broker move.yml -e sealtap_move=true --check --diff || { show; fail "move: --check before the move failed"; }
+grep -q "would install sealtap $new and move this host from nodkey" "$work/out" || { show; fail "move: --check does not say that it would move"; }
+snapshot | diff "$work/before" - >&2 || fail "move: --check changed the host"
+[ "$(running_broker nodkey)" = "$pid" ] || fail "move: --check restarted the broker"
+pass "move: --check with sealtap_move says what it would do, and changes nothing"
+
+docker exec "$ct" sh -c 'install -d -m 0700 /var/lib/nodkey-ansible && touch /var/lib/nodkey-ansible/restart-due'
+snapshot >"$work/nodkey-tree"
+play "$ct" "$new" broker move.yml -e sealtap_move=true || { show; fail "move: the move failed"; }
+[ "$(result 'Move the host with sealtap setup move')" = changed ] || { show; fail "move: the role did not run sealtap setup move"; }
+grep -E '^changed:|^TASK' "$work/out" | grep -B1 '^changed:' | sed -n 's/^TASK \[\(.*\)\].*/  changed: \1/p'
+docker exec "$ct" sealtap setup move --check >"$work/out" 2>&1 || { show; fail "move: the host is not moved"; }
+unit=sealtap
+docker exec "$ct" systemctl is-active --quiet sealtap.service || fail "move: the broker does not run"
+docker exec "$ct" test ! -e /var/lib/nodkey-ansible || fail "move: the state of the old role is still there"
+unit_is "$ct" contrib/systemd/sealtap.service "this commit (after the move)"
+wait_broker
+old_login "$socket" || { show; fail "move: the agent of nodkey, which still runs, cannot log in"; }
+[ "$(docker exec "$ct" systemctl show -p MemoryMax --value sealtap.service)" = 943718400 ] || fail "move: MemoryMax is not 900M"
+[ "$(creds_loaded)" = "broker-tls-key ntfy-token ssh-deploy " ] || fail "move: systemd loads $(creds_loaded)"
+pass "move: with sealtap_move, the role moves the host, and the broker signs with the same key"
+
+pid=$(main_pid)
+no_change "$ct" "$new" broker move.yml
+play "$ct" "$new" broker move.yml -e sealtap_move=true || { show; fail "move: a second run with sealtap_move failed"; }
+[ "$(recap_changed)" = 0 ] || { show; fail "move: a second run with sealtap_move changed something"; }
+[ "$(main_pid)" = "$pid" ] || fail "move: a run after the move restarted the broker"
+pass "move: the next runs, with old and new settings, change nothing"
+
+# The same data with the names of today.
+sed -e 's/nodkey/sealtap/g' "$work/move.yml" >"$work/move-new-names.yml"
+docker cp -q "$work/move-new-names.yml" "$ct:/opt/data/move-new-names.yml"
+no_change "$ct" "$new" broker move-new-names.yml
+[ "$(main_pid)" = "$pid" ] || fail "move: the new names restarted the broker"
+pass "move: the new names of the keys and of the paths change nothing"
+
+# A move or a way back that stopped in the middle, and a mark that says
+# nothing.
+docker exec "$ct" cp -p /var/lib/sealtap-move/state.json /run/state.json
+for phase in move back garbage; do
+	docker exec "$ct" sed -i "s/^ \"phase\": \"moved\"/ \"phase\": \"$phase\"/" /var/lib/sealtap-move/state.json
+	case $phase in
+	move) hint='run "sealtap setup move" to go on, or "sealtap setup move --back" to undo it' ;;
+	back) hint='run "sealtap setup move --back" to finish it, or "sealtap setup move" to go to sealtap again' ;;
+	*) hint='run "sealtap setup move --check", which says it' ;;
+	esac
+	stops "the phase $phase" "$hint"
+	stops "the phase $phase with sealtap_move" "$hint" -e sealtap_move=true
+	docker exec "$ct" cp -p /run/state.json /var/lib/sealtap-move/state.json
+done
+docker exec "$ct" sh -c 'rm /usr/local/bin/nodkey && install -m 0755 /opt/nodkey /usr/local/bin/nodkey'
+stops "nodkey that is there again" 'this host was moved from nodkey to sealtap, and /usr/local/bin/nodkey of nodkey is there again' -e sealtap_move=true
+docker exec "$ct" mv /var/lib/sealtap-move/state.json /run/state.json
+stops "nodkey that is there again, without the state of the move," 'this host was moved from nodkey to sealtap, and /usr/local/bin/nodkey of nodkey is there again' -e sealtap_move=true
+docker exec "$ct" mv /run/state.json /var/lib/sealtap-move/state.json
+docker exec "$ct" ln -sfn sealtap /usr/local/bin/nodkey
+
+# Back to nodkey, with its own role and its own data file.
+docker exec "$ct" sealtap setup move --back >"$work/out" 2>&1 || { show; fail "move: --back failed"; }
+unit=nodkey
+wait_broker
+old_login "$socket" || { show; fail "move: no login after --back"; }
+snapshot | grep -v ' /var/lib/nodkey-ansible' >"$work/after"
+play "$ct" "$last" broker last.yml || { show; fail "move: the role of nodkey $last failed after --back"; }
+grep -E '^changed:|^TASK' "$work/out" | grep -B1 '^changed:' | sed -n 's/^TASK \[\(.*\)\].*/  changed: \1/p'
+play "$ct" "$last" broker last.yml || { show; fail "move: the role of nodkey $last failed the second time after --back"; }
+[ "$(recap_changed)" = 0 ] || { show; fail "move: the role of nodkey $last changes something at each run after --back"; }
+stops "a host that went back, without sealtap_move," 'is not moved to sealtap'
+pass "move: after --back, the role of nodkey $last works again"
+
+# --- An agent machine of nodkey, made with the real role of nodkey OLD.
+start move-agent
+ct="sealtap-ansible-move-agent-$$"
+old_data agent-old-names.yml "$old" 'nodkey_ssh_agent_user: example-user
+'
+play "$ct" "$old" agent agent-old-names.yml || { show; fail "move: the agent side of the real role of nodkey $old failed"; }
+as_user() { docker exec "$ct" runuser -u example-user -- env HOME=/home/example-user XDG_RUNTIME_DIR=/run/user/1000 "$@"; }
+# shellcheck disable=SC2016 # the shell of example-user expands it
+as_user sh -c 'umask 077 && mkdir -p ~/.config/nodkey && nodkey keygen --out ~/.config/nodkey/client.key >/dev/null &&
+	pin=$(nodkey keygen --out ~/other.key) && rm ~/other.key &&
+	printf "broker = \"127.0.0.1:7743\"\nbroker_pin = \"%s\"\ntls_key = \"~/.config/nodkey/client.key\"\n" "$pin" >~/.config/nodkey/client.toml'
+as_user systemctl --user restart nodkey-ssh-agent.service
+agents() { docker exec "$ct" pgrep -a -u example-user -f '^/usr/local/bin/(nodkey|sealtap) ssh-agent' | cut -d' ' -f2- | tr '\n' ' '; }
+[ "$(agents)" = "/usr/local/bin/nodkey ssh-agent " ] || fail "move: the agents of nodkey $old: $(agents)"
+put_last
+old_data agent-last.yml "$last" 'nodkey_ssh_agent_user: example-user
+'
+play "$ct" "$last" agent agent-last.yml || { show; fail "move: the agent side of the role of nodkey $last failed"; }
+
+old_data agent-move.yml "$new" 'nodkey_ssh_agent_user: example-user
+'
+snapshot >"$work/before"
+play "$ct" "$new" agent agent-move.yml && { show; fail "move: the agent side moved without sealtap_move"; }
+grep -q -F 'this host has nodkey, the old name of sealtap' "$work/out" || { show; fail "move: no error of the agent side for nodkey"; }
+snapshot | diff "$work/before" - >&2 || fail "move: the refused agent side changed the host"
+[ "$(agents)" = "/usr/local/bin/nodkey ssh-agent " ] || fail "move: the refused run changed the agents: $(agents)"
+pass "move: the agent side stops on a host with nodkey, before any change"
+
+put_new "$ct"
+play "$ct" "$new" agent agent-move.yml -e sealtap_move=true || { show; fail "move: the agent side failed"; }
+[ "$(agents)" = "/usr/local/bin/sealtap ssh-agent " ] || fail "move: after the move, the agents are: $(agents)"
+docker exec "$ct" test ! -e /etc/systemd/user/nodkey-ssh-agent.service || fail "move: the old user unit is still there"
+docker exec "$ct" test ! -e /etc/systemd/system/sealtap.service || fail "move: the agent side has the broker unit"
+[ "$(as_user nodkey version | head -n 1)" = "sealtap $new" ] || fail "move: the old command does not work"
+as_user test -S /run/user/1000/nodkey/agent.sock || fail "move: the old socket is gone"
+as_user test -S /run/user/1000/sealtap/agent.sock || fail "move: the new socket is not there"
+# A real answer on the old socket: the agent speaks, and says that it
+# cannot reach its broker.
+as_user env SSH_AUTH_SOCK=/run/user/1000/nodkey/agent.sock ssh-add -l >"$work/out" 2>&1 && { show; fail "move: a broker answered"; }
+grep -q -i 'communication with agent failed\|agent refused\|no identities\|error fetching' "$work/out" || { show; fail "move: nobody answers on the old socket"; }
+no_change "$ct" "$new" agent agent-move.yml
+[ "$(agents)" = "/usr/local/bin/sealtap ssh-agent " ] || fail "move: after the second run, the agents are: $(agents)"
+pass "move: the agent side has one ssh-agent, the new one, which serves both sockets; the old command works"
 
 echo "ci.sh: all tests passed"

@@ -16,6 +16,13 @@ sealtap_version: "{{ sealtap_role_version | default('') }}"
 # set false to restart it yourself.
 sealtap_restart: true
 
+# A host that still has nodkey, the name of sealtap up to 0.15.x: false
+# stops the role before any change. true lets it run "sealtap setup move",
+# which stops the old broker and starts the new one. Set it for one run,
+# with -e sealtap_move=true; a data file cannot set it. README.md, "From
+# the role of nodkey".
+sealtap_move: false
+
 # Broker side: the config file that the host provides. The role never
 # writes it. When set, the role checks it with sealtap broker check, as
 # the user sealtap. Empty: no check.

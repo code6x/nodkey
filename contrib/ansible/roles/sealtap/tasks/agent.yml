@@ -5,7 +5,8 @@
 # which the agent can change.
 
 # When the account changes, or is removed, stop the agent of the old
-# account: ConditionUser= does not stop a unit that runs.
+# account: ConditionUser= does not stop a unit that runs. After a move from
+# nodkey, it can still run as the unit nodkey-ssh-agent, whose file is gone.
 - name: Read the user unit of an earlier run
   ansible.builtin.slurp:
     src: /etc/systemd/user/sealtap-ssh-agent.service
@@ -24,6 +25,9 @@
     run="/run/user/$(id -u -- "$SEALTAP_USER")" || exit 0
     [ -d "$run/systemd" ] || exit 0
     runuser -u "$SEALTAP_USER" -- env XDG_RUNTIME_DIR="$run" systemctl --user stop sealtap-ssh-agent.service
+    state=$(runuser -u "$SEALTAP_USER" -- env XDG_RUNTIME_DIR="$run" systemctl --user show -P ActiveState nodkey-ssh-agent.service)
+    [ "$state" = inactive ] ||
+      runuser -u "$SEALTAP_USER" -- env XDG_RUNTIME_DIR="$run" systemctl --user stop nodkey-ssh-agent.service
   environment:
     SEALTAP_USER: "{{ sealtap_agent_old_user }}"
   changed_when: true

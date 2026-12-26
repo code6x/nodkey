@@ -1,0 +1,78 @@
+---
+# Move the host from nodkey to sealtap with the command that does it
+# (docs/setup.md section 13). main.yml runs this only when nodkey.yml found
+# nodkey and sealtap_move is true. The new program is installed by now, and
+# nothing of nodkey is changed yet.
+
+- name: Check the move with sealtap setup move --check
+  ansible.builtin.command:
+    argv:
+      - /usr/local/bin/sealtap
+      - setup
+      - move
+      - --check
+  register: sealtap_move_check
+  changed_when: false
+  failed_when: false
+
+- name: Stop when the move is refused
+  ansible.builtin.assert:
+    that:
+      - sealtap_move_check.rc == 0
+    fail_msg: >-
+      sealtap role: "sealtap setup move --check" says that this host cannot be
+      moved yet. nodkey was not changed and works as before; the role only
+      installed the program /usr/local/bin/sealtap. Fix what it says, then run
+      the role again.
+      {{ (sealtap_move_check.stdout_lines | default([]) + sealtap_move_check.stderr_lines | default([])) | join(' | ') }}
+    quiet: true
+
+- name: Move the host with sealtap setup move
+  ansible.builtin.command:
+    argv:
+      - /usr/local/bin/sealtap
+      - setup
+      - move
+  register: sealtap_move_run
+  changed_when: true
+  failed_when: false
+
+- name: Stop when the move did not end well
+  ansible.builtin.assert:
+    that:
+      - sealtap_move_run.rc == 0
+    fail_msg: >-
+      sealtap role: "sealtap setup move" failed. It says below how far it came
+      and what to do on the host, as root (docs/setup.md section 13, "From
+      nodkey to sealtap").
+      {{ (sealtap_move_run.stdout_lines | default([]) + sealtap_move_run.stderr_lines | default([])) | join(' | ') }}
+    quiet: true
+
+- name: Look at the host again
+  ansible.builtin.include_tasks: nodkey.yml
+
+- name: Check that the host is moved
+  ansible.builtin.assert:
+    that:
+      - sealtap_move_phase == 'moved'
+      - not sealtap_move_due
+    fail_msg: >-
+      sealtap role: "sealtap setup move" said that all is well, but the host is
+      not moved. As root, look at it with "sealtap setup move --check"
+      (docs/setup.md section 13, "From nodkey to sealtap").
+    quiet: true
+
+# The move started the broker with this program and this unit. A ssh-agent
+# still runs the old program: its mark stays.
+- name: Remove the mark of a restart that the move did
+  ansible.builtin.file:
+    path: /var/lib/sealtap-ansible/restart-due
+    state: absent
+  when: sealtap_side == 'broker'
+
+# main.yml does this before the install on a host that needs no move.
+- name: Check the credentials and MemoryMax of the data after the move
+  ansible.builtin.include_tasks: unit-data.yml
+  when:
+    - sealtap_side == 'broker'
+    - sealtap_credentials | length > 0 or sealtap_memory_max != ''

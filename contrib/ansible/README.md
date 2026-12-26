@@ -36,6 +36,9 @@ Both sides (`sealtap_side`):
   build from the source.
 - After the install or the update, it checks that `sealtap version` prints
   the version.
+- A host that still has nodkey, the old name of sealtap, stops it before
+  any change, unless you say that it may move the host: see
+  [From the role of nodkey](#from-the-role-of-nodkey).
 
 `sealtap_side: broker` also makes:
 
@@ -94,7 +97,9 @@ a backup file next to it. Changes of only `LoadCredentialEncrypted=` and
 The unit is `/etc/systemd/user/sealtap-ssh-agent.service`, owned by root,
 with `ConditionUser=` set to the account, and enabled as with
 `systemctl --global enable`. So the role never writes into the home
-directory of the account, which the agent can change. It turns on linger
+directory of the account, which the agent can change. The unit never runs
+next to `nodkey-ssh-agent.service`, the one of the role of nodkey: when it
+starts, systemd stops the old one. It turns on linger
 for the account, so the agent starts at boot. The role does not write
 the client config (setup.md section 11). With `sealtap_ssh_agent_user`
 empty, the role removes the user unit. It never turns linger off: the
@@ -102,7 +107,7 @@ account may need it for other units.
 
 ## Get the role
 
-Each release from 0.8.0 on has the file `sealtap_<version>_ansible.tar.gz`.
+Each release from 0.16.0 on has the file `sealtap_<version>_ansible.tar.gz`.
 It is in `SHA256SUMS` and covered by the build attestation, as the
 binaries are. Download and check it on a trusted machine or on the host,
 as root, with the steps of
@@ -111,7 +116,7 @@ with the name of this file. Then unpack it into a directory that only
 root can change:
 
 ```sh
-VERSION=0.8.0
+VERSION=0.16.0
 install -d -o root -g root -m 0755 "/opt/sealtap-ansible-$VERSION"
 tar -xzf "sealtap_${VERSION}_ansible.tar.gz" -C "/opt/sealtap-ansible-$VERSION" --no-same-owner
 ```
@@ -131,6 +136,7 @@ The defaults are in `roles/sealtap/defaults/main.yml`.
 | `sealtap_side` | `agent` | `broker` or `agent`. |
 | `sealtap_version` | the version of the role | The release to install, `X.Y.Z`. It must be the version of the role. |
 | `sealtap_restart` | `true` | Restart the broker (only if it runs), or the user unit, after a change of the binary or the unit. |
+| `sealtap_move` | `false` | Move a host from nodkey, the old name of sealtap. See [From the role of nodkey](#from-the-role-of-nodkey). It is no key of a data file. |
 | `sealtap_broker_config` | `""` | Broker side: the path of the config that the host provides. The role checks it with `runuser -u sealtap -- sealtap broker check --config PATH`, and fails if the check fails. Empty: no check. A data file may name only a file in `/etc/sealtap/`. |
 | `sealtap_ssh_keys` | `[]` | Broker side: the SSH keys that the role makes on the host. See [SSH keys](#ssh-keys). |
 | `sealtap_ssh_key_with_key` | `auto` | Broker side: the `--with-key` of `systemd-creds encrypt` for a new key: `auto`, `host` or `host+tpm2`. `auto` takes `host+tpm2` when `systemd-creds has-tpm2` says yes, else `host`. |
@@ -152,7 +158,7 @@ on the host:
   hosts: example-host
   become: true
   roles:
-    - role: /opt/sealtap-ansible-0.8.0/roles/sealtap
+    - role: /opt/sealtap-ansible-0.16.0/roles/sealtap
       vars:
         sealtap_side: broker
         sealtap_broker_config: /etc/sealtap/broker.toml
@@ -162,6 +168,56 @@ It works with `ansible-playbook --connection local` too, for a host that
 applies its own config. `--check --diff` shows what would change. A
 second run with the same version changes nothing.
 
+## From the role of nodkey
+
+sealtap had the name nodkey up to 0.15.x. The command
+`sealtap setup move` moves a host
+([docs/setup.md, "From nodkey to sealtap"](../../docs/setup.md#from-nodkey-to-sealtap)).
+The role never moves a host by itself, because the move stops the broker for
+a moment and ends the grants of an "Approve N min" tap. On a host with
+nodkey, it stops before any change, and says so.
+
+To let the role do it, change the path of the role in your play, and the
+names of the settings from `nodkey_` to `sealtap_`. Then run it once with
+`-e sealtap_move=true`. For an agent machine, for example:
+
+```sh
+cd /opt/sealtap-ansible-0.16.0
+ansible-playbook -i localhost, --connection local playbooks/agent-host.yml \
+  -e sealtap_data_file=/etc/config-repo/sealtap.yml -e sealtap_move=true
+```
+
+The role then installs sealtap, runs `sealtap setup move --check`, and runs
+`sealtap setup move` only if the check passes. When the check refuses the
+host, the role stops with the reason; nodkey runs as before. After the move,
+`sealtap_move` does nothing: you may leave it in a play.
+
+- **It is no key of the data file**, so a commit to the repository of a host
+  can never move the host.
+- **With `--check`**, the role says that it would move the host, and ends: it
+  cannot show the changes after the move.
+- **A move that stopped in the middle**, or a `sealtap setup move --back` that
+  did, stops the role, also with `sealtap_move`. The error says which command
+  goes on. The same is true when a file of nodkey comes back after the move.
+- **Settings with the old name** in a play, such as `nodkey_side`: the role
+  stops, because it does not read them, unless the setting with the new name
+  has the same value. So one play can set both names while you move your
+  hosts one by one. Only `nodkey_version` is left alone: each role has its own
+  version, and stops with any other `sealtap_version`.
+- **A data file with the old names** of the keys, such as `nodkey_version`,
+  works as before, and so do paths in `/etc/nodkey/`. A file may use both, but
+  not both names of one key. So the data can stay as it is on the day of the
+  move, and nodkey can still read it if you go back. The old names work at
+  least up to 0.17.x.
+- **On an agent machine**, `sealtap setup move` renames the user unit of the
+  role, and then the role starts the new agent, which stops the old one. The
+  new agent also serves the old socket, `$XDG_RUNTIME_DIR/nodkey/agent.sock`,
+  and `nodkey` is a link to sealtap, so the scripts of the account work as
+  before. The role does not look into home directories. If the account has a
+  unit of its own in `~/.config/systemd/user`, such as
+  `nodkey-ssh-agent.service`, stop and remove it, or the two agents fight
+  for the socket.
+
 ## The data file
 
 For a host that keeps only data in its repository, such as a host that
@@ -169,7 +225,7 @@ applies its config with pullgate, run a fixed playbook of the installed
 recipe, with the data file of the host. As root, on the host:
 
 ```sh
-cd /opt/sealtap-ansible-0.8.0
+cd /opt/sealtap-ansible-0.16.0
 ansible-playbook -i localhost, --connection local playbooks/broker-host.yml -e sealtap_data_file=/etc/config-repo/sealtap.yml
 ```
 
@@ -379,8 +435,9 @@ the broker if it runs. Read the changes first: `sealtap update --notes`
 
 ## Tests
 
-`contrib/ansible/test/ci.sh DIST NEW OLD NEXT` runs the recipe in a Debian
-stable container with systemd, for both sides: with NEW, a build of the
-commit (`scripts/build-release.sh NEW DIST`), and with two real releases,
-OLD and NEXT. CI runs it. `contrib_ansible_linux_test.go`, at the root of
-the module, tests `check-data` and `build.sh`.
+`contrib/ansible/test/ci.sh DIST NEW OLD` runs the recipe in a Debian
+stable container with systemd, for both sides: NEW is a build of the
+commit (`scripts/build-release.sh NEW DIST`). It also moves two hosts that
+the real role of nodkey OLD, from its release, set up. CI runs it.
+`contrib_ansible_linux_test.go`, at the root of the module, tests
+`check-data` and `build.sh`.

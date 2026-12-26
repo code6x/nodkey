@@ -112,7 +112,8 @@ Planned. Each v1 issue adds its part.
   section 18, THREAT-MODEL.md T53). Its tests are in
   `contrib_ansible_linux_test.go`, at the root of the module, and
   `contrib/ansible/test/ci.sh`, which runs the role in a container with
-  systemd. The release packs it as `sealtap_VERSION_ansible.tar.gz`.
+  systemd, also on hosts of nodkey, the name up to 0.15.x. The release
+  packs it as `sealtap_VERSION_ansible.tar.gz`.
 - `contrib/systemd/` - the example systemd unit of the broker, with
   encrypted credentials and a sandbox (DESIGN.md section 16). `unit.go`
   builds it into the binary, for `sealtap setup broker`. Also the unit
