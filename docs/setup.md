@@ -778,6 +778,115 @@ ask = "always"
 - `required_approvals` does not work with ntfy: ntfy cannot tell who
   tapped.
 
+### Pause the broker: /pause and /resume
+
+New in 0.15.0. `/pause` is the emergency stop on your phone. Use it when
+you doubt an agent, an agent machine or an approval. Send it to the bot,
+in your private chat with it. It works at once, with no second step. An
+older broker does not answer it.
+
+If someone else may use the Telegram account of the first approver,
+`/pause` is not enough: that person can also send `/resume`. Then
+[stop the broker on its host](#if-no-paused-alert-comes), and end the
+other sessions in Telegram under **Settings → Devices**.
+
+| command | who may use it | what it does |
+|---|---|---|
+| `/pause` | every approver (`user_id` or `user_ids`) | pauses the broker for everyone |
+| `/resume` | only the first approver of `user_ids` (or `user_id`) | answers with a **▶️ Resume** button; only a tap on it ends the pause |
+
+While the broker is paused:
+
+- It refuses every new request, also one that a "never ask" rule or the
+  token of a standing grant would allow.
+- It denies the requests that wait for a tap.
+- It pairs no new client: `nodkey broker pair` refuses, and an open pairing
+  ends.
+- On the agent machine, the client says that an approver paused the
+  broker, and exits with 77.
+
+`/pause` also ends every grant: of "Approve N min", of `nodkey
+ssh-grant`, the login pre-approvals, and the scheduled and standing
+grants. They do **not** come back after `/resume`: ask for them again.
+"Never ask" rules work again after `/resume`.
+
+`/pause` does not take back what a client already has. A secret value
+that a command got stays with it: if you think it leaked, change it at
+its service. An open SSH connection goes on, and can start new sessions
+without a tap. End it on the host, and check `authorized_keys` there: the
+agent may have added a key of its own.
+
+**The pause stays** after a restart, a crash or an update of the broker.
+The broker keeps it in a file next to the audit log, such as
+`/var/lib/nodkey/audit.jsonl.paused`. So do not change `audit_log`, and do
+not install an older nodkey, while the broker is paused: the pause would
+be lost.
+
+**Is the broker paused?**
+
+- Each approver gets an alert `PAUSED` at the pause, and `RESUMED` at its
+  end. After a start of a paused broker, the alert says `STILL PAUSED`.
+- `/grants` says that the broker is paused.
+- To be sure, run `sudo nodkey doctor broker` on the broker host. It reads
+  the file of the pause, so it does not show a pause that could not be
+  saved. `nodkey setup broker --check` does **not** show the pause.
+- `nodkey doctor` on an agent machine shows it too, but do not trust it on
+  a machine that you doubt.
+
+Read the alert: it says when something did not work, such as a pause that
+could not be saved on the disk.
+
+#### If no PAUSED alert comes
+
+The command may not have reached the broker. With ntfy, there is no
+`/pause` at all. Then stop the broker. Do this on the broker host, as
+root, in this order:
+
+1. Run `nodkey revoke --all`. It needs the running broker, so it comes
+   before the stop. If it fails, go on with step 2.
+2. With the pullgate recipe, run `pullgate status nodkey-broker --pause`:
+   an **Apply** starts a stopped broker.
+3. Run `systemctl disable --now nodkey`. After a plain `systemctl stop`,
+   the broker starts again at the next boot.
+
+**This is a stop, not a pause.** After the next start, "never ask" rules
+answer again. If step 1 failed, scheduled and standing grants open again
+too. So before that start, remove the client that you doubt from the
+config ([section 13](#a-new-key-for-a-client-or-a-client-that-must-go)).
+
+More: [DESIGN.md section 8, "The pause"](../DESIGN.md#the-pause).
+
+### One message for many SSH logins
+
+New in 0.15.0. Some programs log in to many hosts at once with one key,
+such as a deploy to five hosts. Each login then sends its own message,
+and you tap five times. To get one message for them:
+
+```toml
+[telegram]
+token_file = "${CREDENTIALS_DIRECTORY}/telegram-token"
+user_id = 123456789
+merge_ssh_logins = true             # default false
+```
+
+**One tap then approves all the lines of the message.** The buttons say
+how many, such as **Approve all 5 once** and **Deny all 5**. "Approve all
+5 for 15 min" gives a grant for each host and remote user in the list.
+So read every line before you tap.
+
+- Only logins of one client with one key, that need a tap and arrive
+  within 1 second, share a message. At most 5 share one.
+- A login with a long command or reason, or with a
+  [strong key](#strong-keys), has its own message.
+- A single login gets its message 1 second later than without the key.
+- A client can then ask for up to 5 times as many logins in a minute.
+- It does not work with ntfy. A change of this key needs a restart of the
+  broker.
+
+If you know the hosts before the job starts, you can also use
+[`nodkey ssh-grant`](#many-hosts-at-once-nodkey-ssh-grant). More:
+[DESIGN.md section 7, "Merged SSH logins"](../DESIGN.md#merged-ssh-logins).
+
 ### ntfy in place of the Telegram bot
 
 The broker can send its requests through an [ntfy](https://ntfy.sh)
@@ -1874,7 +1983,8 @@ ntfy, use `[ntfy]` in its place
 seconds to 10 minutes, 120 seconds by default. `ssh_timeout` is the same
 for an SSH login: 15 to 110 seconds, 90 seconds by default. sshd drops a
 login that takes longer than its `LoginGraceTime` (120 seconds by
-default).
+default). `merge_ssh_logins` is in
+[section 4](#one-message-for-many-ssh-logins).
 
 **New in 0.3.0.** `[preapprove]`, `[standing]`, `preapprove`, `standing`
 and the command `nodkey preapprove` are new in 0.3.0. nodkey 0.2.0
@@ -2024,6 +2134,49 @@ chmod 0644 /etc/nodkey/broker.toml
 The file holds no secret, but it lists your secret names, hosts and item
 IDs. To hide it from other users, use group `nodkey` and mode `0640`
 instead.
+
+### Strong keys
+
+New in 0.15.0. `strong` marks a secret or key that can do very much harm.
+Use it only for the few keys that can change a whole account or open
+every host, such as an admin token of a cloud account. If many keys are
+strong, you stop reading the warning.
+
+This block and secret go into a config like the one above:
+
+```toml
+[access.laptop-strong]
+clients = ["laptop"]
+ask = "always"
+
+[secret.cloud-admin]
+store = "main"
+id = "33333333-3333-3333-3333-333333333333"
+access = ["laptop-strong"]
+strong = "Can change access for the whole account"
+```
+
+The message of such a request starts with `🔴 STRONG KEY:` and your text
+(1 to 100 characters, one line). Each approver must tap twice: **Approve
+once**, then **Yes, I expect this**. The first tap releases nothing.
+
+- `strong` goes where `ask` goes: `[secret.*]`, `[key.*]`, `[project.*]`,
+  `[logins.*]`, `[[logins.*.items]]` or `[access.*]`.
+- Every rule that gives this secret or key must have `ask = "always"`,
+  without `preapprove` and `standing`. So there is no "Approve N min", no
+  scheduled or standing grant, and no `nodkey ssh-grant`.
+- One strong secret makes the whole request strong.
+- It needs `[telegram]`: a config with `[ntfy]` and `strong` does not
+  load.
+
+**Set it on both.** A `[project.*]` or `[logins.*]` section can contain
+an item that also has its own `[secret.*]` section. If the project or the
+logins section is strong, put `strong` on that `[secret.*]` too. Without
+it, a request for the `[secret.*]` name has no warning, and its rule and
+grants stay as they are. The broker does not read the content of a
+project or a collection at start, so it cannot warn you about this.
+
+More: [DESIGN.md section 8, "Strong keys"](../DESIGN.md#strong-keys).
 
 ### Check a config before you use it
 
@@ -2570,24 +2723,32 @@ systemctl restart nodkey
 ### End every grant at once
 
 When you doubt an agent machine or the broker host, end every grant of
-every client at once. Run this as root on the broker host:
+every client at once. To also stop every new request, send
+[`/pause`](#pause-the-broker-pause-and-resume) to the bot. If someone else
+may control the broker host, neither is enough: take the host off the
+network, and change its tokens, keys and secrets. To only end the grants,
+run this as root on the broker host:
 
 ```sh
 nodkey revoke --all
 ```
 
 It asks the broker to end every grant (with `SIGUSR1`), and waits for
-the result. Each grant gets a `grant_ended` entry with the cause
-`revoked`, and you get one alert. After it, each request needs your tap
-again. With Telegram, the **Revoke all** button under the answer to
-`/grants` does the same from your phone. If the audit log cannot be
-written, such as on a full disk, the command exits 1 and the alert says
-that a restart may open grants again. Then check the disk, restart the
-broker, and run the command again. With more than one approver, only
-the first of `user_ids` gets this button. A broker older than this
-command refuses: update it first
-([section 13](#a-new-version-of-nodkey)). Until then, `systemctl stop
-nodkey` ends every grant of the old broker.
+the result. Each scheduled grant, standing grant and login pre-approval
+gets a `grant_ended` entry with the cause `revoked`, and you get one
+alert. After it, each new request needs your
+tap again, **unless a "never ask" rule allows it**: such a rule still
+answers without a tap. `/pause` stops those too; with ntfy, [stop the
+broker](#if-no-paused-alert-comes). A request that already
+waits for a tap stays: tap **Deny** on it. With Telegram, the
+**Revoke all** button under the answer to `/grants` does the same from
+your phone. If the audit log cannot be written, such as on a full disk,
+the command exits 1 and the alert says that a restart may open grants
+again. Then check the disk, restart the broker, and run the command
+again. With more than one approver, only the first of `user_ids` gets
+this button. A broker older than this command refuses: update it first
+([section 13](#a-new-version-of-nodkey)). Until then,
+`systemctl stop nodkey` ends every grant of the old broker.
 
 ### Change the config without a restart
 
@@ -3438,7 +3599,8 @@ nodkey-host`.
 There are two ways: pair the machine with a code, or copy the pins by
 hand. Both give the same config.
 
-**With a code.** The broker must run. On the broker host, as root:
+**With a code.** The broker must run, and it must not be
+[paused](#pause-the-broker-pause-and-resume). On the broker host, as root:
 
 ```sh
 nodkey broker pair laptop
