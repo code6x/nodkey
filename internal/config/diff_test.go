@@ -104,6 +104,8 @@ func TestDiffMarksWidening(t *testing.T) {
 			want: "[telegram] user_id: the approver changed from 123456789 to 987654321"},
 		{name: "another notice chat", new: []edit{{"user_id = 123456789", "user_id = 123456789\nnotice_chat_id = -100123"}},
 			want: "[telegram] notice_chat_id"},
+		{name: "merged SSH logins turned on", new: []edit{{"user_id = 123456789", "user_id = 123456789\nmerge_ssh_logins = true"}},
+			want: "[telegram] merge_ssh_logins: turned on: one tap can approve up to 5 SSH logins with one key"},
 		{name: "a longer timeout", new: []edit{{"user_id = 123456789", "user_id = 123456789\ntimeout = \"300s\""}},
 			want: "[telegram] timeout: changed from 2m to 5m"},
 		{name: "another bot token file", new: []edit{{"/telegram-token", "/bws-token"}}, want: "[telegram] token_file"},
@@ -162,6 +164,9 @@ func TestDiffNarrowing(t *testing.T) {
 		{name: "a lower max_per_day", new: []edit{{"max_per_day = 2", "max_per_day = 1"}}, want: "max_per_day changed from 2 to 1"},
 		{name: "narrower hours", new: []edit{{"23:30-00:30", "23:45-00:15"}}, want: "hours changed"},
 		{name: "notify on", new: []edit{{"notify = false", "notify = true"}}, want: "notify changed from false to true"},
+		{name: "merged SSH logins turned off", old: []edit{{"user_id = 123456789", "user_id = 123456789\nmerge_ssh_logins = true"}},
+			new:  []edit{{"\nmerge_ssh_logins = true", ""}},
+			want: "[telegram] merge_ssh_logins: turned off: each SSH login has its own message"},
 		{name: "a host removed", hosts: func(e *brokerEnv) []string { return e.hostLines("web-1", "web-2", "db-1") },
 			new: []edit{{`hosts = ["web-1", "web-2"]`, `hosts = ["web-1"]`}}, want: `host "web-2" removed`},
 	} {

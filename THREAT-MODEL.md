@@ -2691,6 +2691,28 @@ user, who can read it there (`/proc/PID/environ`), also after the script
 removed it from its own variables. A value that must never be on an agent
 machine must be encrypted on a trusted computer.
 
+**T64. One tap approves an SSH login that the person did not see.**
+With `merge_ssh_logins` one message can have up to 5 logins (DESIGN.md
+section 7, "Merged SSH logins"). A hostile agent would like to add a login
+to a list that the person reads already, or to hide one in it.
+What stops it:
+- The list is closed before the message is made, and never changes. A later
+  login is in another message.
+- Each login is shown whole: its host, its host key, its user and its claimed
+  text. A long claimed text has a message of its own, so it never pushes
+  another login out. A list that does not fit is denied, not cut.
+- The claimed texts are one clean line each, below "claimed by the agent"
+  (T3), so they cannot look like another login.
+- The buttons say how many logins a tap is for. An approval on a message
+  that someone else changed does not count (T6).
+- A login with a strong key (T61) is never in a list.
+Risk that remains: a list needs more reading than one login. A person who
+looks only at the first line can approve a host in the last one. An agent
+decides what arrives together, so it can put a login that it wants to hide
+between harmless ones. So the key is off by default. Keep it off where one
+key opens hosts of a very different weight, or give those hosts a key of
+their own.
+
 ## 7. Assumptions
 
 - The broker host is patched, has no agent on it, and only the owner has

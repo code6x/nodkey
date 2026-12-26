@@ -1687,7 +1687,8 @@ not to private chats.
   "👍 approved once by Cem at 12:00:00", never "by you": everyone in the
   group reads it. It loses its buttons. A late tap is a normal late
   tap; the second tap of the person who decided gets the popup "Your tap
-  already counted." The message is never edited while the request waits.
+  already counted." The message is never edited while the request waits,
+  except for the second tap of a strong key (section 8, "Strong keys").
 - **The message names whose taps count:** the line `✅ approvers: Bea or
   Cem; only their taps count` (or "any approver"). In a request in parts,
   the line of a part in a group says so: `✅ part 2: github-token (access
@@ -1822,6 +1823,71 @@ approvers** of the block.
   `[telegram] user_ids` or `approvers` leave fewer approvers than N is
   refused, as any config error is. `nodkey broker config-diff` marks a
   lower N with ⚠: one account can then do more.
+
+### Merged SSH logins
+
+*(Built: `internal/approval/merge.go`, `internal/telegram/merged.go`.)*
+A program that logs in to five hosts at once sends five messages. With
+`merge_ssh_logins = true` in `[telegram]`, such logins share one message.
+The default is `false`: then nothing waits, and each request has its own
+message.
+
+```
+🔐 2 SSH logins · request k3f9
+✅ machine: laptop
+✅ key: deploy
+
+1. request m2x2
+✅ host: web-1 (host key SHA256:abcd…)
+✅ remote user: deploy
+— claimed by the agent —
+command: uptime
+
+2. request m2x3
+✅ host: web-2 (host key SHA256:efgh…)
+✅ remote user: deploy
+— claimed by the agent —
+command: uptime
+
+expires 12:01:30 (89 s)
+[ Approve all 2 once ] [ Approve all 2 for 15 min ] [ Deny all 2 ]
+```
+
+- **What may share a message:** SSH logins of one client with one key
+  that need a tap, and that arrive within 1 second of the first of them.
+  At most 5; the list is closed as soon as it has 5. Never a login with a
+  strong key (section 8, "Strong keys"), and never a request of another
+  kind.
+- **The list is closed before the message goes out.** From then on nothing
+  joins it, also while it waits in the queue. A later login makes a new
+  message. The broker never edits the list. A login whose client hung up
+  before the message is made is not in it.
+- **Nothing is cut.** A login whose claimed command or reason is longer
+  than 150 UTF-16 units has a message of its own. So the longest list fits
+  in one Telegram message with all its lines.
+- **One tap is for the lines on the phone, no more.** The message has an ID
+  of its own in its buttons (section 7, "How an answer is bound to one
+  request"), and the buttons say how many logins they are for. Each login
+  is still a request of its own: its host key, user and data were checked
+  before it joined, it gets its own signature, and "Approve all N for 15
+  min" makes one grant for each host key and user in the list, as N
+  messages would. Deny denies all of them, and has the effects of a Deny
+  of one (section 8).
+- **A login that has ended gets nothing.** When a client hangs up while the
+  message waits, a later approval does not count for its login, and the
+  message then says `not approved, it had ended before: request m2x3`.
+  When every client hung up, the message says that it was cancelled.
+- **Limits.** The message counts as one in the limits of section 8. So a
+  client can ask for up to 5 times as many logins in a minute as without
+  the key, each of them on the phone.
+- **Audit.** Each login has its own `request` entry, with the text of the
+  whole message, and its own `decision` and `signed` entries. The buttons
+  carry an ID of the message, which is not in these entries; the
+  `message_id` of the `decision` entries links the logins of one message.
+- A login alone in its list has a message as without the key, 1 second
+  later.
+- **Telegram only.** A message of ntfy has less room, so a full list does
+  not fit there. `[ntfy]` has no such key.
 
 ### ntfy details
 
@@ -2058,7 +2124,8 @@ access = ["laptop", "desktop-nightly"]
 - At most 5 messages waiting for an answer, and at most 6 new messages in
   any 60 seconds. A message counts as waiting from just before it is sent
   until its request ends. A message that could not be sent still counts
-  toward the 6.
+  toward the 6. A message for more than one SSH login (section 7, "Merged
+  SSH logins") counts as one.
 - Other requests wait in a queue of up to 10, without a message, until
   both limits allow a new message. The oldest request leaves first. A
   request leaves the queue only if at least 30 seconds of its time are
@@ -2877,7 +2944,7 @@ The fields of each event, after `seq`, `time`, `event` and `prev`:
 | `grant_alarm` | the request fields; `grant_id` (none for an unknown token); `cause`: `old_token`, `over_uses`, `outside_window`, `unknown_token` or `missed_window` |
 | `secret_sent`, `signed` | the request fields; `grant_id` for a use of a scheduled or standing grant of `nodkey preapprove` |
 | `denied` | the request fields; `cause`: `approver`, `expired`, `cancelled`, `not_allowed`, `limit`, `error`, `no_tap` (a website login with the no-tap header that nothing covered, section 21.10), or `config_changed` (a reload changed the approvers of a row of the request while it waited, section 14 "Reload") |
-| `foreign_tap` | Telegram only. `user_id`, `chat_id`, `message_id`, `data`: the button data, at most 64 bytes, and `cause`: why it did not count (section 7). Causes `bot` and `forwarded_message`: a tap from a bot, or on a forwarded message (section 7, "A group chat for a block"). For a tap that the core refused on one part of a request (cause `not_approver`: an approver of the broker but not of the part's rows; or `not_allowed`: a second Approve on a part that is approved): `client`, `access` (the blocks of the part, joined with `,`) and `part` (from 1, or none for a request in one part). An entry with cause `edited_message` can belong to a Deny that counted: its `data` is `d:` and the request ID, and that request has a `decision` entry with `deny` |
+| `foreign_tap` | Telegram only. `user_id`, `chat_id`, `message_id`, `data`: the button data, at most 64 bytes, and `cause`: why it did not count (section 7). Causes `bot` and `forwarded_message`: a tap from a bot, or on a forwarded message (section 7, "A group chat for a block"). For a tap that the core refused on one part of a request (cause `not_approver`: an approver of the broker but not of the part's rows; or `not_allowed`: a second Approve on a part that is approved): `client`, `access` (the blocks of the part, joined with `,`) and `part` (from 1, or none for a request in one part). An entry with cause `edited_message` can belong to a Deny that counted: its `data` is `d:` and the request ID, and that request has a `decision` entry with `deny`. With `merge_ssh_logins`, that ID belongs to the message, not to one login: find the logins by `message_id` |
 | `error` | the request fields, if the failure is about one request; `code`: `store_failed`, `sign_failed`, `approver_failed` or `poll_conflict`; `user_id` with `approver_failed` when the message of the request did not reach one approver of `user_ids`, while it reached another (section 7, "More than one approver") |
 | `log_recovered` | `torn_length` and `torn_sha256`: the length and the SHA-256 of the torn line |
 
@@ -3765,6 +3832,8 @@ user_id = 123456789                 # the approver
 notice_chat_id = 123456789          # optional; default: the approver's chat; required with user_ids of two or more
 timeout = "120s"                    # secrets
 ssh_timeout = "90s"                 # SSH signatures
+# merge_ssh_logins = true           # optional; default false: logins with one key that arrive together
+                                    # share one message (section 7, "Merged SSH logins")
 
 # Or, in place of [telegram] (never both):
 # [ntfy]

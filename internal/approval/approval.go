@@ -121,6 +121,7 @@ type Core struct {
 	codes   map[string]bool         // the short codes of the requests in Decide
 	waiting map[string]*pending     // the requests whose message waits for an answer, by ID
 	clients map[string]*clientState // by client name
+	merges  map[mergeKey]*pending   // the merged requests whose list is open (merge.go)
 	grants  []*grant                // the grants that have not ended
 	uses    map[useKey]dayUses      // uses of "never ask" rules
 	// endedQueue holds the entries of scheduled grants that ended, until
@@ -186,6 +187,7 @@ func New(cfg *config.Broker, a Approver, opts Options) (*Core, error) {
 		codes:          make(map[string]bool),
 		waiting:        make(map[string]*pending),
 		clients:        make(map[string]*clientState),
+		merges:         make(map[mergeKey]*pending),
 		grantWake:      make(chan struct{}, 1),
 		uses:           make(map[useKey]dayUses),
 	}

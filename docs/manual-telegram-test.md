@@ -383,7 +383,8 @@ Expected:
 
 Skip this check if the buttons stayed in check 7. Otherwise, edit a
 message and give it its own buttons again, as someone with the token
-could. The broker never edits a message while it waits, so it must
+could. The broker edits a waiting message only for the second tap of a
+strong key, so it must
 refuse the Approve because of the edit (`edit_date`) alone.
 
 This check needs more than 60 seconds: in the run of 2026-10-15, 60
@@ -769,6 +770,19 @@ the client secret.
 7. Terminal 1, press Ctrl-C, remove the line `strong` again, and start the
    broker.
 
+### Check 19: Merged SSH logins
+
+1. Terminal 1, press Ctrl-C. Terminal 3, add `merge_ssh_logins = true` to
+   `[telegram]` in the config of the broker. Start the broker again.
+2. Terminal 2, with the `nodkey ssh-agent` and the key of the SSH check,
+   start two logins at once, to two hosts or twice to one:
+   `ssh HOST uptime & ssh HOST uptime & wait`
+3. One message comes, with `2 SSH logins` in its first line, both hosts,
+   and buttons that say `all 2`.
+4. Tap **Approve all 2 once**. Both commands run.
+5. Start two logins again, and tap **Deny all 2**. Both fail.
+6. Terminal 1, press Ctrl-C, remove the line again, and start the broker.
+
 ## Clean up
 
 1. Terminal 1: stop the broker with Ctrl-C, if it still runs.
@@ -821,6 +835,8 @@ raw answer of the Bot API, and the lines of the log with `user_id` or
 | 18 | a strong key: the first tap | the warning is the first line; `This tap approves nothing yet.`; new buttons; the command does not run | | |
 | 18 | the second tap | the command runs; buttons gone; no alert | | |
 | 18 | a double tap, then nothing | exit 77; `expired — denied` | | |
+| 19 | two SSH logins at once | one message with both; one tap; both commands run | | |
+| 19 | Deny on such a message | both logins fail | | |
 | 16 | a 1Password store (optional) | the command gets the value; the requests for one fetch are written down (before and after `op service-account ratelimit`) | | |
 | 16 | a field that is not there | exit 77; the log says that the item has no such field | | |
 | 16 | the token and the values in the logs | `0` for `broker.log` and `audit.jsonl` | | |

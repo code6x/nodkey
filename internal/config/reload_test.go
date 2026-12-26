@@ -112,6 +112,8 @@ func TestReloadFixedTimeouts(t *testing.T) {
 					f.SetString(f.String() + "x")
 				case reflect.Int64:
 					f.SetInt(f.Int() + 1)
+				case reflect.Bool:
+					f.SetBool(!f.Bool())
 				case reflect.Pointer:
 					f.Set(reflect.New(f.Type().Elem()))
 				default:
