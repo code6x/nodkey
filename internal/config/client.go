@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"strings"
 )
 
 // ClientConfig is the client config, such as ~/.config/nodkey/client.toml.
@@ -63,4 +64,10 @@ func newClientConfig(f *clientFile) (*ClientConfig, error) {
 		return nil, err
 	}
 	return &ClientConfig{Broker: f.Broker, BrokerPin: pin, TLSKey: key}, nil
+}
+
+// CleanAddress reports whether addr has only characters of a host and a
+// port, so that it can go into a config file as it is.
+func CleanAddress(addr string) bool {
+	return addr != "" && len(addr) <= 300 && strings.Trim(addr, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_:[]%") == ""
 }

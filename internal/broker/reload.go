@@ -60,6 +60,7 @@ func (s *Service) Reload(cfg *config.Broker, keys map[string]sshauth.Key, sum st
 	// after this is checked again against the new one (stillAllowed).
 	ended := core.Reload(cfg, func(name string) bool { return sameKey(old, next, name) })
 	s.cur.Store(next)
+	s.stopPairing()
 	if !reflect.DeepEqual(old.cfg.Logins, cfg.Logins) {
 		// The logins of login pre-approvals were checked with the old
 		// [logins.*]: they go (DESIGN.md section 21.3).

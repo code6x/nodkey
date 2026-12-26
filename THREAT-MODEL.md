@@ -2742,6 +2742,40 @@ What nodkey does not do:
 - Keep the file out of swap, as for all memory of the command.
 Risk that remains: as for a secret in a variable.
 
+**T67. Someone else gets paired as a client, or a client trusts a false
+broker.**
+Pairing (DESIGN.md section 10, "Pairing a new client") gives each side the
+pin of the other. An attacker on the network could send a wrong or a guessed
+code, send an old message again, or stand between the two sides.
+Defense: only root or the broker's user on the broker host can open a
+pairing, over a socket that is not on the network, one at a time and for at
+most 5 minutes. The code has 100 random bits and works once. Each
+side proves that it knows the code with an HMAC over both pins, and each
+takes the other's pin from its own TLS connection. So a proof made for
+another key is wrong, and a person in the middle gets nothing. A right proof
+is not enough: the phone shows the name and the pin of the new key, and
+only a tap adds it. While no pairing is open, an unknown key does not get
+through the TLS handshake, as before. While one is open, it reaches one
+path only, with small limits.
+Risk that remains: someone who sees the code in time, such as an agent that
+reads the terminal, can use it first with their own key. The phone then
+shows the pin of that key. A person who taps without comparing it adds it.
+The new client is in no access block, so it gets nothing until the owner
+adds the name to one, but then it gets what the owner meant for the real
+machine. The real machine shows an error, because the code is used up, and
+says to tap Deny. If you approved a wrong pin: remove the section, and the
+name from every `clients` list (the broker refuses a config that names a
+client without a section, and goes on with the old one), then check that
+`nodkey broker reload` says that the config is loaded. An agent on the same
+machine gains little: it can copy the key of the client anyway (T11).
+Someone who has the code and is on the network path can also answer the real
+machine: it then writes the pin of a false broker, which would see its
+requests and could give it false values. `nodkey pair` says to delete that
+config when `nodkey broker pair` does not say that it is done, or when you
+did not tap Approve.
+A stranger on the network can keep the places for new keys full, so that no
+pairing works. Pair again later, or copy the pins by hand.
+
 ## 7. Assumptions
 
 - The broker host is patched, has no agent on it, and only the owner has

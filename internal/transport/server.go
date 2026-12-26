@@ -71,6 +71,8 @@ type Server struct {
 	// of each pin; SetClients changes it.
 	own   config.Pin
 	byPin atomic.Pointer[map[config.Pin]string]
+	// pairing is the open pairing, or nil (pairing.go).
+	pairing atomic.Pointer[PairWindow]
 }
 
 // SetClients makes clients the clients of the server, for a reload of the
@@ -154,7 +156,7 @@ func NewServer(key tls.Certificate, clients map[string]config.Client, handler ht
 	var protocols http.Protocols
 	protocols.SetHTTP1(true)
 	s.http = &http.Server{
-		Handler:           s.verified(handler),
+		Handler:           s.route(s.verified(handler)),
 		ReadHeaderTimeout: readHeaderTimeout,
 		ReadTimeout:       readTimeout,
 		WriteTimeout:      writeTimeout,
@@ -178,11 +180,9 @@ func NewServer(key tls.Certificate, clients map[string]config.Client, handler ht
 }
 
 // clientsByPin returns the client names by pin. own is the pin of the
-// broker's own key.
+// broker's own key. With no clients the broker refuses every key, until
+// nodkey broker pair or a new config adds the first one.
 func clientsByPin(clients map[string]config.Client, own config.Pin) (map[config.Pin]string, error) {
-	if len(clients) == 0 {
-		return nil, errors.New("the broker config has no [client.*] section; no client could connect")
-	}
 	byPin := make(map[config.Pin]string, len(clients))
 	for _, name := range slices.Sorted(maps.Keys(clients)) {
 		c := clients[name]
@@ -247,6 +247,9 @@ func (s *Server) tlsConfig(key tls.Certificate) *tls.Config {
 		c.VerifyConnection = func(cs tls.ConnectionState) error {
 			name, pin, err := verifyClient(cs, *s.byPin.Load())
 			if errors.Is(err, ErrUnknownClient) {
+				if ok, perr := s.admitUnknown(p, hello.Conn, pin); ok || perr != nil {
+					return perr
+				}
 				// The pin is the hash of the peer's public key, not text
 				// that the peer chose. It helps to add a new client.
 				s.logLine(s.pinLimit, slog.LevelWarn, "transport: refused a client key that no [client.*] section pins",
@@ -276,6 +279,8 @@ type peer struct {
 	done bool
 	name string
 	pin  config.Pin
+	// lease is set for a peer of a pairing (pairing.go), which has no name.
+	lease *pairLease
 }
 
 // set stores the client's name and pin. A connection has one handshake
