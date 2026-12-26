@@ -177,13 +177,14 @@ func (h *Host) lookFirewall(cfg *config.Broker) firewall {
 	}
 
 	// The file. wrong and wrongFix say what is not as the setup makes it.
+	// unread is a file that others can change, or that cannot be read.
 	var file rules
 	var wrong, wrongFix string
-	otherRules, sameTable := false, true
+	otherRules, sameTable, unread := false, true, true
 	state, detail := h.rootFile(firewallPath)
 	switch state {
 	case Different:
-		wrong, wrongFix = detail, "only root may own "+firewallPath+" and write to it; look at it as root"
+		wrong, wrongFix = detail, "only root may own "+firewallPath+" and write to it: first correct that as root (chown root:root, chmod 0644), then look at its rules, because others could change them"
 	case Done:
 		data, err := readCapped(h.Root + firewallPath)
 		if err != nil {
@@ -191,6 +192,7 @@ func (h *Host) lookFirewall(cfg *config.Broker) firewall {
 			break
 		}
 		var ok bool
+		unread = false
 		if file, ok = parseFile(string(data)); !ok {
 			otherRules, sameTable = true, hasTable.MatchString(cleanLines(string(data)))
 			wrong, wrongFix = firewallPath+" has other rules than those of the setup, so they are not checked",
@@ -224,14 +226,20 @@ func (h *Host) lookFirewall(cfg *config.Broker) firewall {
 	failed := h.unitFailed()
 
 	if wrong != "" {
-		refused := false
+		refused, unitSays := false, ""
+		if failed {
+			unitSays = "; " + firewallUnitName + " failed"
+		}
 		if otherRules && err == nil {
 			// It only checks the file. What it says is never shown.
 			if _, err := h.Run("nft", []string{"-c", "-f", firewallPath}, nil); err != nil {
-				refused, wrong = true, "nft refuses "+firewallPath
+				refused, wrong, unitSays = true, "nft refuses "+firewallPath, ""
 			}
-			if refused || failed || sameTable && !loaded {
+			switch {
+			case refused, sameTable && !loaded, failed && !loaded:
 				wrongFix = h.repairFile()
+			case failed:
+				wrongFix = "first correct " + firewallPath + " as root, because a restart of the unit puts its rules in place of the loaded ones; then: systemctl restart nodkey-firewall"
 			}
 		}
 		// A file of the person can have a table with another name. Then nobody
@@ -242,16 +250,21 @@ func (h *Host) lookFirewall(cfg *config.Broker) firewall {
 			wrong += "; nft is not installed, or it does not work here, so nobody knows whether rules are loaded"
 			wrongFix += "; install the package nftables as root, if it is not there"
 		case !loaded && other != "":
+			// The file still counts: an enabled unit loads it at boot.
 			if away {
-				other += "; the rules of " + firewallPath + " are NOT loaded"
+				wrong += "; its rules are NOT loaded"
 			}
-			return missing(other, otherFix)
+			wrong += "; " + other
+			wrongFix += "; " + otherFix
 		case away && sameTable:
 			wrong += "; " + notLoaded
+			if unread {
+				wrongFix += "; when its rules are right, load it as root: nft -f " + firewallPath
+			}
 		case away:
 			wrong += "; its rules are NOT loaded, but an older version of them can still be"
 		case !loaded && failed:
-			wrong += "; " + firewallUnitName + " failed, so look whether they are loaded"
+			wrong += "; look whether they are loaded"
 		case loaded && known:
 			wrong += "; " + lets
 		case loaded:
@@ -260,13 +273,20 @@ func (h *Host) lookFirewall(cfg *config.Broker) firewall {
 		if loaded && refused {
 			wrong += "; they can be gone after a restart"
 		}
-		return different(wrong, wrongFix)
+		return different(wrong+unitSays, wrongFix)
 	}
 	if err != nil {
-		if other != "" {
-			return missing(other, otherFix)
+		more := ""
+		if state == Done {
+			more = "; nobody knows whether the rules of " + firewallPath + " are loaded"
+			if failed {
+				more += "; " + firewallUnitName + " failed, and without nft it cannot load them at boot"
+			}
 		}
-		return missing("cannot list the nftables tables: nft is not installed, or it does not work here, so the setup cannot check or make rules",
+		if other != "" {
+			return missing(other+more, otherFix)
+		}
+		return missing("cannot list the nftables tables: nft is not installed, or it does not work here, so the setup cannot check or make rules"+more,
 			"install the package nftables as root and run nodkey setup broker again on a terminal; or let only the agent machines reach the broker port with your own firewall")
 	}
 	switch {

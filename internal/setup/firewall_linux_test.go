@@ -485,7 +485,7 @@ func TestFirewallNotLoaded(t *testing.T) {
 			f.write(firewallPath, "table ip marker {\n}\n", 0o644)
 			f.table = ""
 		}},
-		{"a table of the person with another name, and the unit failed", Different, "nodkey-firewall.service failed, so look whether", "every address", unitFix, func(f *fakeHost) {
+		{"a table of the person with another name, and the unit failed", Different, "look whether they are loaded; nodkey-firewall.service failed", "every address", unitFix, func(f *fakeHost) {
 			f.write(firewallPath, "table ip marker {\n}\n", 0o644)
 			f.table, f.failed = "", true
 		}},
@@ -530,11 +530,37 @@ func TestFirewallNotLoaded(t *testing.T) {
 			}
 			f.table = ""
 		}},
+		{"a file that others can change, not loaded: the fix loads it", Different, open, "refuses", "(chown root:root, chmod 0644), then look at its rules, because others could change them; when its rules are right, load it as root: nft -f /etc/nodkey/firewall.nft", func(f *fakeHost) {
+			if err := os.Chmod(f.Root+firewallPath, 0o666); err != nil { //nolint:gosec // G302: the wrong mode is the case.
+				t.Fatal(err)
+			}
+			f.table = ""
+		}},
+		{"a file that others can change, and ufw is on", Different, "mode 0666", "every address", "only root may own /etc/nodkey/firewall.nft", func(f *fakeHost) {
+			if err := os.Chmod(f.Root+firewallPath, 0o666); err != nil { //nolint:gosec // G302: the wrong mode is the case.
+				t.Fatal(err)
+			}
+			f.write(ufwConfPath, "ENABLED=yes\n", 0o644)
+			f.table = ""
+		}},
+		{"a file that others can change, and firewalld is on", Different, "; its rules are NOT loaded; firewalld is active", "every address", "firewall-cmd --reload", func(f *fakeHost) {
+			if err := os.Chmod(f.Root+firewallPath, 0o666); err != nil { //nolint:gosec // G302: the wrong mode is the case.
+				t.Fatal(err)
+			}
+			f.table, f.firewalld = "", "active"
+		}},
+		{"other rules that nft takes, good rules are loaded, and the unit failed", Different, "the loaded rules let in only 192.0.2.21 to port 7743; nodkey-firewall.service failed", "NOT loaded", "first correct /etc/nodkey/firewall.nft as root, because a restart of the unit puts its rules in place of the loaded ones; then: systemctl restart nodkey-firewall", func(f *fakeHost) {
+			f.write(firewallPath, strings.Replace(guideRules, "7743 drop", "7743 accept", 1), 0o644)
+			f.failed = true
+		}},
+		{"a good file, nft does not work, and the unit failed", Missing, "nobody knows whether the rules of /etc/nodkey/firewall.nft are loaded; nodkey-firewall.service failed, and without nft it cannot load them at boot", "every address", "install the package nftables", func(f *fakeHost) {
+			f.nft, f.failed = false, true
+		}},
 		{"another unit, and nothing is loaded", Different, open, "refuses", "never replaces it", func(f *fakeHost) {
 			f.write(firewallUnitPath, "[Service]\nExecStart=true\n", 0o644)
 			f.table = ""
 		}},
-		{"nft refuses the file, and ufw is on", Missing, "ufw is active", "every address", "ufw allow", func(f *fakeHost) {
+		{"nft refuses the file, and ufw is on", Different, "nft refuses /etc/nodkey/firewall.nft; its rules are NOT loaded; ufw is active", "every address", "restart nodkey-firewall; as root, for each agent machine: ufw allow", func(f *fakeHost) {
 			f.write(firewallPath, broken, 0o644)
 			f.write(ufwConfPath, "ENABLED=yes\n", 0o644)
 			f.table, f.fail["nft -c"] = "", true
@@ -552,6 +578,9 @@ func TestFirewallNotLoaded(t *testing.T) {
 				s := step(t, f.Check(), "firewall")
 				if s.State != tt.state || !s.Optional || !strings.Contains(s.Detail, tt.want) || strings.Contains(s.Detail, tt.not) || !strings.Contains(s.Fix, tt.fix) {
 					t.Errorf("%s: got %+v", when, s)
+				}
+				if len(s.Detail) > maxText || len(s.Fix) > maxText {
+					t.Errorf("%s: the text is cut: %+v", when, s)
 				}
 				if strings.Contains(s.Detail+s.Fix, "marker") {
 					t.Errorf("%s: a text of the file is shown: %+v", when, s)
@@ -603,6 +632,19 @@ func TestFirewallUnit(t *testing.T) {
 	for _, line := range []string{"TimeoutStartSec=30s", "StartLimitIntervalSec=0", "Before=network-pre.target nodkey.service shutdown.target"} {
 		if !strings.Contains(systemd.FirewallUnit, "\n"+line+"\n") {
 			t.Errorf("the unit has no %s", line)
+		}
+	}
+	// The docs say what that means for the port, with the time of the unit.
+	for path, want := range map[string]string{
+		"docs/setup.md":   "or when the load hangs, after at most 30 seconds, the broker still starts, and its port is open",
+		"THREAT-MODEL.md": "for a moment at each restart or reload of `nftables.service`",
+	} {
+		data, err := os.ReadFile("../../" + path) //nolint:gosec // G304: a file of the repository.
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(strings.Join(strings.Fields(string(data)), " "), want) {
+			t.Errorf("%s does not say: %s", path, want)
 		}
 	}
 }

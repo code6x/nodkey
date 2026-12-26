@@ -2654,7 +2654,7 @@ and does nothing without a yes. After a yes:
    Your `/etc/nftables.conf` stays as it is. It often starts with `flush
    ruleset`, which removes these rules too, so the unit loads them again
    when the service `nftables` restarts or reloads. Until then, the rules
-   are away for a moment: half a second to a second in our test. In that
+   are away for a moment: about a second in our test. In that
    moment every address can connect to the port, but the broker still asks
    for the TLS key of a client that it knows.
 
@@ -2681,7 +2681,9 @@ The setup never replaces a file, a table or a unit that has something else.
 `nodkey setup broker --check` compares the loaded rules with the file, and
 says which addresses they let in. When it says that the rules are NOT
 loaded, do what its `fix:` line says. When the unit does not start,
-`systemctl status nodkey-firewall` says why.
+`systemctl status nodkey-firewall` says why. At boot, when the unit fails,
+or when the load hangs, after at most 30 seconds, the broker still starts,
+and its port is open.
 
 With **ufw** or **firewalld** active, the setup changes nothing. For each
 agent machine, run the command for that firewall, for example:
