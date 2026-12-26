@@ -79,9 +79,10 @@ const (
 //     changed.
 //   - An Approve on a message that is not as Ask sent it, because someone
 //     edited it (edit_date) or its buttons differ, never reaches answer.
-//     The broker never edits a message while its request waits. If its
-//     request may still wait, Run also sends an alert, at most one in
-//     changedAlertEvery: the bot token may be stolen. A Deny is safe
+//     The broker edits a message while its request waits only for the
+//     second tap of a strong key (strong.go). If its request may still
+//     wait, Run also sends an alert, at most one in changedAlertEvery: the
+//     bot token may be stolen. A Deny is safe
 //     whatever the message shows: while the request may wait, the Deny
 //     button that Ask sent on such a message still reaches answer. So the
 //     pause and the end of grants after a Deny still work. Like every

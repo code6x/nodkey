@@ -1687,7 +1687,8 @@ not to private chats.
   "👍 approved once by Cem at 12:00:00", never "by you": everyone in the
   group reads it. It loses its buttons. A late tap is a normal late
   tap; the second tap of the person who decided gets the popup "Your tap
-  already counted." The message is never edited while the request waits.
+  already counted." The message is never edited while the request waits,
+  except for the second tap of a strong key (section 8, "Strong keys").
 - **The message names whose taps count:** the line `✅ approvers: Bea or
   Cem; only their taps count` (or "any approver"). In a request in parts,
   the line of a part in a group says so: `✅ part 2: github-token (access
@@ -1880,7 +1881,9 @@ expires 12:01:30 (89 s)
   client can ask for up to 5 times as many logins in a minute as without
   the key, each of them on the phone.
 - **Audit.** Each login has its own `request` entry, with the text of the
-  whole message, and its own `decision` and `signed` entries.
+  whole message, and its own `decision` and `signed` entries. The buttons
+  carry an ID of the message, which is not in these entries; the
+  `message_id` of the `decision` entries links the logins of one message.
 - A login alone in its list has a message as without the key, 1 second
   later.
 - **Telegram only.** A message of ntfy has less room, so a full list does
@@ -2941,7 +2944,7 @@ The fields of each event, after `seq`, `time`, `event` and `prev`:
 | `grant_alarm` | the request fields; `grant_id` (none for an unknown token); `cause`: `old_token`, `over_uses`, `outside_window`, `unknown_token` or `missed_window` |
 | `secret_sent`, `signed` | the request fields; `grant_id` for a use of a scheduled or standing grant of `nodkey preapprove` |
 | `denied` | the request fields; `cause`: `approver`, `expired`, `cancelled`, `not_allowed`, `limit`, `error`, `no_tap` (a website login with the no-tap header that nothing covered, section 21.10), or `config_changed` (a reload changed the approvers of a row of the request while it waited, section 14 "Reload") |
-| `foreign_tap` | Telegram only. `user_id`, `chat_id`, `message_id`, `data`: the button data, at most 64 bytes, and `cause`: why it did not count (section 7). Causes `bot` and `forwarded_message`: a tap from a bot, or on a forwarded message (section 7, "A group chat for a block"). For a tap that the core refused on one part of a request (cause `not_approver`: an approver of the broker but not of the part's rows; or `not_allowed`: a second Approve on a part that is approved): `client`, `access` (the blocks of the part, joined with `,`) and `part` (from 1, or none for a request in one part). An entry with cause `edited_message` can belong to a Deny that counted: its `data` is `d:` and the request ID, and that request has a `decision` entry with `deny` |
+| `foreign_tap` | Telegram only. `user_id`, `chat_id`, `message_id`, `data`: the button data, at most 64 bytes, and `cause`: why it did not count (section 7). Causes `bot` and `forwarded_message`: a tap from a bot, or on a forwarded message (section 7, "A group chat for a block"). For a tap that the core refused on one part of a request (cause `not_approver`: an approver of the broker but not of the part's rows; or `not_allowed`: a second Approve on a part that is approved): `client`, `access` (the blocks of the part, joined with `,`) and `part` (from 1, or none for a request in one part). An entry with cause `edited_message` can belong to a Deny that counted: its `data` is `d:` and the request ID, and that request has a `decision` entry with `deny`. With `merge_ssh_logins`, that ID belongs to the message, not to one login: find the logins by `message_id` |
 | `error` | the request fields, if the failure is about one request; `code`: `store_failed`, `sign_failed`, `approver_failed` or `poll_conflict`; `user_id` with `approver_failed` when the message of the request did not reach one approver of `user_ids`, while it reached another (section 7, "More than one approver") |
 | `log_recovered` | `torn_length` and `torn_sha256`: the length and the SHA-256 of the torn line |
 

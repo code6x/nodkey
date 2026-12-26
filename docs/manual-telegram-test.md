@@ -383,7 +383,8 @@ Expected:
 
 Skip this check if the buttons stayed in check 7. Otherwise, edit a
 message and give it its own buttons again, as someone with the token
-could. The broker never edits a message while it waits, so it must
+could. The broker edits a waiting message only for the second tap of a
+strong key, so it must
 refuse the Approve because of the edit (`edit_date`) alone.
 
 This check needs more than 60 seconds: in the run of 2026-10-15, 60

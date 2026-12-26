@@ -3,7 +3,9 @@ package approval
 import (
 	"context"
 	"log/slog"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -60,6 +62,9 @@ type merging struct {
 	// sent is closed when Ask has returned: then it is known whether the
 	// message is out.
 	sent chan struct{}
+	// failed says that the approver panicked. It is set before over is
+	// closed, and read only after that.
+	failed bool
 }
 
 // mayMerge reports whether p, which needs a tap, may share a message: an
@@ -130,10 +135,13 @@ func (c *Core) runMerged(ctx context.Context, g *pending) {
 	defer close(g.merged.over)
 	defer g.merged.cancel()
 	defer func() {
-		if v := recover(); v != nil {
-			// leave has denied g and its members.
+		if recover() != nil {
+			// Without a list, this panic would end Decide. So a login that g
+			// approved panics in its own Decide (waitMerged) and gets nothing.
+			// leave has denied the others.
+			g.merged.failed = true
 			c.logger.LogAttrs(ctx, slog.LevelError, "approval: the approver panicked; the merged requests are denied",
-				slog.String("request_id", g.id))
+				slog.String("request_id", g.id), slog.String("where", panicPlace()))
 		}
 	}()
 	defer c.leave(g)
@@ -149,6 +157,24 @@ func (c *Core) runMerged(ctx context.Context, g *pending) {
 		return
 	}
 	c.ask(ctx, g)
+}
+
+// panicPlace names the function, the file and the line that panicked, for a
+// deferred function that has recovered. The value of the panic is not
+// logged: it could hold anything from the request.
+func panicPlace() string {
+	pcs := make([]uintptr, 32)
+	frames := runtime.CallersFrames(pcs[:runtime.Callers(1, pcs)])
+	for below := false; ; {
+		f, more := frames.Next()
+		if below && !strings.HasPrefix(f.Function, "runtime.") {
+			return f.Function + " " + f.File + ":" + strconv.Itoa(f.Line)
+		}
+		below = below || f.Function == "runtime.gopanic"
+		if !more {
+			return "unknown"
+		}
+	}
 }
 
 // placeMerged closes the list of g and gives g a place for its message, or
@@ -245,6 +271,9 @@ func (c *Core) waitMerged(ctx context.Context, p *pending) *Result {
 			c.noteShown(p, res)
 			if last {
 				<-p.in.merged.over // the message shows the result now
+				if p.in.merged.failed && res.Allowed {
+					panic("approval: the approver panicked after the approval of a merged request")
+				}
 			}
 			return res
 		}
@@ -286,17 +315,21 @@ func (c *Core) mergedLook(ctx context.Context, p *pending) (res *Result, last bo
 // ended while the message was being sent: the person sees p in it, so the
 // audit log must say so. It waits until that is known.
 func (c *Core) noteShown(p *pending, res *Result) {
+	if res.Message != "" {
+		return
+	}
 	g := p.in
 	c.mu.Lock()
 	sending := g.state == stateAsking
 	c.mu.Unlock()
-	if !sending {
-		return
+	if sending {
+		select {
+		case <-g.merged.sent:
+		case <-g.merged.over:
+		}
 	}
-	select {
-	case <-g.merged.sent:
-	case <-g.merged.over:
-	}
+	// The message can also have gone out after p ended and before this look:
+	// then its text is here now.
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if pt := g.parts[0]; pt.msg != "" && slices.Contains(g.merged.members, p) {

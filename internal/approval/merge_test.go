@@ -3,8 +3,10 @@ package approval_test
 // Tests of merge_ssh_logins (DESIGN.md section 7, "Merged SSH logins").
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing"
@@ -500,6 +502,98 @@ func TestMergeGoneWhileSending(t *testing.T) {
 		checkAllowed(t, mustResult(t, ch))
 		if ended := e.fake.Ended(); len(ended) != 1 || ended[0].Ending.Gone != r.ShortCode {
 			t.Errorf("updates %+v, want gone %s", ended, r.ShortCode)
+		}
+	})
+}
+
+// hangUpAsk hangs up one client just as Ask returns.
+type hangUpAsk struct {
+	*approvaltest.Approver
+	hangUp context.CancelFunc
+}
+
+func (a hangUpAsk) Ask(ctx context.Context, p approval.Prompt) (approval.Shown, error) {
+	s, err := a.Approver.Ask(ctx, p)
+	go a.hangUp()
+	return s, err
+}
+
+// TestMergeGoneAsSent: a client hangs up just as the send of the message
+// returns. Whichever comes first, its request entry has the text.
+func TestMergeGoneAsSent(t *testing.T) {
+	for range 500 {
+		synctest.Test(t, func(t *testing.T) {
+			cfg, hosts := testConfig(t)
+			mergeOn(cfg)
+			ctx, cancel := context.WithCancel(context.Background())
+			clock, a := approvaltest.NewClock(noon), hangUpAsk{approvaltest.NewApprover(approverID), cancel}
+			core, err := approval.New(cfg, a, approval.Options{Clock: clock})
+			if err != nil {
+				t.Fatal(err)
+			}
+			e := &env{t: t, core: core, clock: clock, fake: a.Approver, hosts: hosts}
+			run, stop := context.WithCancel(context.Background())
+			ran := make(chan error, 1)
+			go func() { ran <- core.Run(run) }()
+			defer func() { stop(); <-ran }()
+			gone, ch := e.decideCtx(ctx, login(hosts.web1, "")), e.decide(login(hosts.web2, ""))
+			synctest.Wait()
+			clock.Advance(approval.MergeWait)
+			r := mustResult(t, gone)
+			checkDenied(t, r, audit.CauseCancelled)
+			if r.Message == "" {
+				t.Error("the entry has no text, but the message shows the login")
+			}
+			mustWait(t, ch)
+			e.tap(1, audit.AnswerDeny)
+			checkDenied(t, mustResult(t, ch), audit.CauseApprover)
+		})
+	}
+}
+
+// panicEnd is an approver whose End panics.
+type panicEnd struct{ *approvaltest.Approver }
+
+func (panicEnd) End(context.Context, approval.MessageID, approval.Prompt, approval.Ending) error {
+	panic("boom")
+}
+
+// TestMergePanicInEnd: the approver panics after the approval. As without a
+// list, no login gets its result, and the log names the place.
+func TestMergePanicInEnd(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var logs bytes.Buffer
+		cfg, hosts := testConfig(t)
+		mergeOn(cfg)
+		clock, a := approvaltest.NewClock(noon), panicEnd{approvaltest.NewApprover(approverID)}
+		core, err := approval.New(cfg, a, approval.Options{Clock: clock, Logger: slog.New(slog.NewTextHandler(&logs, nil))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := &env{t: t, core: core, clock: clock, fake: a.Approver, hosts: hosts}
+		run, stop := context.WithCancel(context.Background())
+		ran := make(chan error, 1)
+		go func() { ran <- core.Run(run) }()
+		defer func() { stop(); <-ran }()
+		got := make(chan *approval.Result, 2)
+		for _, rq := range []*approval.Request{login(hosts.web1, ""), login(hosts.web2, "")} {
+			go func() {
+				var r *approval.Result
+				defer func() { _ = recover(); got <- r }()
+				r = core.Decide(context.Background(), rq)
+			}()
+		}
+		synctest.Wait()
+		clock.Advance(approval.MergeWait)
+		synctest.Wait()
+		e.tap(1, audit.AnswerApproveOnce)
+		for range 2 {
+			if r := <-got; r != nil {
+				t.Errorf("result %+v, want a panic", r)
+			}
+		}
+		if l := logs.String(); !strings.Contains(l, "panicEnd.End") || strings.Contains(l, "boom") {
+			t.Errorf("log %q, want the place of the panic and not its value", l)
 		}
 	})
 }

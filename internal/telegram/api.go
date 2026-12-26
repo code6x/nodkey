@@ -557,7 +557,8 @@ type (
 		// hides a part of it (shown).
 		Entities []entity `json:"entities"`
 		// EditDate is set when the message was edited. The broker edits a
-		// message only after its request ended.
+		// message only after its request ended, and for the second tap of a
+		// strong key (strong.go).
 		EditDate int64 `json:"edit_date"`
 		// ReplyMarkup holds the buttons of the message as Telegram has
 		// them.
