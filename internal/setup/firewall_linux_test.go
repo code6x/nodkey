@@ -147,7 +147,7 @@ func TestMakeFirewallNo(t *testing.T) {
 			f.noFirewall(t)
 		})
 	}
-	for _, line := range []string{"0.0.0.0", "127.0.0.1", "224.0.0.1", "192.0.2.21:80", "192.0.2.21; accept", "192.0.2.21 }"} {
+	for _, line := range []string{"0.0.0.0", "255.255.255.255", "::ffff:192.0.2.21%eth0", "127.0.0.1", "224.0.0.1", "192.0.2.21:80", "192.0.2.21; accept", "192.0.2.21 }"} {
 		f := firewallHost(t, "192.0.2.10:7743", line, "")
 		if said, err := f.make(Options{}); err != nil || !strings.Contains(said, "not one IPv4 address") {
 			t.Errorf("%q: %v\n%s", line, err, said)
@@ -238,6 +238,25 @@ func TestMakeFirewallFails(t *testing.T) {
 	}
 }
 
+// TestMakeFirewallMeanwhile: a table that comes while the setup waits for the
+// yes is not replaced.
+func TestMakeFirewallMeanwhile(t *testing.T) {
+	f := firewallHost(t, "192.0.2.10:7743", "192.0.2.21", "", "y")
+	real := f.Line
+	f.Line = func(q string) (string, error) {
+		if strings.HasPrefix(q, "Load these rules? They let in only 192.0.2.21 to port 7743.") {
+			f.table = "table inet nodkey {\n}\n"
+		}
+		return real(q)
+	}
+	if _, err := f.make(Options{}); err == nil || !strings.Contains(err.Error(), "changed while") {
+		t.Errorf("got %v", err)
+	}
+	if _, err := os.Lstat(f.Root + firewallPath); err == nil || f.changes() != "" || f.table != "table inet nodkey {\n}\n" {
+		t.Errorf("something was changed: %q", f.changes())
+	}
+}
+
 // readOnly takes the right to write into dir away until repair runs.
 func (f *fakeHost) readOnly(dir string) (repair func()) {
 	f.t.Helper()
@@ -308,6 +327,15 @@ func TestFirewallOfThePerson(t *testing.T) {
 			f.table = loaded
 			f.write(firewallUnitPath, "[Service]\nExecStart=true\n", 0o644)
 		}},
+		{"a drop-in of the unit", Different, "a drop-in", func(f *fakeHost) {
+			f.write(firewallPath, guideRules, 0o644)
+			f.table = loaded
+			enable(f)
+			f.write(firewallUnitPath+".d/x.conf", "[Service]\nExecStart=\nExecStart=true\n", 0o644)
+		}},
+		{"a unit in another folder", Different, "another unit", func(f *fakeHost) {
+			f.write("/usr/lib/systemd/system/"+firewallUnitName, "[Service]\nExecStart=true\n", 0o644)
+		}},
 		{"ufw", Missing, "ufw allow proto tcp from ADDRESS to any port 7743", func(f *fakeHost) { f.write(ufwConfPath, "# x\nENABLED=yes\n", 0o644) }},
 		{"ufw, unclear", Missing, "ufw is active", func(f *fakeHost) { f.write(ufwConfPath, "", 0o644) }},
 		{"ufw, and a file", Missing, "are not loaded", func(f *fakeHost) {
@@ -366,6 +394,10 @@ func TestFirewallAtBoot(t *testing.T) {
 		{"nftables.conf flushes after the line", "not enabled and active", func(f *fakeHost) {
 			f.enabled[firewallUnitName], f.enabled["nftables.service"] = false, true
 			f.write("/etc/nftables.conf", include+"flush ruleset\n", 0o644)
+		}},
+		{"nftables.conf has another file after the line", "not enabled and active", func(f *fakeHost) {
+			f.enabled[firewallUnitName], f.enabled["nftables.service"] = false, true
+			f.write("/etc/nftables.conf", include+"include \"/etc/other.nft\"\n", 0o644)
 		}},
 		{"a file that the service does not load", "not enabled and active", func(f *fakeHost) {
 			f.enabled[firewallUnitName], f.enabled["nftables.service"] = false, true
@@ -428,6 +460,10 @@ func TestParseTable(t *testing.T) {
 		{"7743", "0"},
 		{"7743", "77430"},
 		{"{ 192.0.2.21, 192.0.2.22 }", "{ }"},
+		{"@agents accept", "@agents\naccept"},
+		{"7743 drop", "7743\ndrop"},
+		{"tcp dport 7743 ip", "tcp dport 7743\nip"},
+		{"@agents accept", "@agents # accept"},
 	} {
 		if r, ok := parseTable(strings.ReplaceAll(table, change[0], change[1])); ok {
 			t.Errorf("%q in place of %q is taken: %+v", change[1], change[0], r)

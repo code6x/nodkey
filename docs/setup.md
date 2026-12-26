@@ -2665,7 +2665,9 @@ restart nodkey-firewall`:
 - after `nft flush ruleset` or `nft -f /etc/nftables.conf` by hand.
 
 The rules are in a table of their own and only about the port of the
-broker, so your other rules and SSH go on working. An agent machine that is
+broker, so your other rules and SSH go on working. They are for this port
+on every address of the machine: another program with the same port number
+on another address is behind them too. An agent machine that is
 not in the list cannot reach the broker any more. To add one, put its
 address into the file and load it: `nft -f /etc/nodkey/firewall.nft`. When
 you change the port of the broker, change it in both rules too. To remove

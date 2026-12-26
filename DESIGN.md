@@ -5800,7 +5800,9 @@ cannot do:
    step, and the setup compares the loaded table with it. The rules are a
    table of their own, `inet nodkey`: they accept the port of the broker
    from these addresses and drop it from all others, and touch no other
-   port. For the load at boot, it installs `nodkey-firewall.service`, which
+   port. They have no destination address, so the port does not open when
+   the machine gets another address. The setup looks again after the yes,
+   and stops when something changed meanwhile. For the load at boot, it installs `nodkey-firewall.service`, which
    is built into the binary. `/etc/nftables.conf` belongs to the person, so
    it is not changed. This file often starts with `flush ruleset`, so the
    unit starts after `nftables.service`, and loads the rules again when that

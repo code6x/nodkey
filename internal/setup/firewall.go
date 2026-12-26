@@ -86,18 +86,31 @@ func (r rules) say() string {
 	return "only " + strings.Join(names, ", ") + " to port " + strconv.Itoa(int(r.port))
 }
 
-// tablePattern is the table with each run of spaces and line ends as one
-// space, as the file has it and as nft list writes it. An old nft writes the
-// priority as a number.
-var tablePattern = regexp.MustCompile(`^table inet nodkey \{ ` +
-	`set agents \{ type (ipv4_addr|ipv6_addr) elements = \{ ([0-9a-f.:, ]+) \} \} ` +
-	`chain input \{ type filter hook input priority (?:filter|0); policy accept; ` +
-	`tcp dport ([0-9]{1,5}) (ip|ip6) saddr @agents accept tcp dport ([0-9]{1,5}) drop \} \}$`)
+// tablePattern is the table in the form of cleanLines, as the file has it and
+// as nft list writes it. A line end ends a rule: "accept" on a line of its own
+// lets in everybody. So only the addresses may go over more lines. An old nft
+// writes the priority as a number.
+var tablePattern = regexp.MustCompile(`^table inet nodkey \{\n` +
+	`set agents \{\ntype (ipv4_addr|ipv6_addr)\nelements = \{\s([0-9a-f.:,\s]+)\s\}\n\}\n` +
+	`chain input \{\ntype filter hook input priority (?:filter|0); policy accept;\n` +
+	`tcp dport ([0-9]{1,5}) (ip|ip6) saddr @agents accept\ntcp dport ([0-9]{1,5}) drop\n\}\n\}$`)
+
+// cleanLines returns the lines of text that are not empty, each with one
+// space between its words, and without the lines that are a comment.
+func cleanLines(text string) string {
+	var out []string
+	for line := range strings.Lines(text) {
+		if line = strings.Join(strings.Fields(line), " "); line != "" && line[0] != '#' {
+			out = append(out, line)
+		}
+	}
+	return strings.Join(out, "\n")
+}
 
 // parseTable reads the table. It takes only the rules of the setup, so ok
 // means that no other machine reaches the port through this table.
 func parseTable(text string) (r rules, ok bool) {
-	m := tablePattern.FindStringSubmatch(strings.Join(strings.Fields(text), " "))
+	m := tablePattern.FindStringSubmatch(cleanLines(text))
 	if m == nil || m[3] != m[5] || (m[1] == "ipv6_addr") != (m[4] == "ip6") {
 		return rules{}, false
 	}
@@ -120,13 +133,7 @@ func parseTable(text string) (r rules, ok bool) {
 // parseFile reads firewallPath: the table after firewallHead, with comments
 // on lines of their own.
 func parseFile(text string) (rules, bool) {
-	var b strings.Builder
-	for line := range strings.Lines(text) {
-		if !strings.HasPrefix(strings.TrimSpace(line), "#") {
-			b.WriteString(line)
-		}
-	}
-	rest, ok := strings.CutPrefix(strings.Join(strings.Fields(b.String()), " "), strings.Join(strings.Fields(firewallHead), " ")+" ")
+	rest, ok := strings.CutPrefix(cleanLines(text), firewallHead)
 	if !ok {
 		return rules{}, false
 	}
@@ -263,11 +270,20 @@ func (h *Host) lookFirewall(cfg *config.Broker) firewall {
 	return firewall{step: s, rules: file}
 }
 
-const otherUnitFix = "look at the unit; the setup never replaces it. Move it away as root, run systemctl daemon-reload, then run nodkey setup broker again on a terminal"
+const otherUnitFix = "look at it; the setup never replaces it. Move it away as root, run systemctl daemon-reload, then run nodkey setup broker again on a terminal"
 
 // freeUnit looks at the unit of the firewall. It returns Missing and detail
 // when it is not there, and else says what is wrong with it.
 func (h *Host) freeUnit(detail string) (State, string) {
+	for _, dir := range []string{"/etc", "/run", "/usr/local/lib", "/usr/lib", "/lib"} {
+		path := dir + "/systemd/system/" + firewallUnitName
+		if _, err := os.Lstat(h.Root + path + ".d"); err == nil {
+			return Different, "a drop-in in " + path + ".d changes " + firewallUnitName
+		}
+		if _, err := os.Lstat(h.Root + path); err == nil && path != firewallUnitPath {
+			return Different, "there is another unit " + path
+		}
+	}
 	switch state, why := h.rootFile(firewallUnitPath); state {
 	case Missing:
 		if _, err := os.Lstat(h.Root + firewallUnitPath); err == nil {
@@ -284,10 +300,11 @@ func (h *Host) freeUnit(detail string) (State, string) {
 }
 
 // includeRules finds the line of docs/setup.md section 9 for
-// /etc/nftables.conf, and dropRules what can remove the rules after it.
+// /etc/nftables.conf, and dropRules what can remove the rules after it: also
+// another file can.
 var (
 	includeRules = regexp.MustCompile(`(?m)^[ \t]*include[ \t]+"/etc/nodkey/firewall\.nft"`)
-	dropRules    = regexp.MustCompile(`\b(?:flush|delete|destroy)\b`)
+	dropRules    = regexp.MustCompile(`\b(?:flush|delete|destroy|include)\b`)
 )
 
 // firewallBoot reports whether the rules are loaded at boot: by the unit of

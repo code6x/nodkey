@@ -25,7 +25,7 @@ func (h *Host) makeFirewall(say func(string)) error {
 	r := fw.rules
 	switch {
 	case fw.ask:
-		say("A firewall for port " + strconv.Itoa(int(cfg.Listen.Port())) + " of the broker (nftables): only the agent machines reach it. The rules do not touch another port, such as that of SSH.")
+		say("A firewall for port " + strconv.Itoa(int(cfg.Listen.Port())) + " of the broker (nftables): only the agent machines reach it. The rules do not touch another port, such as that of SSH. They are for this port on every address of this machine.")
 		var err error
 		if r.agents, err = h.askAgents(cfg.Listen.Addr(), say); err != nil {
 			return err
@@ -47,11 +47,16 @@ func (h *Host) makeFirewall(say func(string)) error {
 		next = "The setup loads the rules now, and makes and starts the unit " + firewallUnitName + ", which loads them at boot."
 	}
 	say("A machine that is not in this list cannot reach the broker any more, also an agent machine that works now. " + next)
-	if yes, err := h.yes("Load these rules?"); err != nil || !yes {
+	if yes, err := h.yes("Load these rules? They let in " + r.say() + "."); err != nil || !yes {
 		if err == nil {
 			say("nothing about the firewall was changed")
 		}
 		return err
+	}
+	// The person took some time: look again, so that nothing that came
+	// meanwhile is replaced.
+	if now := h.lookFirewall(cfg); now.ask != fw.ask || now.load != fw.load || now.boot != fw.boot || !now.rules.equal(fw.rules) {
+		return errors.New("firewall: the rules on this machine changed while the setup asked, so it changed nothing; fix: run the setup again")
 	}
 	if fw.ask {
 		// nft reads them from its stdin, so rules that it refuses are in no file.
@@ -76,6 +81,8 @@ func (h *Host) makeFirewall(say func(string)) error {
 	return h.enableFirewall(say)
 }
 
+var broadcast = netip.AddrFrom4([4]byte{255, 255, 255, 255})
+
 // askAgents asks for the address of each agent machine, one by one.
 func (h *Host) askAgents(listen netip.Addr, say func(string)) ([]netip.Addr, error) {
 	var agents []netip.Addr
@@ -97,8 +104,9 @@ func (h *Host) askAgents(listen netip.Addr, say func(string)) ([]netip.Addr, err
 			return agents, nil
 		}
 		a, err := netip.ParseAddr(line)
+		zone := a.Zone()
 		a = a.Unmap()
-		if err != nil || a.Zone() != "" || a.Is6() != listen.Is6() || a.IsUnspecified() || a.IsLoopback() || a.IsMulticast() {
+		if err != nil || zone != "" || a == broadcast || a.Is6() != listen.Is6() || a.IsUnspecified() || a.IsLoopback() || a.IsMulticast() {
 			if wrong++; wrong == maxTries {
 				return nil, errors.New("firewall: no address of an agent machine, so no rules were made; run the setup again")
 			}
