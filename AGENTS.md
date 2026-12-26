@@ -65,9 +65,11 @@ Planned. Each v1 issue adds its part.
     `nodkey doctor broker`: read only, with the text and JSON form of
     the result (DESIGN.md section 15).
   - `internal/setup/` - `nodkey setup broker`: it makes what is missing on
-    a broker host, and `--check` only looks (DESIGN.md section 15,
+    a broker host, and `--check` only looks; and `nodkey setup key NAME`:
+    it makes an SSH key of the broker (DESIGN.md section 15,
     THREAT-MODEL.md T62). Its tests use a fake root folder and fake
-    commands; never run it as root on your own machine to test it.
+    commands, also a fake `nft`; never run it as root on your own machine
+    to test it.
   - `internal/release/` - the newest release of nodkey on GitHub: the
     lookup for `nodkey version`, and the broker's check for a newer
     release, with its notice (DESIGN.md section 15). Its tests use a fake
@@ -105,7 +107,9 @@ Planned. Each v1 issue adds its part.
   systemd. The release packs it as `nodkey_VERSION_ansible.tar.gz`.
 - `contrib/systemd/` - the example systemd unit of the broker, with
   encrypted credentials and a sandbox (DESIGN.md section 16). `unit.go`
-  builds it into the binary, for `nodkey setup broker`.
+  builds it into the binary, for `nodkey setup broker`. Also the unit
+  `nodkey-firewall.service`, which loads the firewall rules of the setup at
+  boot (DESIGN.md section 15).
 - `contrib/seal/` - the seal recipe: `nodkey-seal`, a script for
   `nodkey run` that puts one secret into an age or sops file
   (THREAT-MODEL.md T63). Its tests are in `contrib_seal_linux_test.go`, at
@@ -133,7 +137,8 @@ Planned. Each v1 issue adds its part.
 - `test/e2e/` - the end-to-end test with `sshd` in a container (DESIGN.md
   section 17). Build tag `e2e`. The image of the container is
   `test/e2e/testdata/sshd`. `setup_test.go` runs `nodkey setup broker` in a
-  container (`test/e2e/testdata/setup`), only in the CI of GitHub.
+  container (`test/e2e/testdata/setup`), also with the real `nft`, only in
+  the CI of GitHub.
 - `test/compat/configs/` - broker configs that the last release accepts
   (`ok-*`) or refuses (`bad-*`). The Release check loads them with the
   candidate (docs/releasing.md).
