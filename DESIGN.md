@@ -920,8 +920,9 @@ other taps.
 The warning before the end of a standing grant (section 8) has one
 **Renew** button. Its data is `n:` and the ID of the request that made
 the grant. A Renew gives a right, so it passes every check of an Approve,
-also the check of a changed message. A Renew on a warning that is already
-the message of the new grant is refused as a late tap.
+also the check of a changed message. So it does not count on a warning
+older than about 48 hours ("Too old" below). A Renew on a warning that is
+already the message of the new grant is refused as a late tap.
 
 The answer to `/grants` (section 8) has one **Revoke all** button
 (Telegram only; ntfy has no `/grants`, so there the person runs `nodkey
@@ -931,18 +932,52 @@ it comes from the first approver of `user_ids`, in the private chat, not
 from a bot, not on an inline or a forwarded message, on that answer, with that value, compared in constant
 time. It counts once: a second tap, or a tap on an older answer, is
 refused and reported as a late tap. Like a Revoke, it only takes rights
-away, so it skips the check of a changed message. With more than one
-approver, only the first of `user_ids` gets the button: it ends the grants
-of every block, and another approver may Revoke only those of their own
-blocks. The others get the list without the button.
+away, so it counts on an answer that someone else changed (an edit date,
+or another label) too. But the result then replaces what they wrote (below),
+so the tap is also written as a `foreign_tap` entry with cause
+`edited_message`, and an alert goes out. With more than one approver, only
+the first of `user_ids` gets the button: it ends the grants of every
+block, and another approver may Revoke only those of their own blocks.
+The others get the list without the button.
 
 The answer to `/resume` (section 8, "The pause") has one **▶️ Resume**
 button. Its data is `u:` and a random value of 16 bytes. It has the same
 checks as Revoke all: from the first approver, in the private chat, on
 the newest answer to `/resume`, with that value, once. A `/pause` ends the
 button of an earlier answer, so an old button never ends a new pause. A
-tap on an answer that someone else changed (an edit date, or other
-buttons) does not resume, uses up the button, and gives an alert.
+tap on an answer that someone else changed (an edit date, or another
+label) does not resume, uses up the button, and gives an alert. The
+broker leaves that message as it is.
+
+Only someone else can put a button with other data on the newest answer to
+one of these two commands: with another random value, or the data of any
+other button. A tap on it does nothing, and gives an alert. On the answer to
+`/resume` it also uses up the button. On the answer to `/grants` it does not:
+the broker's own **Revoke all** button still counts, so nobody can switch it
+off with such a tap. Only someone else can put a
+**Resume** or **Revoke all** button on the message of a request that waits
+or of an open grant. A tap on it there, by an approver who may tap that
+message, is refused as a changed message, with the alert, and the request
+goes on waiting.
+
+When a tap on **Revoke all** or **▶️ Resume** counts, the broker acts,
+answers the tap, and only then edits the message: the text of that
+answer, such as `Resumed. The broker takes requests again.`, replaces the
+whole text, and the button goes. The tap used up the button, so this
+holds too when the action did not work: the text then says what to do,
+such as to send `/resume` or `/grants` again for a new button. An answer
+whose button ended in another way loses only the button, and keeps its
+text: when a newer answer or a `/pause` ended it, and when the first
+approver taps a dead button, such as one from before a restart, on a
+message that nobody else changed. That is never the message of a request that this process
+knows; after a restart, it knows only the messages of the grants that
+opened again. No other refused tap of these buttons edits a message.
+
+The broker never edits the message whose button still counts, so its own
+edit never looks like a change by someone else. These edits run in the
+background, with 10 seconds for each and at most 8 at one time, so no tap
+waits for them. An error is only a line in the log: a button that stays
+does not count.
 
 A notice of a "never ask" use (section 12) has no buttons and no expiry.
 A notice of a use of a scheduled grant is the same, with the second line
@@ -1309,6 +1344,30 @@ Not masked, for example:
   test of issue #17
   ([docs/manual-telegram-test.md](docs/manual-telegram-test.md)) showed
   on 2026-10-15 that Telegram sends them.
+- Too old: for a message older than about 48 hours, or a deleted one,
+  Telegram sends only the chat, the message ID and the date 0 with a tap
+  (`InaccessibleMessage`), without buttons and without an edit date. So
+  the broker cannot see whether someone else changed the message. That is
+  no sign of a change, so it gives no alert. A tap that gives a right
+  (Approve, "Yes, I expect this", Renew, Resume) does not count then: the
+  phone says that the message is too old and what to do, and the
+  `foreign_tap` entry has the cause `no_message`, or `unknown_request` for
+  a late tap. A tap that takes a right away (Deny, Revoke, **Revoke all**)
+  counts as on any message. These taps still give the alert, because the
+  data of the button shows that someone else put it there:
+  - on the message of a request that waits, or on a Renew warning: an
+    Approve, Deny, "Yes, I expect this" or Renew that the broker never put
+    on that message, such as one with another ID, or a Revoke, **Resume**
+    or **Revoke all**
+  - on the message of an open grant: an Approve, Deny or "Yes, I expect
+    this" with another ID, or a **Resume** or **Revoke all**
+  - on the newest answer to `/resume` or `/grants`: any other data
+
+  Someone with the bot token can change a message and wait for two days, or
+  delete it while a tap is on its way. Then a tap with the right data gives
+  no alert, whether it counts (Deny, **Revoke all**) or not (Approve, "Yes,
+  I expect this", Renew, Resume). That hides only the alert; it never gives
+  a right.
 - A Deny is safe whatever the message shows. So when someone else changed
   a message while its request may still wait, a tap on the Deny button
   that the broker sent on it still goes to the approval core, as on any
@@ -1375,7 +1434,8 @@ Not masked, for example:
 - Typed replies never count. Only buttons do. Every tap that does not
   count is written to the audit log as a `foreign_tap` entry, with a
   fixed `cause`: `other_user`, `other_chat`, `inline_message`,
-  `no_message`, `bad_data`, `bot`, `forwarded_message`,
+  `no_message` (also a message that is too old), `bad_data`, `bot`,
+  `forwarded_message`,
   `edited_message`, `not_approver`, `unknown_request` (a late
   or second tap, or one from before a restart), `expired`,
   `wrong_message` (such as a copy of the message), `not_allowed` (a
@@ -1387,8 +1447,9 @@ Not masked, for example:
   drops more and logs how many. A tap
   that came too early is not written: it is the person's own tap, and
   they can tap again. But on a message that someone else changed, it is
-  written, as `edited_message`. One tap that counts is written too: a
-  Deny on a message that someone else changed (above).
+  written, as `edited_message`. Two taps that count are written too: a
+  Deny on a message that someone else changed (above), and a **Revoke all**
+  on such an answer to `/grants`.
 - The Telegram code logs and reports at most 20 such taps in a minute
   from other users. The approver's own taps have a budget of their own,
   also 20 in a minute. Every tap on a message that someone else changed
@@ -2982,7 +3043,8 @@ nothing more:
   At a start while paused the broker opens no grant from the log, and
   sends an alert that it is still paused.
 - **Only the first approver ends it**, in two steps: `/resume`, then a tap
-  on the **▶️ Resume** button of the answer (section 7). No request and no
+  on the **▶️ Resume** button of the answer (section 7). The message then
+  shows the result, without the button. No request and no
   grant from before comes back. "Never ask" rules work again.
 - **Everyone is told.** Each approver gets an alert at the pause and at
   its end, with the time, and the name of who did it when there is more
@@ -3008,7 +3070,7 @@ nothing more:
   alert says that a restart would end the pause, and what to do; `nodkey
   doctor broker` reads only the file, so it does not show such a pause. When the
   entry of the end or the removal of the file fails, the broker stays
-  paused and the phone says so.
+  paused. The phone and the message say so, and to send `/resume` again.
 
 What it does not do: a value that a client already has stays there, and
 an SSH login that is open stays open. It needs Telegram: without a
@@ -3134,7 +3196,7 @@ The fields of each event, after `seq`, `time`, `event` and `prev`:
 | `grant_alarm` | the request fields; `grant_id` (none for an unknown token); `cause`: `old_token`, `over_uses`, `outside_window`, `unknown_token` or `missed_window` |
 | `secret_sent`, `signed` | the request fields; `grant_id` for a use of a scheduled or standing grant of `nodkey preapprove` |
 | `denied` | the request fields; `cause`: `approver`, `expired`, `cancelled`, `not_allowed`, `limit`, `error`, `no_tap` (a website login with the no-tap header that nothing covered, section 21.10), or `config_changed` (a reload changed the approvers of a row of the request while it waited, section 14 "Reload"), or `paused` (section 8, "The pause") |
-| `foreign_tap` | Telegram only. `user_id`, `chat_id`, `message_id`, `data`: the button data, at most 64 bytes, and `cause`: why it did not count (section 7). Causes `bot` and `forwarded_message`: a tap from a bot, or on a forwarded message (section 7, "A group chat for a block"). For a tap that the core refused on one part of a request (cause `not_approver`: an approver of the broker but not of the part's rows; or `not_allowed`: a second Approve on a part that is approved): `client`, `access` (the blocks of the part, joined with `,`) and `part` (from 1, or none for a request in one part). An entry with cause `edited_message` can belong to a Deny that counted: its `data` is `d:` and the request ID, and that request has a `decision` entry with `deny`. With `merge_ssh_logins`, that ID belongs to the message, not to one login: find the logins by `message_id` |
+| `foreign_tap` | Telegram only. `user_id`, `chat_id`, `message_id`, `data`: the button data, at most 64 bytes, and `cause`: why it did not count (section 7). Causes `bot` and `forwarded_message`: a tap from a bot, or on a forwarded message (section 7, "A group chat for a block"). For a tap that the core refused on one part of a request (cause `not_approver`: an approver of the broker but not of the part's rows; or `not_allowed`: a second Approve on a part that is approved): `client`, `access` (the blocks of the part, joined with `,`) and `part` (from 1, or none for a request in one part). An entry with cause `edited_message` can belong to a Deny that counted: its `data` is `d:` and the request ID, and that request has a `decision` entry with `deny`. It can also belong to a **Revoke all** that counted: its `data` starts with `a:`, and a `grants_reset` entry with cause `revoked` comes before it. With `merge_ssh_logins`, that ID belongs to the message, not to one login: find the logins by `message_id` |
 | `error` | the request fields, if the failure is about one request; `code`: `store_failed`, `sign_failed`, `approver_failed` or `poll_conflict`; `user_id` with `approver_failed` when the message of the request did not reach one approver of `user_ids`, while it reached another (section 7, "More than one approver") |
 | `log_recovered` | `torn_length` and `torn_sha256`: the length and the SHA-256 of the torn line |
 

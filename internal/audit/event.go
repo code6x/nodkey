@@ -131,7 +131,7 @@ const (
 	TapOtherUser      TapCause = "other_user"      // not from the approver
 	TapOtherChat      TapCause = "other_chat"      // not in the private chat with the approver
 	TapInlineMessage  TapCause = "inline_message"  // on an inline message
-	TapNoMessage      TapCause = "no_message"      // the press names no message
+	TapNoMessage      TapCause = "no_message"      // the press names no message, or one that Telegram no longer shows
 	TapBadData        TapCause = "bad_data"        // the button data is not valid
 	TapEditedMessage  TapCause = "edited_message"  // the message is not as the broker sent it: someone else changed it
 	TapUnknownRequest TapCause = "unknown_request" // no request waits for an answer on it: a late or second tap, or one from before a restart
@@ -516,10 +516,10 @@ type Denied struct {
 
 // ForeignTap records a button press that the broker refused: from another
 // user or chat, on another message, or for a request ID that is not
-// waiting (DESIGN.md section 7). Cause says which. One press that counted
-// is recorded too: a Deny on a message that someone else changed, with
-// cause edited_message. Then the entry shows the edit, next to the
-// decision entry of the Deny.
+// waiting (DESIGN.md section 7). Cause says which. Two presses that counted
+// are recorded too: a Deny, or a Revoke all, on a message that someone else
+// changed, with cause edited_message. Then the entry shows the edit, next
+// to the decision entry of the Deny, or the ends of the grants.
 type ForeignTap struct {
 	// UserID is the Telegram user ID that pressed the button.
 	UserID int64 `json:"user_id"`
@@ -530,8 +530,8 @@ type ForeignTap struct {
 	// Data is the button data as Telegram sent it, at most 64 bytes.
 	// Anyone who has the bot token can write it (THREAT-MODEL.md T6).
 	Data string `json:"data"`
-	// Cause says why the press did not count, or for a Deny that counted,
-	// that someone else changed its message. It is empty only for an
+	// Cause says why the press did not count, or for a Deny or a Revoke all
+	// that counted, that someone else changed its message. It is empty only for an
 	// approver that does not say why.
 	Cause TapCause `json:"cause,omitempty"`
 	// Client, Access and Part name the request of a press that the core

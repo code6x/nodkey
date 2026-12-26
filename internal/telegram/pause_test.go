@@ -131,9 +131,9 @@ func TestResumeButton(t *testing.T) {
 		{tapSpec{from: approverID + 1, chatID: approverID, chatType: "private", msgID: msg, data: data}, audit.TapOtherUser},
 		{tapSpec{from: approverID, chatID: noticeChatID, chatType: "group", msgID: msg, data: data}, audit.TapOtherChat},
 		{tapSpec{from: approverID, inline: true, data: data}, audit.TapInlineMessage},
-		{goodTap(msg, dataResume+"short"), audit.TapBadData},
-		{goodTap(msg, dataResume+newAllKey()), audit.TapUnknownRequest},
-		{goodTap(msg, dataRevokeAll+data[2:]), audit.TapUnknownRequest},
+		{goodTap(oldMsg, dataResume+"short"), audit.TapBadData},
+		{goodTap(oldMsg, dataResume+newAllKey()), audit.TapUnknownRequest},
+		{goodTap(oldMsg, dataRevokeAll+data[2:]), audit.TapUnknownRequest},
 		{goodTap(oldMsg, oldData), audit.TapUnknownRequest},
 		{goodTap(oldMsg, data), audit.TapWrongMessage},
 	}
@@ -205,12 +205,18 @@ func TestResumeOnAChangedMessage(t *testing.T) {
 			if _, n := p.counts(); n != 0 {
 				t.Error("a press on a changed message resumed")
 			}
+			// The message stays: it shows what they did.
+			settle(e)
+			if n := len(e.f.callsOf("editMessageText")) + len(e.f.callsOf("editMessageReplyMarkup")); n != 0 {
+				t.Errorf("%d edits of the changed message, want 0", n)
+			}
 		})
 	}
 }
 
 // TestResumeAnswerNotSent: when the answer to a second /resume may not
-// have reached the phone, the button of the first counts no more.
+// have reached the phone, the button of the first counts no more, and it
+// goes.
 func TestResumeAnswerNotSent(t *testing.T) {
 	e := newEnv(t)
 	p := fakePause{on: true}
@@ -225,6 +231,23 @@ func TestResumeAnswerNotSent(t *testing.T) {
 	if _, n := p.counts(); n != 0 {
 		t.Error("an old button resumed")
 	}
+	e.f.waitFor("the end of the old button", func() bool { return emptyMarkup(e.f.messages[msg].markup) })
+}
+
+// TestPauseEndsResumeButton: a /pause of any approver ends the button of
+// the answer to /resume, and removes it. The text stays.
+func TestPauseEndsResumeButton(t *testing.T) {
+	b := newButtonEnv(t, newFake(t), "/resume")
+	b.run(t, (&stubCore{}).answer)
+	msg, data := b.ask(t)
+	b.f.message(secondID, secondID, "private", "/pause")
+	b.waitNoButton(msg)
+	b.press(t, msg, data, tapRefused)
+	b.idle()
+	if text, buttons := b.edits(); len(text) != 0 || len(buttons) != 1 || b.done.Load() != 0 {
+		t.Errorf("edits %+v and %+v, resumed %d times; want one edit of the buttons only", text, buttons, b.done.Load())
+	}
+	b.mustNoAlert(t)
 }
 
 // TestTeamPause: every approver may pause, and only the first may resume.

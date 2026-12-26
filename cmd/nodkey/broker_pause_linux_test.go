@@ -37,7 +37,8 @@ func (f *fakeTelegram) say(text string) {
 }
 
 // resume sends /resume, waits for the button and presses it. It returns
-// the text that the phone shows.
+// the text that the phone shows, once the message shows it too, with no
+// button.
 func (f *fakeTelegram) resume() string {
 	f.t.Helper()
 	f.say("/resume")
@@ -51,7 +52,14 @@ func (f *fakeTelegram) resume() string {
 		}
 		return false
 	})
-	return f.waitTapAnswer(f.tap(c.msgID, c.buttons[0]))
+	got := f.waitTapAnswer(f.tap(c.msgID, c.buttons[0]))
+	f.waitFor("the result in the message", func() bool {
+		return slices.ContainsFunc(f.calls, func(call tgCall) bool {
+			return call.method == "editMessageText" && strings.Contains(string(call.body), `"message_id":`+strconv.FormatInt(c.msgID, 10)+",") &&
+				strings.Contains(string(call.body), strconv.Quote(got)) && strings.Contains(string(call.body), `"inline_keyboard":[]`)
+		})
+	})
+	return got
 }
 
 // waitPauseStatus waits until reload-status.json says paused.

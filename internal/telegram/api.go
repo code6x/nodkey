@@ -550,6 +550,9 @@ type (
 	message struct {
 		MessageID int64 `json:"message_id"`
 		Chat      chat  `json:"chat"`
+		// Date is when the message was sent. It is 0 for a message that
+		// Telegram no longer shows to the bot (tooOld).
+		Date int64 `json:"date"`
 		// From and Text are read only for the commands /grants and /id.
 		From user   `json:"from"`
 		Text string `json:"text"`
@@ -557,8 +560,8 @@ type (
 		// hides a part of it (shown).
 		Entities []entity `json:"entities"`
 		// EditDate is set when the message was edited. The broker edits a
-		// message only after its request ended, and for the second tap of a
-		// strong key (strong.go).
+		// message only after its request ended, or its button (editAnswer),
+		// and for the second tap of a strong key (strong.go).
 		EditDate int64 `json:"edit_date"`
 		// ReplyMarkup holds the buttons of the message as Telegram has
 		// them.
@@ -620,6 +623,21 @@ func decodeUpdate(raw json.RawMessage) (update, bool) {
 	u.UpdateID = *id.UpdateID
 	return u, true
 }
+
+// tooOld reports whether Telegram no longer shows the message m of a press
+// to the bot (InaccessibleMessage): it was sent more than about 48 hours
+// ago, or it was deleted. The press then has no text, no buttons and no
+// edit date, so nobody can tell whether someone else changed the message.
+// So it is no reason for an alert, and what gives a right does not count.
+// What takes a right away does. Only a button that the broker never put
+// there still alerts: on the message of a request that waits or of an open
+// grant (changed, forgedButton), and on the newest answer to /resume or
+// /grants (changedAnswer). Someone with the bot token cannot make such a press, but
+// can change a message and wait for two days, or delete it while a tap is
+// on its way. Then a tap with the right data gives no alert, whether it
+// counts (Deny, Revoke all) or not (Approve, Yes, Renew, Resume). That
+// hides only the alert; it never gives a right.
+func (m *message) tooOld() bool { return m.Date == 0 }
 
 // shown returns what the person sees of the text of m: the text and its
 // formatting, to compare two messages. It is "" for a message with no text.

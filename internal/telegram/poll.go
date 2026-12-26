@@ -55,10 +55,14 @@ const (
 	// restart (sentMessage.kept).
 	tapGrantOpen = "This request was approved. To end its grant, tap Revoke."
 	// tapPartApproved: the tap approved one part of a request in parts.
-	tapPartApproved  = "Approved. The request waits for its other parts."
-	tapExpired       = "This request has expired."
-	tapRefused       = "This button does not count."
-	tapChanged       = "Someone else changed this message. This tap does not count."
+	tapPartApproved = "Approved. The request waits for its other parts."
+	tapExpired      = "This request has expired."
+	tapRefused      = "This button does not count."
+	tapChanged      = "Someone else changed this message. This tap does not count."
+	// tapTooOld: Telegram no longer shows the message to the broker
+	// (message.tooOld). tapAskAgain goes after it for a request or a Renew.
+	tapTooOld        = "This message is too old. This tap does not count."
+	tapAskAgain      = " Ask again on the client, for a standing grant with nodkey preapprove."
 	tapChangedDenied = "Denied. Someone else changed this message."
 	// tapAlreadyCounted: a second tap, in a group chat, of the person
 	// whose tap counted on this message.
@@ -114,9 +118,9 @@ func (a *Approver) Run(ctx context.Context, answer func(approval.Answer) error) 
 		return errors.New("telegram: Run is running already; only one may poll with a bot token")
 	}
 	defer a.running.Store(false)
-	// An answer to /id that is on its way ends with Run.
+	// An answer to /id, and an edit, that are on their way end with Run.
 	ctx, cancel := context.WithCancel(ctx)
-	defer a.idWait.Wait()
+	defer a.background.Wait()
 	defer cancel()
 	defer func() {
 		if r := recover(); r != nil {
@@ -249,6 +253,9 @@ func (a *Approver) handle(ctx context.Context, u update, answer func(approval.An
 	}
 	tctx, cancel := context.WithTimeout(ctx, tapTimeout)
 	defer cancel()
+	if a.changedAnswer(ctx, tctx, q) || a.forgedButton(ctx, tctx, q) {
+		return
+	}
 	if isRevokeAll(q.Data) {
 		a.revokeAllTap(ctx, tctx, q)
 		return
@@ -516,6 +523,11 @@ func forwarded(m *message) bool {
 //   - Else End changed it, or this approver does not know it, such as a
 //     message from before a restart. No request of this approver waits on
 //     it, so this is a late press.
+//   - Telegram may no longer show the message (tooOld), such as the warning
+//     of a standing grant after two days. Then a press that gives a right
+//     is refused without an alert, and a Deny is a normal Deny. But data
+//     that the broker never put on the message of a request that may still
+//     wait shows that someone else changed it.
 func (a *Approver) changed(ctx context.Context, q *callbackQuery, ans approval.Answer) (handled, deny bool) {
 	// The message that was tapped, not the one that the core knows.
 	sent, known := a.lookup(messageID(q.Message.Chat.ID, q.Message.MessageID))
@@ -567,9 +579,18 @@ func (a *Approver) changed(ctx context.Context, q *callbackQuery, ans approval.A
 		a.report(ctx, q, audit.TapUnknownRequest)
 		return true, false
 	}
-	edited := q.Message.EditDate != 0
+	tooOld := q.Message.tooOld() && ans.Action != audit.AnswerDeny
+	edited := q.Message.EditDate != 0 || tooOld
 	if known && sent.final == "" {
 		edited = otherThanSent(sent, q)
+		if q.Message.tooOld() { // then only the data can show a change
+			edited = !sent.hadButton(q.Data)
+		}
+		if tooOld && !edited {
+			a.answerTap(ctx, q, tapTooOld+tapAskAgain)
+			a.report(ctx, q, audit.TapNoMessage)
+			return true, false
+		}
 	}
 	switch {
 	case !edited:
@@ -646,6 +667,16 @@ func sentData(kb [][]inlineButton, data string) bool {
 	return slices.ContainsFunc(kb, func(row []inlineButton) bool {
 		return slices.ContainsFunc(row, func(b inlineButton) bool { return b.CallbackData == data })
 	})
+}
+
+// hadButton reports whether the broker put a button with the data data on
+// the message e, whose request may still wait: now, or before the edit for
+// the second tap on a strong key (askConfirm), or perhaps, when it is not
+// known whether that edit worked.
+func (e sentMessage) hadButton(data string) bool {
+	id, yes := strings.CutPrefix(data, dataConfirm)
+	return sentData(e.keyboard, data) || sentData(e.before, data) ||
+		yes && e.confirmTried && sentData(e.keyboard, dataOnce+id)
 }
 
 // sameKeyboard reports whether got, the buttons of a message as Telegram
