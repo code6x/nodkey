@@ -137,16 +137,18 @@ func (r *SecretsRequest) UnmarshalJSON(data []byte) error {
 // SecretRef is one variable of a SecretsRequest.
 type SecretRef struct {
 	// Var is the environment variable, such as "GH_TOKEN". The broker
-	// checks it with ValidVar and DeniedVar. A message shows it as
+	// checks it with ValidVar and s.DeniedVar. A message shows it as
 	// claimed text.
 	Var string `json:"var"`
 	// Name is the name of a [secret.*] section, such as "github-token".
 	Name string `json:"name"`
-	// Kind is "" for a secret value (--secret), or KindTOTP for a TOTP
-	// code (--totp). The broker checks it against the config: a secret
-	// with totp = true is handed out only as KindTOTP, and KindTOTP only
-	// for such a secret (DESIGN.md section 5, "TOTP codes"). A request
-	// with no TOTP code has no "kind" field, as before.
+	// Kind is "" for a secret value (--secret), KindFile for a value that
+	// the client puts into a file in memory (--secret-file), or KindTOTP
+	// for a TOTP code (--totp). The broker checks KindTOTP against the
+	// config: a secret with totp = true is handed out only as KindTOTP,
+	// and KindTOTP only for such a secret (DESIGN.md section 5, "TOTP
+	// codes"). KindFile is claimed: the message shows it (section 5,
+	// "Secrets as files"). A --secret has no "kind" field, as before.
 	Kind string `json:"kind"`
 }
 
@@ -163,11 +165,17 @@ func (s SecretRef) MarshalJSON() ([]byte, error) {
 	return json.Marshal(plain(s))
 }
 
-// KindTOTP is the Kind of a SecretRef that asks for a TOTP code.
-const KindTOTP = "totp"
+// The kinds of a SecretRef, besides "".
+const (
+	// KindTOTP asks for a TOTP code.
+	KindTOTP = "totp"
+	// KindFile asks for a value that the command gets as a file: the
+	// client says that it puts the path of the file into Var.
+	KindFile = "file"
+)
 
 // UnmarshalJSON decodes strictly. "kind" is optional; when it is there,
-// it must be KindTOTP.
+// it must be KindTOTP or KindFile.
 func (s *SecretRef) UnmarshalJSON(data []byte) error {
 	var v SecretRef
 	hasKind := false
@@ -179,7 +187,7 @@ func (s *SecretRef) UnmarshalJSON(data []byte) error {
 			return decodeText(raw, &v.Kind)
 		},
 	}, map[string]bool{"kind": true})
-	if err == nil && hasKind && v.Kind != KindTOTP {
+	if err == nil && hasKind && v.Kind != KindTOTP && v.Kind != KindFile {
 		err = errUnknownKind
 	}
 	if err != nil {

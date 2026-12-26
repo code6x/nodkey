@@ -28,8 +28,8 @@ nothing, opens no port, and uses no network. Run it as the broker's user
                       path in the config, and not from that path; so a new
                       config is checked with its own known_hosts. The files
                       of the broker host (the TLS key, the token and key
-                      files, the store programs, the audit log) are then
-                      not checked
+                      files, the store programs, the file of a sops store,
+                      the audit log) are then not checked
   --credentials DIR   check that each ${CREDENTIALS_DIRECTORY}/NAME of the
                       config has a file NAME or NAME.cred in DIR; nothing
                       in it is read. Without it, these files are skipped
@@ -146,7 +146,7 @@ func checkBrokerConfig(path, filesDir, credDir string) (checkResult, error) {
 		}
 	}
 	if filesDir != "" {
-		res.skipped = append(res.skipped, "the store programs and audit_log: files of the broker host; "+
+		res.skipped = append(res.skipped, "the store programs, the file of a sops store and audit_log: files of the broker host; "+
 			"--files checks only the config and known_hosts")
 		return res, nil
 	}

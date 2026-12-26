@@ -18,6 +18,7 @@ import (
 	"github.com/code6x/nodkey/internal/client"
 	"github.com/code6x/nodkey/internal/config"
 	"github.com/code6x/nodkey/internal/pair"
+	"github.com/code6x/nodkey/internal/pause"
 	"github.com/code6x/nodkey/internal/transport"
 )
 
@@ -290,6 +291,73 @@ func TestPairNotApproved(t *testing.T) {
 	if c := run([]string{"broker", "pair", "--config", e.cfgPath, "web-1"}, strings.NewReader(""), &out, &errOut); c != exitFailure ||
 		!strings.Contains(errOut.String(), "reload first") {
 		t.Errorf("a config that is not loaded: exit %d, stderr %q", c, errOut.String())
+	}
+	e.signal(syscall.SIGINT)
+	e.mustExit(exitOK)
+}
+
+// TestPairPaused: a paused broker pairs nobody. The command shows no code,
+// and says how to end the pause, also when the broker cannot read the pause
+// file. A pause ends an open pairing: neither side gets a pin, and /resume
+// does not bring it back.
+func TestPairPaused(t *testing.T) {
+	e := startListening(t, brokerOptions{})
+	e.stderr.wait(t, lineListening)
+	before := readFile(t, e.cfgPath)
+	refused := func(what string) {
+		t.Helper()
+		done := make(chan pairResultOf, 1) // a pairing that opens would wait for 5 minutes
+		go func() {
+			var out, errOut bytes.Buffer
+			c := run([]string{"broker", "pair", "--config", e.cfgPath, "web-1"}, strings.NewReader(""), &out, &errOut)
+			done <- pairResultOf{c, out.String(), errOut.String()}
+		}()
+		if r := waitPair(t, e, done); r.code != exitFailure || r.out != "" || strings.Count(r.errOut, "\n") != 1 ||
+			!strings.Contains(r.errOut, "sends /resume to the bot") {
+			t.Errorf("%s: exit %d, %d bytes on stdout, stderr %q", what, r.code, len(r.out), r.errOut)
+		}
+	}
+
+	// While the phone asks.
+	dir := filepath.Join(e.dir, "a")
+	code, opener := openPairing(t, e, "web-1")
+	joined := pairClient(e, dir, code)
+	e.tg.waitAsk(1)
+	e.tg.say("/pause")
+	if r := waitPair(t, e, joined); r.code != exitFailure || !strings.Contains(r.errOut, "run nodkey broker pair NAME again") ||
+		strings.Contains(r.errOut, "pause") {
+		t.Errorf("nodkey pair: exit %d, stderr %q", r.code, r.errOut)
+	}
+	if r := waitPair(t, e, opener); r.code != exitFailure || !strings.Contains(r.errOut, "sends /resume to the bot") {
+		t.Errorf("nodkey broker pair: exit %d, stderr %q", r.code, r.errOut)
+	}
+	e.tg.waitAlert("PAUSED. The broker refuses every request from now on. 1 waiting request(s) denied")
+	refused("paused")
+	writeTestFile(t, e.auditPath+pause.Suffix, []byte("not a state"), 0o600)
+	e.restart()
+	refused("a pause file that cannot be read")
+
+	if got := e.tg.resume(); got != "Resumed. The broker takes requests again." {
+		t.Fatalf("the press on Resume: %q", got)
+	}
+	n := e.tg.asked()
+	code2, opener := openPairing(t, e, "web-1")
+	if r := waitPair(t, e, pairClient(e, dir, code)); r.code != exitFailure || e.tg.asked() != n {
+		t.Errorf("the code from before the pause: exit %d, %d new messages", r.code, e.tg.asked()-n)
+	}
+	// Before a machine has used the code.
+	e.tg.say("/pause")
+	if r := waitPair(t, e, opener); r.code != exitFailure || !strings.Contains(r.errOut, "sends /resume to the bot") {
+		t.Errorf("nodkey broker pair with no machine: exit %d, stderr %q", r.code, r.errOut)
+	}
+	if r := waitPair(t, e, pairClient(e, dir, code2)); r.code != exitFailure || !strings.Contains(r.errOut, "still waits") {
+		t.Errorf("nodkey pair while paused: exit %d, stderr %q", r.code, r.errOut)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "client.toml")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a client config is there: %v", err)
+	}
+	if readFile(t, e.cfgPath) != before {
+		t.Error("the broker config changed")
 	}
 	e.signal(syscall.SIGINT)
 	e.mustExit(exitOK)

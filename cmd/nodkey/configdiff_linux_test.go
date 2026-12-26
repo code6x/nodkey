@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -261,5 +262,66 @@ func TestConfigDiffReload(t *testing.T) {
 	writeTestFile(t, cfg, append(slices.Clone(data), "\n[client.bad]\npin = \"not-a-pin\"\n"...), 0o600)
 	if code, out, errOut := runDiff(t, "--reload", oldDir, newDir); code != exitDiffUnreadable || out != "" || errOut == "" {
 		t.Errorf("an invalid NEW: exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+}
+
+// TestConfigDiffLongArgs: the longest args and paths of a command and of a
+// sops store show in full, for a new store and for a change.
+func TestConfigDiffLongArgs(t *testing.T) {
+	t.Setenv("CREDENTIALS_DIRECTORY", "")
+	e := newBrokerEnv(t, brokerOptions{})
+	oldDir, newDir := diffDirs(t, e)
+	data, err := os.ReadFile(filepath.Join(oldDir, "broker.toml")) //nolint:gosec // G304: the test's own file.
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 600 characters with the quotes: ["...." "...." "{id}" "--end-N"].
+	args := func(n int) (toml, shown string) {
+		list := []string{strings.Repeat("a", 255) + strconv.Itoa(n), strings.Repeat("b", 256), "{id}",
+			strings.Repeat("c", 64) + "--end-" + strconv.Itoa(n)}
+		shown = fmt.Sprintf("%q", list)
+		return strings.ReplaceAll(shown, `" "`, `", "`), shown
+	}
+	// 500 characters with the quotes.
+	path := func(name string) string { return "/" + strings.Repeat("d", 497-len(name)) + name }
+	name, env := strings.Repeat("s", 64), strings.Repeat("T", 64)
+	write := func(dir, args string) {
+		t.Helper()
+		writeTestFile(t, filepath.Join(dir, "broker.toml"), append(slices.Clone(data),
+			"\n[store."+name+"]\ntype = \"command\"\nprogram = \""+path("tool")+"\"\nargs = "+args+
+				"\ntoken_file = \""+path("token")+"\"\ntoken_env = \""+env+"\"\n"...), 0o600)
+	}
+	toml1, shown1 := args(1)
+	toml2, shown2 := args(2)
+	if len(shown1) != 600 {
+		t.Fatalf("the test's args are %d characters, not the most that the config takes", len(shown1))
+	}
+	write(newDir, toml1)
+	_, out, errOut := runDiff(t, oldDir, newDir)
+	if !strings.Contains(out, `program "`+path("tool")+`", args `+shown1+`, token_file "`+path("token")+`" in `+env) || strings.Contains(out, "…") {
+		t.Errorf("new store: stdout %q, stderr %q", out, errOut)
+	}
+	write(oldDir, toml1)
+	write(newDir, toml2)
+	_, out, errOut = runDiff(t, oldDir, newDir)
+	if !strings.Contains(out, "args changed from "+shown1+" to "+shown2) || strings.Contains(out, "…") {
+		t.Errorf("changed args: stdout %q, stderr %q", out, errOut)
+	}
+	writeSOPS := func(dir, file string) {
+		t.Helper()
+		writeTestFile(t, filepath.Join(dir, "broker.toml"), append(slices.Clone(data),
+			"\n[store."+name+"]\ntype = \"sops\"\nprogram = \""+path("sops")+"\"\nfile = \""+path(file)+
+				"\"\nage_key_file = \""+path("key")+"\"\n"...), 0o600)
+	}
+	writeTestFile(t, filepath.Join(oldDir, "broker.toml"), data, 0o600)
+	writeSOPS(newDir, "a.yaml")
+	_, out, errOut = runDiff(t, oldDir, newDir)
+	if !strings.Contains(out, `file "`+path("a.yaml")+`", age_key_file "`+path("key")+`", program "`+path("sops")+`"`) || strings.Contains(out, "…") {
+		t.Errorf("new sops store: stdout %q, stderr %q", out, errOut)
+	}
+	writeSOPS(oldDir, "b.yaml")
+	_, out, errOut = runDiff(t, oldDir, newDir)
+	if !strings.Contains(out, `file changed from "`+path("b.yaml")+`" to "`+path("a.yaml")+`"`) || strings.Contains(out, "…") {
+		t.Errorf("changed file: stdout %q, stderr %q", out, errOut)
 	}
 }

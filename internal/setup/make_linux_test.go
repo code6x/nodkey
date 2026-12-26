@@ -2,10 +2,15 @@ package setup
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/code6x/nodkey/internal/config"
 	"github.com/code6x/nodkey/internal/doctor"
@@ -434,16 +439,110 @@ func TestMakeNoSecondTLSKey(t *testing.T) {
 }
 
 func TestMakeOneAtATime(t *testing.T) {
-	f := newHost(t)
-	unlock, err := f.lock()
+	synctest.Test(t, func(t *testing.T) {
+		f := newHost(t)
+		lock, err := f.lock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		start := time.Now()
+		if _, err := f.make(Options{}); err == nil || !strings.Contains(err.Error(), "another nodkey setup") {
+			t.Errorf("%v", err)
+		}
+		if d := time.Since(start); d < lockWait || d > lockWait+time.Second {
+			t.Errorf("refused after %v, want %v", d, lockWait)
+		}
+		if len(f.calls) > 0 {
+			t.Errorf("the refused setup ran %q", f.calls)
+		}
+		// A setup that ends in time, as a killed one does.
+		time.AfterFunc(lockWait/2, func() { _ = lock.Close() })
+		if _, err := f.make(Options{}); err != nil {
+			t.Error(err)
+		}
+	})
+}
+
+// TestUseraddKeepsLock: a useradd that goes on after a SIGKILL of its setup
+// keeps the next setup out until it ends. After a setup that ended by
+// itself, it does not. No other program gets the lock.
+func TestUseraddKeepsLock(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newHost(t)
+		ended := leaveRunning(f)
+		// What a SIGKILL leaves: the kernel closes the file of the setup.
+		lock, err := f.lock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.makeUser(lock, func(string) {}); err != nil {
+			t.Fatal(err)
+		}
+		_ = lock.Close()
+		if _, err := f.make(Options{}); err == nil || !strings.Contains(err.Error(), "another nodkey setup") {
+			t.Errorf("while useradd runs: %v", err)
+		}
+		ended("useradd")
+		if _, err := f.make(Options{}); err != nil {
+			t.Errorf("after useradd: %v", err)
+		}
+	})
+	synctest.Test(t, func(t *testing.T) {
+		f := newHost(t)
+		leaveRunning(f)
+		for range 2 {
+			if _, err := f.make(Options{}); err != nil {
+				t.Errorf("a program that a finished setup left keeps the lock: %v", err)
+			}
+		}
+	})
+}
+
+// leaveRunning makes each program of f leave a process that runs until
+// ended is called with its name. It checks that only useradd has the lock
+// file open.
+func leaveRunning(f *fakeHost) (ended func(name string)) {
+	f.t.Helper()
+	run, end := f.Run, map[string]func(){}
+	f.Run = func(name string, args []string, in []byte) ([]byte, error) {
+		if end[name] == nil {
+			program := exec.CommandContext(f.t.Context(), "cat") // it runs until its stdin is closed
+			stdin, err := program.StdinPipe()
+			if err == nil {
+				err = program.Start()
+			}
+			if err != nil {
+				f.t.Fatal(err)
+			}
+			end[name] = sync.OnceFunc(func() {
+				_ = stdin.Close()
+				_ = program.Wait()
+			})
+			f.t.Cleanup(end[name])
+			if has := f.hasLock(program.Process.Pid); has != (name == "useradd") {
+				f.t.Errorf("%s has the lock file open: %v", name, has)
+			}
+		}
+		return run(name, args, in)
+	}
+	f.t.Cleanup(func() {
+		if len(end) < 2 {
+			f.t.Errorf("only %d programs ran", len(end))
+		}
+	})
+	return func(name string) { end[name]() }
+}
+
+// hasLock says whether the process pid has the lock file open.
+func (f *fakeHost) hasLock(pid int) bool {
+	f.t.Helper()
+	dir := filepath.Join("/proc", strconv.Itoa(pid), "fd")
+	fds, err := os.ReadDir(dir)
 	if err != nil {
-		t.Fatal(err)
+		f.t.Fatal(err)
 	}
-	if _, err := f.make(Options{}); err == nil || !strings.Contains(err.Error(), "another nodkey setup") {
-		t.Errorf("%v", err)
-	}
-	unlock()
-	if _, err := f.make(Options{}); err != nil {
-		t.Error(err)
-	}
+	return slices.ContainsFunc(fds, func(fd os.DirEntry) bool {
+		target, _ := os.Readlink(filepath.Join(dir, fd.Name()))
+		return target == f.Root+lockPath
+	})
 }

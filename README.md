@@ -6,9 +6,9 @@ command, not to the agent.**
 - The agent writes a command, for example
   `nodkey run --secret GH_TOKEN=github-token -- gh release create v1.2.0`.
 - You see the request on Telegram and tap **Approve**.
-- nodkey puts the value only into the environment of that command. It
-  never puts it into the agent's chat. The agent sees the command's
-  output and nodkey's own status lines, never the value from nodkey.
+- nodkey puts the value only into the environment of that command, or into
+  a private file in memory for it. It never puts it into the agent's
+  chat. The agent sees the command's output and nodkey's own status lines, never the value from nodkey.
 - SSH keys stay on the broker. The client gets only signatures.
 - **The limits:** the agent chooses the command. A bad agent can write
   one that prints or sends the secret, and an approved SSH login is a
@@ -59,7 +59,8 @@ Try it on a test setup first. See the
 - A small daemon, the **broker**, runs on a trusted machine. It holds the
   SSH keys and the access to your secret stores (Bitwarden Secrets Manager
   through `bws`, the Bitwarden Password Manager through `bw`, a vault of
-  1Password, or a project of Infisical).
+  1Password, a project of Infisical, a file encrypted with sops, or a
+  program of your own).
 - The agent's machine gets only the `nodkey` client. The agent never
   gets an SSH key or a store token. The client's own TLS key lets it
   ask, not approve.
@@ -242,6 +243,15 @@ root on the broker host on the agent machine
    prints. Tap **Approve once**. The command gets the secret in
    `GH_TOKEN`, and prints only its length, so the agent's screen shows
    only that length.
+
+**A tool that wants a file.** With `--secret-file`, the variable gets the
+path of a private file in memory that holds the secret. The file is never
+on the disk, and it is gone when the command and the programs that it started
+have ended (Linux only):
+
+```sh
+nodkey run --secret-file KUBECONFIG=kubeconfig -- kubectl get pods
+```
 
 **A 2FA code for a CLI tool.** Some tools need a one-time code for a
 write, such as `npm publish` and `npm trust` (they fail with `EOTP`).
