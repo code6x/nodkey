@@ -113,7 +113,7 @@ func BrokerChecks(env BrokerEnv) []Check {
 	return append(checks, Check{Name: "pause", Needs: []string{"config"}, Run: func() (string, *Problem) {
 		since, paused := env.Paused(cfg.AuditLog)
 		if !paused {
-			return "the broker is not paused", nil
+			return "not paused: there is no pause file", nil
 		}
 		fix := "once it is safe, the first approver sends /resume to the bot in Telegram, and taps Resume"
 		if cfg.Ntfy != nil {

@@ -4,11 +4,13 @@ package approval_test
 // "The pause").
 
 import (
+	"context"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/code6x/nodkey/internal/approval"
+	"github.com/code6x/nodkey/internal/approval/approvaltest"
 	"github.com/code6x/nodkey/internal/audit"
 	"github.com/code6x/nodkey/internal/config"
 	"github.com/code6x/nodkey/internal/grantkey"
@@ -127,5 +129,35 @@ func TestPauseStopsEarlierApprovals(t *testing.T) {
 			t.Error("an approval from before the pause started a grant")
 		}
 		e.needsMessage(secretsReq("laptop", "npm-token"), 3)
+	})
+}
+
+// TestPauseStopsSending: a pause while Ask still tries to send the message
+// ends the request at once, with cause paused.
+func TestPauseStopsSending(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cfg, _ := testConfig(t)
+		a := blockingAsk{approvaltest.NewApprover(approverID)}
+		core, err := approval.New(cfg, a, approval.Options{Clock: approvaltest.NewClock(noon)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		ran := make(chan error, 1)
+		go func() { ran <- core.Run(ctx) }()
+		defer func() { cancel(); <-ran }()
+		ch := make(chan *approval.Result, 1)
+		go func() { ch <- core.Decide(context.Background(), secretsReq("laptop", "db-password")) }()
+		synctest.Wait()
+		if n, _ := core.Pause(approverID); n != 1 {
+			t.Errorf("Pause denied %d requests, want 1", n)
+		}
+		synctest.Wait()
+		select {
+		case r := <-ch:
+			checkDenied(t, r, audit.CausePaused)
+		default:
+			t.Fatal("the request still waits for Ask")
+		}
 	})
 }

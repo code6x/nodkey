@@ -2695,7 +2695,8 @@ nothing more:
   tap or for a place (cause `paused`), ends every grant as `nodkey revoke
   --all` does, and refuses every new request before it reads it, with
   `423`. That holds for "never ask" rules, for tokens of standing grants
-  and for the list of keys too. No message goes out, and no request waits.
+  and for the list of keys too. A message that is being sent is stopped, no
+  new one goes out, and no request waits.
   A request from before the pause gets nothing when the pause comes before
   its answer starts, also when the pause has ended by then: a value that
   the broker fetched is dropped, and no grant starts. A login from before the pause gives no TOTP code after
@@ -2704,6 +2705,10 @@ nothing more:
   `.paused` after its name (`audit.jsonl.paused`): the time and the user
   ID. While it is there, the broker is paused, also after a restart, a
   crash or an update. A file that the broker cannot read is a pause too.
+  When the broker cannot tell at its start whether the file is there, it is
+  paused, and the next `/pause` writes the file. A config where a file of
+  the broker, such as a key, has the name of the pause file or that name
+  with `.new` does not load.
   At a start while paused the broker opens no grant from the log, and
   sends an alert that it is still paused.
 - **Only the first approver ends it**, in two steps: `/resume`, then a tap
@@ -2714,7 +2719,8 @@ nothing more:
   than one approver. The alert says how many requests and grants ended. `/grants`, `nodkey doctor
   broker`, `reload-status.json` (`paused`, `paused_since`) and `nodkey
   doctor` on a client show the pause. A client says `denied: an approver
-  paused the broker, so it refuses every request` and exits with 77.
+  paused the broker, which ended this request`, with how the pause ends,
+  and exits with 77.
 - **The log.** `requests_paused` and then `grants_reset` with cause
   `revoked`; at the end `requests_resumed`. The entry comes before the
   first request is taken. A refused request for a secret, a login or a
@@ -2729,7 +2735,8 @@ nothing more:
   has no `requests_paused` entry, and the file still says who paused.
   While the audit log cannot be written, the answer to a request is `503`
   and not `423`. When the file cannot be written, the
-  alert says that a restart would end the pause, and what to do. When the
+  alert says that a restart would end the pause, and what to do; `nodkey
+  doctor broker` reads only the file, so it does not show such a pause. When the
   entry of the end or the removal of the file fails, the broker stays
   paused and the phone says so.
 

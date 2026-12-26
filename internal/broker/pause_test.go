@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -509,4 +510,56 @@ func TestPauseNamesTheApprover(t *testing.T) {
 	if got := e.svc.resumeHow(); !strings.Contains(got, "put [telegram] back") {
 		t.Errorf("with ntfy: %q", got)
 	}
+}
+
+// TestPauseAfterUnsureStart: when the broker cannot tell at its start
+// whether the pause file is there, it is paused, and a /pause still writes
+// the file. So the pause stays after a restart with a disk that works.
+func TestPauseAfterUnsureStart(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "log")
+	if err := os.WriteFile(dir, nil, 0o600); err != nil { // no directory, so Lstat below it fails
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "audit.jsonl.paused")
+	e := newEnv(t, envOptions{pauseFile: file})
+	if _, on := e.svc.Paused(); !on {
+		t.Fatal("not paused, but the pause file cannot be checked")
+	}
+	if err := errors.Join(os.Remove(dir), os.Mkdir(dir, 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	if reply := e.svc.Pause(approverID); reply != "" {
+		t.Errorf("Pause = %q, want an alert only", reply)
+	}
+	if !pause.Exists(file) {
+		t.Error("the pause file is not there, so a restart would end the pause")
+	}
+	if reply := e.svc.Pause(approverID); !strings.Contains(reply, "paused already") {
+		t.Errorf("the second Pause = %q", reply)
+	}
+}
+
+// TestPauseEndsWaitForBody: a request that waits for a place to read its
+// body gets 423 at once when the pause comes.
+func TestPauseEndsWaitForBody(t *testing.T) {
+	old := bodyWait
+	bodyWait = time.Hour
+	t.Cleanup(func() { bodyWait = old })
+	e := newEnv(t, envOptions{})
+	for range maxBodiesPerClient {
+		e.svc.clientBodies["laptop"] <- struct{}{}
+	}
+	p := e.start(e.httpClient("laptop"), api.PathSecrets, secretsRequest("DB", "db-password"))
+	for e.inflight("laptop") == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	e.svc.Pause(approverID)
+	mustStatus(t, p.wait(t), http.StatusLocked)
+}
+
+// inflight returns how many requests of client are in progress.
+func (e *env) inflight(client string) int {
+	e.svc.mu.Lock()
+	defer e.svc.mu.Unlock()
+	return e.svc.inflight[client]
 }

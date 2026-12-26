@@ -281,6 +281,7 @@ func (rq *request) takeBody(ctx context.Context) bool {
 	}
 	t := time.NewTimer(bodyWait)
 	defer t.Stop()
+	began := rq.s.pauseBegan()
 	got := 0
 	for _, slots := range []chan struct{}{mine, all} {
 		select {
@@ -289,13 +290,17 @@ func (rq *request) takeBody(ctx context.Context) bool {
 			continue
 		case <-ctx.Done():
 		case <-t.C:
+		case <-began:
 		}
 		if got > 0 {
 			<-mine
 		}
 		cause := audit.CauseLimit
-		if ctx.Err() != nil {
+		switch {
+		case ctx.Err() != nil:
 			cause = audit.CauseCancelled // Close ended the wait
+		case rq.paused():
+			cause = audit.CausePaused
 		}
 		if rq.kind != "" {
 			rq.recordDenied(audit.Subject{}, cause, "", true)

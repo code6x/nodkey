@@ -41,6 +41,10 @@ type pauseState struct {
 	// has ended since. It changes under Service.mu.
 	count atomic.Uint64
 
+	// began is closed while the broker is paused, so that a request that
+	// waits for a place to read its body ends at once. Under Service.mu.
+	began chan struct{}
+
 	// changed gets a value after each Pause and Resume.
 	changed chan struct{}
 }
@@ -50,10 +54,17 @@ func (p *pauseState) init(file string) {
 	p.file, p.write, p.clear = file, pause.Write, pause.Clear
 	p.changed = make(chan struct{}, 1)
 	if file == "" {
+		p.began = make(chan struct{})
 		return
 	}
 	p.state, p.on = pause.Read(file)
-	p.recorded = p.on
+	// Read also reports a pause when it cannot tell. Then the next /pause
+	// writes the file, so that the pause stays when the disk works again.
+	p.recorded = p.on && pause.Exists(file)
+	p.began = make(chan struct{})
+	if p.on {
+		close(p.began)
+	}
 }
 
 // Paused reports whether the broker is paused, and since when and by whom,
@@ -94,6 +105,7 @@ func (s *Service) Pause(user int64) string {
 	if !p.on {
 		p.on, p.state = true, pause.State{Since: s.now().UTC().Truncate(time.Second), By: user}
 		p.count.Add(1)
+		close(p.began)
 	}
 	st, core := p.state, s.core
 	s.mu.Unlock()
@@ -177,7 +189,7 @@ func (s *Service) Resume(user int64) string {
 	}
 	core.Resume()
 	s.mu.Lock()
-	p.on, p.state = false, pause.State{}
+	p.on, p.state, p.began = false, pause.State{}, make(chan struct{})
 	s.mu.Unlock()
 	p.recorded = false
 	s.log.Warn("broker: resumed, as an approver asked; it takes requests again", slog.Int64("user_id", user))
@@ -235,6 +247,13 @@ func (s *Service) resumeHow() string {
 		return "Only " + tg.ApproverName(ids[0]) + " can end the pause: send /resume to this bot."
 	}
 	return "To end the pause, send /resume to this bot."
+}
+
+// pauseBegan returns a channel that is closed while the broker is paused.
+func (s *Service) pauseBegan() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.pause.began
 }
 
 // paused reports whether a pause came since the request began.

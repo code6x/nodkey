@@ -24,6 +24,17 @@ import (
 // file, such as audit.jsonl.paused.
 const Suffix = ".paused"
 
+// newSuffix is added to the path of the pause file for the file that Write
+// makes first.
+const newSuffix = ".new"
+
+// Paths returns the paths of the files that this package writes and
+// removes for the audit log at auditLog. No other file of the broker may
+// have one of them.
+func Paths(auditLog string) []string {
+	return []string{Path(auditLog), Path(auditLog) + newSuffix}
+}
+
 // maxSize is more than the length of the content of the file.
 const maxSize = 512
 
@@ -73,6 +84,12 @@ func Read(path string) (State, bool) {
 	return st, true
 }
 
+// Exists reports whether the pause file is at path for sure.
+func Exists(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil
+}
+
 // Write puts the pause file with st at path, and returns only when it is
 // on disk. When the content cannot be written, such as on a full disk, an
 // empty file does: it is a pause too.
@@ -81,7 +98,7 @@ func Write(path string, st State) error {
 	if err != nil {
 		return errors.New("pause: cannot encode the state")
 	}
-	tmp := path + ".new"
+	tmp := path + newSuffix
 	_ = os.Remove(tmp)
 	err = writeFile(tmp, append(data, '\n'))
 	if err == nil {

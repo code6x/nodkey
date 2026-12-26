@@ -241,8 +241,8 @@ func (e *Error) Paused() bool { return e.Status == http.StatusLocked }
 func (e *Error) NeedsTap() bool { return e.Status == http.StatusPreconditionRequired }
 
 // pausedText is the text of a 423.
-const pausedText = "denied: an approver paused the broker, so it refuses every request; do not try again " +
-	"before the first approver resumes it with /resume in the Telegram chat with the bot (with ntfy: DESIGN.md section 8, \"The pause\")"
+const pausedText = "denied: an approver paused the broker, which ended this request; the broker refuses every request " +
+	"until the first approver resumes it with /resume in the Telegram chat with the bot (with ntfy: DESIGN.md section 8, \"The pause\")"
 
 // statusError returns the Error of a final answer with status, which is
 // not 200.

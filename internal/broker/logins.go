@@ -624,9 +624,13 @@ func (rq *request) handOutLogin(ctx context.Context, rc receipt, page loginmatch
 	if !rq.handOut(rc, audit.SecretSent{Subject: rq.sub}) {
 		return
 	}
-	rq.answered = true
 	// One TOTP code may follow this login.
 	rq.s.addTicket(loginTicket{client: rq.client, item: item, origin: page.Origin(), pauses: rq.pauses})
+	if rq.paused() { // while it waited for the lock of the tickets
+		rq.denyPaused()
+		return
+	}
+	rq.answered = true
 	if err := transport.WriteJSONBody(rq.w, http.StatusOK, body); err != nil {
 		rq.s.log.Warn("broker: cannot write the answer; the client may not have it",
 			slog.String("request_id", rq.sub.RequestID), slog.String("client", rq.client))

@@ -66,7 +66,7 @@ func TestRunAnswers(t *testing.T) {
 		},
 			exitDenied, "denied by a limit of the broker"},
 		{"423", func(*testing.T) http.HandlerFunc { return answer(http.StatusLocked, `{"error":"Locked"}`) },
-			exitDenied, "denied: an approver paused the broker, so it refuses every request; do not try again before"},
+			exitDenied, "denied: an approver paused the broker, which ended this request; the broker refuses every request until the first approver resumes it"},
 		{"400", func(*testing.T) http.HandlerFunc { return answer(http.StatusBadRequest, `{"error":"Bad Request"}`) },
 			exitUnavailable, "the broker answered 400 Bad Request"},
 		{"404", func(*testing.T) http.HandlerFunc { return answer(http.StatusNotFound, `{"error":"Not Found"}`) },

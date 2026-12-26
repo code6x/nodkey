@@ -96,13 +96,14 @@ type pending struct {
 	parts []*part
 
 	// Under Core.mu:
-	stale  func() bool // Request.Paused
-	halted bool        // Pause came while p was in Decide: it ends with a deny
-	state  state
-	result *Result
-	ready  chan struct{} // closed when the request leaves the queue
-	poke   chan struct{} // wakes the request in the queue to look again
-	done   chan struct{} // closed when an answer has decided the request
+	stale   func() bool // Request.Paused
+	halted  bool        // Pause came while p was in Decide: it ends with a deny
+	stopAsk func()      // ends the Ask calls of p, or nil before them
+	state   state
+	result  *Result
+	ready   chan struct{} // closed when the request leaves the queue
+	poke    chan struct{} // wakes the request in the queue to look again
+	done    chan struct{} // closed when an answer has decided the request
 }
 
 // grantKey returns the scope of a grant for the item it of p.
@@ -479,6 +480,12 @@ func (c *Core) ask(ctx context.Context, p *pending) *Result {
 		return res
 	}
 	actx, cancel := c.callContext(ctx, prompts[0].TimeLeft)
+	c.mu.Lock()
+	p.stopAsk = cancel
+	if p.halted { // a pause came since beforeAsk
+		cancel()
+	}
+	c.mu.Unlock()
 	shown, errs := c.askAll(actx, prompts)
 	cancel()
 	if res = c.afterAsk(ctx, p, prompts, shown, errs); res == nil {
@@ -608,6 +615,9 @@ func (c *Core) afterAsk(ctx context.Context, p *pending, prompts []Prompt, shown
 	now := c.now()
 	var res *Result
 	switch {
+	case p.halted && ctx.Err() == nil:
+		// A pause came, and ended Ask when it was still sending.
+		res = c.denied(p, audit.CausePaused)
 	case err != nil:
 		// A part has no message, or none that the core knows. The
 		// messages of the other parts get the result.

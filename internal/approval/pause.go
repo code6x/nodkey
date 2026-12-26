@@ -38,6 +38,9 @@ func (c *Core) Pause(user int64) (requests, grants int) {
 		// Being checked, or its messages are being sent: Decide looks at
 		// halted before the next step.
 		p.halted = true
+		if p.stopAsk != nil {
+			p.stopAsk() // no message goes out from now on
+		}
 		if p.state == stateAsking {
 			requests++
 		}
