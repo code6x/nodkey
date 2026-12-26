@@ -5225,6 +5225,14 @@ sh -n /root/sealtap-switch.sh &&
   tail -n +1 -f /root/sealtap-switch.log | sed '/^DONE/q;/^STOPPED/q'
 ```
 
+   A new path of a store has a price: when the file of a `sops` store, or
+   the program, an argument or the token file of a `command` store, gets
+   another path in `broker.toml`, all standing and scheduled grants for the
+   secrets of this store end, also when it is the same file. The same is true
+   for the grants of an SSH key, when its `file` gets another path. Such a
+   change is one from `/etc/nodkey/secrets.yaml` to
+   `/etc/sealtap/secrets.yaml`. Make it when you can approve these grants
+   again.
 **What it runs.** Only commands of pullgate and sealtap. pullgate gets the
 recipe of sealtap, and checks its SHA-256 and its build attestation, as at
 each update. The checked recipe gets the Ansible recipe with the same

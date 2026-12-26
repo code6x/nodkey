@@ -64,6 +64,11 @@ role, change the names of the settings in your play from `nodkey_` to
 `sealtap_`, and run it once with `-e sealtap_move=true`
 ([README](../contrib/ansible/README.md#from-the-role-of-nodkey)). The keys of
 a data file, such as `host.yml`, work with both names.
+The move keeps the standing and the scheduled grants, and ends the ones of
+an "Approve N min" tap. Leave the paths with `/etc/nodkey` in `broker.toml`
+as they are: they work. When you change the path of a store file, a store
+program or an SSH key file there later, the standing and scheduled grants that
+use this store or this key end.
 Then find the old names in your scripts, units and configs, and change
 them. To call sealtap with the default config, whatever is set:
 
