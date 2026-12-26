@@ -36,6 +36,9 @@ var remoteUserPattern = regexp.MustCompile(`^[A-Za-z0-9._][A-Za-z0-9._-]{0,31}$`
 func (c *Core) check(r *Request, p *pending) bool {
 	p.cfg = c.conf() // one config for all the checks, also when a reload comes
 	ok := true
+	if r.Kind == audit.KindPair {
+		return c.checkPair(r, p)
+	}
 	if _, known := p.cfg.Clients[r.Client]; known {
 		p.client = r.Client
 		p.subject.Client = r.Client
@@ -76,6 +79,36 @@ func (c *Core) check(r *Request, p *pending) bool {
 	}
 	return ok
 }
+
+// checkPair checks the request of a new client (DESIGN.md section 10,
+// "Pairing a new client"). It is the one kind whose client is not in the
+// config: the name and the pin must both be new. It has no item, so no
+// grant and no rule can ever allow it: only a tap on "Approve".
+func (c *Core) checkPair(r *Request, p *pending) bool {
+	if !pairNamePattern.MatchString(r.Client) || r.ClientPin == (config.Pin{}) {
+		return false
+	}
+	p.kind, p.client, p.pin = r.Kind, r.Client, r.ClientPin
+	p.subject.Kind, p.subject.Client, p.subject.ClientPin = r.Kind, r.Client, r.ClientPin.String()
+	if _, known := p.cfg.Clients[r.Client]; known {
+		return false
+	}
+	for _, cl := range p.cfg.Clients {
+		if cl.Pin == r.ClientPin {
+			return false
+		}
+	}
+	if len(r.Secrets) != 0 || len(r.Projects) != 0 || r.Key != "" || r.HostKey != nil || r.RemoteUser != "" ||
+		len(r.Hosts) != 0 || r.For != 0 || r.Uses != 0 || !r.NotBefore.IsZero() || r.NotAfter.IsZero() ||
+		len(r.Windows) != 0 || r.Login != nil || r.Claim != (Claim{}) {
+		return false
+	}
+	p.once = true
+	return true
+}
+
+// pairNamePattern is the rule of a client name, as in package config.
+var pairNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
 // checkClaim checks that each claimed field is one clean line, as
 // claim.Line makes it. The claimed text goes into the message and the

@@ -38,9 +38,15 @@ const usageText = `Usage: nodkey <command> [arguments]
 Commands:
   broker [--config FILE]
             run the broker: the daemon that asks the approver on Telegram
+  broker pair NAME
+            pair a new client; run it on the broker host, as root
   try [run ...]
             try nodkey on this machine with fake secrets; no setup
   keygen    make a TLS key for the broker or a client, and print its pin
+  pair --broker HOST:PORT
+            give this machine and the broker the pin of each other, with
+            the code that nodkey broker pair NAME prints on the broker
+            host
   run       run a command with secrets, once a person approves on the phone
   ssh-agent serve an SSH agent for ssh; the keys stay on the broker
   ssh-grant ask once for SSH logins to a list of hosts, for some minutes
@@ -122,6 +128,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runPreapprove(rest, stdout, stderr)
 	case "agent-browser-plugin":
 		return runAgentBrowserPlugin(rest, stdin, stdout, stderr)
+	case "pair":
+		return runPair(rest, stdin, stdout, stderr)
 	case "revoke":
 		return runRevoke(rest, stdout, stderr)
 	case "update":
@@ -220,7 +228,7 @@ func runHelp(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 // commands are the commands of nodkey that "nodkey help COMMAND" knows.
 // Each must handle --help before it does any work.
-var commands = []string{"broker", "try", "keygen", "audit", "run", "ssh-agent", "ssh-grant", "preapprove", "agent-browser-plugin", "revoke", "update", "changes", "doctor", "setup", "version"}
+var commands = []string{"broker", "try", "keygen", "pair", "audit", "run", "ssh-agent", "ssh-grant", "preapprove", "agent-browser-plugin", "revoke", "update", "changes", "doctor", "setup", "version"}
 
 // recordingWriter keeps the first write error, because the usage
 // functions of the commands ignore it.

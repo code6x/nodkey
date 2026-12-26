@@ -2395,9 +2395,9 @@ broker has written at least one entry after that start.
 
 ## 10. Start the broker
 
-Write the config file first ([section 7](#7-the-config-file)), with at
-least one client ([section 11](#11-a-client-on-the-agent-machine)).
-Then:
+Write the config file first ([section 7](#7-the-config-file)). It needs no
+client yet: the broker then refuses every machine until you add one
+([section 11](#11-a-client-on-the-agent-machine)). Then:
 
 ```sh
 systemctl daemon-reload
@@ -3314,8 +3314,47 @@ nodkey-host`.
 
 ### The key and the config of the client
 
-On the agent machine, as the user who runs the agent, make the TLS key
-of the client:
+There are two ways: pair the machine with a code, or copy the pins by
+hand. Both give the same config.
+
+**With a code.** The broker must run. On the broker host, as root:
+
+```sh
+nodkey broker pair laptop
+```
+
+It prints a code that is valid once and for 5 minutes, and waits. On the
+agent machine, as the user who runs the agent, give it the code when it
+asks. Use the address at which this machine reaches the broker:
+
+```sh
+nodkey pair --broker 192.0.2.10:7743
+```
+
+It makes the TLS key of the machine, `~/.config/nodkey/client.key`, and
+prints its pin. Your phone then shows `Pair a new client`, the name, and a
+pin. **Tap Approve only if the two pins are the same.** When `nodkey pair`
+fails, and the phone asks, tap **Deny**: someone else
+used the code. When `nodkey pair` says that it is paired, but you did not tap
+Approve, or `nodkey broker pair` does not say that it is done, delete
+`~/.config/nodkey/client.toml`: it may pin a false broker.
+
+Then the machine has its `client.toml`, and the broker config has the
+section of the new client. The client may ask for nothing yet: add its name
+to an `[access.*]` block, or to the `clients` lists of the secrets and keys
+that it may use, and run `nodkey broker reload` as root.
+
+`nodkey broker pair` changes `/etc/nodkey/broker.toml` itself. When a tool or
+a git repo writes your config, add `--print`: it then prints the section, and
+you add it. It does that by itself when the config is a symbolic link or when
+the pullgate recipe writes it. The broker must use the config that is in the
+file: after a change by hand, reload first. `nodkey pair` never replaces a
+client config that is there.
+
+Then go on at `nodkey doctor` below.
+
+**By hand.** On the agent machine, as the user who runs the agent, make the
+TLS key of the client:
 
 ```sh
 install -d -m 0700 ~/.config/nodkey
@@ -4389,7 +4428,7 @@ error names the file, the section or the key, never a secret value.
 | The broker refuses a file: the owner, the mode, or a directory that group or others can write to. | The broker checks every file that it reads, and every directory on the way ([DESIGN.md section 14](../DESIGN.md#14-configuration)). Fix the owner or the mode that the error names. |
 | `cannot listen on ...` | The `listen` address is not on the broker host yet, such as before the VPN is up. systemd tries again every 5 seconds. |
 | The client says `the broker's TLS key is not the pinned key` (exit 69). | `broker_pin` in the client config is not the pin of the broker's key. The broker logs its pin at each start. |
-| The client says that the broker `refused the TLS connection` (exit 69). | The broker does not know the key of this client. The broker logs `refused a client key that no [client.*] section pins`, with the pin. Put the pin into a `[client.NAME]` section, and restart the broker. |
+| The client says that the broker `refused the TLS connection` (exit 69). | The broker does not know the key of this client. The broker logs `refused a client key that no [client.*] section pins`, with the pin. Put the pin into a `[client.NAME]` section and run `nodkey broker reload` as root, or pair the machine with `nodkey broker pair NAME` ([section 11](#11-a-client-on-the-agent-machine)). |
 | The client says `cannot connect to the broker` (exit 69). | Check the address in the client config, the firewall, and that the broker runs. |
 | The client says `the broker answered 503 Service Unavailable` (exit 69). | The broker could not finish the request: Telegram, a store or the audit log failed, or the broker was starting or stopping. Its journal says why: the error says `journalctl -u nodkey`. |
 | The client says `denied` or `denied by a limit of the broker` (exit 77) at once, without a message. | A check or a limit denied the request: a secret or key that this client may not use, or the pause of 60 seconds after a Deny. The journal of the broker says which. |

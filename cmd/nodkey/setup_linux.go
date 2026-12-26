@@ -97,7 +97,7 @@ func openConsole(tty *os.File, exit func(code int)) (*console, error) {
 			}
 			c.mu.Lock() // for good: nothing changes the terminal any more
 			_ = ttyAttr(tty, tcsetsf, &c.old)
-			_, _ = io.WriteString(tty, "\nnodkey: stopped; run the setup again to go on\n")
+			_, _ = io.WriteString(tty, "\nnodkey: stopped; run the command again to go on\n")
 			exit(exitFailure)
 			return
 		}
