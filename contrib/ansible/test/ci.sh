@@ -1,12 +1,17 @@
 #!/bin/sh
-# ci.sh tests the Ansible recipe in a Debian stable container with
-# systemd, for both sides, against real releases on GitHub:
+# ci.sh tests the Ansible recipe of this commit in a Debian stable
+# container with systemd, for both sides.
 #
-#   - a first run installs the release, and nodkey version prints it;
+# With NEW, a build of this commit (CI tests this commit, and does not
+# depend on which releases are published):
+#
+#   - a first run sets up the host, and nodkey version prints NEW;
 #   - a second run, and a run with --check --diff, change nothing;
-#   - the unit that the role installs is the one of the tag;
+#   - the unit that the role installs is the one of the commit;
 #   - a wrong SHA-256 of install.sh fails, and installs nothing;
-#   - an older version is refused; a newer one installs with nodkey update;
+#   - a wrong SHA-256 of nodkey, and a file with no attestation or with the
+#     one of another file, are refused by install.sh and nodkey update;
+#   - an older version is refused;
 #   - a data file with an unknown key fails before any change;
 #   - the broker side makes the SSH keys of nodkey_ssh_keys, and a broker
 #     signs an SSH login with a new key, through a fake ntfy server;
@@ -14,27 +19,46 @@
 #     a missing credential, a drop-in of the host, and a unit changed by
 #     hand.
 #
-#   sh contrib/ansible/test/ci.sh OLD NEW
+# With OLD and NEXT, two real releases, from GitHub, with every check of
+# install.sh: a first run installs OLD, and NEXT goes in with nodkey update.
 #
-# OLD and NEW are two releases, X.Y.Z, both with a Sigstore bundle. It
-# runs from the root of a git checkout with the tags vOLD and vNEW. It
-# needs Docker and network access, and removes the containers and the
-# image that it makes.
+#   sh contrib/ansible/test/ci.sh DIST NEW OLD NEXT
+#
+# DIST holds the files of a test build of NEW:
+#   sh scripts/build-release.sh NEW DIST
+# OLD and NEXT are X.Y.Z, both with a Sigstore bundle, OLD older than NEXT,
+# and NEXT older than NEW. Any two will do: they do not change with a new
+# release. Their address, file names and attestation identity are those in
+# the install.sh of their own tag, not the ones of this commit.
+#
+# Only the release workflow can sign a release, and no test goes around
+# the check: the real gh refuses NEW here. So ci.sh puts the binary of NEW
+# on the host by hand, and the role does the rest.
+#
+# It runs from the root of a git checkout with the tags vOLD and vNEXT. It
+# needs Docker, curl and network access, and removes the containers and
+# the image that it makes.
 
 set -eu
 
-[ "$#" -eq 2 ] || {
-	echo 'ci.sh: give OLD and NEW, such as: sh contrib/ansible/test/ci.sh 0.6.0 0.7.0 (exit 64)' >&2
+[ "$#" -eq 4 ] || {
+	echo 'ci.sh: give DIST, NEW, OLD and NEXT, such as: sh contrib/ansible/test/ci.sh dist 9.9.9 0.6.0 0.7.0 (exit 64)' >&2
 	exit 64
 }
-old=$1
+dist=$1
 new=$2
+old=$3
+next=$4
+[ -f "$dist/nodkey_${new}_ansible.tar.gz" ] || {
+	echo "ci.sh: $dist has no nodkey_${new}_ansible.tar.gz; build it first: sh scripts/build-release.sh $new $dist" >&2
+	exit 1
+}
 image=nodkey-ansible-test:$$
 work=$(mktemp -d)
-cts=""
+running=""
 
 cleanup() {
-	for ct in $cts; do docker rm -f "$ct" >/dev/null 2>&1 || :; done
+	[ -z "$running" ] || docker rm -f "$running" >/dev/null 2>&1 || :
 	docker rmi -f "$image" >/dev/null 2>&1 || :
 	rm -rf "$work" || :
 }
@@ -49,17 +73,20 @@ pass() {
 	printf 'PASS: %s\n' "$*"
 }
 
-# build VERSION: the recipe of that release, with the files of its tag.
+# build VERSION: the role of this commit for a real release, with the
+# install.sh and the unit of its tag.
 build() {
 	mkdir -p "$work/tag-$1"
 	git archive "v$1" install.sh contrib/systemd/nodkey.service | tar -x -C "$work/tag-$1"
 	sh contrib/ansible/build.sh "$1" "$work/tag-$1" "$work/recipe-$1" >/dev/null
 }
 
-# start NAME: a new container with systemd, and the recipes in /opt.
+# start NAME: a new container with systemd, and the recipes in /opt. The
+# one before it goes.
 start() {
+	[ -z "$running" ] || docker rm -f "$running" >/dev/null
 	ct="nodkey-ansible-$1-$$"
-	cts="$cts $ct"
+	running=$ct
 	docker run -d --name "$ct" --privileged --cgroupns=host \
 		--tmpfs /run --tmpfs /run/lock \
 		-v /sys/fs/cgroup:/sys/fs/cgroup:rw "$image" >/dev/null
@@ -77,9 +104,89 @@ start() {
 	# systemd mounts the credentials of a unit from a child process: the
 	# mounts of the container must be shared, as on a host.
 	docker exec "$ct" mount --make-rshared /
-	docker cp "$work/recipe-$old" "$ct:/opt/recipe-$old"
-	docker cp "$work/recipe-$new" "$ct:/opt/recipe-$new"
+	for v in "$old" "$next" "$new"; do docker cp "$work/recipe-$v" "$ct:/opt/recipe-$v"; done
 	docker cp "$work/data" "$ct:/opt/data"
+	docker cp contrib/ansible/test/test-cert.sh "$ct:/opt/test-cert.sh"
+}
+
+# put_new CT: the binary of NEW, put on the host by hand.
+put_new() {
+	docker cp "$work/nodkey" "$1:/opt/nodkey"
+	docker exec "$1" install -o root -g root -m 0755 /opt/nodkey /usr/local/bin/nodkey
+	docker exec "$1" rm /opt/nodkey
+}
+
+# refuse_new CT VERSION HAVE: the role of NEW does not install NEW from a
+# local release server with a wrong SHA-256, with no attestation, or with
+# the real attestation of another file. The checks are those of the
+# install.sh of VERSION, with the real gh. HAVE is the installed version,
+# or none: it stays.
+refuse_new() {
+	rn_ct=$1 rn_have=$3
+	rn_sh=/opt/recipe-$2/roles/nodkey/files/install.sh
+	rn_repo=$(docker exec "$rn_ct" sed -n 's/^repo=//p' "$rn_sh")
+	rn_rel=/srv/local-github/$rn_repo/releases/download/v$new
+	docker cp "$dist" "$rn_ct:/opt/dist"
+	docker cp contrib/ansible/test/local-github.sh "$rn_ct:/opt/local-github.sh"
+	docker exec "$rn_ct" sh /opt/local-github.sh start /opt/dist "$new" "$rn_repo" "$rn_sh" ||
+		fail "the local release server did not start"
+
+	docker exec "$rn_ct" sed -i "s/^[0-9a-f]*  nodkey_${new}_linux_amd64/$(printf '%064d' 0)  nodkey_${new}_linux_amd64/" "$rn_rel/SHA256SUMS"
+	refused "a wrong SHA-256" "the SHA-256 of nodkey_${new}_linux_amd64.tar.gz is not the one in SHA256SUMS"
+	docker exec "$rn_ct" cp /opt/dist/SHA256SUMS "$rn_rel/SHA256SUMS"
+
+	refused "no attestation" "$unproven" "unsupported media type"
+	docker cp "$work/next.sigstore.json" "$rn_ct:$rn_rel/nodkey_${new}.sigstore.json"
+	refused "the attestation of another file" "$unproven" "verifying with issuer"
+	docker exec "$rn_ct" sh /opt/local-github.sh stop
+	docker exec "$rn_ct" rm -rf /opt/dist
+}
+unproven="gh attestation verify failed, so it is not proven that the release workflow built nodkey_${new}_linux_amd64.tar.gz"
+
+# refused WHAT ERROR...: the role fails, and each ERROR is in the output.
+# For an attestation, one of them is the reason of gh itself: gh fails too
+# when it cannot reach Sigstore, and then it checked nothing.
+refused() {
+	rn_what=$1
+	shift
+	play "$rn_ct" "$new" broker broker-new.yml && { show; fail "$rn_what of nodkey $new passed"; }
+	for rn_error in "$@"; do
+		grep -q -F "$rn_error" "$work/out" || { show; fail "no error '$rn_error' for $rn_what of nodkey $new"; }
+	done
+	if [ "$rn_have" = none ]; then
+		docker exec "$rn_ct" test ! -e /usr/local/bin/nodkey || fail "$rn_what installed nodkey $new"
+	else
+		[ "$(installed "$rn_ct")" = "nodkey $rn_have" ] || fail "$rn_what changed nodkey $rn_have"
+	fi
+	pass "nodkey $new with $rn_what is refused (installed: $rn_have)"
+}
+
+# unit_is CT FILE WHAT: the unit on the host is FILE.
+unit_is() {
+	docker cp "$1:/etc/systemd/system/nodkey.service" "$work/unit-host"
+	cmp -s "$2" "$work/unit-host" || fail "the unit on the host is not the unit of $3"
+}
+
+# broker_files CT: the user and the folders of the broker side.
+broker_files() {
+	for spec in "root:root:755:/etc/nodkey" "root:root:700:/etc/nodkey/credentials"; do
+		path=${spec##*:}
+		want=${spec%:*}
+		got=$(docker exec "$1" stat -c '%U:%G:%a' "$path")
+		[ "$got" = "$want" ] || fail "$path is $got, not $want"
+	done
+	docker exec "$1" getent passwd nodkey | grep -q ':/var/lib/nodkey:/usr/sbin/nologin$' || fail "the user nodkey is wrong"
+	[ -z "$(docker exec "$1" ls -A /etc/nodkey/credentials)" ] || fail "/etc/nodkey/credentials is not empty"
+	docker exec "$1" test ! -e /etc/nodkey/broker.toml || fail "the role wrote broker.toml"
+}
+
+# no_change CT VERSION SIDE DATA: a second run, and a run with --check
+# --diff, change nothing.
+no_change() {
+	play "$@" || { show; fail "the second run of the $3 side failed"; }
+	[ "$(recap_changed)" = 0 ] || { show; fail "the second run of the $3 side changed something"; }
+	play "$@" --check --diff || { show; fail "the run of the $3 side with --check --diff failed"; }
+	[ "$(recap_changed)" = 0 ] || { show; fail "the run of the $3 side with --check --diff shows a change"; }
 }
 
 # play CT VERSION SIDE DATA [ARGS...]: run the playbook of a side as
@@ -112,14 +219,24 @@ installed() {
 	docker exec "$1" /usr/local/bin/nodkey version | head -n 1
 }
 
+(cd "$dist" && sha256sum --strict -c --quiet SHA256SUMS) || fail "the files in $dist are not the ones of its SHA256SUMS; build them again"
 docker build -q -t "$image" contrib/ansible/test >/dev/null
 build "$old"
-build "$new"
+build "$next"
+mkdir "$work/recipe-$new"
+tar -xzf "$dist/nodkey_${new}_ansible.tar.gz" -C "$work/recipe-$new"
+tar -xzf "$dist/nodkey_${new}_linux_amd64.tar.gz" -C "$work" nodkey
+# A real attestation, but of another file: the one of NEXT.
+old_repo=$(sed -n 's/^repo=//p' "$work/tag-$next/install.sh")
+curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$work/next.sigstore.json" \
+	"https://github.com/$old_repo/releases/download/v$next/nodkey_${next}.sigstore.json"
 
 mkdir -p "$work/data"
 printf 'nodkey_version: "%s"\nnodkey_broker_config: ""\n' "$new" >"$work/data/broker-new.yml"
 printf 'nodkey_version: "%s"\n' "$old" >"$work/data/broker-old.yml"
+printf 'nodkey_version: "%s"\nnodkey_broker_config: ""\n' "$next" >"$work/data/broker-next.yml"
 printf 'nodkey_version: "%s"\nnodkey_ssh_agent_user: example-user\n' "$new" >"$work/data/agent-new.yml"
+printf 'nodkey_version: "%s"\nnodkey_ssh_agent_user: example-user\n' "$next" >"$work/data/agent-next.yml"
 printf 'nodkey_version: "%s"\nnodkey_install_sh_sha256: "%s"\n' "$new" \
 	0000000000000000000000000000000000000000000000000000000000000000 >"$work/data/broker-unknown-key.yml"
 
@@ -131,30 +248,16 @@ grep -q 'the key nodkey_install_sh_sha256 is not a key of the broker side' "$wor
 docker exec "$ct" test ! -e /usr/local/bin/nodkey || fail "the unknown key installed nodkey"
 pass "broker: a data file with an unknown key fails, and installs nothing"
 
+put_new "$ct"
 play "$ct" "$new" broker broker-new.yml || { show; fail "the first run of the broker side failed"; }
 [ "$(installed "$ct")" = "nodkey $new" ] || fail "nodkey version is not nodkey $new"
-pass "broker: the first run installs nodkey $new"
+unit_is "$ct" contrib/systemd/nodkey.service "this commit"
+pass "broker: the first run sets up nodkey $new, with contrib/systemd/nodkey.service of this commit"
 
-git show "v$new:contrib/systemd/nodkey.service" >"$work/unit-tag"
-docker cp "$ct:/etc/systemd/system/nodkey.service" "$work/unit-host"
-cmp -s "$work/unit-tag" "$work/unit-host" || fail "the unit on the host is not the unit of the tag v$new"
-pass "broker: the unit is contrib/systemd/nodkey.service of the tag v$new"
-
-for spec in "root:root:755:/etc/nodkey" "root:root:700:/etc/nodkey/credentials"; do
-	path=${spec##*:}
-	want=${spec%:*}
-	got=$(docker exec "$ct" stat -c '%U:%G:%a' "$path")
-	[ "$got" = "$want" ] || fail "$path is $got, not $want"
-done
-docker exec "$ct" getent passwd nodkey | grep -q ':/var/lib/nodkey:/usr/sbin/nologin$' || fail "the user nodkey is wrong"
-[ -z "$(docker exec "$ct" ls -A /etc/nodkey/credentials)" ] || fail "/etc/nodkey/credentials is not empty"
-docker exec "$ct" test ! -e /etc/nodkey/broker.toml || fail "the role wrote broker.toml"
+broker_files "$ct"
 pass "broker: the user, /etc/nodkey and the empty /etc/nodkey/credentials"
 
-play "$ct" "$new" broker broker-new.yml || { show; fail "the second run failed"; }
-[ "$(recap_changed)" = 0 ] || { show; fail "the second run changed something"; }
-play "$ct" "$new" broker broker-new.yml --check --diff || { show; fail "the run with --check --diff failed"; }
-[ "$(recap_changed)" = 0 ] || { show; fail "the run with --check --diff shows a change"; }
+no_change "$ct" "$new" broker broker-new.yml
 pass "broker: a second run, and a run with --check --diff, change nothing"
 
 play "$ct" "$old" broker broker-old.yml && { show; fail "an older version was not refused"; }
@@ -221,6 +324,7 @@ docker exec "$ct" sh -c '! ls -d /etc/nodkey/credentials/* /etc/nodkey/credentia
 	fail "keys: --check made something"
 pass "keys: --check makes no key and says what it would make"
 
+put_new "$ct"
 play "$ct" "$new" broker keys.yml || { show; fail "keys: the first run failed"; }
 for name in deploy ops; do
 	got=$(docker exec "$ct" stat -c '%U:%G:%a' "/etc/nodkey/credentials/ssh-$name.cred" "/etc/nodkey/ssh-$name.pub" | tr '\n' ' ')
@@ -499,8 +603,7 @@ pass "creds: a hand-edited unit with another setting is refused, and the error n
 
 play "$ct" "$new" broker hand-env.yml || { show; fail "creds: the hand-edited unit with the full list failed"; }
 grep -q 'warning: the live unit has MemoryMax=2G' "$work/out" || { show; fail "creds: no warning that MemoryMax goes back"; }
-docker cp "$ct:/etc/systemd/system/nodkey.service" "$work/unit-host"
-cmp -s "$work/unit-tag" "$work/unit-host" || fail "creds: the hand-edited unit was not replaced with the unit of the tag"
+unit_is "$ct" contrib/systemd/nodkey.service "this commit (creds: the hand-edited unit was not replaced)"
 case $(creds_loaded) in *example-extra*) ;; *) fail "creds: the broker does not load example-extra: $(creds_loaded)" ;; esac
 [ "$(main_pid)" != "$pid" ] || fail "creds: the replaced unit did not restart the broker"
 active hand
@@ -512,8 +615,8 @@ pass "creds: a hand-edited unit with the full list is replaced, and the broker r
 play "$ct" "$new" broker none.yml || { show; fail "creds: the run back to no keys failed"; }
 
 # --- A new host: --check --diff passes and changes nothing.
-start sha
-ct="nodkey-ansible-sha-$$"
+start release
+ct="nodkey-ansible-release-$$"
 play "$ct" "$new" broker broker-new.yml --check --diff || { show; fail "--check --diff on a new host failed"; }
 docker exec "$ct" test ! -e /usr/local/bin/nodkey || fail "--check installed nodkey"
 docker exec "$ct" test ! -e /etc/systemd/system/nodkey.service || fail "--check installed the unit"
@@ -535,16 +638,26 @@ docker exec "$ct" test ! -e /usr/local/bin/nodkey || fail "a wrong SHA-256 insta
 docker exec "$ct" test ! -e /etc/systemd/system/nodkey.service || fail "a wrong SHA-256 installed the unit"
 pass "a wrong SHA-256 of install.sh fails, and installs nothing"
 
-# --- An update: OLD first, then NEW through nodkey update.
-play "$ct" "$old" broker broker-old.yml || { show; fail "the run with nodkey $old failed"; }
+# --- A build that the release workflow did not sign: install.sh of this
+# commit refuses it.
+refuse_new "$ct" "$new" none
+
+# --- Two real releases, from GitHub: OLD with install.sh, then NEXT
+# through nodkey update.
+play "$ct" "$old" broker broker-old.yml || { show; fail "the first run with nodkey $old failed"; }
+[ "$(result 'Run install.sh')" = changed ] || { show; fail "the first run did not run install.sh"; }
 [ "$(installed "$ct")" = "nodkey $old" ] || fail "nodkey version is not nodkey $old"
-play "$ct" "$new" broker broker-new.yml || { show; fail "the update to nodkey $new failed"; }
+unit_is "$ct" "$work/tag-$old/contrib/systemd/nodkey.service" "the tag v$old"
+broker_files "$ct"
+no_change "$ct" "$old" broker broker-old.yml
+pass "a first run installs the real release $old and the unit of its tag, and a second run changes nothing"
+
+play "$ct" "$next" broker broker-next.yml || { show; fail "the update to nodkey $next failed"; }
 [ "$(result 'Update nodkey with the installed nodkey')" = changed ] || { show; fail "the update did not use nodkey update"; }
 [ "$(result 'Run install.sh')" = skipping ] || { show; fail "the update ran install.sh"; }
-[ "$(installed "$ct")" = "nodkey $new" ] || fail "the update did not install nodkey $new"
-docker cp "$ct:/etc/systemd/system/nodkey.service" "$work/unit-host"
-cmp -s "$work/unit-tag" "$work/unit-host" || fail "after the update, the unit is not the unit of the tag v$new"
-pass "an update from nodkey $old to $new goes through nodkey update"
+[ "$(installed "$ct")" = "nodkey $next" ] || fail "the update did not install nodkey $next"
+unit_is "$ct" "$work/tag-$next/contrib/systemd/nodkey.service" "the tag v$next"
+pass "an update from the real release $old to $next goes through nodkey update"
 
 # The role in a play of its own, without the data file: its own check
 # refuses the older version too.
@@ -560,8 +673,19 @@ docker cp "$work/role-old.yml" "$ct:/opt/role-old.yml"
 docker exec "$ct" ansible-playbook -i localhost, --connection local /opt/role-old.yml >"$work/out" 2>&1 &&
 	{ show; fail "the role took an older version"; }
 grep -q "which is newer than nodkey_version $old" "$work/out" || { show; fail "no error of the role for the older version"; }
-[ "$(installed "$ct")" = "nodkey $new" ] || fail "the older role changed nodkey"
+[ "$(installed "$ct")" = "nodkey $next" ] || fail "the older role changed nodkey"
 pass "the role alone refuses an older version too"
+
+# --- From the real release NEXT to this commit: nodkey update of NEXT
+# refuses a build that is not signed. With the binary of NEW put there by
+# hand, the role takes over the host.
+refuse_new "$ct" "$next" "$next"
+put_new "$ct"
+play "$ct" "$new" broker broker-new.yml || { show; fail "the role of nodkey $new failed on a host of nodkey $next"; }
+[ "$(installed "$ct")" = "nodkey $new" ] || fail "nodkey version is not nodkey $new"
+unit_is "$ct" contrib/systemd/nodkey.service "this commit"
+no_change "$ct" "$new" broker broker-new.yml
+pass "the role of nodkey $new takes a host that the real release $next set up"
 
 # --- The agent side.
 start agent
@@ -569,19 +693,30 @@ ct="nodkey-ansible-agent-$$"
 play "$ct" "$new" agent agent-new.yml --check --diff || { show; fail "agent: --check --diff on a new host failed"; }
 docker exec "$ct" test ! -e /usr/local/bin/nodkey || fail "agent: --check installed nodkey"
 pass "agent: --check --diff on a new host passes, and installs nothing"
+# agent_files CT: what the agent side makes, and what it must not make.
+agent_files() {
+	docker exec "$1" grep -qx 'ConditionUser=example-user' /etc/systemd/user/nodkey-ssh-agent.service || fail "the user unit is wrong"
+	docker exec "$1" test -L /etc/systemd/user/default.target.wants/nodkey-ssh-agent.service || fail "the user unit is not enabled"
+	docker exec "$1" test -e /var/lib/systemd/linger/example-user || fail "linger is off"
+	docker exec "$1" test ! -e /etc/systemd/system/nodkey.service || fail "the agent side installed the broker unit"
+	docker exec "$1" test ! -e /home/example-user/.config || fail "the role wrote into the home directory"
+}
+play "$ct" "$next" agent agent-next.yml || { show; fail "the first run of the agent side failed"; }
+[ "$(installed "$ct")" = "nodkey $next" ] || fail "nodkey version is not nodkey $next"
+agent_files "$ct"
+no_change "$ct" "$next" agent agent-next.yml
+pass "agent: the first run installs the real release $next and the user unit, and a second run changes nothing"
+
+# The same first run with this commit, on a host with no agent yet.
+start agent-new
+ct="nodkey-ansible-agent-new-$$"
+put_new "$ct"
 play "$ct" "$new" agent agent-new.yml || { show; fail "the first run of the agent side failed"; }
 [ "$(installed "$ct")" = "nodkey $new" ] || fail "nodkey version is not nodkey $new"
-docker exec "$ct" grep -qx 'ConditionUser=example-user' /etc/systemd/user/nodkey-ssh-agent.service || fail "the user unit is wrong"
-docker exec "$ct" test -L /etc/systemd/user/default.target.wants/nodkey-ssh-agent.service || fail "the user unit is not enabled"
-docker exec "$ct" test -e /var/lib/systemd/linger/example-user || fail "linger is off"
-docker exec "$ct" test ! -e /etc/systemd/system/nodkey.service || fail "the agent side installed the broker unit"
-docker exec "$ct" test ! -e /home/example-user/.config || fail "the role wrote into the home directory"
-pass "agent: the first run installs nodkey $new and the user unit"
+agent_files "$ct"
+pass "agent: the first run sets up nodkey $new and the user unit"
 
-play "$ct" "$new" agent agent-new.yml || { show; fail "the second run of the agent side failed"; }
-[ "$(recap_changed)" = 0 ] || { show; fail "the second run of the agent side changed something"; }
-play "$ct" "$new" agent agent-new.yml --check --diff || { show; fail "the agent run with --check --diff failed"; }
-[ "$(recap_changed)" = 0 ] || { show; fail "the agent run with --check --diff shows a change"; }
+no_change "$ct" "$new" agent agent-new.yml
 pass "agent: a second run, and a run with --check --diff, change nothing"
 
 printf 'nodkey_version: "%s"\nnodkey_ssh_agent_user: ""\n' "$new" >"$work/agent-none.yml"

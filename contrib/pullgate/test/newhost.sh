@@ -1,14 +1,24 @@
 #!/bin/sh
-# newhost.sh VERSION: the part of contrib/pullgate/test/ci.sh that runs as
-# root inside the container with systemd, for a host with no nodkey
-# (docs/setup.md, "Set up a new host"). ci.sh put there:
+# newhost.sh VERSION [fake-attestation]: the part of
+# contrib/pullgate/test/ci.sh that runs as root inside the container with
+# systemd, for a host with no nodkey (docs/setup.md, "Set up a new host").
+# ci.sh put there:
 #   /opt/test/dist      the files of a test build of VERSION (build-release.sh)
-#   /opt/test/*         this script and faketg.py
+#   /opt/test/*         this script, faketg.py, and install.sh and the
+#                       helpers of fake-attestation
 #   /usr/local/bin/pullgate   pullgate of the pinned release
 #
 # VERSION is a published release: the install.sh of the role gets it from
 # GitHub and checks it. The scripts and the Ansible recipe are those of
 # the test build.
+#
+# With fake-attestation, VERSION is a build of this commit that is not
+# published, and THE ATTESTATION CHECK OF VERSION THAT PASSES IS A FAKE
+# ONE; the run without it does the real check. A local server plays GitHub
+# for install.sh. The setup of the host instance gets VERSION from there,
+# and the real gh refuses it. Then install.sh --gh, run by hand, gets the
+# fake gh, and the next bootstrap goes on with the setup. What this mode
+# does not test: a setup whose own install.sh installs VERSION.
 #
 # - pullgate recipe fetch takes the recipe on a host with no nodkey.
 # - The broker config instance alone is refused, and installs nothing.
@@ -20,6 +30,7 @@
 set -eu
 
 v=$1
+fake=${2:-}
 t=/opt/test
 dist=$t/dist
 tg=18444
@@ -87,6 +98,11 @@ if [ "$1" = --version ]; then echo "gh version 2.102.0 (2026-01-01)"; exit 0; fi
 printf '[{"verificationResult":{"statement":{"subject":[{"name":"%s","digest":{"sha256":"%s"}}]}}}]' "$(basename "$3")" "$(sha256sum "$3" | cut -d ' ' -f 1)"
 EOF
 chmod 0755 /usr/local/lib/nodkey-test/gh
+if [ -n "$fake" ]; then
+	repo_name=$(sed -n 's/^repo=//p' "$t/install.sh")
+	sh "$t/fake-gh-setup.sh" /usr/local/lib/nodkey-test "$repo_name" "$(sed -n 's/^cert_identity=//p' "$t/install.sh")" \
+		"$d/nodkey_${v}_pullgate.tar.gz" "$dist/nodkey_${v}_linux_amd64.tar.gz"
+fi
 texts=/srv/work/texts
 install -d -m 0755 /srv/work
 python3 -I "$t/faketg.py" "$tg" /srv/work/tg.log --tap "$texts" &
@@ -140,11 +156,33 @@ grep -q "PROBLEM: nodkey is not installed. Fix: set up the host instance first" 
 [ ! -e /usr/local/bin/nodkey ] || fail "the setup of nodkey-broker installed nodkey"
 ok "nodkey-broker alone is refused on a host with no nodkey, and names nodkey-host"
 
-# --- The host instance: its setup installs nodkey.
+# --- With fake-attestation: the setup refuses the build that is not
+# signed. Then a person installs it with the fake gh.
+if [ -n "$fake" ]; then
+	sh "$t/local-github.sh" start "$dist" "$v" "$repo_name" "$t/install.sh"
+	if bootstrap /srv/work/unsigned.out --instance nodkey-host --repo /srv/git/host-data.git; then
+		fail "the setup installed a nodkey that nobody signed"
+	fi
+	grep -q -F "gh attestation verify failed, so it is not proven that the release workflow built nodkey_${v}_linux_amd64.tar.gz" "$boot" ||
+		fail "the setup did not fail at the attestation of nodkey $v"
+	# The reason of gh: gh fails too when it cannot reach Sigstore, and then
+	# it checked nothing.
+	grep -q -F "unsupported media type" "$boot" || fail "gh did not look at the attestation of nodkey $v"
+	[ ! -e /usr/local/bin/nodkey ] || fail "the refused setup installed nodkey"
+	ok "the setup of nodkey-host refuses nodkey $v with the real gh: nobody signed it"
+
+	sh "$t/install.sh" --version "$v" --gh /usr/local/lib/nodkey-test/gh ||
+		fail "install.sh did not install nodkey $v with the fake gh"
+	sh "$t/local-github.sh" stop
+	ok "install.sh --gh installed nodkey $v of this commit, with a FAKE attestation check"
+fi
+
+# --- The host instance: its setup installs nodkey (with fake-attestation,
+# nodkey is there already, and the setup goes on from there).
 bootstrap /srv/work/bootstrap.out --instance nodkey-host --repo /srv/git/host-data.git ||
 	fail "pullgate bootstrap --recipe failed"
 grep -q "^nodkey setup (nodkey-host): ok: nodkey $v and its unit are installed; the broker was not started$" "$boot" ||
-	fail "the setup did not install nodkey"
+	fail "the setup did not finish the install of nodkey"
 grep -q "^nodkey setup (nodkey-host): every check passed" "$boot" || fail "the setup of nodkey-host did not pass"
 [ "$(nodkey version --offline)" = "nodkey $v" ] || fail "nodkey $v is not installed"
 cmp "/opt/nodkey-ansible-$v/roles/nodkey/files/nodkey.service" /etc/systemd/system/nodkey.service || fail "the unit is not the one of the role"
@@ -152,7 +190,11 @@ cmp "/opt/nodkey-ansible-$v/roles/nodkey/files/nodkey.service" /etc/systemd/syst
 [ ! -e /etc/nodkey/broker.toml ] || fail "the setup wrote a broker config"
 systemctl is-enabled --quiet pullgate-run@nodkey-host.timer || fail "pullgate-run@nodkey-host.timer is not enabled"
 pullgate doctor || fail "pullgate doctor found a problem"
-ok "pullgate bootstrap --recipe installed nodkey $v on a new host, and pullgate doctor finds no problem"
+if [ -n "$fake" ]; then
+	ok "pullgate bootstrap --recipe finished the setup of nodkey $v on a new host, and pullgate doctor finds no problem"
+else
+	ok "pullgate bootstrap --recipe installed nodkey $v on a new host, and pullgate doctor finds no problem"
+fi
 
 # --- Before the broker runs: a notice, no question.
 n=0

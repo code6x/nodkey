@@ -86,8 +86,8 @@ jobs:
           # The scripts of the pullgate recipe source lib.sh from their own
           # directory.
           (cd contrib/pullgate && "$dir/shellcheck-${SHELLCHECK_VERSION}/shellcheck" --shell=sh -x -- *.sh)
-          "$dir/shellcheck-${SHELLCHECK_VERSION}/shellcheck" --shell=sh contrib/pullgate/test/ci.sh contrib/pullgate/test/inside.sh contrib/pullgate/test/takeover.sh contrib/pullgate/test/newhost.sh
-          "$dir/shellcheck-${SHELLCHECK_VERSION}/shellcheck" --shell=sh contrib/ansible/build.sh contrib/ansible/test/ci.sh contrib/ansible/test/sign-setup.sh
+          "$dir/shellcheck-${SHELLCHECK_VERSION}/shellcheck" --shell=sh contrib/pullgate/test/ci.sh contrib/pullgate/test/inside.sh contrib/pullgate/test/takeover.sh contrib/pullgate/test/newhost.sh contrib/pullgate/test/fake-gh.sh contrib/pullgate/test/fake-gh-setup.sh
+          "$dir/shellcheck-${SHELLCHECK_VERSION}/shellcheck" --shell=sh contrib/ansible/build.sh contrib/ansible/test/ci.sh contrib/ansible/test/sign-setup.sh contrib/ansible/test/test-cert.sh contrib/ansible/test/local-github.sh
           "$dir/shellcheck-${SHELLCHECK_VERSION}/shellcheck" --shell=sh contrib/seal/nodkey-seal test/e2e/testdata/setup/test.sh test/e2e/testdata/sshd/entrypoint.sh
           # The release build and the checks of the Release check workflow.
           "$dir/shellcheck-${SHELLCHECK_VERSION}/shellcheck" --shell=sh scripts/build-release.sh scripts/verify-release.sh scripts/release-check/*.sh
@@ -134,16 +134,23 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      # Two releases with a Sigstore bundle: the test installs OLD, updates
-      # it to NEW, and installs NEW. Update both by hand after a release.
+      # Two old releases with a Sigstore bundle: the test installs OLD from
+      # GitHub and updates it to NEXT, with every check. They do not change
+      # with a new release: the rest of the test uses a build of this
+      # commit, because CI tests this commit, and does not depend on which
+      # releases are published.
       ANSIBLE_TEST_OLD: 0.6.0
-      ANSIBLE_TEST_NEW: 0.7.0
+      ANSIBLE_TEST_NEXT: 0.7.0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # The test takes install.sh and the unit from the tags.
+          # The test takes the install.sh and the unit of the two old
+          # releases from their tags.
           fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
       - name: Install ansible-lint
         # Fixed versions. Dependabot does not update them. Update them by
         # hand, both together.
@@ -158,12 +165,17 @@ jobs:
           export PATH="${RUNNER_TEMP}/ansible/bin:$PATH"
           ansible-lint --version
           ansible-lint --strict --profile production .
+      - name: Build a test release
+        # The one build of the release files, as a version that is never
+        # published.
+        run: sh scripts/build-release.sh 9.9.9 "${RUNNER_TEMP}/dist"
       - name: The role in a Debian container with systemd
         # contrib/ansible/test/ci.sh: both sides, a second run with no
-        # change, the unit of the tag, a wrong SHA-256, an older and a
-        # newer version, and the SSH keys of the broker, with a broker
-        # that signs an SSH login. It removes the containers and the image.
-        run: sh contrib/ansible/test/ci.sh "$ANSIBLE_TEST_OLD" "$ANSIBLE_TEST_NEW"
+        # change, the unit of this commit, a wrong SHA-256, a build that
+        # the real gh refuses, an older version, two real releases, and the
+        # SSH keys of the broker, with a broker that signs an SSH login. It
+        # removes the containers and the image.
+        run: sh contrib/ansible/test/ci.sh "${RUNNER_TEMP}/dist" 9.9.9 "$ANSIBLE_TEST_OLD" "$ANSIBLE_TEST_NEXT"
 
   pullgate-recipe:
     name: pullgate recipe
@@ -191,6 +203,15 @@ jobs:
 
   pullgate-takeover:
     name: pullgate recipe takeover (${{ matrix.old }})
+    # These legs do the real check of the build attestation, so they need a
+    # published release of the new version (TAKEOVER_NEW). To turn them
+    # off, write false here. Then no leg shows that an Apply updates nodkey
+    # by itself, with the real check, and none takes over a host with 0.8.0,
+    # the oldest supported version: open an issue to turn them on again.
+    # With pullgate-new-host off too, no leg shows that the install.sh of
+    # this commit accepts a real attestation, only the verify gate of a
+    # release does. The job pullgate-this-commit goes on without them.
+    if: true
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -209,6 +230,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The test takes the install.sh of the old release from its tag.
+          fetch-depth: 0
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -225,6 +248,12 @@ jobs:
 
   pullgate-new-host:
     name: pullgate recipe on a new host
+    # As pullgate-takeover: the real check of the build attestation, which
+    # needs a published release (NEW_HOST_VERSION). To turn it off, write
+    # false here. Then no leg shows that the setup of a new host installs
+    # nodkey by itself: open an issue to turn it on again. See
+    # pullgate-takeover for what is lost with both off.
+    if: true
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -248,6 +277,44 @@ jobs:
         # question before the broker runs; then the first commit is
         # applied, and the broker config instance is added.
         run: sh contrib/pullgate/test/ci.sh "${RUNNER_TEMP}/dist" "$NEW_HOST_VERSION" new-host
+
+  pullgate-this-commit:
+    name: pullgate recipe of this commit, FAKE attestation (${{ matrix.leg }})
+    # The takeover and the new host again, with nodkey from this commit: CI
+    # tests this commit, and does not depend on which releases are
+    # published. Nobody signed this build, so the check of its attestation
+    # that passes here is a FAKE one: the real gh refuses the build first,
+    # then the test gives a fake gh with --gh. The jobs pullgate-takeover
+    # and pullgate-new-host do the real check, with published releases.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The old side is a real release, with the real check.
+          - leg: takeover from 0.12.0
+            mode: 0.12.0
+          - leg: new host
+            mode: new-host
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The test takes the install.sh of the old release from its tag.
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Build a test release
+        # A version that is never published.
+        run: sh scripts/build-release.sh 9.9.9 "${RUNNER_TEMP}/dist"
+      - name: The recipe in a Debian container with systemd
+        # contrib/pullgate/test/ci.sh with fake-attestation (takeover.sh and
+        # newhost.sh).
+        env:
+          MODE: ${{ matrix.mode }}
+        run: sh contrib/pullgate/test/ci.sh "${RUNNER_TEMP}/dist" 9.9.9 "$MODE" fake-attestation
 
   vuln:
     runs-on: ubuntu-latest
