@@ -65,7 +65,9 @@ commands and wrappers").
 5. Each test above, on pipes and on a pseudo-terminal (see "How they
    work").
 
-Also: a denied request ends with exit 77, and the command does not run:
+Also: with `--secret-file`, the command and a program that it starts read
+the value from the path in the variable: `TestSecretFileHoldsValue`. And a
+denied request ends with exit 77, and the command does not run:
 `TestDenied`.
 
 ## Run them

@@ -226,8 +226,9 @@ func ValidVar(name string) bool { return varPattern.MatchString(name) }
 // common programs print the value, write it into a file or a file name,
 // send it to a server, or run it: as a command, as code or as options. A
 // name is refused when it is in deniedVars, or starts with a prefix in
-// deniedVarPrefixes. DESIGN.md section 5 gives the reason for each entry;
-// a test checks that it lists exactly these.
+// deniedVarPrefixes; for a file, also when it is in deniedFileVars.
+// DESIGN.md section 5 gives the reason for each entry; a test checks that
+// it lists exactly these.
 var (
 	deniedVarPrefixes = []string{
 		"DYLD_",        // the dynamic loader of macOS
@@ -274,6 +275,14 @@ var (
 		"RUBYOPT",
 		"CARGO_TARGET_DIR", "RUSTC_WRAPPER", "RUSTFLAGS", "RUSTUP_TOOLCHAIN",
 	}
+	// deniedFileVars are refused only for KindFile: they name a file, and
+	// their program runs it, or prints parts of it when it cannot read it.
+	deniedFileVars = []string{
+		// Programs with readline, such as bash; less; make, configure and
+		// cmake; go; Ruby's bundler and irb; psql, file and rg.
+		"INPUTRC", "LESSKEYIN", "LESSKEYIN_SYSTEM", "MAKEFILES", "CONFIG_SITE", "CMAKE_TOOLCHAIN_FILE",
+		"GOWORK", "BUNDLE_GEMFILE", "IRBRC", "PSQLRC", "MAGIC", "RIPGREP_CONFIG_PATH",
+	}
 )
 
 // DeniedVar reports whether the broker refuses the variable name because
@@ -282,8 +291,8 @@ var (
 // when the name itself is on the list. The match ignores case, because
 // some programs read a name in lower case too (npm reads npm_config_*):
 // "ld_preload" and "npm_config_cache" are refused. Apart from case it is
-// exact: "LD_" does not match "LDAP_PASSWORD". The
-// client checks it to give a clear error; the broker checks it again.
+// exact: "LD_" does not match "LDAP_PASSWORD". A request is checked with
+// SecretRef.DeniedVar, which also knows the names for a file.
 func DeniedVar(name string) (prefix string, denied bool) {
 	name = strings.ToUpper(name)
 	for _, p := range deniedVarPrefixes {
@@ -294,11 +303,24 @@ func DeniedVar(name string) (prefix string, denied bool) {
 	return "", slices.Contains(deniedVars, name)
 }
 
+// DeniedVar reports whether the broker refuses the variable of s: as the
+// function DeniedVar, and for KindFile also a name in deniedFileVars, in
+// any case too. The client checks it to give a clear error; the broker
+// checks it again.
+func (s SecretRef) DeniedVar() (prefix string, denied bool) {
+	prefix, denied = DeniedVar(s.Var)
+	return prefix, denied || s.Kind == KindFile && slices.Contains(deniedFileVars, strings.ToUpper(s.Var))
+}
+
 // DenyList returns the deny list of DeniedVar: the names and the
 // prefixes, in new slices.
 func DenyList() (names, prefixes []string) {
 	return slices.Clone(deniedVars), slices.Clone(deniedVarPrefixes)
 }
+
+// FileDenyList returns the names that are refused only for KindFile, in a
+// new slice.
+func FileDenyList() []string { return slices.Clone(deniedFileVars) }
 
 // shortCodePattern is the form of a short code: 4 characters from
 // 23456789abcdefghjkmnpqrstuvwxyz (DESIGN.md section 7).
