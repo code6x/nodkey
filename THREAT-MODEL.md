@@ -3155,14 +3155,21 @@ What could go wrong, and what stops it:
   made by systemd, only for the unit of the broker, from the credential with
   this name. A config that names such a folder itself does not get this rule
   for any other path.
-- **The connection of the person ends in the middle, or only half of the
-  paste arrives.** The block of docs/setup.md for a host with pullgate runs as a
-  unit of systemd, from a script that only root can change, so it ends also
-  when the shell is gone. A paste that was cut starts nothing. The code that it
-  runs is the checked recipe and the checked release. It resumes pullgate only
-  when nothing began, or when both instances have the recipe of the broker
-  that runs. It stops when an instance is broken or an apply was cut off,
-  because a resume would remove this state without a look at the host.
+- **The script that moves a host with pullgate is another one than the
+  release has.** A person pastes only the address of the recipe and the path
+  of `move-host.sh`. pullgate checks the SHA-256 and the attestation of the
+  recipe before the script is on the host. The script then compares each
+  file of its folder with the record of pullgate, so a folder that was
+  changed later, or only in part, runs nothing. This finds faults, not an
+  attacker who is root already. The other code that it runs is the checked
+  release. It takes no instance that it is not sure about.
+- **The connection of the person ends in the middle.** `move-host.sh` runs
+  as a unit of systemd, so it ends also when the shell is gone. The same
+  command shows its lines then, and no second one runs next to it. It
+  resumes pullgate only when nothing began, or when both instances have the
+  recipe of the broker that runs. It stops when an instance is broken or an
+  apply was cut off, because a resume would remove this state without a look
+  at the host.
 - **The way back brings an old state back.** `--back` renames the same
   folders again, so the broker of nodkey goes on with the log as it is now,
   not with an old copy. Grants that were used up or revoked after the move

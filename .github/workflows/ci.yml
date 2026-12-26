@@ -214,15 +214,15 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - name: The block of docs/setup.md in a Debian container with systemd
+      - name: move-host.sh in a Debian container with systemd
         # contrib/pullgate/test/ci.sh with move (move.sh): the real recipe of
-        # nodkey 0.14.0 sets up both instances, then the block of
-        # docs/setup.md section 13 moves the host to sealtap, a commit of
+        # nodkey 0.14.0 sets up both instances, then the commands of
+        # docs/setup.md section 13 move the host to sealtap, a commit of
         # each repo is applied, and the host goes back. The build has the
-        # version of the block. The attestations are fake.
+        # version of these commands. The attestations are fake.
         run: |
           set -euo pipefail
-          version=$(sed -n 's/^V=\([0-9.]*\)$/\1/p' docs/setup.md)
+          version=$(sed -n 's|^/usr/local/lib/pullgate/recipes/code6x/sealtap/\([0-9.]*\)/move-host\.sh$|\1|p' docs/setup.md)
           sh scripts/build-release.sh "$version" "${RUNNER_TEMP}/dist"
           sh contrib/pullgate/test/ci.sh "${RUNNER_TEMP}/dist" "$version" move
 

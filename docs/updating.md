@@ -59,7 +59,7 @@ stop on a host with nodkey, and change nothing, until the host is moved.
 **What to do.** Install sealtap on each host with the new `install.sh`
 ([setup.md, "From nodkey to sealtap"](setup.md#from-nodkey-to-sealtap)).
 For a broker host with pullgate, use
-[the block for it](setup.md#a-broker-host-with-pullgate). With the Ansible
+[the script for it](setup.md#a-broker-host-with-pullgate). With the Ansible
 role, change the names of the settings in your play from `nodkey_` to
 `sealtap_`, and run it once with `-e sealtap_move=true`
 ([README](../contrib/ansible/README.md#from-the-role-of-nodkey)). The keys of

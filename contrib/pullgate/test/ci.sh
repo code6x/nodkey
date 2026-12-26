@@ -27,8 +27,8 @@
 # With move, it tests a broker host of nodkey, the old name of sealtap
 # (move.sh): the real recipe and role of nodkey 0.14.0, from its release, set
 # up both instances. Then nodkey 0.15.1 comes, a build of its last commit,
-# and the block of docs/setup.md section 13 moves the host to sealtap
-# VERSION, and back. VERSION must be the one in the block. pullgate is a
+# and the commands of docs/setup.md section 13, with move-host.sh, move the
+# host to sealtap VERSION, and back. VERSION must be the one there. pullgate is a
 # newer one here. It needs Go, network access to GitHub, and a checkout with
 # the tag v0.14.0 and that commit.
 #
@@ -110,7 +110,7 @@ fail() {
 	exit 1
 }
 
-# The block of docs/setup.md, the commands of the way back, the real release
+# The commands of docs/setup.md for the move and the way back, the real release
 # of nodkey, and nodkey 0.15.1.
 if [ "$old" = move ]; then
 	pullgate_version=$move_pullgate_version
@@ -122,8 +122,12 @@ if [ "$old" = move ]; then
 			inside { text = text $0 "\n"; if (index($0, want) == 1) hit = 1 }
 			END { exit n != 1 }' docs/setup.md
 	}
-	fence 'cat >/root/sealtap-switch.new' >"$work/block.sh" || fail "docs/setup.md does not have one block that writes sealtap-switch.new"
-	grep -qx "V=$v" "$work/block.sh" || fail "the block of docs/setup.md is not for sealtap $v: give the version of its line V="
+	script=/usr/local/lib/pullgate/recipes/code6x/sealtap/$v/move-host.sh
+	fence 'pullgate recipe fetch https://github.com/code6x/sealtap/' >"$work/look.sh" || fail "docs/setup.md does not have one block with pullgate recipe fetch"
+	printf '%s\n' "pullgate recipe fetch https://github.com/code6x/sealtap/releases/download/v$v/sealtap_${v}_pullgate.tar.gz &&" "  $script --check" |
+		cmp -s - "$work/look.sh" || fail "the first commands of docs/setup.md are not the ones for sealtap $v: give the version that they have"
+	grep -qxF "$script" docs/setup.md || fail "docs/setup.md does not have the line $script"
+	echo "$script" >"$work/move-now.sh"
 	fence 'pullgate bootstrap --add --replace-config' >"$work/back" || fail "docs/setup.md does not have one block for the way back with pullgate"
 	sed -e 's|CONFIG_REPO|/srv/git/config.git|' -e 's|HOST_REPO|/srv/git/host-data.git|' "$work/back" >"$work/back.sh"
 	mkdir "$work/old"
@@ -189,19 +193,19 @@ if [ "$old" = move ]; then
 	docker cp -q "$dist" "$ct:/opt/new/dist"
 	docker cp -q "$work/last" "$ct:/opt/new/last"
 	for f in contrib/pullgate/test/move.sh contrib/pullgate/test/fake-gh.sh contrib/pullgate/test/fake-gh-setup.sh \
-		contrib/ansible/test/local-github.sh contrib/ansible/test/test-cert.sh install.sh "$work/block.sh" "$work/back.sh"; do
+		contrib/ansible/test/local-github.sh contrib/ansible/test/test-cert.sh install.sh "$work/look.sh" "$work/move-now.sh" "$work/back.sh"; do
 		docker cp -q "$f" "$ct:/opt/new/${f##*/}"
 	done
 	docker cp -q "$work/pullgate" "$ct:/usr/local/bin/pullgate"
 	docker exec "$ct" sh -c 'chown -R root:root /opt/test /opt/new /usr/local/bin/pullgate && chmod -R go-w /opt/test /opt/new && chmod 0755 /usr/local/bin/pullgate'
 	docker exec "$ct" pullgate --version
 	docker exec "$ct" sh /opt/new/move.sh before "$v" "$move_old" "$move_last"
+	# The old inside.sh reads this file at once, maybe before it is there.
+	docker exec "$ct" install -D -m 0644 /dev/null /srv/work/bootstrap.out
 	docker exec "$ct" sh /opt/test/inside.sh "$move_old"
 	docker exec "$ct" sh /opt/new/move.sh after "$v" "$move_old" "$move_last"
 	exit 0
 fi
-	# The old inside.sh reads this file at once, maybe before it is there.
-	docker exec "$ct" install -D -m 0644 /dev/null /srv/work/bootstrap.out
 docker exec "$ct" install -d -o root -g root -m 0755 /opt/test
 docker cp "$dist" "$ct:/opt/test/dist"
 for f in inside.sh takeover.sh newhost.sh faketg.py fake-gh.sh fake-gh-setup.sh; do

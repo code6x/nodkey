@@ -6519,12 +6519,32 @@ to the end. The role runs `sealtap setup move --check` and then the move
 only with the setting `sealtap_move`, which is not a key of its data file. The
 recipe never runs the move. So no commit, no tap and no timer moves a host by
 accident: the move stops the broker and ends the short grants, and a person
-must be there when it cannot go on. For a host with pullgate, docs/setup.md
-section 13 has one block for root. systemd runs it, so it goes on when the
-connection of the person ends. It has no logic of its own for the move: it
-checks pullgate, gets the checked files, pauses both instances, runs the
-move, and gives both instances the new recipe with one `pullgate bootstrap
---add --replace-config`. Each step can run again.
+must be there when it cannot go on. For a host with pullgate, the
+recipe has `move-host.sh`, which root starts by hand (docs/setup.md section
+13). It has no logic of its own for the move: it checks pullgate, gets the
+checked files, pauses both instances, runs the move, and gives both instances
+the new recipe with one `pullgate bootstrap --add --replace-config`. Each step
+can run again.
+
+- `pullgate recipe fetch` checks the SHA-256 and the attestation of the recipe
+  before the script is on the host. The script runs only in that folder, and
+  only when each file there still has the SHA-256 of pullgate's record. Its
+  version is the one of the folder.
+- It finds the instances by the records of pullgate, `/etc/pullgate/NAME.recipe`,
+  which say the project and the kind. It stops when it finds none, two of
+  one kind, an instance that names nodkey but has no record, or one that a
+  pullgate manager owns. A person can give the names. Then it stops when one
+  is left out, unless another one of its kind is there: the last line says
+  never to resume that one, because it still has the recipe of nodkey. When
+  both kinds are given, an instance with no record is none of them, and
+  `sealtap setup move` refuses as long as it is active.
+- systemd runs it, as the unit `sealtap-move-host`, so it goes on when the
+  connection of the person ends. The same command shows its lines then.
+- `--check` does the same checks and runs `sealtap setup move --check`. It
+  changes nothing: when this version of sealtap is not installed yet, a
+  checked copy in a folder of root does it, which goes away. Two refusals of
+  that command are no fault here, because the script does this work itself:
+  this sealtap is not installed, and its own instances are not paused.
 
 `sealtap update` refuses in the middle of a move, so that one version does
 the whole move; `install.sh` by hand still works, for a release that fixes
@@ -7110,6 +7130,8 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
   and `groupmod` write. A kill that comes too late fails the test. It also has
   restarts of the container, edits by a person, repairs, a broker that runs
   with a weaker sandbox than its files say, and the old role in the middle.
+  It also pauses the broker and ends grants on the phone, before and after the
+  move: the pause stays on, and no ended grant opens again, in both ways.
   It can name another base image, such as `ubuntu:24.04`. It needs Docker,
   and removes what it makes. No test runs the move on the machine itself.
 - **Canary test**: part of the end-to-end test. The first canary is the
@@ -7130,8 +7152,6 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
   checks that no other call to Telegram, and no output of `sealtap`, holds
   claimed text: a reason, a word of a command line, the working
   directory, or the variable name. Guards make sure that there was
-  It also pauses the broker and ends grants on the phone, before and after the
-  move: the pause stays on, and no ended grant opens again, in both ways.
   something to find: the broker handed out the secret (a `secret_sent`
   entry), and SSH logins went through the wrapper. So a `-run` filter
   that leaves out the cases makes the search fail, not pass.

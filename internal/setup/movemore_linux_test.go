@@ -3,6 +3,7 @@ package setup
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -584,5 +585,72 @@ func TestMoveTooManyNotes(t *testing.T) {
 	}
 	if got := someOf(list); !strings.HasSuffix(got, "9 and 5 more") {
 		t.Errorf("someOf = %q", got)
+	}
+}
+
+// TestMoveCheckForMoveHost: move-host.sh --check of the pullgate recipe runs
+// setup move --check before it installs sealtap and pauses its instances.
+// It must know these refusals by their texts, and no other one.
+func TestMoveCheckForMoveHost(t *testing.T) {
+	script, err := os.ReadFile("../../contrib/pullgate/move-host.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	functions, ok := strings.CutSuffix(string(script), "\nmain \"$@\"\n")
+	if !ok {
+		t.Fatal("the last line of move-host.sh does not start it")
+	}
+	for name, tt := range map[string]struct {
+		setup func(m *moveHost)
+		own   int // the refusals that are the work of the script
+		left  int // the other ones
+	}{
+		// The next release has the fix. The version of the test is 0.16.0.
+		"a move that stopped, with another version of sealtap": {func(m *moveHost) {
+			for _, n := range []string{"config", "host"} {
+				m.write("/var/lib/pullgate/"+n+"/paused", "", 0o600)
+			}
+			m.write(binaryPath, "sealtap 0.16.0\n", 0o755)
+			if changes, err := m.move(MoveOptions{}, 5); err != nil || len(changes) != 6 {
+				t.Fatalf("the move did not stop after 6 changes: %q, %v", changes, err)
+			}
+			m.write(binaryPath, "sealtap 0.15.99\n", 0o755)
+		}, 1, 0},
+		"sealtap is not installed, and pullgate runs": {func(*moveHost) {}, 3, 0},
+		"another version of sealtap is installed":     {func(m *moveHost) { m.write(binaryPath, "sealtap 0.15.99\n", 0o755) }, 3, 0},
+		"another instance": {func(m *moveHost) {
+			m.write("/etc/pullgate/more.toml", "[commands]\napply = [\"/etc/pullgate-recipes/nodkey-broker/apply.sh\"]\n", 0o644)
+		}, 3, 1},
+		"an apply that was cut off": {func(m *moveHost) {
+			m.write("/var/lib/pullgate/config/state.json", `{"in_progress": {}}`, 0o600)
+		}, 3, 1},
+		"a bad program": {func(m *moveHost) { m.write(oldBinary, "nodkey 0.15.0\n", 0o777) }, 3, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newMoveHost(t)
+			m.remove(binaryPath)
+			for _, n := range []string{"config", "host"} {
+				m.write("/etc/pullgate/"+n+".toml", "[commands]\napply = [\"/usr/local/lib/pullgate/recipes/code6x/nodkey/0.15.1/apply.sh\"]\n", 0o644)
+			}
+			tt.setup(m)
+			r, err := m.MoveCheck(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(r.Refusals) != tt.own+tt.left {
+				t.Fatalf("%d refusals: %q", len(r.Refusals), r.Refusals)
+			}
+			var report strings.Builder
+			if err := r.Write(&report); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.CommandContext(t.Context(), "sh", "-c", functions+"\nV=0.16.0 instances='config:broker host:host'\nnot_ours") //nolint:gosec // the script of this repo
+			cmd.Stdin = strings.NewReader(report.String())
+			out, err := cmd.Output()
+			if n := strings.Count("\n"+string(out), "\nrefused: "); (err == nil) != (tt.left == 0) || n != tt.left || strings.Count(string(out), "    fix: ") != tt.left ||
+				!strings.HasPrefix(string(out), r.State) || strings.Contains(string(out), " stay paused: ") != (name == "another instance") {
+				t.Errorf("%v, %d refusals left, want %d; output:\n%s", err, n, tt.left, out)
+			}
+		})
 	}
 }

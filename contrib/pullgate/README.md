@@ -70,9 +70,11 @@ instance, which needs the recipe of the installed version (docs/setup.md,
 works only on a host that `sealtap setup move` moved. On any other host with
 nodkey, `setup.sh`, both checks and both applies stop before any change, and
 say how to move it: they never take such a host for a new, empty one. No
-commit and no tap can move a host. The owner pastes one block as root, which
-also gives both instances this recipe (docs/setup.md, "A broker host with
-pullgate"). After the move:
+commit and no tap can move a host. The owner runs `move-host.sh` of this
+recipe as root, first with `--check`. It finds the instances, installs
+sealtap, runs the move, and gives the instances this recipe (docs/setup.md,
+"A broker host with pullgate"). It runs only from the folder that `pullgate
+recipe fetch` made, and only when nobody changed a file there. After the move:
 
 - the instances keep their old names, such as `nodkey-broker`, with
   `--recipe-instance sealtap-broker`;
@@ -130,9 +132,9 @@ sh contrib/pullgate/test/ci.sh /tmp/dist 9.9.9 /tmp/old fake-attestation
 ```
 
 With `move` as the third argument, it runs `test/move.sh`: the real recipe
-of nodkey 0.14.0 sets up a host, and the block of docs/setup.md moves it to
-sealtap, and back. The version must be the one in the block. The attestations
-of the two recipes are fake there too.
+of nodkey 0.14.0 sets up a host, and the commands of docs/setup.md, with
+`move-host.sh`, move it to sealtap, and back. The version must be the one in
+these commands. The attestations of the releases are fake there too.
 
 ```sh
 sh scripts/build-release.sh 0.16.0 /tmp/dist

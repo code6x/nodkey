@@ -99,13 +99,14 @@ Planned. Each v1 issue adds its part.
   `apply.sh`, `health.sh`, `lib.sh`) and the host instance (`host-*.sh`),
   with `setup.sh`, the templates `*.toml.in` and the manifest
   `pullgate-recipe.toml`, so `pullgate bootstrap --recipe` sets up both.
-  `moved-lib.sh` stops both on a host that still has nodkey.
+  `moved-lib.sh` stops both on a host that still has nodkey, and
+  `move-host.sh` is what a person runs to move such a host.
   Its tests are in `contrib_pullgate_linux_test.go`,
   `contrib_pullgate_host_linux_test.go` and
   `contrib_pullgate_moved_linux_test.go`, at the root of the module, and
   `contrib/pullgate/test/ci.sh`, which runs `pullgate bootstrap --recipe`
-  in a container with systemd. With `move`, it runs the block of
-  docs/setup.md for a broker host of nodkey, so change both together. The
+  in a container with systemd. With `move`, it runs `move-host.sh`, with
+  the commands of docs/setup.md, on a broker host of nodkey. The
   release packs it (not `test/`) as `sealtap_VERSION_pullgate.tar.gz`;
   `scripts/release-check/recipe.sh` checks it.
 - `contrib/ansible/` - the Ansible recipe: the role `roles/sealtap` (broker

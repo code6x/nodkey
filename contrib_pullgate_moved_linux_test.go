@@ -1,6 +1,11 @@
 package sealtap
 
 import (
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -284,49 +289,174 @@ func TestPullgateHealthOldNames(t *testing.T) {
 	}
 }
 
-// moveBlock is the script in the block of docs/setup.md section 13, "A broker
-// host with pullgate", with the paths below dir. The whole block, with a
-// real pullgate and a real move, is contrib/pullgate/test/move.sh.
-func moveBlock(t *testing.T, dir string) string {
+// moveHostScript puts the real move-host.sh into the root folder dir of a fake
+// host, in a recipe folder with a record as pullgate writes it, next to a
+// fake host-get-recipe.sh. It returns the path of the script.
+func moveHostScript(t *testing.T, dir string) string {
 	t.Helper()
-	b, err := os.ReadFile("docs/setup.md")
+	script, err := os.ReadFile("contrib/pullgate/move-host.sh")
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, rest, ok1 := strings.Cut(string(b), "\ncat >/root/sealtap-switch.new <<'EOF'\n")
-	script, after, ok2 := strings.Cut(rest, "\nEOF\n")
-	if !ok1 || !ok2 {
-		t.Fatal("docs/setup.md has no block that writes /root/sealtap-switch.new")
+	folder := filepath.Join(dir, "usr/local/lib/pullgate/recipes/code6x/sealtap/0.16.0")
+	files := map[string]string{
+		"move-host.sh": string(script),
+		// The role that it gets has a fake install.sh.
+		"host-get-recipe.sh": fakeCall("[ \"$call\" = \"$FAIL\" ] || { f=${NKH_OPT:-$DIR/opt}/sealtap-ansible-0.16.0/roles/sealtap/files; mkdir -p \"$f\" && cp \"$DIR/install\" \"$f/install.sh\"; }\n"),
+		"sub/lib.sh":         "# a file of the recipe\n",
 	}
-	// What starts the script comes after its end, and it is one function: so
-	// a paste that was cut starts nothing, also when the whole block follows.
-	if strings.Contains(script, "systemd-run") || !strings.HasSuffix(script, "\n}\nmain") ||
-		!strings.HasPrefix(after, "mv -f /root/sealtap-switch.new /root/sealtap-switch.sh\nsh -n /root/sealtap-switch.sh &&\n  systemd-run ") {
-		t.Error("the block must start the script only after its last line and after sh -n")
-	}
-	cut := script[:strings.Index(script, "== 2.")]
-	if err := exec.CommandContext(t.Context(), "sh", "-n", "-c", cut+"\ncat >/root/sealtap-switch.new <<'EOF'\n"+script).Run(); err == nil { //nolint:gosec // the script of docs/setup.md
-		t.Error("sh -n takes a script of a paste that was cut and a whole one after it")
-	}
-	for _, p := range []string{"/etc/pullgate/", "/etc/nodkey", "/root/", "/var/lib/", "/usr/local/lib/pullgate/", "/opt/"} {
-		if !strings.Contains(script, p) {
-			t.Fatalf("the block does not name %s: change this test with it", p)
+	sums := map[string]string{}
+	for name, text := range files {
+		pgWrite(t, filepath.Join(folder, name), text)
+		sums[name] = fmt.Sprintf("%x", sha256.Sum256([]byte(text)))
+		if strings.Contains(name, "/") {
+			continue
 		}
-		script = strings.ReplaceAll(script, p, dir+p)
+		if err := os.Chmod(filepath.Join(folder, name), 0o700); err != nil { //nolint:gosec // a script of the test
+			t.Fatal(err)
+		}
 	}
-	return script
+	record, err := json.Marshal(map[string]any{"url": moveHostURL, "sha256": strings.Repeat("0", 64), "files": sums})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pgWrite(t, filepath.Join(folder, ".pullgate-recipe.json"), string(record))
+	return filepath.Join(folder, "move-host.sh")
 }
 
-// TestMoveBlock runs the script of the block with a fake pullgate and a fake
-// sealtap: which commands run, in which order, and what it says last. Before
-// the move began, each failure leaves nodkey and pullgate as they are.
-func TestMoveBlock(t *testing.T) {
+const moveHostURL = "https://github.com/code6x/sealtap/releases/download/v0.16.0/sealtap_0.16.0_pullgate.tar.gz"
+
+// fakeCall is a program that writes its call to $DIR/calls, and fails when
+// the call is $FAIL. more is what it does before that.
+func fakeCall(more string) string {
+	return "#!/bin/sh\ncall=\"${0##*/} $*\"\necho \"$call\" >>\"$DIR/calls\"\n" + more + "[ \"$call\" != \"$FAIL\" ]\n"
+}
+
+// moveHost makes a fake broker host with nodkey and two instances in dir,
+// with a fake pullgate, sealtap, nodkey and systemd. It returns the script.
+func moveHost(t *testing.T, dir string) string {
+	t.Helper()
+	if os.Getuid() == 0 {
+		t.Skip("move-host.sh takes no fake host from root: run this test as another user")
+	}
+	for path, text := range map[string]string{
+		"bin/pullgate": fakeCall("[ ! -e \"$DIR/breaks\" ] || [ \"$3\" != --pause ] || printf '{\\n  \"broken\": {}\\n}\\n' >\"$DIR/var/lib/pullgate/$2/state.json\"\n[ ! -e \"$DIR/no-resume\" ] || [ \"$3\" != --resume ] || exit 1\n"),
+		"bin/nodkey":   "#!/bin/sh\nv=0.15.1\n[ ! -e \"$DIR/nodkey\" ] || v=$(cat \"$DIR/nodkey\")\necho \"nodkey $v\"\n",
+		"bin/sealtap":  "#!/bin/sh\n[ -e \"$DIR/have\" ] || exit 127\nexec \"$DIR/program\" \"$@\"\n",
+		"program": "#!/bin/sh\nif [ \"$1\" = version ]; then echo \"sealtap $(cat \"$DIR/have\")\"; exit; fi\n" +
+			"if [ \"$*\" = 'setup move --check' ] && [ -e \"$DIR/says\" ]; then echo 'sealtap setup move --check' >>\"$DIR/calls\"; cat \"$DIR/says\"; exit 1; fi\n" +
+			strings.Replace(strings.TrimPrefix(fakeCall("if [ \"$call\" = \"sealtap setup move\" ] && { [ \"$call\" != \"$FAIL\" ] || [ -e \"$DIR/begin\" ]; }; then mkdir -p \"$DIR/var/lib/sealtap-move\" && : >\"$DIR/var/lib/sealtap-move/state.json\"; fi\n"), "#!/bin/sh\n"), "${0##*/}", "sealtap", 1),
+		"install": strings.Replace(fakeCall("[ \"$call\" = \"$FAIL\" ] || if [ \"$3\" = --bin-dir ]; then cp \"$DIR/program\" \"$4/sealtap\"; else echo \"$2\" >\"$DIR/have\"; fi\n"), "$*", "$1 $2${3:+ $3}", 1),
+		// As systemd: the script goes on in the background, with no
+		// environment of the person but the one of this test.
+		"bin/systemd-run": "#!/bin/sh\necho \"$*\" >\"$DIR/unit\"\n[ ! -e \"$DIR/no-systemd\" ] || exit 1\nwhile [ \"${1#/}\" = \"$1\" ]; do shift; done\n\"$@\" </dev/null >/dev/null 2>&1 &\necho $! >\"$DIR/pid\"\n",
+		"bin/systemctl":   "#!/bin/sh\npid=$(cat \"$DIR/pid\" 2>/dev/null)\nif [ \"$1\" = show ]; then echo \"${pid:-0}\"; exit; fi\n[ \"$*\" = 'is-active --quiet sealtap-move-host.service' ] && [ -n \"$pid\" ] && kill -0 \"$pid\" 2>/dev/null\n",
+	} {
+		pgWrite(t, filepath.Join(dir, path), text)
+		if err := os.Chmod(filepath.Join(dir, path), 0o700); err != nil { //nolint:gosec // a fake program of the test
+			t.Fatal(err)
+		}
+	}
+	moveInstance(t, dir, "nodkey-broker", "nodkey", "nodkey-broker", "config", "")
+	// pullgate wants the host keys again for a repo that is not on
+	// github.com.
+	moveInstance(t, dir, "nodkey-host", "nodkey", "nodkey-host", "host-data", "known_hosts = \"/etc/pullgate/nodkey-host.known_hosts\"\n")
+	// Other files of pullgate: the listener, and an instance of another
+	// project. Both name nodkey.
+	pgWrite(t, filepath.Join(dir, "etc/pullgate/listener.toml"), "instances = [\"nodkey-broker\", \"nodkey-host\", \"web\"]\n")
+	moveInstance(t, dir, "web", "example", "nodkey-broker", "web", "")
+	pgWrite(t, filepath.Join(dir, "root/.profile"), "")
+	pgWrite(t, filepath.Join(dir, "calls"), "")
+	return moveHostScript(t, dir)
+}
+
+// moveInstance makes the pullgate instance name, with the recipe instance
+// kind of code6x/PROJECT.
+func moveInstance(t *testing.T, dir, name, project, kind, repo, more string) {
+	t.Helper()
+	pgWrite(t, filepath.Join(dir, "etc/pullgate", name+".toml"),
+		"[other]\nurl = \"https://example.com\"\n\n[repo]\n# url = \"no\"\nurl = \"ssh://git@github.com/owner/"+repo+".git\"\nbranch = \"main\"\n"+more+
+			"\n[commands]\napply = [\"/usr/local/lib/pullgate/recipes/code6x/"+project+"/0.15.1/apply.sh\"]\n\n[more]\nurl = \"https://example.com\"\n")
+	pgWrite(t, filepath.Join(dir, "etc/pullgate", name+".recipe"),
+		"url = \"https://github.com/code6x/"+project+"/releases/download/v0.15.1/x.tar.gz\"\nrepo = \"code6x/"+project+"\"\nversion = \"0.15.1\"\ninstance = \""+kind+"\"\n")
+	pgWrite(t, filepath.Join(dir, "var/lib/pullgate", name, "state.json"), "{\n  \"last_tip\": \"\"\n}\n")
+}
+
+// runMoveHost runs the script, and returns its lines, its exit code, and the
+// commands that it ran. The path of dir is left out of all of them.
+func runMoveHost(t *testing.T, dir, script, fail string, args ...string) (lines []string, code int, calls string) {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), script, args...) //nolint:gosec // the script of this repo
+	cmd.Env = []string{"PATH=/nowhere", "NKM_PATH=" + filepath.Join(dir, "bin") + ":/usr/bin:/bin", "NKM_ROOT=" + dir,
+		"NKH_ROOT_UID=" + strconv.Itoa(os.Getuid()), "DIR=" + dir, "FAIL=" + fail}
+	out, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	if err != nil && !errors.As(err, &exit) {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "calls")) //nolint:gosec // a file of the test
+	if err != nil {
+		t.Fatal(err)
+	}
+	clean := func(s string) string { return strings.TrimSpace(strings.ReplaceAll(s, dir, "")) }
+	return strings.Split(clean(string(out)), "\n"), cmd.ProcessState.ExitCode(), clean(string(b))
+}
+
+// moveTree is each file and folder below dir with its mode, and each file with
+// its time and content too, but not the calls of the fake programs.
+func moveTree(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	tree := map[string]string{}
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || p == filepath.Join(dir, "calls") {
+			return err
+		}
+		fi, err := d.Info()
+		if err != nil {
+			return err
+		}
+		tree[p] = fi.Mode().String()
+		if fi.Mode().IsRegular() {
+			text, err := os.ReadFile(p) //nolint:gosec // a file of the test
+			if err != nil {
+				return err
+			}
+			tree[p] += fmt.Sprintf(" %v %x", fi.ModTime().UnixNano(), sha256.Sum256(text))
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tree
+}
+
+// sameTree says which paths are not the same any more.
+func sameTree(t *testing.T, dir string, before map[string]string) {
+	t.Helper()
+	after := moveTree(t, dir)
+	for p, was := range before {
+		if after[p] != was {
+			t.Errorf("%s was %q, and is %q", p, was, after[p])
+		}
+		delete(after, p)
+	}
+	for p := range after {
+		t.Errorf("%s is new", p)
+	}
+}
+
+// TestMoveHost runs move-host.sh with a fake pullgate and a fake sealtap:
+// which commands run, in which order, and what it says last. Before the move
+// began, each failure leaves nodkey and pullgate as they are.
+// These tests are not parallel: a fork of another test can still have a
+// program open that this one just wrote, and then it does not start.
+func TestMoveHost(t *testing.T) {
 	const (
-		fetch     = "pullgate recipe fetch https://github.com/code6x/sealtap/releases/download/v0.16.0/sealtap_0.16.0_pullgate.tar.gz"
 		getRole   = "host-get-recipe.sh 0.16.0"
 		install   = "install.sh --version 0.16.0"
 		move      = "sealtap setup move"
-		bootstrap = "pullgate bootstrap --add --recipe https://github.com/code6x/sealtap/releases/download/v0.16.0/sealtap_0.16.0_pullgate.tar.gz --replace-config" +
+		bootstrap = "pullgate bootstrap --add --recipe " + moveHostURL + " --replace-config" +
 			" --instance nodkey-broker --recipe-instance sealtap-broker --repo ssh://git@github.com/owner/config.git" +
 			" --instance nodkey-host --recipe-instance sealtap-host --repo ssh://git@github.com/owner/host-data.git --known-hosts /etc/pullgate/nodkey-host.known_hosts"
 	)
@@ -340,12 +470,12 @@ func TestMoveBlock(t *testing.T) {
 		}
 		return all
 	}
-	get := []string{"pullgate doctor", fetch, getRole, install}
+	get := []string{"pullgate doctor", getRole, install}
 	rest := join([]string{bootstrap}, both("resume"), []string{"sealtap doctor broker", "pullgate doctor"})
 	file := func(path, text string) func(t *testing.T, dir string) {
 		return func(t *testing.T, dir string) { pgWrite(t, filepath.Join(dir, path), text) }
 	}
-	// begun is a host where an earlier paste stopped in the move, with this
+	// begun is a host where an earlier run stopped in the move, with this
 	// phase, and with sealtap VERSION.
 	begun := func(phase, version string) func(t *testing.T, dir string) {
 		return func(t *testing.T, dir string) {
@@ -355,13 +485,13 @@ func TestMoveBlock(t *testing.T) {
 			file("var/lib/pullgate/nodkey-broker/paused", "")(t, dir)
 		}
 	}
-	// done is a host where the block came to its end.
+	// done is a host where the script came to its end.
 	done := func(version string) func(t *testing.T, dir string) {
 		return func(t *testing.T, dir string) {
 			movePhase(t, dir, "moved")
 			file("have", version)(t, dir)
 			for _, n := range []string{"nodkey-broker", "nodkey-host"} {
-				file("etc/pullgate/"+n+".recipe", "url = \"https://example.com\"\nrepo = \"code6x/sealtap\"\n")(t, dir)
+				file("etc/pullgate/"+n+".recipe", "url = \"https://example.com\"\nrepo = \"code6x/sealtap\"\ninstance = \""+strings.Replace(n, "nodkey", "sealtap", 1)+"\"\n")(t, dir)
 			}
 		}
 	}
@@ -375,63 +505,55 @@ func TestMoveBlock(t *testing.T) {
 		{"all is well", nil, "", "DONE: this host runs sealtap 0.16.0", join(get, both("pause"), []string{move}, rest)},
 		{"the program is there already", file("have", "0.16.0"), "", "DONE: this host runs sealtap 0.16.0", join(get, both("pause"), []string{move}, rest)},
 		{"an older program is there", file("have", "0.9.0"), "", "DONE: this host runs sealtap 0.16.0", join(get, both("pause"), []string{move}, rest)},
-		{"a newer program is there", file("have", "0.16.1"), "", "STOPPED: this host has sealtap 0.16.1, and the block does not put the older 0.16.0 in its place. Nothing was changed.", get[:1]},
+		{"a newer program is there", file("have", "0.16.1"), "", "STOPPED: this host has sealtap 0.16.1, and this recipe does not put the older 0.16.0 in its place. Nothing was changed.", get[:1]},
 		{"another version of nodkey", file("nodkey", "0.15.0"), "", "STOPPED: this host does not have nodkey 0.15.1. Nothing was changed.", nil},
-		{"an instance that is not there", func(t *testing.T, dir string) {
-			if err := os.Remove(filepath.Join(dir, "etc/pullgate/nodkey-host.toml")); err != nil {
-				t.Fatal(err)
-			}
-		}, "", "STOPPED: there is no DIR/etc/pullgate/nodkey-host.toml. Nothing was changed.", nil},
 		{"a config with no repo", file("etc/pullgate/nodkey-host.toml", "[other]\nurl = \"https://example.com\"\n[repo]\nbranch = \"main\"\n[more]\nurl = \"https://example.com\"\n"), "",
-			"STOPPED: cannot read url in [repo] of DIR/etc/pullgate/nodkey-host.toml. Nothing was changed.", nil},
+			"STOPPED: cannot read url in [repo] of /etc/pullgate/nodkey-host.toml. Nothing was changed.", nil},
 		{"a paused instance", file("var/lib/pullgate/nodkey-host/paused", ""), "", "STOPPED: nodkey-host is paused. Nothing was changed.", nil},
 		{"a broken instance", file("var/lib/pullgate/nodkey-host/state.json", "{\n  \"broken\": {\n    \"sha\": \"\"\n  }\n}\n"), "", "STOPPED: nodkey-host is broken, or an apply runs or was cut off. Nothing was changed.", nil},
 		{"an apply that was cut off", file("var/lib/pullgate/nodkey-broker/state.json", "{\n  \"last_tip\": \"\",\n  \"in_progress\": {}\n}\n"), "", "STOPPED: nodkey-broker is broken, or an apply runs or was cut off. Nothing was changed.", nil},
 		{"a problem of pullgate", nil, "pullgate doctor", "STOPPED: pullgate has a problem. Nothing was changed.", get[:1]},
-		{"a recipe that fails its check", nil, fetch, "STOPPED: sealtap 0.16.0 is not installed; nodkey runs as before.", get[:2]},
-		{"a role that fails its check", nil, getRole, "STOPPED: sealtap 0.16.0 is not installed; nodkey runs as before.", get[:3]},
+		{"a role that fails its check", nil, getRole, "STOPPED: sealtap 0.16.0 is not installed; nodkey runs as before.", get[:2]},
 		{"a program that fails its check", nil, install, "STOPPED: sealtap 0.16.0 is not installed; nodkey runs as before.", get},
 		{"an apply that breaks in the last moment", file("breaks", ""), "", "STOPPED: nodkey-broker is broken, or an apply runs or was cut off, and pullgate is paused; nodkey runs as before.", join(get, both("pause"))},
 		{"a pause that fails", nil, both("pause")[1], "STOPPED: cannot pause all instances; nodkey runs as before.", join(get, both("pause"))},
 		{"a move that is refused", nil, move, "STOPPED: the move did not begin; nodkey runs as before, and pullgate too.", join(get, both("pause"), []string{move}, both("resume"))},
 		{"a move that is refused, and a resume that fails", file("no-resume", ""), move, "STOPPED: the move did not begin; nodkey runs as before, but an instance is still paused.", join(get, both("pause"), []string{move}, both("resume")[:1])},
 		{"a move that stops in the middle", file("begin", ""), move, "STOPPED: the move is not done, and pullgate is paused.", join(get, both("pause"), []string{move})},
-		{"a recipe that does not fit", nil, bootstrap, "STOPPED: sealtap runs, but pullgate is paused. Fix what it says above, then paste the block again.", join(get, both("pause"), []string{move, bootstrap})},
+		{"a recipe that does not fit", nil, bootstrap, "STOPPED: sealtap runs, but pullgate is paused. Fix what it says above, then run the same command again.", join(get, both("pause"), []string{move, bootstrap})},
 		{"a resume that fails", nil, both("resume")[0], "STOPPED: sealtap runs, with the new recipe, but an instance is still paused.", join(get, both("pause"), []string{move, bootstrap}, both("resume")[:1])},
 		// A problem that a doctor names can be from before the move.
 		{"a problem of the broker at the end", nil, "sealtap doctor broker", "DONE: this host runs sealtap 0.16.0, and pullgate has its recipe. sealtap doctor broker names a problem above.", join(get, both("pause"), []string{move}, rest)},
-		// The next paste: it needs no download when the program is there, and
+		// The next run: it needs no download when the program is there, and
 		// never says that nodkey runs.
 		{"it goes on when the machine stopped before the move began", func(t *testing.T, dir string) {
-			file("root/sealtap-switch.paused", "")(t, dir)
+			file("root/sealtap-move-host.paused", "")(t, dir)
 			file("var/lib/pullgate/nodkey-host/paused", "")(t, dir)
 			file("var/lib/pullgate/nodkey-broker/paused", "")(t, dir)
 		}, "", "DONE: this host runs sealtap 0.16.0", join(get, both("pause"), []string{move}, rest)},
 		{"it does not go on, and says that pullgate is still paused", func(t *testing.T, dir string) {
-			file("root/sealtap-switch.paused", "")(t, dir)
+			file("root/sealtap-move-host.paused", "")(t, dir)
 			file("var/lib/pullgate/nodkey-host/paused", "")(t, dir)
-		}, "pullgate doctor", "STOPPED: pullgate has a problem. This paste changed nothing, but pullgate is still paused.", get[:1]},
+		}, "pullgate doctor", "STOPPED: pullgate has a problem. This run changed nothing, but pullgate is still paused.", get[:1]},
 		{"it goes on in the move", begun("move", "0.16.0"), "", "DONE: this host runs sealtap 0.16.0", join(both("pause"), []string{move}, rest)},
 		{"it goes on after the move", begun("moved", "0.16.0"), "", "DONE: this host runs sealtap 0.16.0", join(both("pause"), []string{move}, rest)},
 		{"it goes on with a newer version", begun("move", "0.15.99"), "", "DONE: this host runs sealtap 0.16.0", join(get[1:], both("pause"), []string{move}, rest)},
-		{"it goes on, and the download fails", begun("move", "0.15.99"), fetch, "STOPPED: sealtap 0.16.0 is not installed; the move began, so maybe no broker runs: go on with sealtap setup move", get[1:2]},
+		{"it goes on, and the download fails", begun("move", "0.15.99"), getRole, "STOPPED: sealtap 0.16.0 is not installed; the move began, so maybe no broker runs: go on with sealtap setup move", get[1:2]},
 		{"it goes on, and the pause fails", begun("other", "0.16.0"), both("pause")[0], "STOPPED: cannot pause all instances; the move began, so maybe no broker runs", both("pause")[:1]},
 		{"it goes on in the way back", begun("back", "0.16.0"), move, "STOPPED: the move is not done, and pullgate is paused.", join(both("pause"), []string{move})},
 		{"it goes on, and an instance is broken", func(t *testing.T, dir string) {
 			begun("move", "0.16.0")(t, dir)
 			file("var/lib/pullgate/nodkey-host/state.json", "{\n  \"broken\": {}\n}\n")(t, dir)
-		}, "", "STOPPED: nodkey-host is broken, or an apply runs or was cut off. This paste changed nothing, but the move began, so maybe no broker runs: go on with sealtap setup move, or undo it with sealtap setup move --back." +
-			" See why with pullgate status nodkey-host. Check the host. Then run pullgate status NAME --resume && pullgate status NAME --pause, and paste the block again.", nil},
+		}, "", "STOPPED: nodkey-host is broken, or an apply runs or was cut off. This run changed nothing, but the move began, so maybe no broker runs: go on with sealtap setup move, or undo it with sealtap setup move --back." +
+			" See why with pullgate status nodkey-host. Check the host. Then run pullgate status NAME --resume && pullgate status NAME --pause, and run the same command again.", nil},
 		{"only one instance has the new recipe", func(t *testing.T, dir string) {
 			done("0.16.0")(t, dir)
-			if err := os.Remove(filepath.Join(dir, "etc/pullgate/nodkey-host.recipe")); err != nil {
-				t.Fatal(err)
-			}
+			file("etc/pullgate/nodkey-host.recipe", "repo = \"code6x/nodkey\"\ninstance = \"nodkey-host\"\n")(t, dir)
 		}, "", "DONE: this host runs sealtap 0.16.0", join(both("pause"), []string{move}, rest)},
 		// pullgate bootstrap wrote the configs, and failed after that.
-		{"it goes on when the block left both instances paused", func(t *testing.T, dir string) {
+		{"it goes on when an earlier run left both instances paused", func(t *testing.T, dir string) {
 			done("0.16.0")(t, dir)
-			file("root/sealtap-switch.paused", "")(t, dir)
+			file("root/sealtap-move-host.paused", "")(t, dir)
 			file("var/lib/pullgate/nodkey-host/paused", "")(t, dir)
 			file("var/lib/pullgate/nodkey-broker/paused", "")(t, dir)
 		}, "", "DONE: this host runs sealtap 0.16.0", join(both("pause"), []string{move}, rest)},
@@ -453,74 +575,395 @@ func TestMoveBlock(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			dir := t.TempDir()
-			bin := filepath.Join(dir, "bin")
-			// fake NAME: a program that writes its call, and fails when it is
-			// $FAIL. more is what it does before that.
-			fake := func(more string) string {
-				return "#!/bin/sh\ncall=\"${0##*/} $*\"\necho \"$call\" >>\"$DIR/calls\"\n" + more + "[ \"$call\" != \"$FAIL\" ]\n"
-			}
-			recipe := "$DIR/usr/local/lib/pullgate/recipes/code6x/sealtap/0.16.0"
-			role := "$DIR/opt/sealtap-ansible-0.16.0/roles/sealtap/files"
-			for path, text := range map[string]string{
-				"bin/pullgate": fake("[ \"$1\" != recipe ] || [ \"$call\" = \"$FAIL\" ] || { mkdir -p \"" + recipe + "\" && cp \"$DIR/get\" \"" + recipe + "/host-get-recipe.sh\"; }\n[ ! -e \"$DIR/breaks\" ] || [ \"$3\" != --pause ] || printf '{\\n  \"broken\": {}\\n}\\n' >\"$DIR/var/lib/pullgate/$2/state.json\"\n[ ! -e \"$DIR/no-resume\" ] || [ \"$3\" != --resume ] || exit 1\n"),
-				"bin/nodkey":   "#!/bin/sh\nv=0.15.1\n[ ! -e \"$DIR/nodkey\" ] || v=$(cat \"$DIR/nodkey\")\necho \"nodkey $v\"\n",
-				"bin/sealtap":  "#!/bin/sh\nif [ \"$1\" = version ]; then [ -e \"$DIR/have\" ] && echo \"sealtap $(cat \"$DIR/have\")\"; exit; fi\n" + strings.TrimPrefix(fake("if [ \"$call\" = \""+move+"\" ] && { [ \"$call\" != \"$FAIL\" ] || [ -e \"$DIR/begin\" ]; }; then mkdir -p \"$DIR/var/lib/sealtap-move\" && : >\"$DIR/var/lib/sealtap-move/state.json\"; fi\n"), "#!/bin/sh\n"),
-				"get":          fake("[ \"$call\" = \"$FAIL\" ] || { mkdir -p \"" + role + "\" && cp \"$DIR/install\" \"" + role + "/install.sh\"; }\n"),
-				"install":      fake(""),
-			} {
-				pgWrite(t, filepath.Join(dir, path), text)
-				if err := os.Chmod(filepath.Join(dir, path), 0o700); err != nil { //nolint:gosec // a fake program of the test
-					t.Fatal(err)
-				}
-			}
-			for name, repo := range map[string]string{"nodkey-broker": "config", "nodkey-host": "host-data"} {
-				// pullgate wants the host keys again for a repo that is not
-				// on github.com.
-				hosts := ""
-				if name == "nodkey-host" {
-					hosts = "known_hosts = \"/etc/pullgate/nodkey-host.known_hosts\"\n"
-				}
-				pgWrite(t, filepath.Join(dir, "etc/pullgate", name+".toml"),
-					"[other]\nurl = \"https://example.com\"\n\n[repo]\n# url = \"no\"\nurl = \"ssh://git@github.com/owner/"+repo+".git\"\nbranch = \"main\"\n"+hosts+"\n[more]\nurl = \"https://example.com\"\n")
-			}
-			pgWrite(t, filepath.Join(dir, "root/.profile"), "")
-			for _, name := range []string{"nodkey-broker", "nodkey-host"} {
-				pgWrite(t, filepath.Join(dir, "var/lib/pullgate", name, "state.json"), "{\n  \"last_tip\": \"\"\n}\n")
-			}
+			script := moveHost(t, dir)
 			if c.host != nil {
 				c.host(t, dir)
 			}
-			pgWrite(t, filepath.Join(dir, "calls"), "")
-			cmd := exec.CommandContext(t.Context(), "sh", "-c", moveBlock(t, dir)) //nolint:gosec // the script of docs/setup.md
-			cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "DIR=" + dir, "FAIL=" + c.fail}
-			out, err := cmd.CombinedOutput()
-			lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+			lines, code, calls := runMoveHost(t, dir, script, c.fail)
 			last := lines[len(lines)-1]
-			if want := strings.ReplaceAll(c.want, "DIR", dir); !strings.HasPrefix(last, want) || (err == nil) != strings.HasPrefix(want, "DONE") {
-				t.Errorf("the last line is %q (%v), want %q", last, err, want)
+			if !strings.HasPrefix(last, c.want) || (code == 0) != strings.HasPrefix(c.want, "DONE") {
+				t.Errorf("the last line is %q (exit %d), want %q", last, code, c.want)
 			}
-			// The mark that the block paused the instances goes with the
-			// pause, and when a person must resume them: a later paste must
+			// The mark that the script paused the instances goes with the
+			// pause, and when a person must resume them: a later run must
 			// not resume an instance that the owner paused.
-			_, err = os.Stat(filepath.Join(dir, "root/sealtap-switch.paused"))
+			_, err := os.Stat(filepath.Join(dir, "root/sealtap-move-host.paused"))
 			byHand := strings.Contains(last, "Then run pullgate status NAME --resume for each instance") ||
 				strings.Contains(last, "but an instance is still paused. Run pullgate status NAME --resume")
-			if err == nil && (strings.HasPrefix(last, "DONE") || byHand || strings.HasSuffix(last, "and pullgate too. Fix what it says above.")) {
-				t.Errorf("/root/sealtap-switch.paused is still there after %q", last)
+			if err == nil && (strings.HasPrefix(last, "DONE") || byHand || strings.Contains(last, "and pullgate too. Fix what it says above")) {
+				t.Errorf("/root/sealtap-move-host.paused is still there after %q", last)
 			}
 			if _, err := os.Stat(filepath.Join(dir, "var/lib/sealtap-move")); err == nil && byHand {
-				t.Errorf("the move began, but the block says to resume pullgate: %q", last)
+				t.Errorf("the move began, but the script says to resume pullgate: %q", last)
 			}
-			if n := strings.Count("\n"+string(out), "\nDONE") + strings.Count("\n"+string(out), "\nSTOPPED"); n != 1 {
+			out := "\n" + strings.Join(lines, "\n")
+			if n := strings.Count(out, "\nDONE") + strings.Count(out, "\nSTOPPED"); n != 1 {
 				t.Errorf("%d lines say how it ended, want 1; output:\n%s", n, out)
 			}
-			b, err := os.ReadFile(filepath.Join(dir, "calls")) //nolint:gosec // a file of the test
-			if err != nil {
-				t.Fatal(err)
+			if want := strings.Join(c.run, "\n"); calls != want {
+				t.Errorf("it ran:\n%s\nwant:\n%s", calls, want)
 			}
-			if got, want := strings.TrimSpace(string(b)), strings.Join(c.run, "\n"); got != want {
-				t.Errorf("it ran:\n%s\nwant:\n%s", got, want)
+			fi, err := os.Stat(filepath.Join(dir, "root/sealtap-move-host.log"))
+			if err != nil || fi.Mode().Perm() != 0o600 {
+				t.Errorf("the log: %v, %v", fi, err)
 			}
 		})
 	}
+}
+
+// TestMoveHostInstances: the script finds the instances by their records, and
+// stops when it is not sure. Names by hand win.
+func TestMoveHostInstances(t *testing.T) {
+	remove := func(names ...string) func(t *testing.T, dir string) {
+		return func(t *testing.T, dir string) {
+			for _, n := range names {
+				if err := os.Remove(filepath.Join(dir, "etc/pullgate", n)); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+	record := func(name, text string) func(t *testing.T, dir string) {
+		return func(t *testing.T, dir string) { pgWrite(t, filepath.Join(dir, "etc/pullgate", name+".recipe"), text) }
+	}
+	own := func(t *testing.T, dir string) {
+		moveInstance(t, dir, "own", "nodkey", "", "x", "")
+		remove("own.recipe")(t, dir)
+	}
+	const (
+		broker = " --instance nodkey-broker --recipe-instance sealtap-broker --repo ssh://git@github.com/owner/config.git"
+		host   = " --instance nodkey-host --recipe-instance sealtap-host --repo ssh://git@github.com/owner/host-data.git --known-hosts /etc/pullgate/nodkey-host.known_hosts"
+	)
+	for _, c := range []struct {
+		name string
+		host func(t *testing.T, dir string)
+		args []string
+		want string // DONE, or the start of the last line
+		boot string // the instances of pullgate bootstrap
+	}{
+		{"both", nil, nil, "DONE", broker + host},
+		{"both by name, in another order", nil, []string{"nodkey-host", "nodkey-broker"}, "DONE", broker + host},
+		{"only the broker instance is there", remove("nodkey-host.toml", "nodkey-host.recipe"), nil, "DONE", broker},
+		{"a name with its kind", nil, []string{"nodkey-host=host", "nodkey-broker"}, "DONE", broker + host},
+		{"another version of the same kind stays, and only the names count", func(t *testing.T, dir string) {
+			moveInstance(t, dir, "new", "sealtap", "sealtap-host", "x", "")
+		}, []string{"nodkey-broker", "nodkey-host"}, "DONE", broker + host},
+		{"other names", func(t *testing.T, dir string) {
+			remove("nodkey-host.toml", "nodkey-host.recipe", "nodkey-broker.toml", "nodkey-broker.recipe")(t, dir)
+			moveInstance(t, dir, "a-host", "nodkey", "nodkey-host", "h", "")
+			moveInstance(t, dir, "secrets", "nodkey", "nodkey-broker", "s", "")
+		}, nil, "DONE", " --instance secrets --recipe-instance sealtap-broker --repo ssh://git@github.com/owner/s.git" +
+			" --instance a-host --recipe-instance sealtap-host --repo ssh://git@github.com/owner/h.git"},
+		{"a name that pullgate cannot have", func(t *testing.T, dir string) { moveInstance(t, dir, "My broker", "nodkey", "nodkey-broker", "x", "") }, nil, "DONE", broker + host},
+		{"no record, and the kinds by hand", remove("nodkey-host.recipe", "nodkey-broker.recipe"), []string{"nodkey-broker=broker", "nodkey-host=host"}, "DONE", broker + host},
+		{"two broker instances, and the right one by hand", func(t *testing.T, dir string) { moveInstance(t, dir, "old", "nodkey", "nodkey-broker", "x", "") }, []string{"nodkey-broker", "nodkey-host"}, "DONE", broker + host},
+
+		{"an instance of the person, and both names", own, []string{"nodkey-broker", "nodkey-host"}, "DONE", broker + host},
+		{"only one name", nil, []string{"nodkey-host"},
+			"STOPPED: nodkey-broker has the recipe of code6x/nodkey too, and you did not give it. Nothing was changed. Give all instances: nodkey-host nodkey-broker.", ""},
+		{"only the name with no record", remove("nodkey-broker.recipe"), []string{"nodkey-broker=broker"},
+			"STOPPED: nodkey-host has the recipe of code6x/nodkey too, and you did not give it. Nothing was changed. Give all instances: nodkey-broker=broker nodkey-host.", ""},
+		{"one name, and the other instance has no record", remove("nodkey-broker.recipe"), []string{"nodkey-host"},
+			"STOPPED: nodkey-broker has something of nodkey or sealtap in its config, but no record", ""},
+		{"another kind than the one of the record", nil, []string{"nodkey-broker=host", "nodkey-host=broker"},
+			"STOPPED: /etc/pullgate/nodkey-broker.recipe says that the kind of nodkey-broker is broker, not host. Nothing was changed. Give nodkey-broker=broker.", ""},
+		{"no instance", remove("nodkey-host.toml", "nodkey-host.recipe", "nodkey-broker.toml", "nodkey-broker.recipe"), nil,
+			"STOPPED: no pullgate instance on this host has the recipe of nodkey or of sealtap. Nothing was changed. ", ""},
+		{"no pullgate", func(t *testing.T, dir string) {
+			if err := os.RemoveAll(filepath.Join(dir, "etc/pullgate")); err != nil {
+				t.Fatal(err)
+			}
+		}, nil, "STOPPED: no pullgate instance on this host", ""},
+		{"two broker instances", func(t *testing.T, dir string) { moveInstance(t, dir, "old", "nodkey", "nodkey-broker", "x", "") }, nil,
+			"STOPPED: more than one instance has the same kind: nodkey-broker old. Nothing was changed. Give the names", ""},
+		{"no record", remove("nodkey-host.recipe"), nil,
+			"STOPPED: nodkey-host has something of nodkey or sealtap in its config, but no record /etc/pullgate/nodkey-host.recipe of a recipe. Nothing was changed. Is it the instance with broker.toml or the one with host.yml? Then give all names by hand, with its kind: nodkey-host=broker or nodkey-host=host.", ""},
+		{"an instance of the person, and one name", own, []string{"nodkey-broker"}, "STOPPED: nodkey-host has the recipe of code6x/nodkey too", ""},
+		{"an instance of the person", own, nil, "STOPPED: own has something of nodkey or sealtap in its config, but no record /etc/pullgate/own.recipe", ""},
+		{"a record of another kind", record("nodkey-host", "repo = \"code6x/nodkey\"\ninstance = \"other\"\n"), nil,
+			"STOPPED: /etc/pullgate/nodkey-host.recipe does not say which kind of instance nodkey-host is. Nothing was changed.", ""},
+		{"a record with the kind of the other project", record("nodkey-host", "repo = \"code6x/nodkey\"\ninstance = \"sealtap-host\"\n"), nil,
+			"STOPPED: /etc/pullgate/nodkey-host.recipe does not say which kind", ""},
+		{"a record that cannot be read", record("nodkey-host", "repo = code6x\n"), nil,
+			"STOPPED: cannot read in /etc/pullgate/nodkey-host.recipe which recipe nodkey-host has. Nothing was changed.", ""},
+		{"an instance of a manager", record("nodkey-host", "repo = \"code6x/nodkey\"\ninstance = \"nodkey-host\"\nmanaged_by = \"hosts\"\n"), nil,
+			"STOPPED: nodkey-host was added by the pullgate manager hosts, which still names the recipe of nodkey. Nothing was changed.", ""},
+		{"a name that is not there", nil, []string{"nodkey-broker", "nodkey-hosts"}, "STOPPED: there is no /etc/pullgate/nodkey-hosts.toml. Nothing was changed.", ""},
+		{"a name with no record", remove("nodkey-host.recipe"), []string{"nodkey-broker", "nodkey-host"},
+			"STOPPED: /etc/pullgate/nodkey-host.recipe does not say which kind of instance nodkey-host is. Nothing was changed. Give the kind too: nodkey-host=broker", ""},
+		{"an instance of another project by name", nil, []string{"web"}, "STOPPED: /etc/pullgate/web.recipe does not say which kind of instance web is.", ""},
+		{"the same name two times", nil, []string{"nodkey-host", "nodkey-broker", "nodkey-host"}, "STOPPED: more than one instance has the same kind: nodkey-host nodkey-host.", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			script := moveHost(t, dir)
+			if c.host != nil {
+				c.host(t, dir)
+			}
+			lines, code, calls := runMoveHost(t, dir, script, "", c.args...)
+			if last := lines[len(lines)-1]; !strings.HasPrefix(last, c.want) || (code == 0) != (c.want == "DONE") {
+				t.Errorf("the last line is %q (exit %d), want %q", last, code, c.want)
+			}
+			if c.want != "DONE" {
+				if calls != "" {
+					t.Errorf("it ran:\n%s", calls)
+				}
+				return
+			}
+			if want := "pullgate bootstrap --add --recipe " + moveHostURL + " --replace-config" + c.boot + "\n"; !strings.Contains(calls, want) {
+				t.Errorf("it ran:\n%s\nwant:\n%s", calls, want)
+			}
+			// An old instance that nobody gives the new recipe.
+			old := map[string]string{"two broker instances, and the right one by hand": "old", "an instance of the person, and both names": "own"}[c.name]
+			if last := lines[len(lines)-1]; strings.Contains(last, " Never resume "+old+": it still has the recipe of nodkey.") != (old != "") ||
+				strings.Contains(last, "Never resume") != (old != "") {
+				t.Errorf("the last line is %q", last)
+			}
+			// The person sees which instances they are.
+			for _, name := range c.args {
+				if out := strings.Join(lines, "\n"); !strings.Contains(out, "\n  "+strings.SplitN(name, "=", 2)[0]+": ") {
+					t.Errorf("%s is not in the output:\n%s", name, out)
+				}
+			}
+		})
+	}
+}
+
+// TestMoveHostCheck: --check does the same checks, and changes nothing: no
+// file, no pause, no installed program. It also works before sealtap is
+// installed, and does not take the work of the script itself for a fault.
+func TestMoveHostCheck(t *testing.T) {
+	const (
+		tmp     = "/root/.sealtap-move-check."
+		paused  = "refused: the pullgate instance nodkey-broker is active: it would change the broker with the old recipe\n    fix: as root: pullgate status nodkey-broker --pause\n"
+		missing = "refused: /usr/local/bin/sealtap is not there\n    fix: install sealtap as root with install.sh\n"
+		other   = "refused: another thing\n    fix: the fix of it\n"
+	)
+	end := func(n string) string {
+		return "Nothing was changed. The move does not start before the " + n + " refused thing(s) above are fixed.\n"
+	}
+	get := "pullgate doctor\nhost-get-recipe.sh 0.16.0\ninstall.sh --version 0.16.0 --bin-dir\nsealtap setup move --check"
+	for _, c := range []struct {
+		name string
+		says string // what sealtap setup move --check says, with exit code 1
+		host func(t *testing.T, dir string)
+		fail string
+		want string
+		run  string
+	}{
+		{"all is well", "", nil, "", "READY: the checks passed. Nothing was changed. To move this host, run: SCRIPT", get},
+		{"sealtap is installed", "", func(t *testing.T, dir string) { pgWrite(t, filepath.Join(dir, "have"), "0.16.0") }, "", "READY: ", "pullgate doctor\nsealtap setup move --check"},
+		{"only what the script does itself", "This host has nodkey.\n" + missing + paused + end("2"), nil, "", "READY: ", get},
+		{"another refusal", "This host has nodkey.\n" + missing + paused + other + end("3"), nil, "", "STOPPED: sealtap setup move --check refuses this host. Nothing was changed.", get},
+		{"an instance that the script does not know", strings.ReplaceAll(paused, "nodkey-broker", "web") + end("1"), nil, "", "STOPPED: sealtap setup move --check refuses this host.", get},
+		{"a report that was cut off", missing + paused, nil, "", "STOPPED: sealtap setup move --check refuses this host.", get},
+		{"a report with another count", missing + paused + end("3"), nil, "", "STOPPED: sealtap setup move --check refuses this host.", get},
+		{"an error with no report", "sealtap setup move: must run as root\n", nil, "", "STOPPED: sealtap setup move --check refuses this host.", get},
+		{"an older sealtap is installed", missing + end("1"), func(t *testing.T, dir string) { pgWrite(t, filepath.Join(dir, "have"), "0.15.99") }, "", "READY: ", get},
+		{"a way back that stopped", "", func(t *testing.T, dir string) {
+			movePhase(t, dir, "back")
+			pgWrite(t, filepath.Join(dir, "have"), "0.16.0")
+		}, "", "STOPPED: a way back to nodkey did not come to its end. This run changed nothing. Finish it with sealtap setup move --back.", ""},
+		{"a move that stopped, with an older sealtap", "The move stopped.\nrefused: /usr/local/bin/sealtap is not the sealtap 0.16.0 that runs now\n    fix: x\nNothing was changed. As root, sealtap setup move goes on, and y.\n",
+			func(t *testing.T, dir string) {
+				movePhase(t, dir, "move")
+				pgWrite(t, filepath.Join(dir, "have"), "0.15.99")
+			}, "", "READY: ", strings.TrimPrefix(get, "pullgate doctor\n")},
+		{"a move that stopped", "", func(t *testing.T, dir string) {
+			movePhase(t, dir, "move")
+			pgWrite(t, filepath.Join(dir, "have"), "0.16.0")
+		}, "", "READY: the checks passed. This run changed nothing, but the move began, so maybe no broker runs: ", "sealtap setup move --check"},
+		{"a role that fails its check", "", nil, "host-get-recipe.sh 0.16.0", "STOPPED: cannot get sealtap 0.16.0, or it did not pass its checks. Nothing was changed.", "pullgate doctor\nhost-get-recipe.sh 0.16.0"},
+		{"a program that fails its check", "", nil, "install.sh --version 0.16.0 --bin-dir", "STOPPED: cannot get sealtap 0.16.0, or it did not pass its checks.", strings.TrimSuffix(get, "\nsealtap setup move --check")},
+		{"a problem of pullgate", "", nil, "pullgate doctor", "STOPPED: pullgate has a problem. Nothing was changed.", "pullgate doctor"},
+		{"a paused instance", "", func(t *testing.T, dir string) {
+			pgWrite(t, filepath.Join(dir, "var/lib/pullgate/nodkey-host/paused"), "")
+		}, "", "STOPPED: nodkey-host is paused. Nothing was changed.", ""},
+		{"another version of nodkey", "", func(t *testing.T, dir string) { pgWrite(t, filepath.Join(dir, "nodkey"), "0.15.0") }, "", "STOPPED: this host does not have nodkey 0.15.1. Nothing was changed.", ""},
+		{"the move runs now", "", func(t *testing.T, dir string) { pgWrite(t, filepath.Join(dir, "pid"), strconv.Itoa(os.Getpid())) }, "",
+			"STOPPED: the move runs now, as the unit sealtap-move-host. To see it, run: SCRIPT", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			script := moveHost(t, dir)
+			if c.host != nil {
+				c.host(t, dir)
+			}
+			if c.says != "" {
+				pgWrite(t, filepath.Join(dir, "says"), c.says)
+			}
+			before := moveTree(t, dir)
+			lines, code, calls := runMoveHost(t, dir, script, c.fail, "--check")
+			last := lines[len(lines)-1]
+			if want := strings.ReplaceAll(c.want, "SCRIPT", strings.TrimPrefix(script, dir)); !strings.HasPrefix(last, want) || (code == 0) != strings.HasPrefix(want, "READY") {
+				t.Errorf("the last line is %q (exit %d), want %q", last, code, want)
+			}
+			if calls != c.run {
+				t.Errorf("it ran:\n%s\nwant:\n%s", calls, c.run)
+			}
+			sameTree(t, dir, before)
+			out := strings.Join(lines, "\n")
+			if strings.HasPrefix(last, "READY") && strings.Contains(out, "refused") {
+				t.Errorf("READY, with a refusal:\n%s", out)
+			}
+			if strings.Contains(c.says, "another thing") && (!strings.Contains(out, other) || strings.Contains(out, missing) || strings.Contains(out, paused)) {
+				t.Errorf("only the refusal that needs a person must be there:\n%s", out)
+			}
+			if strings.Contains(last, tmp) {
+				t.Errorf("the last line names the temporary folder: %s", last)
+			}
+		})
+	}
+}
+
+// TestMoveHostFolder: the script runs only from a folder that is as pullgate
+// unpacked it.
+func TestMoveHostFolder(t *testing.T) {
+	const changed = "STOPPED: the folder /usr/local/lib/pullgate/recipes/code6x/sealtap/0.16.0 is not as pullgate unpacked it: "
+	write := func(name, text string) func(t *testing.T, folder string) string {
+		return func(t *testing.T, folder string) string {
+			pgWrite(t, filepath.Join(folder, name), text)
+			return folder
+		}
+	}
+	rename := func(to string) func(t *testing.T, folder string) string {
+		return func(t *testing.T, folder string) string {
+			to := filepath.Join(filepath.Dir(folder), to)
+			if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(folder, to); err != nil {
+				t.Fatal(err)
+			}
+			return to
+		}
+	}
+	for _, c := range []struct {
+		name string
+		do   func(t *testing.T, folder string) string // it returns the folder of the script
+		want string
+	}{
+		{"a file changed", write("host-get-recipe.sh", "#!/bin/sh\nexit 0\n"), changed + "host-get-recipe.sh changed after pullgate unpacked it. Nothing was changed. Move the folder away, run pullgate recipe fetch " + moveHostURL + ", then run the same command again."},
+		{"a file changed in a folder", write("sub/lib.sh", "true\n"), changed + "sub/lib.sh changed after pullgate unpacked it."},
+		{"one more file", write("sub/more.sh", ""), changed + "sub/more.sh is not a file of the recipe."},
+		{"a file is missing", func(t *testing.T, folder string) string {
+			if err := os.Remove(filepath.Join(folder, "sub/lib.sh")); err != nil {
+				t.Fatal(err)
+			}
+			return folder
+		}, changed + "sub/lib.sh is missing."},
+		{"a link in place of a file", func(t *testing.T, folder string) string {
+			p := filepath.Join(folder, "sub/lib.sh")
+			if err := os.Rename(p, filepath.Join(filepath.Dir(folder), "lib.sh")); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink("../../lib.sh", p); err != nil {
+				t.Fatal(err)
+			}
+			return folder
+		}, changed + "sub/lib.sh is not a file of the recipe."},
+		{"others can write a file", func(t *testing.T, folder string) string {
+			if err := os.Chmod(filepath.Join(folder, "sub/lib.sh"), 0o666); err != nil { //nolint:gosec // the case
+				t.Fatal(err)
+			}
+			return folder
+		}, changed + "not only root can change sub/lib.sh."},
+		{"others can write the folder", func(t *testing.T, folder string) string {
+			if err := os.Chmod(folder, 0o777); err != nil { //nolint:gosec // the case
+				t.Fatal(err)
+			}
+			return folder
+		}, changed + "not only root can change .."},
+		{"no record", func(t *testing.T, folder string) string {
+			if err := os.Remove(filepath.Join(folder, ".pullgate-recipe.json")); err != nil {
+				t.Fatal(err)
+			}
+			return folder
+		}, changed + "it has no record of pullgate that can be read."},
+		{"a record that is cut", write(".pullgate-recipe.json", "{\"url\": "), changed + "it has no record of pullgate that can be read."},
+		{"a record with no files", write(".pullgate-recipe.json", "{\"url\": \""+moveHostURL+"\"}"), changed + "it has no record of pullgate that can be read."},
+		{"a record of another release", write(".pullgate-recipe.json", "{\"url\": \"https://example.com/x.tar.gz\", \"files\": {}}"), changed + "its record does not name " + moveHostURL + "."},
+		// Its version comes from the folder.
+		{"a folder with another version", rename("0.16.1"), "STOPPED: the folder /usr/local/lib/pullgate/recipes/code6x/sealtap/0.16.1 is not as pullgate unpacked it: its record does not name https://github.com/code6x/sealtap/releases/download/v0.16.1/"},
+		{"a folder with no version", rename("next"), "STOPPED: this script runs only in the folder that pullgate made. Nothing was changed. Run pullgate recipe fetch "},
+		{"a folder of someone", rename("../../../../../../../home/0.16.0"), "STOPPED: this script runs only in the folder that pullgate made."},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			for _, args := range [][]string{{"--check"}, nil} {
+				dir := t.TempDir()
+				script := filepath.Join(c.do(t, filepath.Dir(moveHost(t, dir))), "move-host.sh")
+				lines, code, calls := runMoveHost(t, dir, script, "", args...)
+				if last := lines[len(lines)-1]; !strings.HasPrefix(last, c.want) || code != 1 || calls != "" {
+					t.Errorf("%q: the last line is %q (exit %d), want %q; it ran %q", args, last, code, c.want, calls)
+				}
+			}
+		})
+	}
+}
+
+// TestMoveHostUnit: the script runs as a unit, with the names that the person
+// gave. A second run next to it only shows its lines, and it says so when the
+// unit ended with no last line.
+func TestMoveHostUnit(t *testing.T) {
+	dir := t.TempDir()
+	script := moveHost(t, dir)
+	log := filepath.Join(dir, "root/sealtap-move-host.log")
+	pgWrite(t, log, "the lines of an older run\n")
+	lines, code, _ := runMoveHost(t, dir, script, "", "nodkey-broker=broker", "nodkey-host")
+	out := strings.Join(lines, "\n")
+	if code != 0 || strings.Contains(out, "older run") || !strings.Contains(out, "If the connection ends, it goes on: log in again, and run the same command to see the rest.") {
+		t.Errorf("exit %d, output:\n%s", code, out)
+	}
+	for path, want := range map[string]string{
+		"unit":                           "--quiet --collect --unit=sealtap-move-host -p Type=exec " + script + " --in-unit nodkey-broker=broker nodkey-host\n",
+		"root/sealtap-move-host.log.old": "the lines of an older run\n",
+	} {
+		if b, err := os.ReadFile(filepath.Join(dir, path)); err != nil || string(b) != want { //nolint:gosec // a file of the test
+			t.Errorf("%s has %q (%v), want %q", path, b, err, want)
+		}
+	}
+
+	// The unit runs: here, a sleep. The second person sees its lines.
+	for last, want := range map[string]int{"DONE: this host runs sealtap": 0, "STOPPED: a reason": 1, "== 2. Pause pullgate": 1} {
+		sleep := exec.CommandContext(t.Context(), "sleep", "1")
+		if err := sleep.Start(); err != nil {
+			t.Fatal(err)
+		}
+		go func() { _ = sleep.Wait() }()
+		pgWrite(t, filepath.Join(dir, "pid"), strconv.Itoa(sleep.Process.Pid))
+		pgWrite(t, filepath.Join(dir, "calls"), "")
+		pgWrite(t, log, "== 1. Check\n"+last+"\n")
+		lines, code, calls := runMoveHost(t, dir, script, "")
+		out := strings.Join(lines, "\n")
+		if code != want || calls != "" || !strings.HasPrefix(out, "The move runs already, as the unit sealtap-move-host. These are its lines:\n== 1. Check\n"+last) {
+			t.Errorf("%q: exit %d, it ran %q, output:\n%s", last, code, calls, out)
+		}
+		if cut := strings.Contains(out, "\nSTOPPED: the run ended in the middle, as after a kill or a restart of the machine. Run the same command again"); cut != strings.HasPrefix(last, "==") {
+			t.Errorf("%q: output:\n%s", last, out)
+		}
+	}
+
+	// systemd does not start it.
+	pgWrite(t, filepath.Join(dir, "no-systemd"), "")
+	pgWrite(t, filepath.Join(dir, "pid"), "")
+	lines, code, calls := runMoveHost(t, dir, script, "")
+	if last := lines[len(lines)-1]; code != 1 || calls != "" || !strings.HasPrefix(last, "STOPPED: systemd did not start the unit sealtap-move-host. Nothing was changed.") {
+		t.Errorf("exit %d, it ran %q, the last line is %q", code, calls, last)
+	}
+}
+
+func TestMoveHostUsage(t *testing.T) {
+	dir := t.TempDir()
+	script := moveHost(t, dir)
+	before := moveTree(t, dir)
+	for _, arg := range []string{"--chek", "-c", "", "A", "a b", "a=x", "a=broker=host", "../a", "a\nb", "nodkey-broker:broker", "=host", strings.Repeat("a", 33)} {
+		lines, code, calls := runMoveHost(t, dir, script, "", "--check", arg)
+		if code != 64 || calls != "" || !strings.HasPrefix(lines[0], "move-host.sh: ") || !strings.HasSuffix(lines[len(lines)-1], `; see "move-host.sh --help" (exit 64)`) {
+			t.Errorf("%q: exit %d, it ran %q, %q", arg, code, calls, lines)
+		}
+	}
+	if lines, code, calls := runMoveHost(t, dir, script, "", "--help"); code != 0 || calls != "" || !strings.HasPrefix(lines[0], "Usage: move-host.sh ") {
+		t.Errorf("--help: exit %d, %q", code, lines)
+	}
+	sameTree(t, dir, before)
 }

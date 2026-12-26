@@ -14,24 +14,26 @@
 #
 #   /opt/new/dist       the files of the test build of sealtap NEW
 #   /opt/new/last       the files of a build of nodkey LAST (0.15.1)
-#   /opt/new/block.sh   the block of docs/setup.md, with no change
+#   /opt/new/look.sh, move-now.sh   the commands of docs/setup.md, with no change
 #   /opt/new/back.sh    the commands of "Going back" there, with the two URLs
 #   /opt/new/*          this script and helpers
 #   /opt/test/*         what inside.sh of nodkey OLD had
 #
 # Then:
 #   - nodkey LAST comes with a commit and a tap;
-#   - a cut paste does nothing; the block stops, and changes nothing, with
-#     a wrong name, with a paused instance, when the real gh refuses the
-#     build that nobody signed, and when the move is refused;
-#   - the block runs, and its connection dies in the middle: DONE;
+#   - move-host.sh stops, and changes nothing, with a changed recipe folder,
+#     a wrong name, an instance with no record, a paused instance, when the
+#     real gh refuses the build that nobody signed, and when the move is
+#     refused;
+#   - --check says READY, and no file on the host is another one after it;
+#   - move-host.sh runs, and its connection dies in the middle: DONE;
 #   - a commit of each repo is asked, tapped and applied;
 #   - the way back, and a commit of each repo again;
-#   - the block once more, killed in the middle, and pasted again: DONE.
+#   - move-host.sh once more, killed in the middle, and run again: DONE.
 #
-# What is not real here: Telegram, the attestations (a fake gh passes the
-# recipes), and the download of sealtap and of its role. The real check
-# refuses them, so this script puts them on the host by hand.
+# What is not real here: Telegram, and the attestations. A fake gh passes the
+# recipes. The real gh refuses the role and the program of sealtap first, and
+# then the fake one passes them too (NKH_GH).
 set -eu
 
 what=$1
@@ -41,7 +43,8 @@ last=$4
 t=/opt/new
 texts=/srv/work/texts
 web=/srv/local-github
-log=/root/sealtap-switch.log
+log=/root/sealtap-move-host.log
+recipe=/usr/local/lib/pullgate/recipes/code6x/sealtap/$new
 ok() { echo "PASS: $*"; }
 fail() {
 	echo "FAIL: $*" >&2
@@ -109,12 +112,13 @@ print(json.dumps({"tag_name": "v" + sys.argv[1], "draft": False, "prerelease": F
 
 if [ "$what" = before ]; then
 	api /srv/releases/api/v3 nodkey "$old" /opt/test/dist
-	# The gh of the host is a fake one, for the three recipes only.
+	# The gh of the host is a fake one, for the three recipes, and the role and
+	# the program of sealtap NEW.
 	identity=/.github/workflows/release.yml@refs/heads/main
 	sh "$t/fake-gh-setup.sh" /usr/local/lib/test-gh/nodkey code6x/nodkey "https://github.com/code6x/nodkey$identity" \
 		"/opt/test/dist/nodkey_${old}_pullgate.tar.gz" "$t/last/nodkey_${last}_pullgate.tar.gz"
 	sh "$t/fake-gh-setup.sh" /usr/local/lib/test-gh/sealtap code6x/sealtap "https://github.com/code6x/sealtap$identity" \
-		"$t/dist/sealtap_${new}_pullgate.tar.gz"
+		"$t/dist/sealtap_${new}_pullgate.tar.gz" "$t/dist/sealtap_${new}_ansible.tar.gz" "$t/dist/sealtap_${new}_linux_amd64.tar.gz"
 	cat >/usr/bin/gh <<'EOF'
 #!/bin/sh
 name=sealtap
@@ -173,88 +177,150 @@ for i in nodkey-broker nodkey-host; do
 done
 pullgate doctor || fail "pullgate doctor found a problem before the move"
 
-# --- The block. unchanged WHAT: nodkey and pullgate are as before.
-sh -n "$t/block.sh"
+# --- The move. unchanged WHAT: nodkey and pullgate are as before.
 pid=$(broker_pid nodkey)
 unchanged() {
 	[ "$(broker_pid nodkey)" = "$pid" ] || fail "$1: the broker of nodkey was restarted or stopped"
 	[ ! -e /var/lib/sealtap-move ] || fail "$1: the move began"
+	[ ! -e /usr/local/bin/sealtap ] || fail "$1: sealtap is installed"
 	[ "$(nodkey version --offline)" = "nodkey $last" ] || fail "$1: the program nodkey is another one"
 	for i in nodkey-broker nodkey-host; do
 		grep -q "/usr/local/lib/pullgate/recipes/code6x/nodkey/$last/" "/etc/pullgate/$i.toml" || fail "$1: the config of $i changed"
 	done
 }
-# paste: what a person pastes, in a new bash. It ends with DONE or STOPPED.
-paste() { timeout 600 bash "$1" >/srv/work/paste 2>&1 </dev/null || :; }
-# stopped WHAT TEXT: the block stopped with this text.
+# person COMMAND...: what a person sees who runs it.
+person() { timeout 600 "$@" >/srv/work/seen 2>&1 </dev/null || :; }
+# stopped WHAT TEXT: it stopped with this text.
 stopped() {
-	tail -n 1 /srv/work/paste | grep -q -F "STOPPED: $2" || {
-		cat /srv/work/paste >&2
-		fail "$1: the block did not stop with '$2'"
+	tail -n 1 /srv/work/seen | grep -q -F "STOPPED: $2" || {
+		cat /srv/work/seen >&2
+		fail "$1: it did not stop with '$2'"
 	}
 	unchanged "$1"
-	ok "the block stops, and changes nothing, with $1"
+	ok "it stops, and changes nothing, with $1"
 }
-idle() { ! systemctl is-active --quiet sealtap-switch.service; }
+idle() { ! systemctl is-active --quiet sealtap-move-host.service; }
+# fake_gh on, off: whether the scripts take the fake gh for the role and the
+# program of sealtap too, here and in the unit.
+fake_gh() {
+	if [ "$1" = on ]; then
+		export NKH_GH=/usr/bin/gh
+		systemctl set-environment NKH_GH=/usr/bin/gh
+	else
+		unset NKH_GH
+		systemctl unset-environment NKH_GH
+	fi
+}
+# files: each file of the host with its mode, owner, time and content, and
+# the units. The time of a folder is left out: --check makes a folder in
+# /root, and removes it. The listener of pullgate writes "alive" each minute.
+files() {
+	alive=/var/lib/pullgate-listener/alive
+	find /etc /opt /root /home /srv/git /tmp /usr /var -xdev -not -path '/var/log/journal/*' -not -path "$alive" \
+		\( -type f -printf '%p %m %U:%G %T@ %s\n' -o -printf '%p %y %m %U:%G %l\n' \) | sort
+	find /etc /root /usr/local /var/lib -xdev -type f -not -path "$alive" -exec sha256sum {} + | sort
+	systemctl list-units --all --plain --no-legend 'nodkey*' 'sealtap*' 'pullgate*' '*.timer'
+	systemctl show-environment
+}
 
-head -n 40 "$t/block.sh" >/srv/work/cut.sh
-paste /srv/work/cut.sh
-[ ! -e /root/sealtap-switch.sh ] || fail "a cut paste made the script"
-[ ! -e "$log" ] || fail "a cut paste started the script"
-unchanged "a cut paste"
-cat "$t/block.sh" >>/srv/work/cut.sh
-paste /srv/work/cut.sh
-[ ! -e "$log" ] || fail "a cut paste, and the whole block after it in the same shell, started the script"
-unchanged "a cut paste and a whole one after it"
-ok "a block that was cut in the middle of the paste does nothing"
+# The real gh refuses what nobody signed. The first commands get the recipe
+# of sealtap, which the gh of the host passes.
+person bash "$t/look.sh"
+grep -q 'gh attestation verify failed\|unsupported media type' /srv/work/seen || {
+	cat /srv/work/seen
+	fail "the real gh did not refuse the files that nobody signed"
+}
+stopped "a release that nobody signed, at the first look" "cannot get sealtap $new, or it did not pass its checks. Nothing was changed."
+person bash "$t/move-now.sh"
+stopped "a release that nobody signed" "sealtap $new is not installed; nodkey runs as before."
+[ ! -e "/opt/sealtap-ansible-$new" ] || fail "it installed a role that nobody signed"
+none_paused || fail "the refused run paused an instance"
 
-sed 's/nodkey-host:/other-host:/' "$t/block.sh" >/srv/work/names.sh
-cmp -s "$t/block.sh" /srv/work/names.sh && fail "the block has no instance nodkey-host"
-paste /srv/work/names.sh
+# A file of the recipe folder changed. pullgate does not take the folder either
+# then, and the fix of the text works.
+echo '# mine' >>"$recipe/host-lib.sh"
+for command in "$recipe/move-host.sh --check" "$recipe/move-host.sh"; do
+	# shellcheck disable=SC2086 # the words of the command
+	person $command
+	stopped "a changed file of the recipe" "the folder $recipe is not as pullgate unpacked it: host-lib.sh changed after pullgate unpacked it. Nothing was changed. Move the folder away, run pullgate recipe fetch https://github.com/code6x/sealtap/releases/download/v$new/sealtap_${new}_pullgate.tar.gz, then"
+done
+person bash "$t/look.sh"
+grep -q '^== ' /srv/work/seen && fail "pullgate took the changed folder, and the script ran"
+mv "$recipe" /srv/work/changed-recipe
+fake_gh on
+person bash "$t/look.sh"
+tail -n 1 /srv/work/seen | grep -q '^READY: ' || {
+	cat /srv/work/seen
+	fail "the first look does not say READY"
+}
+cat /srv/work/seen
+grep -q '^refused: \|stay paused\|systemctl restart' /srv/work/seen && fail "the first look shows a refusal, or says to do what the script does itself"
+[ "$(wc -l </srv/work/seen)" -lt 40 ] || fail "the first look is too long for a phone"
+for i in nodkey-broker nodkey-host; do grep -q "^  $i: " /srv/work/seen || fail "the first look does not show $i"; done
+unchanged "the first look"
+
+# --check changes nothing on the whole host. Nothing else may change it now.
+timers=$(systemctl list-units --plain --no-legend --state=active '*.timer' | awk '{ print $1 }')
+# shellcheck disable=SC2086 # the names of the timers
+systemctl stop $timers
+wait_for 60 sh -c '! systemctl is-active --quiet "pullgate-run@*.service" "pullgate-apply@*.service"' || fail "pullgate does not stop"
+files >/srv/files-before
+person "$recipe/move-host.sh" --check
+tail -n 1 /srv/work/seen | grep -q '^READY: ' || fail "--check: $(cat /srv/work/seen)"
+files >/srv/files-after
+diff /srv/files-before /srv/files-after || fail "--check changed something"
+[ "$(wc -l </srv/files-before)" -gt 1000 ] || fail "the list of the files is too short"
+# shellcheck disable=SC2086 # the names of the timers
+systemctl start $timers
+unchanged "--check"
+ok "--check says READY, before sealtap is installed, and no file and no unit of the host is another one after it"
+
+person "$recipe/move-host.sh" nodkey-broker other-host
 stopped "a wrong name" "there is no /etc/pullgate/other-host.toml. Nothing was changed."
-
+mv /etc/pullgate/nodkey-host.recipe /srv/work/
+person "$recipe/move-host.sh"
+stopped "an instance with no record" "nodkey-host has something of nodkey or sealtap in its config, but no record /etc/pullgate/nodkey-host.recipe of a recipe. Nothing was changed."
+mv /srv/work/nodkey-host.recipe /etc/pullgate/
 pullgate status nodkey-host --pause >/dev/null
-paste "$t/block.sh"
+person "$recipe/move-host.sh"
 stopped "a paused instance" "nodkey-host is paused. Nothing was changed."
 pullgate status nodkey-host --resume >/dev/null
 
-paste "$t/block.sh"
-grep -q 'gh attestation verify failed\|unsupported media type' /srv/work/paste || {
-	cat /srv/work/paste
-	fail "the real gh did not refuse the files that nobody signed"
-}
-stopped "a release that nobody signed" "sealtap $new is not installed; nodkey runs as before."
-[ ! -e /usr/local/bin/sealtap ] || fail "the block installed a program that nobody signed"
-[ ! -e "/opt/sealtap-ansible-$new" ] || fail "the block installed a role that nobody signed"
-none_paused || fail "the refused block paused an instance"
-
-# From here on, sealtap NEW and its role are there, put by hand: the block
-# keeps both.
-unpack "$t/dist/sealtap_${new}_ansible.tar.gz" "/opt/sealtap-ansible-$new"
-unpack "$t/dist/sealtap_${new}_linux_amd64.tar.gz" /srv/work/new
-install -o root -g root -m 0755 /srv/work/new/sealtap /usr/local/bin/sealtap
+# --check and the move name what stands in the way. The move gets sealtap
+# first, with the real download from the local server.
 install -d -m 0755 /etc/sealtap
 echo test >/etc/sealtap/other-file
-paste "$t/block.sh"
-stopped "a host that cannot be moved" "the move did not begin; nodkey runs as before, and pullgate too."
-none_paused || fail "the block left an instance paused, but the move did not begin"
+person "$recipe/move-host.sh" --check
+grep -q '^refused: .*/etc/sealtap' /srv/work/seen || fail "--check does not name /etc/sealtap: $(cat /srv/work/seen)"
+[ "$(grep -c '^refused: ' /srv/work/seen)" = 1 ] || fail "--check shows its own work as a refusal: $(cat /srv/work/seen)"
+stopped "a host that cannot be moved, at the first look" "sealtap setup move --check refuses this host. Nothing was changed."
+person bash "$t/move-now.sh"
+tail -n 1 /srv/work/seen | grep -q '^STOPPED: the move did not begin; nodkey runs as before, and pullgate too.' || {
+	cat /srv/work/seen
+	fail "it does not say that the move did not begin"
+}
+none_paused || fail "it left an instance paused, but the move did not begin"
+[ "$(sealtap version --offline)" = "sealtap $new" ] || fail "sealtap $new is not installed"
 rm -r /etc/sealtap
+rm /usr/local/bin/sealtap
+unchanged "a refused move"
+ok "it stops, and only installs sealtap, on a host that cannot be moved"
 
 # The connection dies: the shell of the person and all its children go.
 rm -f "$log"
-setsid bash "$t/block.sh" >/srv/work/paste 2>&1 </dev/null &
+setsid bash "$t/move-now.sh" >/srv/work/seen 2>&1 </dev/null &
 shell=$!
-wait_for 60 grep -q '^== 1' "$log" || fail "the block did not start"
+wait_for 60 grep -q '^== 1' "$log" || fail "the script did not start"
 kill -KILL "-$shell"
-idle && fail "the block died with its connection"
-paste "$t/block.sh"
-grep -q '^DONE\|^STOPPED' /srv/work/paste && fail "a second block ran next to the first one"
-tail -n 2 "$t/block.sh" | grep -q '^  tail -n +1 -f /root/sealtap-switch.log | sed' || fail "the last line of the block is another one"
-tail -n 1 "$t/block.sh" >/srv/work/see.sh
-paste /srv/work/see.sh
-cat /srv/work/paste
-grep -q "^DONE: this host runs sealtap $new" /srv/work/paste || fail "the block did not end with DONE"
-ok "the block goes on when the connection dies, a second one does not start next to it, and it ends with DONE"
+idle && fail "the script died with its connection"
+person "$recipe/move-host.sh" --check
+tail -n 1 /srv/work/seen | grep -q '^STOPPED: the move runs now, as the unit sealtap-move-host.' || fail "--check next to the move: $(cat /srv/work/seen)"
+person bash "$t/move-now.sh"
+cat /srv/work/seen
+head -n 1 /srv/work/seen | grep -q '^The move runs already, as the unit sealtap-move-host.' || fail "a second run does not show the first one"
+tail -n 1 /srv/work/seen | grep -q "^DONE: this host runs sealtap $new" || fail "it did not end with DONE"
+[ "$(grep -c '^== 1' /srv/work/seen)" = 1 ] || fail "a second move ran next to the first one"
+ok "it goes on when the connection dies, the same command shows the rest, and it ends with DONE"
 
 moved() {
 	[ "$(readlink /usr/local/bin/nodkey)" = sealtap ] || fail "the program nodkey is not the link"
@@ -266,7 +332,7 @@ moved() {
 		grep -q "/usr/local/lib/pullgate/recipes/code6x/sealtap/$new/" "/etc/pullgate/$1.toml" || fail "$1 does not run the scripts of sealtap $new"
 		grep -q "code6x/nodkey" "/etc/pullgate/$1.toml" && fail "$1 still names the recipe of nodkey"
 		grep -q "/srv/git/$3.git" "/etc/pullgate/$1.toml" || fail "$1 has another repo"
-		[ ! -e "/etc/pullgate/$2.toml" ] || fail "the block made a new instance $2"
+		[ ! -e "/etc/pullgate/$2.toml" ] || fail "the move made a new instance $2"
 	done
 	pullgate doctor >/srv/work/doctor 2>&1 || {
 		cat /srv/work/doctor
@@ -274,11 +340,14 @@ moved() {
 	}
 }
 moved
-paste "$t/block.sh"
-tail -n 1 /srv/work/paste | grep -q '^DONE: this host was moved before. Nothing was changed.' || {
-	cat /srv/work/paste
-	fail "the block does something on a host that is moved"
-}
+for command in "$t/look.sh" "$t/move-now.sh"; do
+	person bash "$command"
+	tail -n 1 /srv/work/seen | grep -q '^DONE: this host was moved before. Nothing was changed.' || {
+		cat /srv/work/seen
+		fail "it does something on a host that is moved"
+	}
+done
+fake_gh off
 ok "both instances kept their names and repos, and run the recipe of sealtap $new"
 
 # --- A commit of each repo after the move.
@@ -313,7 +382,7 @@ before=$(broker_pid sealtap)
 sed -i "s/^nodkey_version: .*/nodkey_version: \"$new\"/" /srv/src/host-data/host.yml
 commit host-data "sealtap $new"
 apply_tip nodkey-host host-data "the host commit with nodkey_version $new, with the old key names,"
-# The block moves the host without the role, so the first run of the role
+# The script moves the host without the role, so the first run of the role
 # removes the folder of the old one, and nothing else.
 if [ -e /var/lib/nodkey-ansible ] || ! journalctl --no-pager | grep -E 'localhost +: ok=[0-9]+ ' | tail -n 1 | grep -q ' changed=1 '; then
 	journalctl --no-pager | grep -E 'TASK \[|changed: \[|localhost +: ok=' | grep -B1 'changed: \[\|ok=' | tail -n 20
@@ -343,33 +412,36 @@ commit host-data "nodkey $last again"
 apply_tip nodkey-host host-data "the host commit with nodkey $last after the way back"
 playbook_same || fail "the playbook changed something after the way back"
 
-# --- Once more, and every process of the block is killed in the middle, as
+# --- Once more, and every process of the script is killed in the middle, as
 # when the machine stops: first in the move, then with the new recipe. A
-# person pastes it again each time.
-# The first paste finds what a stop just before the move leaves: both
-# instances paused, with the mark of the block.
-[ ! -e /root/sealtap-switch.paused ] || fail "the mark of the block is still there after the way back"
-touch /root/sealtap-switch.paused
+# person runs it again each time.
+# The first run finds what a stop just before the move leaves: both
+# instances paused, with the mark of the script.
+[ ! -e /root/sealtap-move-host.paused ] || fail "the mark of the script is still there after the way back"
+touch /root/sealtap-move-host.paused
+fake_gh on
 for i in nodkey-broker nodkey-host; do pullgate status "$i" --pause >/dev/null; done
 for step in 2 3; do
 	rm -f "$log"
-	bash "$t/block.sh" >/srv/work/paste 2>&1 </dev/null &
+	bash "$t/move-now.sh" >/srv/work/seen 2>&1 </dev/null &
 	shell=$!
-	wait_for 300 grep -q "^== $step" "$log" || fail "the block did not come to step $step"
+	wait_for 300 grep -q "^== $step" "$log" || fail "the script did not come to step $step"
 	[ "$step" = 3 ] || wait_for 60 test -e /var/lib/sealtap-move/state.json || fail "the move did not begin"
-	systemctl kill --signal=KILL sealtap-switch.service
-	kill "$shell" 2>/dev/null || :
-	wait_for 20 idle || fail "the block still runs"
-	grep -q '^DONE' "$log" && fail "the block was done before the kill in step $step"
+	systemctl kill --signal=KILL sealtap-move-host.service
+	wait "$shell" && fail "the person sees no fault after a kill in step $step"
+	wait_for 20 idle || fail "the script still runs"
+	grep -q '^DONE' "$log" && fail "the script was done before the kill in step $step"
+	tail -n 1 /srv/work/seen | grep -q '^STOPPED: the run ended in the middle' || fail "after a kill, the person sees: $(tail -n 3 /srv/work/seen)"
 	none_paused && fail "no instance is paused after a kill in step $step"
 done
-paste "$t/block.sh"
-grep -q "^DONE: this host runs sealtap $new" /srv/work/paste || {
-	cat /srv/work/paste
-	fail "the block did not go on after a kill in the middle"
+person bash "$t/move-now.sh"
+grep -q "^DONE: this host runs sealtap $new" /srv/work/seen || {
+	cat /srv/work/seen
+	fail "it did not go on after a kill in the middle"
 }
+fake_gh off
 moved
-ok "a block that was killed in the move, and again in the switch of the recipe, ends with DONE when it is pasted again"
+ok "a run that was killed in the move, and again in the switch of the recipe, ends with DONE when it runs again"
 sed -i -e "s/^nodkey_version: .*/sealtap_version: \"$new\"/" -e 's/^nodkey_/sealtap_/' /srv/src/host-data/host.yml
 commit host-data "sealtap $new, with the new key names"
 apply_tip nodkey-host host-data "the host commit with the new key names"
