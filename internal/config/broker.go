@@ -20,6 +20,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/code6x/nodkey/internal/pause"
 )
 
 // Limits of the [telegram] timeouts.
@@ -1663,6 +1665,19 @@ func (b *Broker) CheckFilesAs(self uint32, skip func(path string) bool) error {
 		if audit != nil && os.SameFile(c.fi, audit) {
 			return fmt.Errorf("config %s: audit_log: is the same file as %s; the audit log must be a file of its own",
 				b.Path, c.where)
+		}
+	}
+	// /pause and /resume write and remove these files.
+	for _, path := range pause.Paths(b.AuditLog) {
+		fi, err := os.Lstat(path)
+		if err != nil {
+			continue
+		}
+		for _, c := range checked {
+			if os.SameFile(c.fi, fi) {
+				return fmt.Errorf("config %s: %s: is the file %s, which the broker uses for its pause (DESIGN.md section 8, "+
+					"\"The pause\"); give the file another name", b.Path, c.where, path)
+			}
 		}
 	}
 	return nil

@@ -841,6 +841,14 @@ approver, only the first of `user_ids` gets the button: it ends the grants
 of every block, and another approver may Revoke only those of their own
 blocks. The others get the list without the button.
 
+The answer to `/resume` (section 8, "The pause") has one **▶️ Resume**
+button. Its data is `u:` and a random value of 16 bytes. It has the same
+checks as Revoke all: from the first approver, in the private chat, on
+the newest answer to `/resume`, with that value, once. A `/pause` ends the
+button of an earlier answer, so an old button never ends a new pause. A
+tap on an answer that someone else changed (an edit date, or other
+buttons) does not resume, uses up the button, and gives an alert.
+
 A notice of a "never ask" use (section 12) has no buttons and no expiry.
 A notice of a use of a scheduled grant is the same, with the second line
 `allowed by a scheduled grant, without a tap`. It goes to the notice chat
@@ -1314,10 +1322,13 @@ Not masked, for example:
   A non-empty reply that leaves the offset unchanged gets the same
   growing wait as a network error.
 - The broker asks only for `callback_query` and `message` updates. A
-  `message` is read only for two commands. Each is the text alone, such as
+  `message` is read only for four commands. Each is the text alone, such as
   `/grants`, or `/grants@` and a name, with no space inside, in the
   private chat with the person who sent it, and the answer goes to that
-  chat. `/grants` (section 8) counts only from an approver, with at most
+  chat. `/pause` and `/resume` (section 8, "The pause") count only from
+  an approver. A person who needs `/pause` is in a hurry, so it counts in
+  any case and with any text after it, and no limit drops it; only its
+  answers, with those to `/resume`, are at most 10 in any 60 seconds. `/grants` (section 8) counts only from an approver, with at most
   3 answers to each approver in any 60 seconds. `/id` counts from any
   person, not from a bot: the answer is that person's own Telegram user
   ID and nothing about the bot. All people together get at most 3 answers
@@ -1880,6 +1891,8 @@ expires 12:01:30 (89 s)
 - **Limits.** The message counts as one in the limits of section 8. So a
   client can ask for up to 5 times as many logins in a minute as without
   the key, each of them on the phone.
+- **A pause** (section 8, "The pause") denies every login of the list, also
+  while the list is still open.
 - **Audit.** Each login has its own `request` entry, with the text of the
   whole message, and its own `decision` and `signed` entries. The buttons
   carry an ID of the message, which is not in these entries; the
@@ -1990,6 +2003,10 @@ nothing. What differs:
   standing grant (section 8) are Telegram only. So a config with
   `[ntfy]` and `[standing]` does not load: without the alarm, nobody
   would see a misused grant.
+- **No pause on ntfy.** ntfy has no `/pause` and no `/resume` (section 8,
+  "The pause"): use `nodkey revoke --all`, or stop the broker. A broker
+  that was paused with Telegram stays paused when its config changes to
+  ntfy. To end the pause, put `[telegram]` back.
 
 ## 8. Rules and grants
 
@@ -2832,6 +2849,76 @@ can use the grant first. The real job then finds an old token and fails,
 and the alarm comes. Run the job as its own system user (see
 `docs/setup.md`). See T36 in THREAT-MODEL.md.
 
+### The pause
+
+*(Built: `internal/broker/pause.go`, `internal/pause`.)* The pause is the
+kill switch on the phone (Telegram only). An approver who sees something
+wrong sends **`/pause`** to the bot, and gets the broker host to hand out
+nothing more:
+
+- **At once.** `/pause` needs no second step. Every approver of
+  `user_ids` may send it, in their private chat with the bot: it only
+  takes rights away. It ends every grant, also those of other approvers'
+  blocks.
+- **Everything stops.** The broker denies each request that waits for a
+  tap or for a place (cause `paused`), ends every grant as `nodkey revoke
+  --all` does, and refuses every new request before it reads it, with
+  `423`. That holds for "never ask" rules, for tokens of standing grants
+  and for the list of keys too. An approval message that is being sent is
+  stopped, no new one goes out, and no request waits.
+  A request from before the pause gets nothing when the pause comes before
+  its answer starts, also when the pause has ended by then: a value that
+  the broker fetched is dropped, and no grant starts. A login from before the pause gives no TOTP code after
+  it.
+- **It stays.** The pause is a small file next to the audit log, with
+  `.paused` after its name (`audit.jsonl.paused`): the time and the user
+  ID. While it is there, the broker is paused, also after a restart, a
+  crash or an update. A file that the broker cannot read is a pause too.
+  When the broker cannot tell at its start whether the file is there, it is
+  paused, and the next `/pause` writes the file. A config where a file of
+  the broker, such as a key, has the name of the pause file or that name
+  with `.new` does not load.
+  At a start while paused the broker opens no grant from the log, and
+  sends an alert that it is still paused.
+- **Only the first approver ends it**, in two steps: `/resume`, then a tap
+  on the **▶️ Resume** button of the answer (section 7). No request and no
+  grant from before comes back. "Never ask" rules work again.
+- **Everyone is told.** Each approver gets an alert at the pause and at
+  its end, with the time, and the name of who did it when there is more
+  than one approver. The alert says how many requests and grants ended. `/grants`, `nodkey doctor
+  broker`, `reload-status.json` (`paused`, `paused_since`) and `nodkey
+  doctor` on a client show the pause. A client says `denied: an approver
+  paused the broker, which ended this request`, with how the pause ends,
+  and exits with 77.
+- **The log.** `requests_paused` and then `grants_reset` with cause
+  `revoked`; at the end `requests_resumed`. The entry comes before the
+  first request is taken. A refused request for a secret, a login or a
+  grant gets a `denied` entry with cause `paused`, at most 20 of them in a
+  minute for each client, as a request over a limit (section 9). A
+  `denied` entry with this cause can follow a `secret_sent`, `signed` or
+  `grant_started` entry of the same request: the pause came while that entry was written,
+  and nothing was sent.
+- **When something fails, it is paused.** The first step is in memory, so
+  a full disk does not stop a pause. The file comes next, before the
+  entries, so a crash between them does not lose the pause: then the log
+  has no `requests_paused` entry, and the file still says who paused.
+  While the audit log cannot be written, the answer to a request is `503`
+  and not `423`. When the file cannot be written, the
+  alert says that a restart would end the pause, and what to do; `nodkey
+  doctor broker` reads only the file, so it does not show such a pause. When the
+  entry of the end or the removal of the file fails, the broker stays
+  paused and the phone says so.
+
+What it does not do: a value that a client already has stays there, and
+an SSH login that is open stays open. It needs Telegram: without a
+connection, `/pause` arrives late, so stop the broker on its host. The
+file belongs to the audit log: a config with another `audit_log` starts
+without the pause. A nodkey from before the pause does not know the file,
+so do not go back to an older version while paused. After a pause that has
+ended, an older version cannot read its entries: it opens no grant from
+before, and gives an alarm. See T60 in
+THREAT-MODEL.md.
+
 ## 9. Audit log
 
 - One file, JSON Lines: one entry per line. The broker opens it once, at
@@ -2855,7 +2942,8 @@ and the alarm comes. Run the job as its own system user (see
   request is denied.
 - Events: `broker_started`, `config_reloaded`, `request`, `first_tap`, `approval`, `decision`, `grant_used`,
   `grant_started`, `grant_ended`, `grant_alarm`, `secret_sent`, `signed`, `denied`, `foreign_tap`, `error`,
-  `log_recovered`, `grants_reset`, `broker_stopped`. Each event about a request holds the
+  `log_recovered`, `grants_reset`, `requests_paused`, `requests_resumed`,
+  `broker_stopped`. Each event about a request holds the
   request ID, the client, the names, the verified host if any, and the
   claimed command and reason (masked as in section 7).
 - The `request` entry holds the exact message text the approver saw. The
@@ -2933,6 +3021,7 @@ The fields of each event, after `seq`, `time`, `event` and `prev`:
 | `broker_started` | `version` |
 | `broker_stopped` | none |
 | `grants_reset` | `cause`: why the broker refused to rebuild grants (`chain`, `head`, `clock`, `format`, or `broken`: a write to the log failed in the run before), or `revoked`: the person ended every grant (section 8, "Emergency stop"). Entries before it never make a grant again |
+| `requests_paused`, `requests_resumed` | `user_id`: the approver who paused the broker, or ended the pause (section 8, "The pause") |
 | `config_reloaded` | `config_sha256`: the SHA-256 of the new config file, in hex; `grants_ended`: how many grants the reload ended, of every kind (section 14, "Reload") |
 | `request` | the request fields; `message`: the exact text the approver saw, if a message was sent |
 | `decision` | the request fields; `user_id`: the Telegram user that answered, or 0 with ntfy; `message_id`: the message of the request (for a request in parts, only in the entry of part 1). A rebuilt grant uses it for its Revoke button (section 8, "Revoke on the phone"). It is text, as the approver names the message (for Telegram the chat and the message number, `CHAT:NUMBER`), not the number of `foreign_tap`; `channel`: only with ntfy, `ntfy:` and the answer topic, such as `ntfy:nodkey-answers`; `answer`: `approve_once`, `approve_window`, `deny` or `renew`; `window_minutes` for `approve_window`; `chat_id`: only for an answer in a group chat of a block (section 7, "A group chat for a block"), the ID of that supergroup; `token_hash`: for an approved standing request (`approve_once`), the hash of its first token (in the entry of each part, for a request in parts); a `renew` has none, because the new grant keeps the token of the grant in `renew_of`; `scope_sha256`: on the `approve_once` of a `preapprove` or `standing` request and on a `renew`, the digest of what the names of the grant mean (section 8, "Grants after a restart"); not for a login pre-approval; for `renew`, the fields of the new standing grant (a new `request_id` and `grant_id`, `not_before` the time of the tap) and `renew_of`, the ID of the grant it renews. For a request in parts (section 7, "Approvers of a block"): one entry for each part that was approved, and one for the Deny that decided it, each with `part` (from 1) and `parts` (the number of parts), and the secrets and `access` of its part only; the approvals of the parts are written also when the request then expired or ended in another way. For an approval of a request or a part that needs more than one approval (section 7, "N of M approvals"): `required_approvals`, the N, and `approved_by`, the user ID of every approver who approved, in order; `user_id` is the last of them, and `answer` and `window_minutes` are what all of them give |
@@ -2943,7 +3032,7 @@ The fields of each event, after `seq`, `time`, `event` and `prev`:
 | `grant_ended` | the request fields of the `preapprove` request that made the grant, with its `grant_id`; `cause`: `used_up`, `ended`, `cancelled`, `denied`, `revoked`, `stopped`, `alarm`, `renewed` or `config_changed`; `uses_left`; for `revoked` on Telegram, `user_id`: the approver who tapped Revoke, and `chat_id` when the tap was in a group chat of a block (section 7, "A group chat for a block") |
 | `grant_alarm` | the request fields; `grant_id` (none for an unknown token); `cause`: `old_token`, `over_uses`, `outside_window`, `unknown_token` or `missed_window` |
 | `secret_sent`, `signed` | the request fields; `grant_id` for a use of a scheduled or standing grant of `nodkey preapprove` |
-| `denied` | the request fields; `cause`: `approver`, `expired`, `cancelled`, `not_allowed`, `limit`, `error`, `no_tap` (a website login with the no-tap header that nothing covered, section 21.10), or `config_changed` (a reload changed the approvers of a row of the request while it waited, section 14 "Reload") |
+| `denied` | the request fields; `cause`: `approver`, `expired`, `cancelled`, `not_allowed`, `limit`, `error`, `no_tap` (a website login with the no-tap header that nothing covered, section 21.10), or `config_changed` (a reload changed the approvers of a row of the request while it waited, section 14 "Reload"), or `paused` (section 8, "The pause") |
 | `foreign_tap` | Telegram only. `user_id`, `chat_id`, `message_id`, `data`: the button data, at most 64 bytes, and `cause`: why it did not count (section 7). Causes `bot` and `forwarded_message`: a tap from a bot, or on a forwarded message (section 7, "A group chat for a block"). For a tap that the core refused on one part of a request (cause `not_approver`: an approver of the broker but not of the part's rows; or `not_allowed`: a second Approve on a part that is approved): `client`, `access` (the blocks of the part, joined with `,`) and `part` (from 1, or none for a request in one part). An entry with cause `edited_message` can belong to a Deny that counted: its `data` is `d:` and the request ID, and that request has a `decision` entry with `deny`. With `merge_ssh_logins`, that ID belongs to the message, not to one login: find the logins by `message_id` |
 | `error` | the request fields, if the failure is about one request; `code`: `store_failed`, `sign_failed`, `approver_failed` or `poll_conflict`; `user_id` with `approver_failed` when the message of the request did not reach one approver of `user_ids`, while it reached another (section 7, "More than one approver") |
 | `log_recovered` | `torn_length` and `torn_sha256`: the length and the SHA-256 of the torn line |
@@ -3026,8 +3115,8 @@ when it came inside the core, such as in the approver. A list of keys
 (`/v1/keys`) is not a request for a secret or a signature, so it has no
 entry.
 
-A client can send requests that a limit denies, or that come after the
-approver stopped, as fast as it wants: they cost it nothing. So the broker
+A client can send requests that a limit or a pause denies, or that come
+after the approver stopped, as fast as it wants: they cost it nothing. So the broker
 writes the entries of at most 20 such requests of one client in a minute,
 and only counts the others; the count goes to its log. Every other
 request has its entries.
@@ -3410,6 +3499,8 @@ a path, a query, `OPTIONS *` or `PRI *` gets 404. The types are in
     limits of notices of "never ask" uses (sections 7 and 8), more than
     32 requests of this client in progress, or a wait of more than
     10 seconds for a place to read the body.
+  - `423`: an approver paused the broker (section 8, "The pause"). The
+    answer comes at once, before the broker reads the request.
   - `503`: the broker could not finish: the approver, a store, the
     signature or the audit log failed, or the broker is starting or
     stopping. A request that is still in progress when the broker stops
@@ -4959,7 +5050,7 @@ calls no Telegram.
 | 126 | the command was found but cannot be run |
 | 127 | the command was not found |
 
-`nodkey run` exits with 77 when the broker answers `403` or `429`. It
+`nodkey run` exits with 77 when the broker answers `403`, `423` or `429`. It
 exits with 69 when it cannot reach the broker, and for every other answer
 that is not `200`, such as `503` or a redirect (section 10). It never
 tries again. More cases:
@@ -5026,8 +5117,8 @@ print one warning about the version of the broker (section 10).
 | 69 | the broker cannot be reached |
 | 77 | denied, expired or not allowed |
 
-It reads the broker's answers as `nodkey run` does: 77 for `403` and
-`429` (a `403` with no prompt before it says `denied by a rule`, section
+It reads the broker's answers as `nodkey run` does: 77 for `403`, `423`
+and `429` (a `403` with no prompt before it says `denied by a rule`, section
 13), and 69 for every other answer that is not `200`, and when the
 config, the TLS key or the deadline fails. It also exits with 69 for a
 `200` that is not a valid answer, or whose `minutes` is not 1 to the
@@ -5256,8 +5347,9 @@ Unix socket until `SIGINT` or `SIGTERM` (section 6). It holds no SSH key.
   that waits for the person (`nodkey: waiting for approval (request
   k3f9)`), and one line about each request that it refused or that
   failed, such as `nodkey: no signature (request k3f9): denied`, with the
-  same texts as `nodkey run`: `denied` for `403`, and `denied by a limit
-  of the broker` for `429`. It also prints a warning about the version of
+  same texts as `nodkey run`: `denied` for `403`, `denied by a limit
+  of the broker` for `429`, and that an approver paused the broker for
+  `423`. It also prints a warning about the version of
   the broker, once for each version that the broker sends (section 10).
   A line holds only fixed text, numbers, release versions, the short
   code, the broker's address, the socket's path and errors of the
@@ -5292,7 +5384,8 @@ secret value. It runs these checks, in this order:
    path, and what chose it: `(chosen by --config)` or `(chosen by
    NODKEY_CONFIG)`. For the default file, it is only the path, as before.
 3. `broker`: the call to the broker, which is the key list of `nodkey
-   ssh-agent`. It needs no tap on the phone.
+   ssh-agent`. It needs no tap on the phone. While the broker is paused
+   (section 8, "The pause") it fails and says so.
 4. `broker version`: the version of the broker, from that call.
 5. `ssh`: `ssh -V` runs, and the version is OpenSSH 8.9 or newer.
 6. `ssh agent`: `SSH_AUTH_SOCK` is set and names a socket.
@@ -5326,6 +5419,8 @@ Its checks, in this order:
 8. `service`: whether the service runs. If not, it shows the last error
    lines of the service in the journal since the boot: at most 5 lines of
    at most 300 bytes, with each byte that is not printable shown as `?`.
+9. `pause`: no approver paused the broker (section 8, "The pause"). While
+   it is paused, the check fails, with the time and how to end the pause.
 
 It runs `systemctl` and `journalctl` from `/usr/bin:/bin:/usr/sbin:/sbin`,
 never from the `PATH` of root's shell. In the text form, each control or
@@ -5333,7 +5428,7 @@ format character of a detail or of what is wrong is shown as `?`.
 
 A check is skipped when a check that it needs failed: on a client, `broker`
 needs `config`, and `broker version` needs `broker`; on the broker host,
-`unit` needs `config`, and `files` needs `unit`. The other checks need
+`unit` and `pause` need `config`, and `files` needs `unit`. The other checks need
 nothing.
 
 Each line of the text form is `ok   NAME: detail`, `skip NAME: needs
@@ -6997,7 +7092,8 @@ the fetch happens at the pre-approval, which has no short limit:
 ### 21.8 Audit events
 
 *(Built.)* New events: `login_list` (client, collection section, page
-origin, the number of items; or the `cause` of a refused list), `login_totp` (client, section, item ID,
+origin, the number of items; or the `cause` of a refused list, such as
+`paused`), `login_totp` (client, section, item ID,
 page origin, the decision and why), the request events of section 9 with
 the kind `web_login` and the subject fields `logins`, `item` and
 `origin`, and the `preapprove` events of section 9 with these subject

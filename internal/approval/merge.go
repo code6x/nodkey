@@ -76,6 +76,21 @@ func (p *pending) mayMerge() bool {
 		units(p.claim.Command) <= MaxMergedClaim && units(p.claim.Reason) <= MaxMergedClaim
 }
 
+// count is how many requests of clients p stands for: 1, or the logins of a
+// merged request that still wait. Core.mu must be held.
+func (p *pending) count() int {
+	if p.merged == nil {
+		return 1
+	}
+	n := 0
+	for _, m := range p.merged.members {
+		if m.state != stateDone {
+			n++
+		}
+	}
+	return n
+}
+
 // merge puts p in the merged request that is open for its client and key,
 // or in a new one. When it cannot make one, it returns false, and p gets a
 // message of its own. Core.mu must be held.

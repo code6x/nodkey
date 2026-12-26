@@ -105,7 +105,8 @@ var bodyWait = 10 * time.Second
 const (
 	// refusedEntriesPerMinute is the most refused requests of one client
 	// whose audit entries the broker writes in a minute: requests denied
-	// for a limit, and requests refused after the approver stopped.
+	// for a limit or by a pause, and requests refused after the approver
+	// stopped.
 	refusedEntriesPerMinute = 20
 	// refusedLinesPerMinute is the most log lines in a minute about
 	// requests that a check refused, for all clients together: SSH logins,
@@ -175,6 +176,10 @@ type Parts struct {
 	// that each client sends (version.go). Without a valid version, it
 	// sends none and compares nothing.
 	Version string
+	// PauseFile is the path of the pause file (package pause). While it is
+	// there, New makes a paused Service. "" is a Service that cannot be
+	// paused, such as the one of nodkey try.
+	PauseFile string
 }
 
 // Service answers the requests of the clients. Make it with New, pass it
@@ -243,6 +248,9 @@ type Service struct {
 	// nil for none (SetSecurity). The handler reads it without mu.
 	security atomic.Pointer[securityInfo]
 
+	// pause is the pause of the requests (pause.go).
+	pause pauseState
+
 	// logins holds the lists and the TOTP tickets of website logins.
 	logins loginState
 
@@ -308,6 +316,7 @@ func New(p Parts) (*Service, error) {
 	if version.Valid(p.Version) {
 		s.version = p.Version
 	}
+	s.pause.init(p.PauseFile)
 	s.cur.Store(&view{cfg: cfg, keys: maps.Clone(p.Keys), keysOf: keysOf})
 	s.addClients(cfg)
 	s.refusedLines = newRateLimit(refusedLinesPerMinute, func(n int) {
@@ -488,6 +497,10 @@ func (s *Service) Run(ctx context.Context, core *approval.Core, alert AlertFunc,
 		}
 		return nil
 	})
+	if st, paused := s.Paused(); paused {
+		// The start opened no grant again; if one is open, it ends now.
+		core.Pause(st.By)
+	}
 	err := core.Run(ctx)
 	s.coreStopped.Store(true) // first: deny every request from now on
 	s.forgetLogins()

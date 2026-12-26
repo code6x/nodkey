@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -391,6 +392,37 @@ func TestStartAlertsAtTheSameTime(t *testing.T) {
 		}
 		if strings.Contains(log, "tries again") || !strings.Contains(log, `they are lost" lost=3`) {
 			t.Errorf("want no try again, and a line that says that three alerts are lost; the log:\n%s", log)
+		}
+	})
+}
+
+// TestStartAlertOfAnEndedPause: the first try of the alert "still paused"
+// fails, and an approver resumes before the next try. The alert is not
+// sent any more, and the other alerts go out.
+func TestStartAlertOfAnEndedPause(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var logs bytes.Buffer
+		var paused atomic.Bool
+		paused.Store(true)
+		b := &brokerParts{log: broker.NewLogger(&logs), alerts: slices.Clone(startAlerts),
+			pausedAlert: startAlerts[1], stillPaused: paused.Load}
+		var mu sync.Mutex
+		tries := make(map[string]int)
+		b.sendAlerts(func(_ context.Context, msg string) error {
+			mu.Lock()
+			defer mu.Unlock()
+			if tries[msg]++; tries[msg] == 1 {
+				return errors.New("made-up: no connection")
+			}
+			return nil
+		})
+		synctest.Wait()
+		paused.Store(false)
+		<-b.alertsDone
+		mu.Lock()
+		defer mu.Unlock()
+		if tries[startAlerts[0]] != 2 || tries[startAlerts[1]] != 1 || tries[startAlerts[2]] != 2 {
+			t.Errorf("tries %v, want 2, 1 and 2", tries)
 		}
 	})
 }

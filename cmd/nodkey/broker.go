@@ -27,6 +27,7 @@ import (
 	"github.com/code6x/nodkey/internal/broker"
 	"github.com/code6x/nodkey/internal/config"
 	"github.com/code6x/nodkey/internal/ntfy"
+	"github.com/code6x/nodkey/internal/pause"
 	"github.com/code6x/nodkey/internal/release"
 	"github.com/code6x/nodkey/internal/store"
 	"github.com/code6x/nodkey/internal/telegram"
@@ -315,6 +316,10 @@ type brokerParts struct {
 	// alerts are the alert messages that wait until the approver can send
 	// them: a torn line in the audit log, and stores that did not start.
 	alerts []string
+	// pausedAlert is the one of alerts that says that the broker is still
+	// paused, or "". While stillPaused reports false, it is not sent.
+	pausedAlert string
+	stillPaused func() bool
 	// alertsDone is closed when each alert went out, or its sender gave
 	// up because the stop began. stop closes alertsStop when it begins;
 	// the senders of the alerts read it.
@@ -429,16 +434,14 @@ func (b *brokerParts) start(ctx context.Context, path string) error {
 	}
 
 	svc, err := broker.New(broker.Parts{Config: cfg, Audit: l, Stores: b.stores, Keys: keys, Logger: b.log,
-		Version: version})
+		Version: version, PauseFile: pause.Path(cfg.AuditLog)})
 	if err != nil {
 		return err
 	}
 	b.svc = svc
 	// The approval core takes the approver, so the channel (Telegram or
 	// ntfy) comes first.
-	ch, err := newChannel(cfg, b.log, svc.ForeignTap, func() (int, error) {
-		return svc.RevokeAll("the Revoke all button in Telegram")
-	})
+	ch, err := newChannel(cfg, b.log, svc)
 	if err != nil {
 		return err
 	}
@@ -450,7 +453,8 @@ func (b *brokerParts) start(ctx context.Context, path string) error {
 	}
 	// The grants from before open again from the log, before the core
 	// runs and before anything can ask (DESIGN.md section 8).
-	rs := restoreGrants(core, cfg.AuditLog, time.Now())
+	_, isPaused := svc.Paused()
+	rs := restoreGrants(core, cfg.AuditLog, time.Now(), isPaused)
 	if rs.err != nil {
 		b.log.Warn("nodkey broker: ALERT: no grant from before is open again", slog.String("cause", string(rs.cause)),
 			slog.String("error", rs.err.Error()))
@@ -497,6 +501,11 @@ func (b *brokerParts) start(ctx context.Context, path string) error {
 	}
 	if msg := rs.notice(); msg != "" {
 		b.alerts = append(b.alerts, msg)
+	}
+	if msg := svc.PausedNotice(); msg != "" {
+		b.log.Warn("nodkey broker: the broker is paused, as an approver asked before this start; it refuses every request")
+		b.alerts, b.pausedAlert = append(b.alerts, msg), msg
+		b.stillPaused = func() bool { _, on := svc.Paused(); return on }
 	}
 	b.started = true
 	b.startRun(core)
@@ -737,11 +746,14 @@ func (b *brokerParts) sendAlerts(send broker.AlertFunc) {
 }
 
 // sendAlert tries to send msg, the alert with the number n, until it is
-// out, and reports true. After the stop began, it makes no new try, and
-// reports false.
+// out, and reports true. The alert of a pause that has ended is not sent.
+// After the stop began, it makes no new try, and reports false.
 func (b *brokerParts) sendAlert(send broker.AlertFunc, n int, msg string) bool {
 	wait := alertFirstWait
 	for try := 1; ; try++ {
+		if msg == b.pausedAlert && b.stillPaused != nil && !b.stillPaused() {
+			return true // resumed since: the alert would be wrong
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), alertTimeout)
 		err := send(ctx, msg)
 		cancel()
@@ -795,6 +807,8 @@ func (b *brokerParts) wait(ctx context.Context) bool {
 			b.reload(ctx, b.path)
 		case <-b.usr1:
 			b.revokeAll()
+		case <-b.svc.PauseChanged():
+			b.writeReloadStatus(b.status)
 		case <-ctx.Done():
 			b.log.Info("nodkey broker: stopping, as a signal asked")
 			return true
