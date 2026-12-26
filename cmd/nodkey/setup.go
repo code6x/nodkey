@@ -27,6 +27,7 @@ import (
 
 const setupUsage = `Usage: nodkey setup broker [--replace-unit]
        nodkey setup broker --check
+       nodkey setup key NAME
 
 Set up the broker host (docs/setup.md, sections 2 to 10). Run it as root
 on the broker host, on its console or from a trusted computer. It makes
@@ -43,6 +44,10 @@ what is missing, then says what is still to do:
     Telegram user ID, from a code that you send to the bot; and the first
     /etc/nodkey/broker.toml, with what is still to add
   - the systemd unit of this version, with a line for each credential
+  - on a terminal, with nftables and no ufw or firewalld: firewall rules
+    that let only the agent machines reach the port of the broker, and the
+    unit nodkey-firewall.service, which loads them at boot. It shows the
+    rules and asks for a yes. It never changes other rules
 
 It never replaces a key, a credential, the config or a folder that is
 there. You can stop it at any time and run it again: it goes on with what
@@ -58,6 +63,14 @@ To see that a credential opens on this machine, it runs systemd-creds
 decrypt, and keeps the value in memory only for that moment. It never
 prints a value: only the length, and the pin of the TLS key, which is
 public.
+
+nodkey setup key NAME, as root on the broker host, makes a new SSH key of
+the broker (docs/setup.md, section 6): an Ed25519 key, straight into the
+encrypted credential ssh-NAME. It writes /etc/nodkey/ssh-NAME.pub, adds the
+credential to the unit, and prints the public key, its fingerprint and the
+[key.NAME] section to add to the config. It never replaces a key: a second
+run changes nothing and prints the public key again. It does not change the
+config and does not restart the broker: it prints the commands.
 
 The exit code is 0 when the setup did its part, also when steps are left
 for you. With --check it is 0 when every step is done that is not
@@ -79,6 +92,9 @@ func realSetupEnv() setupEnv {
 // runSetup runs nodkey setup with args (after "setup") and returns the
 // exit code.
 func runSetup(args []string, stdout, stderr io.Writer, env setupEnv) int {
+	if len(args) > 0 && args[0] == "key" {
+		return runSetupKey(args[1:], stdout, stderr, env)
+	}
 	name := "setup"
 	if len(args) > 0 && args[0] == "broker" {
 		name, args = "setup broker", args[1:]
@@ -99,9 +115,9 @@ func runSetup(args []string, stdout, stderr io.Writer, env setupEnv) int {
 	}
 	switch {
 	case name == "setup" && fs.NArg() > 0:
-		return usageFail(stderr, name, fmt.Sprintf("unknown setup %.64q; give broker", fs.Arg(0)))
+		return usageFail(stderr, name, fmt.Sprintf("unknown setup %.64q; give broker or key", fs.Arg(0)))
 	case name == "setup":
-		return usageFail(stderr, name, "give broker")
+		return usageFail(stderr, name, "give broker or key")
 	case fs.NArg() > 0:
 		return usageFail(stderr, name, fmt.Sprintf("unexpected argument %.64q", fs.Arg(0)))
 	case check && opts.ReplaceUnit:
@@ -154,6 +170,42 @@ func runSetup(args []string, stdout, stderr io.Writer, env setupEnv) int {
 	}
 	return exitOK
 }
+
+// runSetupKey runs nodkey setup key with args (after "key") and returns the
+// exit code.
+func runSetupKey(args []string, stdout, stderr io.Writer, env setupEnv) int {
+	const name = "setup key"
+	fs := flag.NewFlagSet("nodkey "+name, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			_, _ = io.WriteString(stderr, setupUsage)
+		}
+		return parseErrorCode(stderr, name, err)
+	}
+	if fs.NArg() != 1 {
+		return usageFail(stderr, name, "give one NAME, such as deploy")
+	}
+	if err := config.CheckKeyName(fs.Arg(0)); err != nil {
+		return usageFail(stderr, name, "NAME must be a name that the config takes for [key.NAME]: "+err.Error())
+	}
+	if env.uid != 0 {
+		return fail(stderr, exitFailure, "nodkey setup key must run as root, on the broker host")
+	}
+	// The setup holds the private key for a moment.
+	if err := env.harden(); err != nil {
+		return fail(stderr, exitFailure, err.Error())
+	}
+	say := func(line string) { _, _ = fmt.Fprintln(stdout, keyLine(line)) }
+	if err := env.host().MakeKey(fs.Arg(0), say); err != nil {
+		return fail(stderr, exitFailure, claim.Line(err.Error(), 1200)+"; what was made before stays, and a new run goes on from there")
+	}
+	return exitOK
+}
+
+// keyLine makes one clean line of nodkey setup key. It never cuts a public
+// key: that of an RSA key with 16384 bits has 2800 characters.
+func keyLine(s string) string { return claim.Line(s, 4000) }
 
 // lastTest says how to test the whole way once.
 const lastTest = "on an agent machine, run: nodkey run --secret V=NAME --reason test -- sh -c 'echo ${#V}' and tap on the phone; " +

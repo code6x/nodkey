@@ -36,10 +36,12 @@ func TestSetupNeedsRootAndHardening(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			tt.env.host = func() *setup.Host { t.Error("the setup looked at the host"); return nil }
-			var stdout, stderr bytes.Buffer
-			code := runSetup([]string{"broker", "--check"}, &stdout, &stderr, tt.env)
-			if code != exitFailure || stdout.Len() != 0 || !strings.Contains(stderr.String(), tt.want) {
-				t.Errorf("exit code %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+			for _, args := range [][]string{{"broker", "--check"}, {"key", "deploy"}} {
+				var stdout, stderr bytes.Buffer
+				code := runSetup(args, &stdout, &stderr, tt.env)
+				if code != exitFailure || stdout.Len() != 0 || !strings.Contains(stderr.String(), tt.want) {
+					t.Errorf("%s: exit code %d, stdout %q, stderr %q", args, code, stdout.String(), stderr.String())
+				}
 			}
 		})
 	}
@@ -285,5 +287,17 @@ func TestCallTelegram(t *testing.T) {
 	srv.Close()
 	if _, _, err := callTelegram(srv.URL, token, "getMe", nil); err == nil || strings.Contains(err.Error(), "canary") {
 		t.Errorf("%v", err)
+	}
+}
+
+// TestSetupKeyLongPublicKey: the public key of a key that was made by hand
+// is printed whole, also a long one.
+func TestSetupKeyLongPublicKey(t *testing.T) {
+	line := "ssh-rsa " + strings.Repeat("A", 2800)
+	if got := keyLine(line); got != line {
+		t.Errorf("a line of %d characters became %d", len(line), len(got))
+	}
+	if got := keyLine("a\x1b[31m\nb"); strings.ContainsAny(got, "\x1b\n") {
+		t.Errorf("control characters stay: %q", got)
 	}
 }

@@ -1,7 +1,8 @@
 #!/bin/sh
 # The test of nodkey setup broker inside the container of TestSetupBroker,
 # as root, with the real systemd-creds. /usr/local/bin/nodkey is the build
-# under test.
+# under test. The container of TestSetupFirewall starts it with "listen", and
+# runs it again there with "firewall".
 set -eu
 fail() {
 	echo "FAIL: $*" >&2
@@ -12,6 +13,75 @@ state() {
 	find /etc /var/lib -exec stat -c '%n %a %u %g' {} + | sort
 }
 no_temps() { [ -z "$(find /etc -name '.nodkey-setup-*')" ] || fail "a temporary file is left"; }
+
+# listen: in place of a broker, a program on its port that says hello.
+if [ "${1:-}" = listen ]; then
+	exec perl -MIO::Socket::INET -e '
+		my $s = IO::Socket::INET->new(LocalPort => 7743, Listen => 5, ReuseAddr => 1) or die "listen: $!";
+		while (1) { my $c = $s->accept or next; print $c "hello\n"; close $c; }'
+fi
+
+# firewall: the setup asks for the agent machine on a terminal, and loads the
+# real rules with the real nft.
+if [ "${1:-}" = firewall ]; then
+	nodkey setup broker >/tmp/out 2>&1 || fail "the setup failed: $(cat /tmp/out)"
+	printf '123456:made-up' | systemd-creds encrypt --name=telegram-token - /etc/nodkey/credentials/telegram-token.cred 2>/dev/null
+	: >/etc/nodkey/known_hosts
+	cat >/etc/nodkey/broker.toml <<-'END'
+		listen = "192.0.2.10:7743"
+		tls_key = "${CREDENTIALS_DIRECTORY}/broker-tls-key"
+		audit_log = "/var/lib/nodkey/audit.jsonl"
+		known_hosts = "/etc/nodkey/known_hosts"
+
+		[telegram]
+		token_file = "${CREDENTIALS_DIRECTORY}/telegram-token"
+		user_id = 5550001
+	END
+	if nft list table inet nodkey >/dev/null 2>&1; then fail "a table is there before"; fi
+	mkfifo /tmp/in
+	script -qefc "nodkey setup broker" /tmp/log </tmp/in >/dev/null &
+	pid=$!
+	exec 3>/tmp/in
+	# answer QUESTION TEXT: the terminal drops what is typed before a question.
+	answer() {
+		tries=0
+		until grep -q "$1" /tmp/log 2>/dev/null; do
+			tries=$((tries + 1))
+			[ "$tries" -lt 300 ] || fail "no question \"$1\": $(cat /tmp/log)"
+			sleep 0.1
+		done
+		echo "$2" >&3
+	}
+	answer 'first agent machine' 192.0.2.21
+	answer 'next agent machine' ''
+	[ ! -e /etc/nodkey/firewall.nft ] || fail "the rules are written before the yes"
+	answer 'Load these rules' y
+	wait "$pid" || fail "the setup of the firewall failed: $(cat /tmp/log)"
+	exec 3>&-
+	no_temps
+	systemd-analyze verify --man=no /etc/systemd/system/nodkey-firewall.service 2>/tmp/out || fail "the unit is wrong: $(cat /tmp/out)"
+	if grep -F nodkey-firewall.service /tmp/out; then fail "the unit has a warning"; fi
+	[ -L /etc/systemd/system/sysinit.target.wants/nodkey-firewall.service ] || fail "the unit does not start at boot"
+	nodkey setup broker --check >/tmp/out || true
+	grep -q '^done       firewall: the loaded rules let in only 192.0.2.21 to port 7743' /tmp/out || fail "the check: $(grep firewall /tmp/out)"
+
+	# A second run asks nothing about the firewall and changes nothing.
+	before=$(state)
+	rules=$(nft list table inet nodkey)
+	script -qefc "nodkey setup broker" /tmp/log </dev/null >/dev/null || fail "the second run failed: $(cat /tmp/log)"
+	[ "$(state)" = "$before" ] || fail "the second run changed a file"
+	[ "$(nft list table inet nodkey)" = "$rules" ] || fail "the second run changed the rules"
+
+	# After a restart, only the command of the unit loads the rules.
+	nft delete table inet nodkey
+	nodkey setup broker --check >/tmp/out || true
+	grep -q '^missing    firewall' /tmp/out || fail "the check does not see that the rules are gone"
+	sed -n 's/^ExecStart=//p' /etc/systemd/system/nodkey-firewall.service >/tmp/start
+	sh -e /tmp/start
+	[ "$(nft list table inet nodkey)" = "$rules" ] || fail "the unit loads other rules"
+	echo PASS
+	exit
+fi
 
 # A new machine: the check changes nothing, and fails.
 before=$(state)
@@ -46,10 +116,45 @@ systemd-creds decrypt --name=broker-tls-key /etc/nodkey/credentials/broker-tls-k
 [ "$(wc -c </dev/shm/line)" -gt 40 ] || fail "cannot read the key"
 if grep -rqFf /dev/shm/line /etc /var /tmp /run /root /home; then fail "the key is in a file in clear"; fi
 
+# An SSH key: also a run that is killed at any moment leaves nothing half
+# there, and the next one goes on with the same key.
+cred=/etc/nodkey/credentials/ssh-deploy.cred
+for t in 0.005 0.01 0.02 0.04 0.08 0.15; do
+	timeout -s KILL "$t" nodkey setup key deploy >/dev/null 2>&1 || true
+	[ -e "$cred" ] || continue
+	systemd-creds decrypt --name=ssh-deploy "$cred" - 2>/dev/null | grep -q 'END OPENSSH PRIVATE KEY' || fail "an SSH key does not open after a kill"
+	sum=$(sha256sum "$cred")
+	[ "${first:=$sum}" = "$sum" ] || fail "an SSH key was replaced"
+done
+nodkey setup key deploy >/tmp/out 2>&1 || fail "setup key failed: $(cat /tmp/out)"
+sum=$(sha256sum "$cred")
+[ "${first:=$sum}" = "$sum" ] || fail "the SSH key was replaced"
+no_temps
+[ "$(stat -c '%a %U' "$cred")" = "600 root" ] || fail "the mode of the SSH credential"
+[ "$(grep -cx "LoadCredentialEncrypted=ssh-deploy:$cred" /etc/systemd/system/nodkey.service)" = 1 ] || fail "the unit does not load the SSH key once"
+grep -qxFf /etc/nodkey/ssh-deploy.pub /tmp/out || fail "the public key is not in the output"
+grep -qx '\[key.deploy\]' /tmp/out || fail "the section for the config is not in the output"
+before=$(state)
+nodkey setup key deploy >/tmp/out2 2>&1 || fail "the second setup key failed: $(cat /tmp/out2)"
+[ "$(state)" = "$before" ] || fail "the second setup key changed the machine"
+grep -qxFf /etc/nodkey/ssh-deploy.pub /tmp/out2 || fail "the second run does not print the public key"
+nodkey setup broker >/tmp/out 2>&1 || fail "the setup after setup key failed: $(cat /tmp/out)"
+[ "$(state)" = "$before" ] || fail "the setup after setup key changed the machine"
+systemd-creds decrypt --name=ssh-deploy "$cred" - 2>/dev/null | sed -n 2,4p >/dev/shm/lines
+[ "$(wc -l </dev/shm/lines)" = 3 ] || fail "cannot read the SSH key"
+# The first line of an OpenSSH key is the same in every key.
+sed -i 1d /dev/shm/lines
+if grep -rqFf /dev/shm/lines /etc /var /tmp /run /root /home; then fail "the SSH key is in a file in clear"; fi
+
 # A unit with another setting is replaced only with the flag.
 sed -i 's/^LimitCORE=1$/LimitCORE=0/' /etc/systemd/system/nodkey.service
 if nodkey setup broker >/tmp/out 2>&1; then fail "a different unit passed"; fi
 nodkey setup broker --replace-unit >/tmp/out 2>&1 || fail "--replace-unit failed: $(cat /tmp/out)"
 grep -qx 'LimitCORE=1' /etc/systemd/system/nodkey.service || fail "the unit was not replaced"
 [ -f /etc/systemd/system/nodkey.service.old-1 ] || fail "the old unit was not kept"
+grep -q '^LoadCredentialEncrypted=ssh-deploy:' /etc/systemd/system/nodkey.service || fail "the new unit lost the SSH key"
+
+# For the test outside: the key as systemd gives it to the broker.
+mkdir -m 0700 /made
+systemd-creds decrypt --name=ssh-deploy "$cred" /made/ssh-deploy 2>/dev/null
 echo PASS

@@ -1023,6 +1023,9 @@ func checkName(kind, name string) error {
 	return nil
 }
 
+// CheckKeyName checks the name of a [key.NAME] section, as the config does.
+func CheckKeyName(name string) error { return checkName("key", name) }
+
 func (b *Broker) addClients(m map[string]clientSection) error {
 	byPin := make(map[Pin]string)
 	for _, name := range slices.Sorted(maps.Keys(m)) {

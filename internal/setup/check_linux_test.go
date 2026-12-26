@@ -93,7 +93,7 @@ func TestCheckDone(t *testing.T) {
 		}
 	}
 	for _, c := range f.calls {
-		if !strings.HasPrefix(c, "systemd-creds decrypt ") && !strings.HasPrefix(c, "nft list ") && !strings.HasPrefix(c, "systemd-analyze cat-config ") {
+		if !strings.HasPrefix(c, "systemd-creds decrypt ") && !strings.HasPrefix(c, "nft list ") && !strings.HasPrefix(c, "systemctl show ") && !strings.HasPrefix(c, "systemd-analyze cat-config ") {
 			t.Errorf("the check ran %q", c)
 		}
 	}
