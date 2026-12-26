@@ -6553,8 +6553,15 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
   - `TestSetupFirewall` runs `nodkey setup broker` on a terminal in such a
     container, which may change its own network, with the real `nft`. Then
     a container with the address of the list reaches the port, and one with
-    another address does not. It too runs only in the CI of GitHub. All
-    other tests use a fake `nft`.
+    another address does not. It too runs only in the CI of GitHub.
+  - `TestFirewallAtBoot` does the same in a container where systemd is PID
+    1, and restarts that container. It shows that `nodkey-firewall.service`
+    loads the rules at each start: also with an `nftables.service` that
+    removes all rules first, and before the network and the broker start.
+    It also shows the cases of docs/setup.md section 9 where the rules go,
+    and what the unit and `--check` say about a broken file. systemd needs
+    `SYS_ADMIN` and no AppArmor profile there, so this test too runs only
+    in the CI of GitHub. All other tests use a fake `nft`.
   - Run it with `go test -race -tags e2e ./test/e2e/...`. It needs
     Docker, OpenSSH's `ssh` 8.9 or newer, and `git`. Once the image and
     the binaries are built, it takes about 10 seconds. The CI job `e2e`
