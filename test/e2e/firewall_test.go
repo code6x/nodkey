@@ -82,7 +82,7 @@ func TestFirewallAtBoot(t *testing.T) {
 		if got := m.table(t, "nodkey"); got != "" {
 			t.Errorf("%s: the rules are still there, but docs/setup.md says that they go: %s", when, got)
 		}
-		if check := m.check(t); !strings.HasPrefix(check, "missing    firewall (optional): the rules of /etc/nodkey/firewall.nft are not loaded") ||
+		if check := m.check(t); !strings.HasPrefix(check, "missing    firewall (optional): the rules of /etc/nodkey/firewall.nft are NOT loaded, so every address can reach the port") ||
 			!strings.Contains(check, "fix: run nodkey setup broker") {
 			t.Errorf("%s: the check says %s", when, check)
 		}
@@ -205,16 +205,28 @@ func TestFirewallAtBoot(t *testing.T) {
 			t.Error("the status of the unit does not say what is wrong and where")
 		}
 		check := m.check(t)
-		if !strings.HasPrefix(check, "different  firewall (optional): /etc/nodkey/firewall.nft ") || !strings.Contains(check, "fix: ") ||
-			!strings.Contains(check, "see: docs/setup.md section 9") {
-			t.Error("the check does not say it")
+		const open = "the rules of /etc/nodkey/firewall.nft are NOT loaded, so every address can reach the port of the broker"
+		if !strings.HasPrefix(check, "different  firewall (optional): nft refuses /etc/nodkey/firewall.nft; "+open) ||
+			!strings.Contains(check, "fix: see why as root: systemctl status nodkey-firewall; correct /etc/nodkey/firewall.nft as root; then load it: systemctl restart nodkey-firewall") ||
+			strings.Contains(check, "dropp") {
+			t.Error("the check does not say it, or it shows the file")
 		}
+		// The setup says the same. It takes the unit without the stand-in.
+		m.run(t, "mv /etc/systemd/system/nodkey.service.d /root/; systemctl daemon-reload")
+		if setup := m.run(t, "nodkey setup broker </dev/null"); !strings.Contains(setup, check) {
+			t.Errorf("the setup does not say what the check says: %s", setup)
+		}
+		m.run(t, "mv /root/nodkey.service.d /etc/systemd/system/; systemctl daemon-reload")
 		t.Logf("the status:\n%s\nthe check:\n%s", status, check)
 		// The risk that remains in THREAT-MODEL.md T62.
 		if !reaches(t, image, network, firewallOther) {
 			t.Error("the port is closed without the rules")
 		}
-		m.run(t, "mv /etc/nodkey/firewall.nft.good /etc/nodkey/firewall.nft; systemctl restart nodkey-firewall")
+		m.run(t, "mv /etc/nodkey/firewall.nft.good /etc/nodkey/firewall.nft")
+		if check := m.check(t); !strings.HasPrefix(check, "missing    firewall (optional): nodkey-firewall.service failed; "+open) {
+			t.Errorf("the file is good again, and the unit is failed: the check says %s", check)
+		}
+		m.run(t, "systemctl restart nodkey-firewall")
 		loaded(t, "after the file is good again")
 	})
 

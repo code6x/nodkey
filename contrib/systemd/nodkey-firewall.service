@@ -24,6 +24,9 @@ StartLimitIntervalSec=0
 [Service]
 Type=oneshot
 RemainAfterExit=yes
+# The network and the broker wait for this unit. A load that hangs fails, and
+# does not hold them back for good.
+TimeoutStartSec=30s
 # A stop leaves the rules in place.
 ExecStart=nft -f /etc/nodkey/firewall.nft
 ExecReload=nft -f /etc/nodkey/firewall.nft

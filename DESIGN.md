@@ -5807,7 +5807,8 @@ cannot do:
    it is not changed. This file often starts with `flush ruleset`, so the
    unit starts after `nftables.service`, and loads the rules again when that
    service restarts or reloads. At boot, the network and `nodkey.service`
-   wait for it, but they start also when it fails. The rules stay away when
+   wait for it, but they start also when it fails. A load that hangs fails
+   after 30 seconds (`TimeoutStartSec=30s`). The rules stay away when
    that service stops and flushes them, or starts while the unit is active
    already;
    docs/setup.md section 9 has the command for these cases. The setup offers
@@ -5911,10 +5912,13 @@ Two lines, `fix:` and `see:`, follow a step that is not done. The steps:
    at boot: by the unit of the setup, enabled and active, or by the
    `include` line in the file that `nftables.service` loads. It says which
    addresses they let in. It takes only exactly
-   these rules, so a table with one rule more is `different`. It is `done`
-   too when the broker listens on a loopback address. Another firewall is
-   not checked; when ufw or firewalld is active, it says the command for
-   that one.
+   these rules, so a table with one rule more is `different`. When the
+   rules of the file are not loaded, such as when `nft -c` refuses the file
+   or the unit failed, it says plainly that every address can reach the
+   port, and how to repair it. It never shows a text of `nft` or of the
+   file. It is `done` too when the broker listens on a loopback address.
+   Another firewall is not checked; when ufw or firewalld is active, it
+   says the command for that one.
 10. `journal`: `/var/log/journal` is there, and journald has no
     `Storage=volatile` or `Storage=none`, so the journal stays on the disk.
 
