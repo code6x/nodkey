@@ -1400,7 +1400,11 @@ each use. The token is in a file on the client.
 - **Renew** gives a right, so a Renew tap has every check of an Approve
   (T6): the approver's user ID, the private chat, strict button data, a
   warning message that nobody changed, and in the core the grant of the
-  request ID with that very warning. Its `decision` entry is on disk before
+  request ID with that very warning. A Renew never counts on a warning that
+  Telegram no longer shows to the broker (after about 48 hours). So the
+  broker sends a second warning 2 days before the end (when `warn_days` is
+  more than 2), and then only that one counts: at any time, one message can renew the grant (one for each
+  approver, with more than one). Its `decision` entry is on disk before
   the new grant exists. The edited warning shows the machine, secrets or
   SSH key, windows and new dates beside Revoke so the approver can tell
   which grant it ends. The new grant has no token: only the next use of

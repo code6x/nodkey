@@ -921,8 +921,12 @@ The warning before the end of a standing grant (section 8) has one
 **Renew** button. Its data is `n:` and the ID of the request that made
 the grant. A Renew gives a right, so it passes every check of an Approve,
 also the check of a changed message. So it does not count on a warning
-older than about 48 hours ("Too old" below). A Renew on a warning that is
-already the message of the new grant is refused as a late tap.
+older than about 48 hours ("Too old" below). For that reason a second
+warning, with a new button, comes 2 days before the end. Only the newest
+warning counts: the one before it loses its button and says "the broker
+sent a newer warning", and a Renew on it is refused. A Renew on a
+warning that is already the message of the new grant is refused as a late
+tap.
 
 The answer to `/grants` (section 8) has one **Revoke all** button
 (Telegram only; ntfy has no `/grants`, so there the person runs `nodkey
@@ -2711,7 +2715,7 @@ of grants), with the limits of `[standing]` (section 14):
 | `max_window` (one window) | 8 h | 8 h |
 | `max_uses` (per window) | 1 | 10 |
 | `max_grants` (per client) | 3 | 20 |
-| `warn_days` (warning before the end) | 7 | none |
+| `warn_days` (first warning before the end) | 7 | none |
 | `summary` (weekly list, local time) | `"mon 09:00"` | none |
 
 A config without `[standing]` allows no standing grant. The message is
@@ -2823,11 +2827,25 @@ Resume: a new grant is one tap. A request without a token goes the
 normal way, with a tap.
 
 **On the phone.** The message of the grant has a **Revoke** button, as in
-a scheduled grant. Within `warn_days` of the end, a warning comes with a
-**Renew** button. The warning is sent `warn_days` before the end (default
-7), once per grant, to the private chat with the approver, with sound. A
-grant that is not longer than `warn_days` gets no warning. A warning that
-cannot be sent is logged and not sent again. A tap on Renew, after the
+a scheduled grant. A warning with a **Renew** button is sent `warn_days`
+before the end (default 7), to the private chat with the approver, with
+sound. Its button works for up to two days, because a Renew does not count
+on a message that Telegram no longer shows to the broker (section 7, "Too
+old"). So, when the grant is not renewed by then, a last warning with a new
+button comes 2 days before the end, and its button works until about the
+end. Each message says which of the two it is. Only the newest button
+counts: the last warning takes the place of the first one, which loses its
+button. With `warn_days` of 1 or 2, only one warning comes. After a restart
+of the broker, a warning that was due comes again, as the old button no
+longer works. A grant that is not longer than `warn_days` gets no warning.
+A warning that cannot be sent is logged and not sent again; the one before
+it then keeps its button. With more than one approver, this holds when it
+reached none of them: when it reached one, the first warning ends for all.
+The approvals of a renewal count only for that renewal: when it is revoked
+before the handover, the old grant gets no other warning. (A restart does
+not remember this: the old grant can then get a warning again, and its
+Renew needs every tap again.) A pause or any other end of the grant takes the
+button away. A tap on Renew, after the
 full checks of section 7 (as for an Approve: the approver, the private
 chat, the button data, the warning message as the broker sent it, and in
 the core the grant of the request ID with this very warning), makes a new
@@ -4279,7 +4297,7 @@ max_days = 90                       # from now to the end date; ceiling 366
 max_window = "8h"                   # one window; ceiling 8h
 max_uses = 1                        # per window; ceiling 10
 max_grants = 3                      # per client; ceiling 20
-warn_days = 7                       # warning before the end
+warn_days = 7                       # first warning before the end; the last one comes 2 days before it
 summary = "mon 09:00"               # weekly list, broker local time
 
 [client.laptop]
