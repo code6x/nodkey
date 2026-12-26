@@ -72,6 +72,9 @@ Commands:
   setup broker [--check | --replace-unit]
             set up the broker host: make what is missing, and say what is
             still to do; with --check it changes nothing; run it as root
+  setup key NAME
+            make a new SSH key of the broker, in an encrypted credential;
+            run it as root on the broker host
   version [--offline]
             print the version; on a terminal, also say if a newer
             release is out

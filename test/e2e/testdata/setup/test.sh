@@ -46,10 +46,45 @@ systemd-creds decrypt --name=broker-tls-key /etc/nodkey/credentials/broker-tls-k
 [ "$(wc -c </dev/shm/line)" -gt 40 ] || fail "cannot read the key"
 if grep -rqFf /dev/shm/line /etc /var /tmp /run /root /home; then fail "the key is in a file in clear"; fi
 
+# An SSH key: also a run that is killed at any moment leaves nothing half
+# there, and the next one goes on with the same key.
+cred=/etc/nodkey/credentials/ssh-deploy.cred
+for t in 0.005 0.01 0.02 0.04 0.08 0.15; do
+	timeout -s KILL "$t" nodkey setup key deploy >/dev/null 2>&1 || true
+	[ -e "$cred" ] || continue
+	systemd-creds decrypt --name=ssh-deploy "$cred" - 2>/dev/null | grep -q 'END OPENSSH PRIVATE KEY' || fail "an SSH key does not open after a kill"
+	sum=$(sha256sum "$cred")
+	[ "${first:=$sum}" = "$sum" ] || fail "an SSH key was replaced"
+done
+nodkey setup key deploy >/tmp/out 2>&1 || fail "setup key failed: $(cat /tmp/out)"
+sum=$(sha256sum "$cred")
+[ "${first:=$sum}" = "$sum" ] || fail "the SSH key was replaced"
+no_temps
+[ "$(stat -c '%a %U' "$cred")" = "600 root" ] || fail "the mode of the SSH credential"
+[ "$(grep -cx "LoadCredentialEncrypted=ssh-deploy:$cred" /etc/systemd/system/nodkey.service)" = 1 ] || fail "the unit does not load the SSH key once"
+grep -qxFf /etc/nodkey/ssh-deploy.pub /tmp/out || fail "the public key is not in the output"
+grep -qx '\[key.deploy\]' /tmp/out || fail "the section for the config is not in the output"
+before=$(state)
+nodkey setup key deploy >/tmp/out2 2>&1 || fail "the second setup key failed: $(cat /tmp/out2)"
+[ "$(state)" = "$before" ] || fail "the second setup key changed the machine"
+grep -qxFf /etc/nodkey/ssh-deploy.pub /tmp/out2 || fail "the second run does not print the public key"
+nodkey setup broker >/tmp/out 2>&1 || fail "the setup after setup key failed: $(cat /tmp/out)"
+[ "$(state)" = "$before" ] || fail "the setup after setup key changed the machine"
+systemd-creds decrypt --name=ssh-deploy "$cred" - 2>/dev/null | sed -n 2,4p >/dev/shm/lines
+[ "$(wc -l </dev/shm/lines)" = 3 ] || fail "cannot read the SSH key"
+# The first line of an OpenSSH key is the same in every key.
+sed -i 1d /dev/shm/lines
+if grep -rqFf /dev/shm/lines /etc /var /tmp /run /root /home; then fail "the SSH key is in a file in clear"; fi
+
 # A unit with another setting is replaced only with the flag.
 sed -i 's/^LimitCORE=1$/LimitCORE=0/' /etc/systemd/system/nodkey.service
 if nodkey setup broker >/tmp/out 2>&1; then fail "a different unit passed"; fi
 nodkey setup broker --replace-unit >/tmp/out 2>&1 || fail "--replace-unit failed: $(cat /tmp/out)"
 grep -qx 'LimitCORE=1' /etc/systemd/system/nodkey.service || fail "the unit was not replaced"
 [ -f /etc/systemd/system/nodkey.service.old-1 ] || fail "the old unit was not kept"
+grep -q '^LoadCredentialEncrypted=ssh-deploy:' /etc/systemd/system/nodkey.service || fail "the new unit lost the SSH key"
+
+# For the test outside: the key as systemd gives it to the broker.
+mkdir -m 0700 /made
+systemd-creds decrypt --name=ssh-deploy "$cred" /made/ssh-deploy 2>/dev/null
 echo PASS
