@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,7 +27,24 @@ const firewallAgent, firewallOther = "192.0.2.21", "192.0.2.22"
 // its mounts. The network and the cgroups of the container are its own, but
 // with these rights its root is as good as root on the machine. So it must
 // run only on a machine that is thrown away after the test.
-func TestFirewallAtBoot(t *testing.T) {
+func TestFirewallAtBoot(t *testing.T)           { firewallAtBoot(t, setupImage, "show") }
+func TestFirewallAtBootNotEnabled(t *testing.T) { firewallAtBoot(t, setupImage, "disable") }
+func TestFirewallAtBootDebian13(t *testing.T)   { firewallAtBoot(t, debian13, "show") }
+func TestFirewallAtBootTrial(t *testing.T)      { firewallAtBoot(t, setupImage, "trial") }
+
+func debian13(t *testing.T) string {
+	dir := t.TempDir()
+	out, err := exec.CommandContext(t.Context(), "sh", "-euc", "cp testdata/setup/* "+dir+"; sed -i 's/^FROM .*/FROM debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2/' "+dir+"/Dockerfile").CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	tag := "nodkey-e2e-setup:trixie-" + runID
+	mustDocker(t, dockerBuildLimit, "build", "--quiet", "--tag", tag, dir)
+	t.Cleanup(func() { _, _, _ = runDocker(dockerLimit, "image", "rm", tag) })
+	return tag
+}
+
+func firewallAtBoot(t *testing.T, setupImage func(*testing.T) string, mode string) {
 	requireSetupMachine(t)
 	image := setupImage(t)
 	network := setupNetwork(t)
@@ -52,11 +70,29 @@ func TestFirewallAtBoot(t *testing.T) {
 	// wrote: with its order and its sandbox, but without the credentials.
 	m.dropIn(t, "nodkey.service", "LoadCredentialEncrypted=\nExecStart=\nExecStart=/bin/sh /test.sh listen")
 	m.run(t, "systemctl enable nodkey.service")
+	t.Log(m.run(t, "systemctl --version | head -n 1; nft --version; systemctl is-system-running || true; systemctl --failed --no-legend"))
+	if mode == "disable" {
+		m.run(t, "systemctl disable nodkey-firewall")
+	}
+	if mode == "trial" {
+		firewallTrial(t, m)
+		return
+	}
 
+	run := func(name string, f func(*testing.T)) {
+		t.Run(name, func(t *testing.T) {
+			f(t)
+			t.Log(m.run(t, "systemctl list-units --no-legend --all nodkey-firewall.service nftables.service nodkey.service systemd-networkd.service network-pre.target network.target network-online.target; nft list tables; journalctl --boot --no-pager --output=short-monotonic -u nodkey-firewall -u nftables | tail -n 12"))
+			if mode == "show" {
+				t.Error("TEMPORARY: this only shows the log of a case that passes")
+			}
+		})
+	}
 	// loaded checks that the rules are there, and that the unit is active.
 	loaded := func(t *testing.T, when string) {
 		t.Helper()
 		m.settle(t)
+		t.Logf("%s: the rules are there: %v", when, m.table(t, "nodkey") == rules)
 		if got := m.table(t, "nodkey"); got != rules {
 			t.Errorf("%s: the table inet nodkey is %q, and not %q", when, got, rules)
 		}
@@ -73,12 +109,14 @@ func TestFirewallAtBoot(t *testing.T) {
 		if reaches(t, image, network, firewallOther) {
 			t.Error("another machine reaches the port")
 		}
+		t.Log("looked at the port from both machines")
 	}
 	// gone checks that the rules are away and that --check says so, and that
 	// the command of docs/setup.md brings them back.
 	gone := func(t *testing.T, when string) {
 		t.Helper()
 		m.settle(t)
+		t.Logf("%s: the rules are gone: %v; %s", when, m.table(t, "nodkey") == "", m.check(t))
 		if got := m.table(t, "nodkey"); got != "" {
 			t.Errorf("%s: the rules are still there, but docs/setup.md says that they go: %s", when, got)
 		}
@@ -90,7 +128,7 @@ func TestFirewallAtBoot(t *testing.T) {
 		loaded(t, when+", and systemctl restart nodkey-firewall")
 	}
 
-	t.Run("a restart", func(t *testing.T) {
+	run("a restart", func(t *testing.T) {
 		m.restart(t)
 		if state := m.show(t, "nftables.service", "ActiveState"); state != "inactive" {
 			t.Fatalf("nftables.service is %s, so the test does not show who loaded the rules", state)
@@ -102,12 +140,12 @@ func TestFirewallAtBoot(t *testing.T) {
 		closed(t)
 	})
 
-	t.Run("the first start of nftables.service since the boot", func(t *testing.T) {
+	run("the first start of nftables.service since the boot", func(t *testing.T) {
 		m.run(t, "systemctl start nftables")
 		gone(t, "after the start of nftables.service")
 	})
 
-	t.Run("a restart with nftables.service", func(t *testing.T) {
+	run("a restart with nftables.service", func(t *testing.T) {
 		m.run(t, "grep -qx 'flush ruleset' /etc/nftables.conf; systemctl enable nftables")
 		m.restart(t)
 		loaded(t, "after a restart with nftables.service")
@@ -128,7 +166,7 @@ func TestFirewallAtBoot(t *testing.T) {
 		}
 	})
 
-	t.Run("a stop of nftables.service", func(t *testing.T) {
+	run("a stop of nftables.service", func(t *testing.T) {
 		m.run(t, "systemctl stop nftables")
 		gone(t, "after the stop of nftables.service")
 		m.run(t, "systemctl start nftables")
@@ -162,7 +200,7 @@ func TestFirewallAtBoot(t *testing.T) {
 		}
 	}
 
-	t.Run("the rules come before the network", func(t *testing.T) {
+	run("the rules come before the network", func(t *testing.T) {
 		m.run(t, "systemctl enable systemd-networkd.service; systemctl mask systemd-networkd-wait-online.service")
 		m.restart(t)
 		loaded(t, "after a slow start")
@@ -177,7 +215,7 @@ func TestFirewallAtBoot(t *testing.T) {
 
 	// Then nothing starts network.target, so the order of the broker after the
 	// network says nothing about the rules.
-	t.Run("the rules come before the broker without a network service", func(t *testing.T) {
+	run("the rules come before the broker without a network service", func(t *testing.T) {
 		m.run(t, "systemctl disable systemd-networkd.service systemd-networkd.socket")
 		m.restart(t)
 		loaded(t, "after a slow start without a network service")
@@ -185,7 +223,7 @@ func TestFirewallAtBoot(t *testing.T) {
 	})
 	m.run(t, "rm -r /etc/systemd/system/"+firewallUnit+".d")
 
-	t.Run("a broken file", func(t *testing.T) {
+	run("a broken file", func(t *testing.T) {
 		m.run(t, "sed -i.good 's/^    tcp dport 7743 drop$/    tcp dport 7743 dropp/' /etc/nodkey/firewall.nft; grep -q dropp /etc/nodkey/firewall.nft")
 		m.restart(t)
 		if got := m.table(t, "nodkey"); got != "" {
@@ -213,7 +251,7 @@ func TestFirewallAtBoot(t *testing.T) {
 	})
 
 	// This shows that the cases above need the unit.
-	t.Run("a restart when the unit is not enabled", func(t *testing.T) {
+	run("a restart when the unit is not enabled", func(t *testing.T) {
 		m.run(t, "systemctl disable nodkey-firewall")
 		m.restart(t)
 		if got := m.table(t, "nodkey"); got != "" {
@@ -310,4 +348,52 @@ func (m bootMachine) time(t *testing.T, unit, property string) time.Duration {
 		t.Fatalf("systemd has no %s of %s: %q", property, unit, text)
 	}
 	return time.Duration(n) * time.Microsecond
+}
+
+func firewallTrial(t *testing.T, m bootMachine) {
+	unit := "/etc/systemd/system/" + firewallUnit
+	times := func(when string) {
+		start, end := m.time(t, firewallUnit, "ExecMainStartTimestamp"), m.time(t, firewallUnit, "ExecMainExitTimestamp")
+		t.Logf("%s: the broker starts %s after the start of nft and %s after its end", when,
+			m.time(t, "nodkey.service", "ExecMainStartTimestamp")-start, m.time(t, "nodkey.service", "ExecMainStartTimestamp")-end)
+	}
+	there := func(when string) {
+		m.settle(t)
+		t.Logf("%s: the rules are there: %v", when, m.table(t, "nodkey") != "")
+	}
+	m.run(t, "cp "+unit+" /root/unit")
+	for range 3 {
+		m.restart(t)
+		times("with the order")
+	}
+	m.run(t, "sed -i 's/^Before=network-pre.target nodkey.service /Before=network-pre.target /' "+unit)
+	for range 3 {
+		m.restart(t)
+		times("without the order")
+	}
+	m.run(t, "cp /root/unit "+unit+"; sed -i /^RemainAfterExit/d "+unit+"; systemctl daemon-reload; systemctl enable nftables")
+	m.restart(t)
+	there("no RemainAfterExit, boot")
+	m.run(t, "systemctl restart nftables")
+	there("no RemainAfterExit, restart nftables")
+	m.run(t, "systemctl reload nftables")
+	there("no RemainAfterExit, reload nftables")
+	m.run(t, "systemctl stop nftables")
+	there("no RemainAfterExit, stop nftables")
+	m.run(t, "systemctl start nftables")
+	there("no RemainAfterExit, start nftables")
+	m.run(t, "cp /root/unit "+unit+"; sed 's/^RemainAfterExit.*//; s/^PartOf.*//; s/^ReloadPropagatedFrom.*//; s/^WantedBy.*/WantedBy=nftables.service/' /root/unit >/etc/systemd/system/nodkey-firewall-again.service; systemctl daemon-reload; systemctl enable nodkey-firewall-again; systemctl disable nftables")
+	m.restart(t)
+	there("a second unit, boot")
+	m.run(t, "systemctl start nftables")
+	there("a second unit, first start of nftables")
+	m.run(t, "systemctl restart nftables")
+	there("a second unit, restart nftables")
+	m.run(t, "systemctl reload nftables")
+	there("a second unit, reload nftables")
+	m.run(t, "systemctl stop nftables")
+	there("a second unit, stop nftables")
+	m.run(t, "systemctl start nftables")
+	there("a second unit, start nftables")
+	t.Error("TEMPORARY: this only shows the log")
 }
