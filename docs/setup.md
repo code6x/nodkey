@@ -907,15 +907,15 @@ choose: see [sops](#sops-an-encrypted-file) and
   below. Check each download.
 - Install them owned by root, with mode `0755`, in a directory that only
   root can write to, such as `/usr/local/bin`. The broker checks this at
-  start: the program and every directory on the way to it must be owned
-  by root (or by `nodkey`), and group and others must not be able to
-  write to them.
+  start, and again before each run: the program and every directory on the
+  way to it must be owned by root (or by `nodkey`), and group and others
+  must not be able to write to them.
 - A `bw` from npm is a Node.js script. The broker runs `bw` with
   `PATH=/usr/local/bin:/usr/bin:/bin`, and the script starts the `node`
   that it finds there. That `node` must be owned by root, below
   directories that only root can write to, also after its links. The
-  broker checks this at start. A `node` from nvm in a home directory is
-  not found there.
+  broker checks this at start, and again before each run. A `node` from
+  nvm in a home directory is not found there.
 - There must be no directory named `bw-data` next to `bw`, next to the
   file that `bw` links to, or next to that `node`. With it, bw keeps its
   login and its copy of the vault there, not in the home directory of
@@ -1346,7 +1346,9 @@ A `sops` store reads secrets from one file that
    ```
 
 3. Copy only `secrets.enc.yaml` to `/etc/nodkey/` on the broker host, owned
-   by root with mode `0644`.
+   by root with mode `0644`. Do not make it a credential of the unit: the
+   broker refuses a `file` in `${CREDENTIALS_DIRECTORY}`. It is encrypted, so
+   anyone may read it.
 4. Add
    `LoadCredentialEncrypted=sops-age-key:/etc/nodkey/credentials/sops-age-key.cred`
    to the unit ([section 8](#8-the-systemd-unit)), and the store to the
@@ -1370,7 +1372,10 @@ Things to know:
 - `key` must name one text. Write a number in quotes in the file
   (`port: "5432"`). A name with a space or a `/` in it does not work.
 - The broker reads the file again for each request. A new file needs no
-  reload. `config-diff` does not show a change of the file.
+  reload. `config-diff` does not show a change of the file. So when a tool of
+  yours copies the file from a git repo, read each change of it first: who
+  can change that repo can also put a copy of one file in place of another
+  one, and then its secrets follow the rules of the other one.
 - Only UTF-8 text works. Store binary data as base64 text.
 - Only age keys work, not PGP or a cloud key service.
 - Each fetch opens the whole file in the memory of the broker. Put only
@@ -1407,6 +1412,20 @@ The rules for the program:
   here), and the token in `token_env`. There is no `PATH`: in a script, call
   each program by its absolute path. There is no shell and no terminal, so
   it cannot ask for a password.
+- It takes the `id` only as the name of a secret. Do not use a program
+  that reads the file of that name, such as `cat`: a change of the `id` in
+  the config could then hand out any file that the broker can read.
+- An `id` cannot start with `-` or `@` or end with `/`, and no part between
+  two `/` can be empty, `.` or `..`. So an address such as `op://vault/item`
+  is no `id`: use `vault/item`, and let a small script put `op://` before it.
+- When the program knows one secret by two names, such as a name and a UUID,
+  nodkey cannot see that they are the same. If you use both, set `strong` on
+  both, and `ask = "never"` on at most one of them.
+- When the token chooses the account, such as one token for prod and one for
+  dev, and you keep the tokens in a config repo, set
+  [`credential_signers`](#credentials-from-the-config-repo). Else a commit
+  can put a copy of the prod token in place of the dev token, and the prod
+  secret comes out under the rule of the dev secret.
 - It has 30 seconds and 1 MiB of output.
 - Never put a secret into `args`: other users of the host can see the
   arguments of a program. Use `token_file`, a credential as for bws.
@@ -1899,7 +1918,9 @@ each message as `machine:`.
 ([sops](#sops-an-encrypted-file)), or `command` with `args`, a `token_file`
 and a `token_env`, all optional ([command](#command-your-own-program)).
 `program` is the absolute path of the program; a `1password` or
-`infisical` store has none.
+`infisical` store has none. Each path of a `sops` or `command` store has at
+most 498 characters (500 with the quotes of `config-diff`), and fewer when it
+has other characters than plain ASCII.
 
 **`[secret.NAME]`.** The name is what the client asks for, and what the
 message shows. `store` names a store section, and `id` is the UUID of

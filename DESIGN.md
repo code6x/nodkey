@@ -4211,6 +4211,12 @@ More rules:
   between them, each 1 to 64 letters, digits, `_`, `.`, `@`, `:`, `+` and
   `-`, and at most 256 characters in all. `db/password` is the value of `password` in `db`. `key` is an error
   in any other store.
+- `file` must not be a credential: a path in `${CREDENTIALS_DIRECTORY}` or
+  in `/run/credentials`, in any spelling or through a link, is refused
+  (section 16, "The sops and command stores"). `age_key_file` is one.
+- Each path of a `sops` or a `command` store has at most 500 characters as
+  `config-diff` shows it, with the two quotes, so that one line can show a
+  new store in full.
 - A `command` store has `type` and `program`, and three optional keys.
   `args` has 1 to 16 arguments, each 1 to 256 printable ASCII characters
   with no two spaces in a row, and at most 600 characters in all with the
@@ -4222,7 +4228,10 @@ More rules:
   capital letters, digits and `_`, and not `HOME`, `PATH`, `ENV`,
   `BASH_ENV`, `SHELLOPTS` or `LD_*`. A secret in it has `id`: 1 to 256
   letters, digits and `/ _ . @ : + = , -`, and the first is a letter, a
-  digit, `/`, `_`, `.` or `@`. So it is never an option of the program.
+  digit, `/`, `_` or `.`. So it is never an option of the program, and never
+  starts with `@`, which tells a program such as `curl` to read a file. It
+  must not end with `/`, and no part between two `/` may be empty, `.` or
+  `..`, so one path has one spelling. A `/` at the start is allowed.
 - The config has exactly one approval channel: `[telegram]` or `[ntfy]`.
   Both at once is an error.
 - `[telegram]` has `user_id` or `user_ids`, never both. `user_ids` has 1
@@ -4263,7 +4272,7 @@ More rules:
 - Two secrets with `ask = "never"` must not have the same `id`, also not
   through two `[store.*]` sections. For a `sops` store, the `file` and the
   `key` count together, and for a `command` store the `program` and the
-  `id`. Otherwise two clients could get one
+  `id`, without a `/` at its start. Otherwise two clients could get one
   item without a tap.
 - In `known_hosts`, the key type must match the key, and certificates are
   not allowed.
@@ -4304,7 +4313,8 @@ any problem:
   be symbolic links.
 - A store's `program` gets a token from the broker, so it must be owned by
   the broker user or root, and group and others must not be able to write
-  to it. It may be a symbolic link.
+  to it. It may be a symbolic link. The broker checks it, and the
+  directories on the way, again before each run.
 - The `bws` token file is read once, at start; the broker keeps the token
   in memory. So are the token file of a `1password` store, the client
   secret file of an `infisical` store and the token file of a `command`
@@ -4319,7 +4329,8 @@ any problem:
   directories must pass the same checks as a store's `program`, also
   after its links, and so must every directory on the way to it: a bw
   script starts it, and it reads the master password and gets the session
-  key. A `node` link whose target is missing is refused too. There must be
+  key. A `node` link whose target is missing is refused too. The broker
+  checks all this again before each run of `bw`. There must be
   no `bw-data` next to the store's `program`, next to the file that it
   links to, or next to `node` in one of those directories, also not after
   its links: bw would keep its state there, not in its home directory.
@@ -4550,11 +4561,12 @@ the grants that the new config takes away.
    the Revoke button.
 6. A request that the broker checked with the old config and that waits
    for a tap is still decided. But its approval starts no grant (an
-   `nodkey ssh-grant` gets a deny), and before the broker fetches a value
+   `nodkey ssh-grant` gets a deny), and before the broker fetches each value
    or signs, and again before it sends the answer, it checks the request
-   again. The pin of the client's key must be the pin of the client in the
-   config of now. The client, each secret, or the key, its public key and
-   the host must be the same (rule 5) from the config of the start of the
+   again. So a reload during the fetch of the first value stops the store
+   program of the second. The pin of the client's key must be the pin of
+   the client in the config of now. The client, each secret, or the key,
+   its public key and the host must be the same (rule 5) from the config of the start of the
    request, and from the config that the core decided with, to the config
    of now. If not, the request is denied (cause `not_allowed`, `403`),
    after its `decision` entry, and a fetched value is cleared. But a
@@ -4898,8 +4910,9 @@ character that IDs do not have is quoted in full. The field of a
 one space of many. So a space after a space is shown as `\x20`, and a
 field with a character that shows and is not ASCII is followed by its
 form with only ASCII, such as `"é" ("\u00e9")`: two different fields never give
-the same text (`fieldText`, issue #311). All these lines are marked, so
-`--short` puts them first.
+the same text (`fieldText`, issue #311). Each path in a line, such as the
+`program` or a file of a store, is shown in the same way. All these lines
+are marked, so `--short` puts them first.
 
 `--short` fits one Telegram message: at most `--max-chars` characters,
 counted in UTF-16 code units as Telegram counts them (default 3500, from 200 to 100000). It puts the lines that widen first,
@@ -5726,12 +5739,15 @@ different is in [The sops and command stores](#the-sops-and-command-stores):
 
 - By the absolute path from the config, with no shell. stdin is
   `/dev/null`, and the working directory is the store's home directory.
+  Right before each run, the program must pass the checks of the start
+  (section 14), also after a reload that was refused. Only root or the
+  broker's user can swap it between this check and the run.
 - With only these environment variables: `HOME` (the store's own home
   directory), and `BWS_ACCESS_TOKEN` for `bws`, or `PATH` and
   `BW_SESSION` for `bw`. `PATH` is `/usr/local/bin:/usr/bin:/bin`, so that
   a bw from npm, a script that starts with `#!/usr/bin/env node`, finds
   `node`. The broker checks these directories and the `node` in them at
-  start (section 14). bws
+  start and before each run (section 14). bws
   gets no `PATH`: it starts no other program. Nothing comes from the
   broker's own environment. So a variable such as `NODE_OPTIONS`, `LD_PRELOAD` or
   `BW_CLEANEXIT` (which makes bw exit with 0 after an error) cannot change
@@ -5742,6 +5758,7 @@ different is in [The sops and command stores](#the-sops-and-command-stores):
   password file, never a token, a password or a session key. The broker
   checks again that the ID is a UUID, so it never starts with `-`.
 - In a process group of its own. Each run has a time limit of 30 seconds.
+  The output counts too: a value that comes after the limit is refused.
   When the time is up, when the request ends (for example, the client
   hangs up), or when the program writes more than 1 MiB to stdout or
   64 KiB to stderr, the broker kills the whole process group, and the run
@@ -5898,6 +5915,10 @@ environment is `HOME`, and the token in `token_env` if there is one.
 - The broker cannot check that the answer is the secret of that `id`, as it
   does for `bws`: the program decides. The owner picks a program that fails
   when it does not find the secret.
+- The `id` can change with the config, also from a config repo (section 18).
+  So the program must take it only as the name of a secret. With a program
+  such as `cat`, an `id` can name every file that the broker can read, and
+  with `curl --form`, `x=@FILE` sends a file.
 - With no `PATH`, a script must call other programs by their absolute path.
   The broker checks the file of `program`, not the interpreter of a script
   or the programs that it calls.
@@ -5911,10 +5932,36 @@ section, `program`, `args`, `token_file`, `token_env` and `id`: the `id` alone
 does not say which account it is in.
 
 Two sections that reach one value share the checks of "never" and `strong`
-rules: the same `file` and `key`, or the same `program` and `id`. The broker
-refuses two `sops` stores with two paths of one file, such as a symbolic
-link. It does not see a copy of a file, or two programs that give the same
-secret.
+rules: the same `file` and `key`, or the same `program` and `id`. An `id`
+counts there without a `/` at its start and in lower case: many programs
+take `/prod/db`, `Prod/DB` and `prod/db` as one name. The program, a grant and
+`config-diff` have the `id` as it is in the config.
+
+nodkey cannot know more. Two files or two programs can hold one secret, and
+one program can have two names for it, such as a name and a UUID. Then the
+owner must mark both: `strong` on each of the sections, and `ask = "never"`
+on at most one of them. And the token of a `command` store can choose the
+account, so that one `id` is two secrets. When this token comes from a config
+repo, a commit can put a copy of one token in place of another one (section
+18): set `credential_signers`, or keep the token out of the repo
+(THREAT-MODEL.md T56).
+
+Two `sops` files can also become one after the owner wrote the config, with a
+link or with a copy:
+
+- **A link.** The broker refuses two `sops` stores with two paths of one
+  file at the start and at a reload. A link that comes later is found at the
+  next start or reload.
+- **A copy of a credential.** The broker never sees a copy. A commit of a
+  config repo can make one of two credentials (section 18): it puts
+  `credentials/a.age` in place of `credentials/b.age`, without decrypting it,
+  and the question says only that `b` changed. So `file` must not be a
+  credential. The file is encrypted, so it needs none.
+- **A copy of a file elsewhere.** The recipes of section 18 write no such
+  file, so no commit can. Only root or the broker's user can, and what they
+  let write there, such as a tool that copies the file from a git repo: then
+  who can change that repo can. Before each run, the directories on the way
+  to the file must pass the checks of section 14.
 
 ### The 1password store
 

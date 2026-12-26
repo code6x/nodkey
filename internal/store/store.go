@@ -98,8 +98,8 @@ type deps struct {
 	// checkParentDirs checks the directories on the way to a store's home
 	// directory, and the directories in path: config.CheckParentDirs.
 	checkParentDirs func(path string) error
-	// checkProgram checks the node in each directory in path, as a
-	// store's program is checked: config.CheckProgram.
+	// checkProgram checks a store's program, and the node in each directory
+	// in path, before each run: config.CheckProgram.
 	checkProgram func(path string) error
 	// path is the PATH of bw: bwPath.
 	path string
@@ -194,11 +194,12 @@ func newStore(cfg config.Store, dir string, d deps) (Store, error) {
 		return nil, fmt.Errorf("store %q: home directory: %w", name, err)
 	}
 	r := runner{
-		store:     name,
-		program:   cfg.Program,
-		home:      home,
-		timeout:   d.timeout,
-		waitDelay: d.waitDelay,
+		store:        name,
+		program:      cfg.Program,
+		home:         home,
+		timeout:      d.timeout,
+		waitDelay:    d.waitDelay,
+		checkProgram: d.checkProgram,
 	}
 	switch cfg.Type {
 	case config.StoreBWS:

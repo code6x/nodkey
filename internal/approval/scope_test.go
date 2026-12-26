@@ -86,6 +86,8 @@ func TestRestoreScope(t *testing.T) {
 			edit: store("files", func(s *config.Store) { s.Program = "/usr/local/bin/sops" })},
 		{name: "command id", req: req("cmd"), reason: approval.DropScope,
 			edit: secret("cmd", func(s *config.Secret) { s.CommandID = "b" })},
+		{name: "command id with a / at the start", req: req("cmd"), reason: approval.DropScope,
+			edit: secret("cmd", func(s *config.Secret) { s.CommandID = "/a" })},
 		{name: "command store", req: req("cmd"), reason: approval.DropScope,
 			edit: secret("cmd", func(s *config.Secret) { s.Store = "tool2" })},
 		{name: "command token file", req: req("cmd"), reason: approval.DropScope,

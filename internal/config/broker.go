@@ -1116,6 +1116,9 @@ func (b *Broker) addStores(m map[string]storeSection) error {
 		if st.Program, err = parsePath(sec, "program", s.Program); err != nil {
 			return err
 		}
+		if err := checkToolPaths(sec, st); err != nil {
+			return err
+		}
 		b.Stores[name] = st
 	}
 	return nil
@@ -1716,7 +1719,15 @@ func (b *Broker) CheckFilesAs(self uint32, skip func(path string) bool) error {
 			return fmt.Errorf("config %s: %s: %w", b.Path, where, err)
 		}
 		// Two paths of one file, such as a link, would hide from the checks
-		// of "never" and strong rules that two sections reach one value.
+		// of "never" and strong rules that two sections reach one value. So
+		// would two credentials: a commit can make one a copy of the other.
+		target, err := filepath.EvalSymlinks(s.File)
+		if err == nil && inCredentials(target) {
+			err = errSOPSCredential
+		}
+		if err != nil {
+			return fmt.Errorf("config %s: %s: %w", b.Path, where, err)
+		}
 		fi, err := os.Stat(s.File)
 		if err != nil {
 			return fmt.Errorf("config %s: %s: %w", b.Path, where, err)

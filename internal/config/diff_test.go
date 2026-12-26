@@ -449,6 +449,11 @@ func TestDiffNamesTheItem(t *testing.T) {
 		}), with(func(b *Broker) {
 			b.Secrets["token"] = Secret{Name: "token", Store: "main", CommandID: "A", Clients: []string{"laptop"}, Rule: Rule{Ask: AskAlways}}
 		}), `secret "token": now another item: id changed from "a" to "A", id "A"`},
+		{"a / at the start of a command id", with(func(b *Broker) {
+			b.Secrets["token"] = Secret{Name: "token", Store: "main", CommandID: "a", Clients: []string{"laptop"}, Rule: Rule{Ask: AskAlways}}
+		}), with(func(b *Broker) {
+			b.Secrets["token"] = Secret{Name: "token", Store: "main", CommandID: "/a", Clients: []string{"laptop"}, Rule: Rule{Ask: AskAlways}}
+		}), `secret "token": now another item: id changed from "a" to "/a", id "/a"`},
 		{"a new command store", base(), with(func(b *Broker) {
 			b.Stores["tool"] = Store{Name: "tool", Type: StoreCommand, Program: "/usr/bin/tool", Args: []string{"show", IDArg},
 				TokenFile: "/x/token", TokenEnv: "TOOL_TOKEN"}

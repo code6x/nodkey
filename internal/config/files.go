@@ -136,6 +136,9 @@ func checkPrivateFileAs(path string, self uint32) (fs.FileInfo, error) {
 	if err := f.Close(); err != nil {
 		return nil, err // a *fs.PathError names the path
 	}
+	if fi.Size() > maxFileSize {
+		return nil, fmt.Errorf("%s: is larger than 1 MiB; it must hold only the key, the token or the password", path)
+	}
 	return fi, nil
 }
 
@@ -236,9 +239,10 @@ func ReadConfigFile(path string) ([]byte, error) {
 	return readAndClose(f, path)
 }
 
-// CheckConfigFile makes the checks of ReadConfigFile without reading the
-// file, for a file that a store's program reads: the encrypted file of a
-// sops store.
+// CheckConfigFile makes the checks of ReadConfigFile, but for the size,
+// without reading the file. It is for a file that a store's program reads:
+// the encrypted file of a sops store. The limit there is the one of the
+// program's output.
 func CheckConfigFile(path string) error {
 	self, err := currentUser()
 	if err != nil {

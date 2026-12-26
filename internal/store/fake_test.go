@@ -50,6 +50,10 @@ var (
 // process group.
 const fakeSleeper = "fake-sleeper"
 
+// fakeLateWriter is the name under which the test binary waits, then
+// writes a text to stdout: its two arguments.
+const fakeLateWriter = "fake-late-writer"
+
 // TestMain runs the fake programs, or else the tests.
 //
 // A fake ends with syscall.Exit, not os.Exit: with the race detector, a
@@ -69,6 +73,14 @@ func TestMain(m *testing.M) {
 		syscall.Exit(runFake("command"))
 	case fakeSleeper:
 		time.Sleep(time.Hour)
+		syscall.Exit(0)
+	case fakeLateWriter:
+		late, err := time.ParseDuration(os.Args[1])
+		if err != nil {
+			syscall.Exit(99)
+		}
+		time.Sleep(late)
+		_, _ = fakeStdout.WriteString(os.Args[2])
 		syscall.Exit(0)
 	}
 	os.Exit(m.Run())
@@ -100,6 +112,9 @@ type fakeStep struct {
 	// Leave starts a child that sleeps with the same stdout, writes both
 	// process IDs to fakePIDsFile, writes Stdout, and exits with Exit.
 	Leave bool `json:"leave"`
+	// Late starts a child with the same stdout and exits with Exit. The
+	// child writes Stdout after this time, and exits.
+	Late time.Duration `json:"late"`
 }
 
 // fakeBWState is the state of the fake bw: its account and its session.
@@ -313,6 +328,17 @@ func fakeBW(home string, sc *fakeScenario) int {
 
 // fakeOverride does what step says.
 func fakeOverride(home string, step fakeStep) int {
+	if step.Late > 0 {
+		exe, err := os.Executable()
+		if err != nil {
+			return 99
+		}
+		child := exec.Cmd{Path: exe, Args: []string{fakeLateWriter, step.Late.String(), step.Stdout}, Stdout: fakeStdout}
+		if err := child.Start(); err != nil {
+			return 99
+		}
+		return step.Exit
+	}
 	if step.Hang || step.Leave {
 		exe, err := os.Executable()
 		if err != nil {

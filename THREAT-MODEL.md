@@ -902,6 +902,11 @@ before each unlock. The directories in bw's `PATH` pass the same checks,
 and the `node` in them passes the checks of a store's program, also after
 its links, so nobody else can put or change the `node` that a bw script
 starts.
+The broker checks a store's program, the directories in bw's `PATH`, the
+`node` in them, and the way to each of them, again before each run. So when
+root replaces a program or that `node` while the broker runs, with a mode
+that lets a group change it, the requests of this store are denied, and the
+program gets no token.
 Risk that remains: root and the broker user can still change everything
 (T16); for example, they can swap the bw password file between the check
 and bw's read. The libraries that a store program loads are not checked.
@@ -1627,7 +1632,7 @@ What nodkey does:
   gets `403` at its next request and is closed; a new handshake checks
   the new pins.
 - A request that waits for a tap during a reload starts no grant. Before
-  a value is fetched or a login signed, and again before the answer, the
+  each value is fetched or a login signed, and again before the answer, the
   broker checks the request against the config of now: the pin of the
   client's key, and each secret or key, from the config of the start of
   the request and from the config that the core decided with.
@@ -1680,8 +1685,9 @@ characters, and a change of only the ID is a line with `⚠` (issue #196).
 The owner checks the ID against the item they made. The field of a
 1Password item is shown so that two different fields never give the same
 text: each extra space is marked, and a letter that is not plain ASCII
-also shows its code (issue #311). Two ASCII letters, such as `l` and `I`,
-can still look alike in the font of a phone.
+also shows its code (issue #311). So is each path, such as the program of a
+store. Two ASCII letters, such as `l` and `I`, can
+still look alike in the font of a phone.
 It is no control of the broker: it only helps a person to decide.
 
 **T43. A website login goes to a page that the client claims.**
@@ -2338,6 +2344,27 @@ What nodkey does:
   the question says first. The name must be one that the unit already
   loads from `/etc/nodkey/credentials/NAME.cred`, so a commit cannot add
   a credential, write another file, or replace the identity.
+- **A copy of another credential.** A `NAME.age` is encrypted to the host,
+  not for its name. So with no signers (below), a commit can put a copy of
+  `a.age` in place of `b.age` without knowing the value, and the question
+  says only that `b` changed. This must not hide from the rules of `a`, such
+  as `strong`, that `b` gives the same:
+  - The token of a `bws`, `bw`, `1password` or `infisical` store: it hides
+    nothing. An item counts by its ID or its place in the service, not by
+    the token.
+  - **The token of a `command` store: it can hide this**, when the token
+    chooses the account, such as one token for prod and one for dev, with the
+    same `id` in both. A copy of the prod token in place of the dev token
+    then gives the prod secret under the rule of the dev secret, and nodkey
+    cannot know it. Use the signers option (below), or keep such a token out
+    of the repo.
+  - An SSH key: two `[key.*]` sections with one public key are refused at the
+    start. That holds only while both sections are in the config: a commit
+    that also removes the section of `a` can use its key under the rule of
+    `b`, for the hosts of `b`. The question shows the removed section and the
+    changed credential. The signers option stops this too.
+  - The encrypted file of a `sops` store counts by its path, so it must not
+    be a credential (T66).
 - **The signers option.** With `credential_signers` in the host
   settings of root (never in the repo), each `NAME.age` needs a
   `NAME.age.sig` from `ssh-keygen -Y sign` by one of these keys, in the
@@ -2758,9 +2785,11 @@ What stops it:
 - **Only the config names it.** The path, the arguments and the `id` come
   from the broker config, never from a client. A client sends the name of
   the `[secret.*]` section. There is no shell, and an `id` never starts with
-  `-`, so it cannot be an option.
-- **The file is checked** as `bws` is: only root or the broker's user may
-  change it or a directory on the way. `config-diff` marks each new store,
+  `-`, so it cannot be an option, or with `@`, so `curl` and programs like it
+  do not read a file of that name.
+- **The file is checked** as `bws` is, at the start and before each run:
+  only root or the broker's user may change it or a directory on the way.
+  `config-diff` marks each new store,
   and each change of its program, its arguments or its files, and shows them
   in full, so the person who approves a change of the config sees what will
   run.
@@ -2770,10 +2799,32 @@ What stops it:
   sops refuses a file whose MAC is wrong. The file itself must be safe from
   other users too: anyone who has the public key can encrypt a new file.
 What nodkey does not do:
-- Check that a `command` program gives the value that belongs to the `id`.
+- Check that a `command` program gives the value that belongs to the `id`,
+  or what else it does with the `id`. A commit of a config repo (T52) may
+  change an `id`, not the store: the question has a `⚠` line with the whole
+  `id`. With a program that reads the file of that name, such as `cat`, this
+  `id` can be a credential of the broker. So use a program that takes only
+  the name of a secret, and tap Skip on an `id` that you do not know.
 - See that two items are the same secret, when a value is in two files, or
-  when two programs (or two names of one program) give it. Then a `strong`
-  or "never" rule of one says nothing about the other.
+  when two programs (or two paths of one program) give it. A program can also
+  have other names for one secret, such as a name and a UUID, which nodkey
+  cannot know. Then a `strong` or "never" rule of one says nothing about the
+  other. So the owner must mark both: `strong` on each of them, and
+  `ask = "never"` on at most one. nodkey stops only the other spellings of
+  one `id`: `infra//db`, `infra/./db`, `infra/x/../db` and `infra/db/` are
+  refused, and `/infra/db` and `Infra/DB` count as `infra/db`.
+- Know which account the token of a `command` store opens. With the config
+  from git and no `credential_signers`, a commit can put a copy of one token
+  in place of another one (T56).
+- See that one of two `sops` files became a copy of the other, or a link to
+  it after the start. A link is refused at the next start or reload; a copy
+  never is. Who can make one: root, the broker's user, and who can change a
+  source that the owner lets write the file, such as a git repo that a tool
+  of their own copies it from. A commit of the config repo cannot: the
+  recipes (T52, T53) write no such file, and the config refuses a credential
+  as the `file`. Else a commit could put a copy of one credential in place of
+  another one (T56), and a `strong` secret would come out under the looser
+  rule of the other file.
 - Check the interpreter of a script, or the programs that it calls.
 - Show a change of the encrypted file in `config-diff`. A new value in the
   store never shows there, as for `bws`.

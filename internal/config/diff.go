@@ -123,7 +123,7 @@ func (d *differ) top(old, next *Broker) {
 		{"known_hosts", old.KnownHostsFile, next.KnownHostsFile},
 	} {
 		if p.old != p.new {
-			d.add("broker", "", true, "%s: changed from %s to %s", p.key, q(p.old), q(p.new))
+			d.add("broker", "", true, "%s: changed from %s to %s", p.key, fieldText(p.old), fieldText(p.new))
 		}
 	}
 	d.channel(old, next)
@@ -209,7 +209,7 @@ func (d *differ) channel(old, next *Broker) {
 			{"token_file", o.TokenFile, n.TokenFile},
 		} {
 			if p.old != p.new {
-				d.add("broker", "", true, "[ntfy] %s: changed from %s to %s", p.key, q(p.old), q(p.new))
+				d.add("broker", "", true, "[ntfy] %s: changed from %s to %s", p.key, fieldText(p.old), fieldText(p.new))
 			}
 		}
 		timeouts("[ntfy]", o.Timeout, o.SSHTimeout, n.Timeout, n.SSHTimeout)
@@ -217,7 +217,7 @@ func (d *differ) channel(old, next *Broker) {
 	}
 	o, n := old.Telegram, next.Telegram
 	if o.TokenFile != n.TokenFile {
-		d.add("broker", "", true, "[telegram] token_file: changed from %s to %s", q(o.TokenFile), q(n.TokenFile))
+		d.add("broker", "", true, "[telegram] token_file: changed from %s to %s", fieldText(o.TokenFile), fieldText(n.TokenFile))
 	}
 	d.approvers(o, n, next)
 	if o.NoticeChatID != n.NoticeChatID {
@@ -409,7 +409,7 @@ func (d *differ) stores(old, next *Broker) {
 			{"token_env", o.TokenEnv, n.TokenEnv},
 		} {
 			if p.old != p.new {
-				d.add("store", name, true, "store %s: %s changed from %s to %s", q(name), p.key, q(p.old), q(p.new))
+				d.add("store", name, true, "store %s: %s changed from %s to %s", q(name), p.key, fieldText(p.old), fieldText(p.new))
 			}
 		}
 		if !slices.Equal(o.Args, n.Args) {
@@ -659,11 +659,11 @@ func (d *differ) keys(old, next *Broker) {
 		switch {
 		case !inOld:
 			if len(n.Access) > 0 {
-				d.add("key", name, true, "%s: new key, file %s, %s", what, q(n.File), hostsText(n.Hosts))
+				d.add("key", name, true, "%s: new key, file %s, %s", what, fieldText(n.File), hostsText(n.Hosts))
 				d.rows("key", name, what, "use it", nil, n.Rows())
 				continue
 			}
-			d.add("key", name, true, "%s: new key, file %s, %s, %s", what, q(n.File), hostsText(n.Hosts), ruleText(n.Rule))
+			d.add("key", name, true, "%s: new key, file %s, %s, %s", what, fieldText(n.File), hostsText(n.Hosts), ruleText(n.Rule))
 			for _, c := range n.Clients {
 				d.add("key", name, true, "%s: client %s may now use it", what, q(c))
 			}
@@ -673,7 +673,7 @@ func (d *differ) keys(old, next *Broker) {
 			continue
 		}
 		if o.File != n.File {
-			d.add("key", name, true, "%s: file changed from %s to %s", what, q(o.File), q(n.File))
+			d.add("key", name, true, "%s: file changed from %s to %s", what, fieldText(o.File), fieldText(n.File))
 		}
 		blocks := len(o.Access) > 0 || len(n.Access) > 0
 		if !blocks {
@@ -855,11 +855,12 @@ func itemText(id string, ids []string) string {
 	return idText(id)
 }
 
-// fieldText is the field of a 1Password item, which can hold almost any
-// character. A line is cleaned with claim.Line, which makes one space of
-// many, and letters of two alphabets can look alike. So a space after a space is shown
-// as \x20, and a field with a character that shows and is not ASCII is
-// followed by its form with only ASCII: two fields that differ never give the same text.
+// fieldText is a text that can hold almost any character: the field of a
+// 1Password item, or a path. A line is cleaned with claim.Line, which makes
+// one space of many, and letters of two alphabets can look alike. So a space
+// after a space is shown as \x20, and a text with a character that shows and
+// is not ASCII is followed by its form with only ASCII: two texts that differ
+// never look the same.
 func fieldText(s string) string {
 	double := func(t string) string {
 		for strings.Contains(t, "  ") {

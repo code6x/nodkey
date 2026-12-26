@@ -3,8 +3,10 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -135,8 +137,8 @@ func TestToolClosedAndCancelled(t *testing.T) {
 		cancel()
 		_, err := f.store.Fetch(ctx, tt.id)
 		checkErr(t, err, context.Canceled)
-		for _, id := range []string{"", "-x", "--help", "a b", "a\n", "a\x00", "$(id)", strings.Repeat("a/", 200)} {
-			if tt.typ == config.StoreSOPS && strings.HasPrefix(id, "-") {
+		for _, id := range []string{"", "-x", "--help", "a b", "a\n", "a\x00", "$(id)", "@/etc/passwd", strings.Repeat("a/", 200)} {
+			if tt.typ == config.StoreSOPS && (strings.HasPrefix(id, "-") || strings.HasPrefix(id, "@")) {
 				continue // a key of the file, never an argument of sops
 			}
 			if _, err := f.store.Fetch(t.Context(), id); err == nil {
@@ -151,6 +153,101 @@ func TestToolClosedAndCancelled(t *testing.T) {
 			t.Errorf("%s: the program ran %d times, want 0", tt.typ, n)
 		}
 	}
+}
+
+// TestProgramCheckedBeforeEachRun: a program that others can change after
+// the start does not run, and gets no token (THREAT-MODEL.md T26). Nor does
+// a bw with such a node in its PATH, which a bw from npm starts.
+func TestProgramCheckedBeforeEachRun(t *testing.T) {
+	t.Parallel()
+	value := madeUp("value")
+	bw := bwScenario(madeUp("password"), madeUp("session"), value, madeUp("other"))
+	for _, tt := range []struct {
+		name string
+		typ  config.StoreType
+		id   string
+		sc   fakeScenario
+	}{
+		{"bws", config.StoreBWS, testItemID, bwsScenario(madeUp("token"), value)},
+		{"bw", config.StoreBW, testItemID, bw},
+		{"node of bw", config.StoreBW, testItemID, bw},
+		{"sops", config.StoreSOPS, "a", fakeScenario{Token: madeUp("token"), Steps: map[string]fakeStep{"run": {Stdout: `{"a":"` + value + `"}`}}}},
+		{"command", config.StoreCommand, "a", fakeScenario{Token: madeUp("token"), Items: map[string]string{"a": value}}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := setupFake(t, tt.typ, tt.sc)
+			var bad error
+			d := testDeps()
+			changed, names := f.cfg.Program, "program: "
+			if tt.name == "node of bw" {
+				d.path = t.TempDir()
+				changed, names = filepath.Join(d.path, "node"), "PATH directory "+d.path+": node: "
+				writeFile(t, changed, "")
+			}
+			d.checkProgram = func(path string) error {
+				if path == changed {
+					return bad
+				}
+				return nil
+			}
+			s, err := newStore(f.cfg, f.dir, d)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			v, err := s.Fetch(t.Context(), tt.id)
+			if err != nil {
+				t.Fatalf("Fetch with a good program: %v", err)
+			}
+			checkValue(t, v, value)
+			v.Clear()
+			runs := len(f.calls())
+			bad = errors.New("made-up: group or others can write to it")
+			v, err = s.Fetch(t.Context(), tt.id)
+			checkErr(t, err, bad)
+			if err != nil && !strings.Contains(err.Error(), names+bad.Error()) {
+				t.Errorf("error = %v, want it to hold %q", err, names)
+			}
+			if v.Bytes() != nil {
+				t.Error("Fetch returned a value with its error")
+			}
+			if n := len(f.calls()) - runs; n != 0 {
+				t.Errorf("the program ran %d times after the check failed, want 0", n)
+			}
+			// The owner sets the mode right: the next request works again.
+			bad = nil
+			if v, err = s.Fetch(t.Context(), tt.id); err != nil {
+				t.Errorf("Fetch with a good program again: %v", err)
+			}
+			v.Clear()
+		})
+	}
+}
+
+// TestLateOutputDenies: the time limit holds for the output too. A program
+// that ends in time, but leaves a child that writes the value after the
+// limit, gives no value.
+func TestLateOutputDenies(t *testing.T) {
+	t.Parallel()
+	value, token := madeUp("value"), madeUp("token")
+	late := fakeStep{Stdout: value, Late: 1500 * time.Millisecond}
+	d := testDeps()
+	d.timeout, d.waitDelay = time.Second, 10*time.Second
+	f := newTestFake(t, config.StoreCommand, fakeScenario{Token: token, Steps: map[string]fakeStep{"run": late}}, d)
+	v, err := f.store.Fetch(t.Context(), "a")
+	checkErr(t, err, ErrTimeout)
+	if v.Bytes() != nil {
+		t.Error("Fetch returned a value after the time limit")
+	}
+	// The same child is fine inside the limit.
+	d.timeout = 20 * time.Second
+	late.Late = 50 * time.Millisecond
+	f = newTestFake(t, config.StoreCommand, fakeScenario{Token: token, Steps: map[string]fakeStep{"run": late}}, d)
+	if v, err = f.store.Fetch(t.Context(), "a"); err != nil {
+		t.Fatal(err)
+	}
+	checkValue(t, v, value)
 }
 
 // TestCommandValue: the value is stdout without one line break at the end.

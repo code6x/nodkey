@@ -109,7 +109,7 @@ func (s *commandStore) Fetch(ctx context.Context, id string) (Value, error) {
 }
 
 // errCommandID is the error of an id that the config would refuse.
-var errCommandID = fmt.Errorf("%w; it has a character that is not allowed", ErrNoValue)
+var errCommandID = fmt.Errorf("%w; the config does not allow this id", ErrNoValue)
 
 // trimLine cuts one line break, "\n" or "\r\n", from the end of b: most
 // programs end their output with one. The bytes that it cuts are no

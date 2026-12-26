@@ -203,14 +203,17 @@ func (rq *request) fetch(ctx context.Context, rc receipt, names []string) (map[s
 		rq.fail(audit.CodeStoreFailed)
 		return nil, false
 	}
-	if !rq.stillAllowed(rq.decided, names, "", nil) {
-		return nil, false
-	}
 	rq.failCode = audit.CodeStoreFailed
 	values := make(map[string]store.Value, len(names))
 	for _, name := range names {
 		if _, done := values[name]; done {
 			continue
+		}
+		// Before each value: a reload during the fetch of the value before
+		// may have taken the access away, and then the next store must not
+		// run its program.
+		if !rq.stillAllowed(rq.decided, names, "", nil) {
+			return nil, false
 		}
 		// A handler stops before a fetch when its context has ended.
 		if ctx.Err() != nil {

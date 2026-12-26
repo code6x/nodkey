@@ -1,10 +1,14 @@
 package config
 
 import (
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // The keys of the stores "sops" and "command" (DESIGN.md sections 14 and
@@ -23,13 +27,33 @@ const (
 	maxArgsText = 600
 )
 
+// maxPathText is for each path of a sops or a command store as config-diff
+// shows it: all paths of a new store, or an old and a new one, must fit in
+// one line of config-diff too.
+const maxPathText = 500
+
 // commandIDPattern is the form of the id of a secret of a command store.
-// It goes into the arguments of the program, so it never starts with "-".
-var commandIDPattern = regexp.MustCompile(`^[A-Za-z0-9/_.@][A-Za-z0-9/_.@:+=,-]{0,255}$`)
+// It goes into the arguments of the program, so it never starts with "-",
+// an option, or "@", with which programs such as curl read a file.
+// ValidCommandID has one more rule.
+var commandIDPattern = regexp.MustCompile(`^[A-Za-z0-9/_.][A-Za-z0-9/_.@:+=,-]{0,255}$`)
 
 // ValidCommandID reports whether id can be the id of a secret of a command
-// store.
-func ValidCommandID(id string) bool { return commandIDPattern.MatchString(id) }
+// store. An id can be a path, and a program can read "a//b", "a/./b",
+// "a/x/../b" and "a/b/" as "a/b". So an id has no empty, "." or ".." part:
+// two spellings would hide from the checks of "never" and strong rules that
+// two sections reach one secret. A "/" at the start is allowed (toolItem).
+func ValidCommandID(id string) bool {
+	if !commandIDPattern.MatchString(id) {
+		return false
+	}
+	for part := range strings.SplitSeq(strings.TrimPrefix(id, "/"), "/") {
+		if part == "" || part == "." || part == ".." {
+			return false
+		}
+	}
+	return true
+}
 
 // sopsKeyPattern is the form of the key of a secret of a sops store: 1 to
 // 16 names with "/" between them, and at most maxSOPSKeyLen characters.
@@ -101,7 +125,29 @@ func sopsStore(sec string, s storeSection, st *Store) error {
 		}
 		*k.to = p
 	}
+	if inCredentials(st.File) {
+		return fmt.Errorf("%s: %w", place(sec, "file"), errSOPSCredential)
+	}
 	return nil
+}
+
+// errSOPSCredential refuses a credential as the encrypted file of a sops
+// store. A commit of a config repo can put a copy of one credential in place
+// of another one, and nothing shows that the two are the same (THREAT-MODEL.md
+// T56 and T66). A commit writes no other file that sops could read.
+var errSOPSCredential = errors.New("must not be a credential, also not through a link: a commit of a config repo can " +
+	"replace a credential; the file is encrypted, so put it in /etc/nodkey/, owned by root (docs/setup.md section 5)")
+
+// inCredentials reports whether path is in ${CREDENTIALS_DIRECTORY}, or in
+// the directory where systemd puts the credentials of a unit, in any
+// spelling. It does not follow links.
+func inCredentials(path string) bool {
+	for _, dir := range []string{os.Getenv("CREDENTIALS_DIRECTORY"), "/run/credentials"} {
+		if rel, err := filepath.Rel(dir, path); dir != "" && err == nil && filepath.IsLocal(rel) {
+			return true
+		}
+	}
+	return false
 }
 
 // commandStore checks the keys of a [store.*] section of type "command",
@@ -157,6 +203,22 @@ func commandStore(sec string, s storeSection, st *Store) error {
 	return err
 }
 
+// checkToolPaths refuses a path of a sops or a command store that is too
+// long for config-diff.
+func checkToolPaths(sec string, st Store) error {
+	if st.Type != StoreSOPS && st.Type != StoreCommand {
+		return nil
+	}
+	for _, k := range []struct{ key, path string }{{"program", st.Program}, {"file", st.File},
+		{"age_key_file", st.AgeKeyFile}, {"token_file", st.TokenFile}} {
+		if utf8.RuneCountInString(fieldText(k.path)) > maxPathText {
+			return fmt.Errorf("%s: must be at most %d characters with the quotes, so that config-diff can show it in full; "+
+				"use a shorter path (for a letter that is not ASCII, config-diff shows its code too)", place(sec, k.key), maxPathText)
+		}
+	}
+	return nil
+}
+
 // toolSecret checks the item keys of a [secret.*] section of a sops or a
 // command store st.
 func toolSecret(sec string, s secretSection, st Store) (Secret, error) {
@@ -181,7 +243,8 @@ func toolSecret(sec string, s secretSection, st Store) (Secret, error) {
 		return Secret{}, fmt.Errorf("%s: is missing", place(sec, "id"))
 	case !ValidCommandID(s.ID):
 		return Secret{}, fmt.Errorf(`%s: must be 1 to 256 letters, digits and "/", "_", ".", "@", ":", "+", "=", "," `+
-			`and "-", and must not start with "-", ":", "+", "=" or ","`, place(sec, "id"))
+			`and "-", and must start with a letter, a digit, "/", "_" or "."; it must not end with "/", and a name between `+
+			`two "/" must not be empty, "." or ".."; write it as "infra/db" or "/infra/db"`, place(sec, "id"))
 	}
 	return Secret{CommandID: s.ID}, nil
 }
@@ -190,12 +253,14 @@ func toolSecret(sec string, s secretSection, st Store) (Secret, error) {
 // "never" and strong rules: two sections with one item reach the same
 // secret. For a command, the program and the id count, not the other
 // arguments: two stores that run one program with one id may read the same
-// secret.
+// secret. The id counts without a "/" at the start and in lower case: a
+// program may skip the first, and read "Infra/DB" as "infra/db". The program,
+// the grants and config-diff have the id as it is.
 func toolItem(s Secret, st Store) string {
 	if st.Type == StoreSOPS {
 		return "sops:" + st.File + "\x00" + s.FileKey
 	}
-	return "command:" + st.Program + "\x00" + s.CommandID
+	return "command:" + st.Program + "\x00" + strings.ToLower(strings.TrimPrefix(s.CommandID, "/"))
 }
 
 // toolText says what a new sops or command store runs or reads, for
@@ -203,11 +268,11 @@ func toolItem(s Secret, st Store) string {
 func toolText(st Store) string {
 	switch st.Type {
 	case StoreSOPS:
-		return fmt.Sprintf(", file %s, age_key_file %s, program %s", q(st.File), q(st.AgeKeyFile), q(st.Program))
+		return fmt.Sprintf(", file %s, age_key_file %s, program %s", fieldText(st.File), fieldText(st.AgeKeyFile), fieldText(st.Program))
 	case StoreCommand:
-		s := fmt.Sprintf(", program %s, args %s", q(st.Program), argsText(st.Args))
+		s := fmt.Sprintf(", program %s, args %s", fieldText(st.Program), argsText(st.Args))
 		if st.TokenEnv != "" {
-			s += fmt.Sprintf(", token_file %s in %s", q(st.TokenFile), st.TokenEnv)
+			s += fmt.Sprintf(", token_file %s in %s", fieldText(st.TokenFile), st.TokenEnv)
 		}
 		return s
 	}
