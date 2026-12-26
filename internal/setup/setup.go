@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/code6x/nodkey/internal/claim"
+	"github.com/code6x/nodkey/internal/config"
 	"github.com/code6x/nodkey/internal/doctor"
 )
 
@@ -113,6 +114,9 @@ type Host struct {
 	// HOME and env in its environment, and returns its stdout. Its error
 	// never holds the output of the program.
 	RunAs func(u User, program string, args []string, home string, env []string) ([]byte, error)
+	// RunningSum returns the SHA-256 of the config that the running broker of
+	// cfg uses, in hex. runs is false when it finds none that runs.
+	RunningSum func(cfg *config.Broker) (sum string, runs bool, err error)
 	// Doctor makes the checks of nodkey doctor broker.
 	Doctor doctor.BrokerEnv
 }

@@ -409,6 +409,7 @@ func realSetupHost() *setup.Host {
 			out, err := runProgram(path, []string{"--version"}, nil)
 			return string(out), err
 		},
-		Doctor: realBrokerDoctorEnv(defaultBrokerConfig),
+		RunningSum: runningSum,
+		Doctor:     realBrokerDoctorEnv(defaultBrokerConfig),
 	}
 }

@@ -82,6 +82,20 @@ func reloadStatusPath(cfg *config.Broker) string {
 	return filepath.Join(filepath.Dir(cfg.AuditLog), reloadStatusName)
 }
 
+// runningSum returns the SHA-256 of the config that the running broker of cfg
+// uses, in hex. runs is false when no broker runs that wrote the status file.
+func runningSum(cfg *config.Broker) (sum string, runs bool, err error) {
+	path := reloadStatusPath(cfg)
+	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+		return "", false, nil
+	}
+	st, uid, err := readReloadStatus(path)
+	if err != nil || !statusRuns(st, uid) {
+		return "", false, err
+	}
+	return st.ConfigSHA256, true, nil
+}
+
 // writeReloadStatus writes st to the status file of b: to a new file first,
 // then it renames it, so a reader never sees half a file. An error is
 // logged: the broker goes on, and nodkey broker reload waits in vain and

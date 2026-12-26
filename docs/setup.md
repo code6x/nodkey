@@ -2673,7 +2673,10 @@ on every address of the machine: another program with the same port number
 on another address is behind them too. An agent machine that is
 not in the list cannot reach the broker any more. To add one, put its
 address into the file and load it: `nft -f /etc/nodkey/firewall.nft`. When
-you change the port of the broker, change it in both rules too. To remove
+you change the port of the broker, change it in both rules too, load the
+file, and restart the broker. Do that right away: until the restart, the
+broker listens on the old port, which every address can reach then, and
+`--check` says that it does not use the saved config. To remove
 the firewall, run `systemctl disable --now nodkey-firewall`, then
 `nft delete table inet nodkey`, and remove the file.
 
@@ -2682,8 +2685,9 @@ The setup never replaces a file, a table or a unit that has something else.
 says which addresses they let in. When it says that the rules are NOT
 loaded, do what its `fix:` line says. When the unit does not start,
 `systemctl status nodkey-firewall` says why. At boot, when the unit fails,
-or when the load hangs, after at most 30 seconds, the broker still starts,
-and its port is open.
+or when its own load hangs for 30 seconds, the broker still starts, and its
+port is open. A start of `nftables.service` that hangs still holds back the
+network and the broker, as on any host.
 
 With **ufw** or **firewalld** active, the setup changes nothing. For each
 agent machine, run the command for that firewall, for example:

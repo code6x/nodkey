@@ -158,10 +158,70 @@ type firewall struct {
 // checkFirewall is the step of the firewall for --check.
 func (h *Host) checkFirewall(cfg *config.Broker) Step { return h.lookFirewall(cfg).step }
 
-// lookFirewall looks at the file, at the loaded table and at the start at
-// boot. It changes nothing. The step is optional: the person may have another
-// firewall, which cannot be checked here.
+// lookFirewall looks at the rules for the saved config, and whether the
+// running broker uses that config. It changes nothing. Only a restart of the
+// broker changes where it listens. So until then, the rules can be for another
+// port than the open one, and the step is not done.
 func (h *Host) lookFirewall(cfg *config.Broker) firewall {
+	fw := h.lookRules(cfg)
+	why := h.otherConfig(cfg)
+	fix := restartFix
+	if cfg == nil {
+		// A restart now would stop a broker that works.
+		fix = "first fix the saved config, as the step config says, then " + restartFix
+	}
+	switch {
+	case why == "":
+		return fw
+	case fw.step.State == Done:
+		fw.step.Detail, fw.step.Fix = why, fix
+	default:
+		fw.step.Detail += "; " + why
+		fw.step.Fix += "; then " + strings.TrimPrefix(fix, "first ")
+	}
+	fw.step.State = Different
+	return fw
+}
+
+const restartFix = "restart the broker as root: systemctl restart nodkey"
+
+// otherConfig says why the running broker can listen on another address or
+// port than cfg says, or "" when it cannot. When no broker runs, the next one
+// uses the saved config. It finds a broker that is not nodkey.service only by
+// the status file next to the audit log of cfg.
+func (h *Host) otherConfig(cfg *config.Broker) string {
+	const so = ", so it can listen on another address or port, which was not checked"
+	service := h.serviceRuns()
+	if cfg == nil {
+		if service {
+			return "a broker runs, but the saved config does not load" + so
+		}
+		return ""
+	}
+	sum, runs, err := h.RunningSum(cfg)
+	switch {
+	case err != nil || service && !runs:
+		return "cannot see which config the running broker uses" + so
+	case runs && sum != cfg.Sum:
+		return "the running broker does not use the saved config" + so
+	}
+	return ""
+}
+
+// serviceRuns reports whether the service of the broker runs or starts, and
+// also when systemd does not say.
+func (h *Host) serviceRuns() bool {
+	if !h.systemdRuns() {
+		return false
+	}
+	state, _, err := h.Doctor.Service()
+	return err != nil || state != "inactive" && state != "failed"
+}
+
+// lookRules looks at the file, at the loaded table and at the start at boot.
+// The step is optional: the person may have another firewall, which cannot be
+// checked here.
+func (h *Host) lookRules(cfg *config.Broker) firewall {
 	s := Step{Name: "firewall", State: Different, Optional: true, Docs: firewallDocs}
 	if cfg != nil && cfg.Listen.Addr().IsLoopback() {
 		s.State, s.Detail = Done, "the broker listens on a loopback address, so no other machine reaches it"

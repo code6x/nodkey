@@ -18,6 +18,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/code6x/nodkey/internal/api"
+	"github.com/code6x/nodkey/internal/config"
 	"github.com/code6x/nodkey/internal/transport"
 )
 
@@ -325,6 +326,59 @@ func TestBrokerReloadNoBroker(t *testing.T) {
 	if code, _, errOut = runReload(e); code != exitFailure || !strings.Contains(errOut, "cannot read") {
 		t.Fatalf("a link: exit %d, stderr %q", code, errOut)
 	}
+}
+
+// TestRunningSum: the setup sees which config the running broker uses. A
+// change of listen waits for a restart: a reload refuses it.
+func TestRunningSum(t *testing.T) {
+	t.Parallel()
+	e := startListening(t, brokerOptions{})
+	e.stderr.wait(t, lineListening)
+	read := func() *config.Broker {
+		t.Helper()
+		cfg, err := config.ReadBroker(e.cfgPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg
+	}
+	old := read()
+	want := func(when string, cfg *config.Broker, sum string, runs bool) {
+		t.Helper()
+		if s, r, err := runningSum(cfg); s != sum || r != runs || err != nil {
+			t.Errorf("%s: got %q, %v, %v; want %q, %v", when, s, r, err, sum, runs)
+		}
+	}
+	want("at the start", old, old.Sum, true)
+
+	data, err := os.ReadFile(e.cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, e.cfgPath, bytes.Replace(data, []byte(old.Listen.String()), []byte("127.0.0.1:1"), 1), 0o600)
+	next := read()
+	if next.Sum == old.Sum || next.Listen == old.Listen {
+		t.Fatal("the config is the same")
+	}
+	want("after a change of listen", next, old.Sum, true)
+	if code, _, errOut := runReload(e); code == exitOK || !strings.Contains(errOut, "listen: is changed") || !strings.Contains(errOut, "restart the broker") {
+		t.Errorf("a reload with another listen: exit %d, %q", code, errOut)
+	}
+	want("after the reload", next, old.Sum, true)
+
+	e.signal(syscall.SIGTERM)
+	if code := e.waitExit(); code != exitOK {
+		t.Fatalf("SIGTERM: exit %d", code)
+	}
+	want("after the stop", next, "", false)
+	writeTestFile(t, e.reloadStatusFile(), []byte("{}"), 0o600)
+	if s, runs, err := runningSum(next); s != "" || runs || err == nil {
+		t.Errorf("a file without a status: got %q, %v, %v", s, runs, err)
+	}
+	if err := os.Remove(e.reloadStatusFile()); err != nil {
+		t.Fatal(err)
+	}
+	want("without a file", next, "", false)
 }
 
 // TestBrokerReloadUsage: wrong usage is one line and exit 64.

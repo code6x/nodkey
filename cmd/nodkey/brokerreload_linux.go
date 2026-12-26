@@ -74,20 +74,25 @@ func readReloadStatus(path string) (reloadStatus, uint32, error) {
 	return st, sys.Uid, nil
 }
 
+// statusRuns reports whether the broker that wrote st still runs: the process
+// runs as uid, the owner of the file, and it has the same start time.
+func statusRuns(st reloadStatus, uid uint32) bool {
+	fi, err := os.Stat("/proc/" + strconv.Itoa(st.PID))
+	start, serr := procStart(st.PID)
+	sys, ok := statOwner(fi)
+	return err == nil && serr == nil && ok && sys == uid && start == st.Start
+}
+
 // signalBroker sends SIGHUP (sigReload) or SIGUSR1 (sigRevokeAll) to the
 // broker of st, after it checked that the
-// process is the one that wrote the status file: it runs as uid, the owner
-// of the file, and it has the same start time. So a stale file never makes
-// the signal go to another process.
+// process is the one that wrote the status file (statusRuns). So a stale file
+// never makes the signal go to another process.
 func signalBroker(st reloadStatus, uid uint32, what brokerSignal) error {
 	sig, name, cmd := syscall.SIGHUP, "SIGHUP", "nodkey broker reload"
 	if what == sigRevokeAll {
 		sig, name, cmd = syscall.SIGUSR1, "SIGUSR1", "nodkey revoke --all"
 	}
-	fi, err := os.Stat("/proc/" + strconv.Itoa(st.PID))
-	start, serr := procStart(st.PID)
-	sys, ok := statOwner(fi)
-	if err != nil || serr != nil || !ok || sys != uid || start != st.Start {
+	if !statusRuns(st, uid) {
 		return errors.New("the broker that wrote the status file does not run any more; start it " +
 			"(systemctl start nodkey), as root")
 	}

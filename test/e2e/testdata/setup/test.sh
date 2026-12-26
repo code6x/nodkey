@@ -15,11 +15,20 @@ state() {
 }
 no_temps() { [ -z "$(find /etc -name '.nodkey-setup-*')" ] || fail "a temporary file is left"; }
 
-# listen: in place of a broker, a program on its port that says hello.
+# listen: in place of a broker, a program on its port that says hello. As
+# nodkey.service, it takes the port from the config, and writes which config it
+# uses, as a broker does.
 if [ "${1:-}" = listen ]; then
+	port=7743
+	if [ -n "${STATE_DIRECTORY:-}" ]; then
+		port=$(sed -n 's/^listen = ".*:\([0-9]*\)"$/\1/p' /etc/nodkey/broker.toml)
+		start=$(sed 's/.*) //' "/proc/$$/stat" | cut -d ' ' -f 20)
+		sum=$(sha256sum /etc/nodkey/broker.toml | cut -d ' ' -f 1)
+		echo "{\"pid\":$$,\"start\":$start,\"config_sha256\":\"$sum\"}" >/var/lib/nodkey/reload-status.json
+	fi
 	exec perl -MIO::Socket::INET -e '
-		my $s = IO::Socket::INET->new(LocalPort => 7743, Listen => 5, ReuseAddr => 1) or die "listen: $!";
-		while (1) { my $c = $s->accept or next; print $c "hello\n"; close $c; }'
+		my $s = IO::Socket::INET->new(LocalPort => $ARGV[0], Listen => 5, ReuseAddr => 1) or die "listen: $!";
+		while (1) { my $c = $s->accept or next; print $c "hello\n"; close $c; }' "$port"
 fi
 
 # slow: a command of the unit of the firewall before nft. It looks at the
