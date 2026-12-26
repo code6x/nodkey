@@ -118,14 +118,20 @@ func TestFirewallAtBoot(t *testing.T) {
 			t.Errorf("the rules were loaded %s before the end of nftables.service", flushed-start)
 		}
 		closed(t)
-		// More than once: a wrong order does not show each time.
-		for _, verb := range slices.Repeat([]string{"restart", "reload"}, 5) {
+		// More than once: a wrong order does not show each time. But systemd
+		// starts nftables.service at most 5 times in 10 seconds.
+		for _, verb := range slices.Repeat([]string{"restart", "reload"}, 3) {
 			m.run(t, "nft add table inet marker; systemctl "+verb+" nftables")
 			if m.table(t, "marker") != "" {
 				t.Fatalf("the %s of nftables.service did not remove all rules, so the test shows nothing", verb)
 			}
 			loaded(t, "after a "+verb+" of nftables.service")
 		}
+	})
+
+	t.Run("many restarts of the unit in a row", func(t *testing.T) {
+		m.run(t, "for i in 1 2 3 4 5 6 7 8; do systemctl restart nodkey-firewall; done")
+		loaded(t, "after 8 restarts of the unit")
 	})
 
 	t.Run("a stop of nftables.service", func(t *testing.T) {
