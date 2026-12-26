@@ -492,6 +492,32 @@ func TestButtonEditsLimit(t *testing.T) {
 	})
 }
 
+// TestButtonEditPanics: a panic in an edit does not stop the broker. The
+// log has it without its value, the edit gives its place free, and the next
+// button works.
+func TestButtonEditPanics(t *testing.T) {
+	eachButton(t, func(t *testing.T, b *buttonEnv) {
+		const secret = "panic value from the edit"
+		for i := range int64(maxAnswerEdits + 1) {
+			b.a.editAnswer(t.Context(), messageID(approverID, 9000+i), func(context.Context, int64, int64) error { panic(secret) })
+			b.a.background.Wait()
+		}
+		if n := len(b.a.edits); n != 0 {
+			t.Errorf("%d edits still have a place", n)
+		}
+		if n := strings.Count(b.logs.String(), "an edit panicked"); n != maxAnswerEdits+1 {
+			t.Errorf("%d panics in the log, want %d", n, maxAnswerEdits+1)
+		}
+		if strings.Contains(b.logs.String(), secret) {
+			t.Error("the panic value is in the log")
+		}
+		b.run(t, (&stubCore{}).answer)
+		msg, data := b.ask(t)
+		b.press(t, msg, data, b.worked)
+		b.waitNoButton(msg)
+	})
+}
+
 // TestButtonOfOlderAnswer: a new answer ends the button of the one before,
 // and removes it. The text of the older answer stays.
 func TestButtonOfOlderAnswer(t *testing.T) {
