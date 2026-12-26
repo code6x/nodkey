@@ -138,6 +138,11 @@ func TestMergeNever(t *testing.T) {
 			r.Claim.Command = long
 			return r
 		}},
+		"a long ssh line with parents": {nil, func(h hosts) *approval.Request {
+			r := login(h.web2, "")
+			r.Claim.Command, r.Claim.SSH, r.Claim.Parents = long+" ← sh", long, 1
+			return r
+		}},
 		"a grant":  {nil, func(hosts) *approval.Request { return grantReq("laptop", "deploy", "deploy", 15*time.Minute, "web-2") }},
 		"a secret": {nil, func(hosts) *approval.Request { return secretsReq("laptop", "github-token") }},
 		"a strong key": {func(cfg *config.Broker) { setKeyRule(cfg, "deploy", config.Rule{Ask: config.AskAlways, Strong: "x"}) },
@@ -645,6 +650,50 @@ func TestMergePanicInEnd(t *testing.T) {
 		}
 		if l := logs.String(); !strings.Contains(l, "panicEnd.End") || strings.Contains(l, "boom") {
 			t.Errorf("log %q, want the place of the panic and not its value", l)
+		}
+	})
+}
+
+// TestMergeLongParents: the command lines of the parents do not count for
+// the limit. The shared message has the line of ssh alone and the number of
+// lines that it leaves out; the audit entry has all of them. A login that
+// is alone in its list has them in its message too.
+func TestMergeLongParents(t *testing.T) {
+	parent := strings.Repeat("p", 500)
+	req := func(h ssh.PublicKey) *approval.Request {
+		r := login(h, "")
+		r.Claim.SSH, r.Claim.Parents = "ssh uptime", 2
+		r.Claim.Command = "ssh uptime ← " + parent + " ← sh"
+		return r
+	}
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t, mergeOn)
+		defer e.stop()
+		a, b := e.decide(req(e.hosts.web1)), e.decide(req(e.hosts.web2))
+		synctest.Wait()
+		e.clock.Advance(approval.MergeWait)
+		p := e.asked(1)[0].Prompt
+		if len(p.Merged) != 2 {
+			t.Fatalf("prompt %+v, want 2 logins", p)
+		}
+		for _, l := range p.Merged {
+			if l.Claim != (approval.Claim{Command: "ssh uptime"}) || l.LeftOut != 2 {
+				t.Errorf("login %+v, want the line of ssh and 2 left out", l)
+			}
+		}
+		e.tap(1, audit.AnswerApproveOnce)
+		for _, ch := range []<-chan *approval.Result{a, b} {
+			r := mustResult(t, ch)
+			checkAllowed(t, r)
+			if !strings.Contains(r.Subject.Command, parent) {
+				t.Errorf("the audit entry has the command %q, want the parents too", r.Subject.Command)
+			}
+		}
+		e.decide(req(e.hosts.web3))
+		synctest.Wait()
+		e.clock.Advance(approval.MergeWait)
+		if p := e.asked(2)[1].Prompt; len(p.Merged) != 0 || !strings.Contains(p.Claim.Command, parent) {
+			t.Errorf("a login alone: %+v, want all its command lines", p)
 		}
 	})
 }

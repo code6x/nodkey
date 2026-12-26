@@ -2785,9 +2785,14 @@ to a list that the person reads already, or to hide one in it.
 What stops it:
 - The list is closed before the message is made, and never changes. A later
   login is in another message.
-- Each login is shown whole: its host, its host key, its user and its claimed
-  text. A long claimed text has a message of its own, so it never pushes
-  another login out. A list that does not fit is denied, not cut.
+- Each login shows its host, its host key, its user, its claimed command
+  line of `ssh` and its claimed reason, whole. A login where one of these two
+  is long has a message of its own, so it never pushes another login out. A
+  list that does not fit is denied, not cut.
+- The claimed command lines of the parents of `ssh` are not in a list, however
+  long or strange they are. Each login says how many it leaves out, and the
+  audit log has them, masked and shortened (#354). What a tap allows does not depend on them: the
+  host, its key and the user are verified.
 - The claimed texts are one clean line each, below "claimed by the agent"
   (T3), so they cannot look like another login.
 - The buttons say how many logins a tap is for. An approval on a message
@@ -2796,7 +2801,8 @@ What stops it:
 Risk that remains: a list needs more reading than one login. A person who
 looks only at the first line can approve a host in the last one. An agent
 decides what arrives together, so it can put a login that it wants to hide
-between harmless ones. So the key is off by default. Keep it off where one
+between harmless ones. A person who would have seen something odd in the
+command line of a parent does not see it in a list. So the key is off by default. Keep it off where one
 key opens hosts of a very different weight, or give those hosts a key of
 their own.
 

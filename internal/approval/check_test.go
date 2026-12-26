@@ -136,7 +136,7 @@ func TestChecksDeny(t *testing.T) {
 		"a mark at the start":  "\u0301reason",
 		"too long":             strings.Repeat("a", claim.MaxInput+1),
 	} {
-		for _, field := range []string{"vars", "command", "dir", "reason"} {
+		for _, field := range []string{"vars", "command", "ssh line", "dir", "reason"} {
 			tests = append(tests, checkCase{"claimed " + field + " with " + name,
 				secrets("laptop", gh, func(r *approval.Request) {
 					switch field {
@@ -144,6 +144,8 @@ func TestChecksDeny(t *testing.T) {
 						r.Claim.Vars = text
 					case "command":
 						r.Claim.Command = text
+					case "ssh line":
+						r.Claim.SSH = text
 					case "dir":
 						r.Claim.Dir = text
 					case "reason":
