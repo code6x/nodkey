@@ -106,6 +106,10 @@ func (s *Service) Pause(user int64) string {
 		p.on, p.state = true, pause.State{Since: s.now().UTC().Truncate(time.Second), By: user}
 		p.count.Add(1)
 		close(p.began)
+	} else if p.state.Since.IsZero() {
+		// Paused since a start that could not read the file: this is the
+		// first /pause that the broker knows of.
+		p.state = pause.State{Since: s.now().UTC().Truncate(time.Second), By: user}
 	}
 	st, core := p.state, s.core
 	s.mu.Unlock()

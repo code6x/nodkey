@@ -2695,8 +2695,8 @@ nothing more:
   tap or for a place (cause `paused`), ends every grant as `nodkey revoke
   --all` does, and refuses every new request before it reads it, with
   `423`. That holds for "never ask" rules, for tokens of standing grants
-  and for the list of keys too. A message that is being sent is stopped, no
-  new one goes out, and no request waits.
+  and for the list of keys too. An approval message that is being sent is
+  stopped, no new one goes out, and no request waits.
   A request from before the pause gets nothing when the pause comes before
   its answer starts, also when the pause has ended by then: a value that
   the broker fetched is dropped, and no grant starts. A login from before the pause gives no TOTP code after

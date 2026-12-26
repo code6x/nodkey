@@ -531,8 +531,8 @@ func TestPauseAfterUnsureStart(t *testing.T) {
 	if reply := e.svc.Pause(approverID); reply != "" {
 		t.Errorf("Pause = %q, want an alert only", reply)
 	}
-	if !pause.Exists(file) {
-		t.Error("the pause file is not there, so a restart would end the pause")
+	if st, on := pause.Read(file); !on || st.By != approverID || st.Since.IsZero() {
+		t.Errorf("the pause file: %+v, %v; want the approver and the time", st, on)
 	}
 	if reply := e.svc.Pause(approverID); !strings.Contains(reply, "paused already") {
 		t.Errorf("the second Pause = %q", reply)
