@@ -2752,13 +2752,27 @@ installer checked. It never runs on an agent machine.
   not at all.
 - A unit from the binary cannot come from another version or another
   place: it is covered by the check of the release.
+- The firewall rules (#338) could lock the person out, or open what another
+  rule closed. They are only about the port of the broker, in a table of
+  their own, and an accept there does not undo a drop in another table. The
+  person sees them whole before the yes. An address goes into the rules only
+  after it was read as one IP address, so an answer cannot add a rule. `nft`
+  takes the file whole or not at all, and the setup compares what is loaded.
+  A file, table or unit with something else is never replaced, and
+  `/etc/nftables.conf`, ufw and firewalld are never changed.
 - It names the settings of a unit that differ, never their values: a
   proxy in `Environment=` can hold a password.
 - It starts `bws` only for its version, with no token, and only when
   nobody but root can change the program or the way to it, also after
   links.
 
-Risk that remains: `--check` opens every credential, where `nodkey doctor
+Risk that remains: the firewall is a second wall, after the pinned keys. When
+its unit fails at boot, when someone runs `nft flush ruleset`, or when
+`nftables.service` flushes the rules as it stops, or as it starts while the
+unit of the setup is active already, the port is open to the network again,
+and only `--check` says so. An address can be
+faked by a machine in the same network; it still needs a pinned key.
+`--check` opens every credential, where `nodkey doctor
 broker` opens none (T37). Root can do that in any case. The output holds
 names, paths, versions, lengths, the pin, errors of the config, which hold
 no value, and, when the service does not run, its last error lines, as in

@@ -5791,6 +5791,28 @@ cannot do:
    each one that it leaves out because its file is not there. Then systemd
    reads the unit again.
 
+8. On a terminal, and with a config that loads, it offers the firewall
+   rules for the port of the broker (#338). It asks for the address of each
+   agent machine: one IP address each, of the same kind (IPv4 or IPv6) as
+   the address of the broker, and no range. It shows the whole rules, and
+   does nothing without a yes. Then `nft -c` checks them from its stdin, the
+   setup writes `/etc/nodkey/firewall.nft`, `nft` loads that file in one
+   step, and the setup compares the loaded table with it. The rules are a
+   table of their own, `inet nodkey`: they accept the port of the broker
+   from these addresses and drop it from all others, and touch no other
+   port. For the load at boot, it installs `nodkey-firewall.service`, which
+   is built into the binary. `/etc/nftables.conf` belongs to the person, so
+   it is not changed. This file often starts with `flush ruleset`, so the
+   unit starts after `nftables.service`, and loads the rules again when that
+   service restarts or reloads. The rules stay away when that service stops
+   and flushes them, or starts while the unit is active already;
+   docs/setup.md section 9 has the command for these cases. The setup offers
+   nothing when `nft` does not work, when ufw is on (`ENABLED=` in
+   `/etc/ufw/ufw.conf` is not `no`), when firewalld is active or systemd
+   does not say, or when the file, the table or the unit is there with
+   something else: `--check` says what. After a stop, the next run finds
+   the file and offers to load it. A stop of the unit leaves the rules.
+
 What is there but different (a user, a folder, a credential that does not
 open) is never changed: the setup stops and says how to fix it. One setup
 runs at a time (a lock in `/run`). A second one waits for it for 5
@@ -5879,8 +5901,16 @@ Two lines, `fix:` and `see:`, follow a step that is not done. The steps:
 8. `unit credentials`, `files`, `systemd`, `cgroup v2`, `swap`, `core
    dumps` and `service`: the checks of `nodkey doctor broker` with these
    names (`unit` is `unit credentials`, `core_pattern` is `core dumps`).
-9. `firewall`, optional: the nftables table `inet nodkey` is loaded and
-   drops something. Another firewall is not checked.
+9. `firewall`, optional: `/etc/nodkey/firewall.nft` has the rules of the
+   setup for the port of the broker, the loaded nftables table `inet
+   nodkey` has the same rules with the same addresses, and they are loaded
+   at boot: by the unit of the setup, enabled and active, or by the
+   `include` line in the file that `nftables.service` loads. It says which
+   addresses they let in. It takes only exactly
+   these rules, so a table with one rule more is `different`. It is `done`
+   too when the broker listens on a loopback address. Another firewall is
+   not checked; when ufw or firewalld is active, it says the command for
+   that one.
 10. `journal`: `/var/log/journal` is there, and journald has no
     `Storage=volatile` or `Storage=none`, so the journal stays on the disk.
 
@@ -6516,8 +6546,13 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
   - `TestSetupBroker` runs `nodkey setup broker` and `nodkey setup key` as
     root in a container of its own (`test/e2e/testdata/setup`) with the real
     `systemd-creds`; systemd does not run there. Then a broker loads the SSH
-    key that was made there, and `ssh` logs in to a container with it. It turns off the swap of the machine, so
-    it runs only in the CI of GitHub.
+    key that was made there, and `ssh` logs in to a container with it. It
+    turns off the swap of the machine, so it runs only in the CI of GitHub.
+  - `TestSetupFirewall` runs `nodkey setup broker` on a terminal in such a
+    container, which may change its own network, with the real `nft`. Then
+    a container with the address of the list reaches the port, and one with
+    another address does not. It too runs only in the CI of GitHub. All
+    other tests use a fake `nft`.
   - Run it with `go test -race -tags e2e ./test/e2e/...`. It needs
     Docker, OpenSSH's `ssh` 8.9 or newer, and `git`. Once the image and
     the binaries are built, it takes about 10 seconds. The CI job `e2e`
