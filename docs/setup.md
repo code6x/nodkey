@@ -4808,6 +4808,10 @@ nodkey broker. So you can change one machine at a time, in any order.
 Until you change the last one, sealtap tells you which one still runs
 nodkey.
 
+A nodkey does not know the new name. When the other side is a newer
+sealtap, a nodkey broker or client calls it `nodkey 0.16.0`, and tells you
+to run `nodkey update`. That command cannot do it: follow the steps below.
+
 **An agent machine.**
 
 1. Get a root shell as in [section 2](#2-get-sealtap). Download the new

@@ -512,6 +512,8 @@ func TestReleaseFactsAreInOnePlace(t *testing.T) {
 			`new="$(fact "$VERSION" program)"`:         2,
 			`old="$(fact "$N1" program)"`:              2,
 			`tar -xzf "dist/$tarball" -C dist "$new"`:  2,
+			// Check 5: the line of nextBroker in test/e2e.
+			`if [ -n "$FIRST" ] && ! grep -qF "next broker: $new $VERSION goes on with the audit log of $old $N1" evidence.txt; then`: 1,
 		},
 		".github/workflows/verify-release.yml": {
 			`repository="$(sh scripts/release-check/facts.sh "$VERSION" repository)"`: 1,

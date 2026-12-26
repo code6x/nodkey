@@ -6648,21 +6648,27 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
     `bws`, a shell script. The broker's Telegram code is the real one: it
     reaches a fake Telegram server through a fake HTTPS proxy and a test
     CA, as in the tests of `sealtap broker`. The test taps "Approve once",
-    "Approve 15 min" or "Deny" there. Two clients, `laptop` and `ci`, have
-    their own keys and home directories.
+    "Approve 15 min" or "Deny" there. Three clients, `laptop`, `ci` and
+    `laptop-old`, have their own keys and home directories.
   - The cases: `sealtap run` passes the secret into a command, which proves
     it with the SHA-256 of the value; after a Deny, the command does not
     run; an SSH login after "Approve once"; an unknown host key is refused
     before any message; after `ssh-grant` for `web-1` and `web-2`, these
     hosts need no tap, and `db-1` and the remote user `ops` still ask;
     `git clone` and `git push` over SSH, where one "Approve 15 min" covers
-    the logins after it; a denied login, after which the grants of the key
+    the logins after it; the client `laptop-old`, which has every old name
+    of section 14 (its files in `~/.config/nodkey`, the socket of nodkey,
+    `NODKEY_REASON`, and a link `nodkey` to sealtap), logs in with ssh and
+    runs a command with the secret; a denied login, after which the grants of the key
     have ended. Each case also checks what the message shows, what the
     clients print, the entries in the audit log, and that no other
     message goes out. The config has no "never ask" rule, nothing in the
     test makes an alert, and the client and the broker are the same build
     from the source, so no notice about a version goes out either: every
-    message must have buttons. A build from the source never asks GitHub
+    message must have buttons. The Release check runs the test with two
+    releases, also with a nodkey up to 0.15.x on one side
+    ([docs/releasing.md](docs/releasing.md), "The checks"): then the test
+    expects the exact notice and warning about each version, and no other. A build from the source never asks GitHub
     for a newer release, and the test checks that the broker says so.
     At the end, `sealtap audit verify` checks the whole audit log with every
     anchor of the broker's journal, and a copy of the log with one changed

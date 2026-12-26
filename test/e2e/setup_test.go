@@ -35,7 +35,7 @@ func TestSetupBroker(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := newEnvWithKey(t, key)
-	e.login(t, "deploy", "web-1", tapOnce)
+	e.login(t, e.laptop, "deploy", "web-1", tapOnce)
 }
 
 // TestSetupFirewall runs sealtap setup broker on a terminal in a container

@@ -238,21 +238,19 @@ func removeStale(t *testing.T) {
 
 // run holds the private directory of this run, made once.
 var run struct {
-	once    sync.Once
-	dir     string // the private directory, base/sealtap-e2e-<runID>
-	sealtap string // the sealtap binary of the clients in it
-	broker  string // the sealtap binary of the broker in it
-	// The versions of the two binaries, from sealtap version: X.Y.Z or dev.
-	clientVersion, brokerVersion string
-	// first is the broker of the first case, with its version, when
-	// SEALTAP_E2E_FIRST_BROKER_BIN is set; else both are "".
-	first, firstVersion string
-	err                 string
+	once   sync.Once
+	dir    string  // the private directory, base/sealtap-e2e-<runID>
+	client program // the program of the clients in it
+	broker program // the program of the broker in it
+	// first is the broker of the first case when
+	// SEALTAP_E2E_FIRST_BROKER_BIN is set; else its path is "".
+	first program
+	err   string
 }
 
-// runDirectory returns the private directory of this run, and the sealtap
-// binary in it. It holds every file of the test, also the throwaway keys,
-// and TestMain removes it at the end.
+// runDirectory returns the private directory of this run, and sets the
+// programs in it (run). It holds every file of the test, also the
+// throwaway keys, and TestMain removes it at the end.
 //
 // Every directory on the way to it passes the file checks of sealtap
 // (DESIGN.md section 14): the system temporary directory fails them, so it
@@ -260,7 +258,7 @@ var run struct {
 // checks the directories on the way and its new file as the broker checks
 // a key file, so a key that it makes there is the probe. A program there
 // must run too: the fake store.
-func runDirectory(t *testing.T) (dir, sealtap, broker string) {
+func runDirectory(t *testing.T) string {
 	t.Helper()
 	run.once.Do(func() {
 		var tried []string
@@ -270,34 +268,25 @@ func runDirectory(t *testing.T) (dir, sealtap, broker string) {
 				tried = append(tried, fmt.Sprintf("%s: %v", base, err))
 				continue
 			}
-			bin, broker := filepath.Join(d, "sealtap"), filepath.Join(d, "sealtap-broker")
-			err := placeSealtap(bin, clientBinVar)
+			client, err := placeProgram(d, "", clientBinVar)
+			var broker, first program
 			if err == nil {
-				err = placeSealtap(broker, brokerBinVar)
-			}
-			if err == nil {
-				run.clientVersion, err = binVersion(bin)
-			}
-			if err == nil {
-				run.brokerVersion, err = binVersion(broker)
+				broker, err = placeProgram(d, "-broker", brokerBinVar)
 			}
 			if err == nil && os.Getenv(firstBrokerVar) != "" {
-				run.first = filepath.Join(d, "sealtap-broker-first")
-				if err = placeSealtap(run.first, firstBrokerVar); err == nil {
-					run.firstVersion, err = binVersion(run.first)
-				}
+				first, err = placeProgram(d, "-broker-first", firstBrokerVar)
 			}
 			if err != nil {
 				_ = os.RemoveAll(d)
 				run.err = err.Error()
 				return
 			}
-			if err := probeDir(d, bin); err != nil {
+			if err := probeDir(d, client); err != nil {
 				_ = os.RemoveAll(d)
 				tried = append(tried, fmt.Sprintf("%s: %v", base, err))
 				continue
 			}
-			run.dir, run.sealtap, run.broker = d, bin, broker
+			run.dir, run.client, run.broker, run.first = d, client, broker, first
 			return
 		}
 		run.err = fmt.Sprintf("no directory passes the file checks of sealtap: tried %q", tried)
@@ -305,22 +294,22 @@ func runDirectory(t *testing.T) (dir, sealtap, broker string) {
 	if run.err != "" {
 		t.Fatal(run.err)
 	}
-	return run.dir, run.sealtap, run.broker
+	return run.dir
 }
 
 // probeDir reports whether dir passes the checks of a key file, and
 // whether a program there can run.
-func probeDir(dir, bin string) error {
+func probeDir(dir string, client program) error {
 	if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // G302: a directory, private to its owner.
 		return err
 	}
 	probe := filepath.Join(dir, "probe.key")
-	keygen := exec.CommandContext(context.Background(), bin, "keygen", "--out", probe) //nolint:gosec // G204: the sealtap binary of the test.
+	keygen := exec.CommandContext(context.Background(), client.path, "keygen", "--out", probe) //nolint:gosec // G204: the program of the test.
 	keygen.Env = append([]string{"PATH=" + clientPath}, quickExit()...)
 	out, err := keygen.CombinedOutput()
 	_ = os.Remove(probe)
 	if err != nil {
-		return fmt.Errorf("sealtap keygen: %w: %s", err, strings.TrimSpace(string(out)))
+		return fmt.Errorf("%s keygen: %w: %s", client.name(), err, strings.TrimSpace(string(out)))
 	}
 	script := filepath.Join(dir, "probe.sh")
 	if err := os.WriteFile(script, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil { //nolint:gosec // G306: a program of the test.
@@ -337,8 +326,7 @@ func probeDir(dir, bin string) error {
 // directory of this run, for one test, and removes it when the test ends.
 func subdirectory(t *testing.T, name string) string {
 	t.Helper()
-	parent, _, _ := runDirectory(t)
-	dir, err := os.MkdirTemp(parent, name)
+	dir, err := os.MkdirTemp(runDirectory(t), name)
 	if err != nil {
 		t.Fatal(err)
 	}

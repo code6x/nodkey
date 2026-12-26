@@ -36,6 +36,14 @@ type proc struct {
 	stderr *lineLog
 	done   chan struct{} // closed when the program ended and its output is read
 	err    error         // the error of Wait; set before done is closed
+
+	// command is the command of sealtap that runs, such as "run", or "" for
+	// another program, such as ssh (env.start).
+	command string
+	// client is the client that runs the command, and broker the program of
+	// its broker; nil for a command that asks no broker (env.startClient).
+	client *client
+	broker program
 }
 
 // procs are the programs of one test, for the canary search: every log and
@@ -194,11 +202,11 @@ func (l *lineLog) close() {
 
 // addLocked adds one line. When the client and the broker are two
 // different releases (SEALTAP_E2E_BROKER_BIN, SEALTAP_E2E_CLIENT_BIN), a
-// client warns about the other version on each request (DESIGN.md section
-// 10). Such a line is kept apart, so the checks of the output see the same
-// lines as with one build.
+// client warns about the other version (DESIGN.md section 10). Such a line
+// is kept apart, so the checks of the output see the same lines as with
+// one build. env.versions checks that it came.
 func (l *lineLog) addLocked(line string) {
-	if w := versionWarning(); w != nil && w.MatchString(line) {
+	if isVersionWarning(line) {
 		l.versionWarnings = append(l.versionWarnings, line)
 		return
 	}
@@ -226,14 +234,19 @@ func (l *lineLog) text() string {
 	return b.String()
 }
 
+// warnings returns the warnings about the version of the other side
+// (addLocked).
+func (l *lineLog) warnings() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.versionWarnings)
+}
+
 // fullText is text with the warnings about the version of the other side
 // (addLocked): the searches for leaks read every line.
 func (l *lineLog) fullText() string {
-	l.mu.Lock()
-	warnings := slices.Clone(l.versionWarnings)
-	l.mu.Unlock()
 	var b strings.Builder
-	for _, line := range warnings {
+	for _, line := range l.warnings() {
 		b.WriteString(line + "\n")
 	}
 	return l.text() + b.String()

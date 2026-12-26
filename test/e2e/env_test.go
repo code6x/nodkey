@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/pem"
 	"fmt"
+	"io"
 	"math/big"
 	"net"
 	"os"
@@ -19,6 +20,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
 	"golang.org/x/crypto/ssh"
@@ -26,7 +28,9 @@ import (
 
 // The setup of the end-to-end test (DESIGN.md section 17):
 //
-//   - the sealtap binary, built from this repository;
+//   - the sealtap binary, built from this repository, or the binaries of
+//     the variables of placeProgram, of which one can be a nodkey, the old
+//     name of sealtap (program);
 //   - a private directory for the files of the broker and the clients,
 //     which pass every file check of sealtap;
 //   - the SSH targets: one container with an sshd for each of web-1,
@@ -40,12 +44,13 @@ import (
 //   - two clients on this machine: laptop, which logs in with ssh and git
 //     through its sealtap ssh-agent, and ci, which runs sealtap run. Each
 //     has its own TLS key, made with sealtap keygen, and its own home
-//     directory with its client config.
+//     directory with its client config. A third one, laptop-old, still has
+//     every old name of a client (oldNames).
 //
 // The broker limits each client to 6 new messages in any 60 seconds
 // (DESIGN.md section 8). The cases of laptop send exactly 6 messages, and
-// those of ci 2: a new case that sends a message needs a client of its own,
-// or it waits in the broker's queue.
+// those of ci and laptop-old 2: a new case that sends a message needs a
+// client of its own, or it waits in the broker's queue.
 
 // The names of the test, from the example names of AGENTS.md.
 const (
@@ -55,6 +60,9 @@ const (
 	// (#65).
 	secretVar = "TF_VAR_e2e_value" //nolint:gosec // G101: a variable name, not a credential.
 )
+
+// clientNames are the names of the clients in the broker's config.
+var clientNames = []string{"laptop", "ci", "laptop-old"}
 
 // knownTargets are the targets in the broker's known_hosts, and
 // unknownTarget is a target whose host key is not there. ssh on this
@@ -83,13 +91,12 @@ const clientPath = "/usr/local/bin:/usr/bin:/bin"
 type env struct {
 	procs procs
 
-	bin       string // the sealtap binary of the clients
-	brokerBin string // the sealtap binary of the broker
-	journal   string // the journal (stderr) of an earlier broker, before e.broker
-	self      string // the test binary, for the wrapper of ssh and git
-	sshPath   string
-	gitPath   string
-	dir       string // the private directory
+	brokerProgram program // the program of e.broker; run.client is the one of the clients
+	journal       string  // the journal (stderr) of an earlier broker, before e.broker
+	self          string  // the test binary, for the wrapper of ssh and git
+	sshPath       string
+	gitPath       string
+	dir           string // the private directory
 
 	canary1  string   // the value of the secret in the store
 	canary2  string   // a word in the command line of a parent of ssh
@@ -108,17 +115,21 @@ type env struct {
 	audit      *auditLog
 
 	laptop, ci *client
-	agent      *proc  // sealtap ssh-agent of laptop
-	socket     string // its socket
-	sshConfig  string // the ssh config of laptop
+	old        *client // laptop-old (oldNames)
+	sshConfig  string  // the ssh config of laptop and laptop-old
 }
 
 // client is a client machine of the broker: its name, and its home
-// directory with ~/.config/sealtap/client.toml and its TLS key.
+// directory with its client config and its TLS key.
 type client struct {
-	name string
-	home string
-	pin  string // the pin of its TLS key, from sealtap keygen
+	name      string
+	home      string
+	pin       string   // the pin of its TLS key, from sealtap keygen
+	configDir string   // the folder of client.toml and client.key in home
+	reasonVar string   // the variable of the claimed reason
+	agent     *proc    // its sealtap ssh-agent (startAgent)
+	sockets   []string // every socket of agent
+	socket    string   // the one that its ssh uses
 }
 
 // newEnv makes the setup and starts it: the targets, the broker and the
@@ -144,12 +155,8 @@ func newEnvWithKey(t *testing.T, deployKey []byte) *env {
 	if e.self, err = os.Executable(); err != nil {
 		t.Fatal(err)
 	}
-	_, e.bin, e.brokerBin = runDirectory(t)
-	brokerVersion := run.brokerVersion
-	if run.first != "" {
-		e.brokerBin, brokerVersion = run.first, run.firstVersion
-	}
 	e.dir = subdirectory(t, "e2e-")
+	e.brokerProgram = brokers()[0]
 	for _, sub := range []string{"creds", "etc", "bin", "state", "ssh", "container", "ca"} {
 		mkdirs(t, filepath.Join(e.dir, sub))
 	}
@@ -175,11 +182,12 @@ func newEnvWithKey(t *testing.T, deployKey []byte) *env {
 	_, botSecret, _ := strings.Cut(e.tg.token, ":")
 	hide(e.tg.token, botSecret, e.bwsToken)
 	e.writeBrokerFiles(t)
-	e.laptop = e.newClient(t, "laptop")
-	e.ci = e.newClient(t, "ci")
+	e.laptop = e.newClient(t, "laptop", run.client.configDir(), run.client.reasonVar())
+	e.ci = e.newClient(t, "ci", run.client.configDir(), run.client.reasonVar())
+	e.old = e.newClient(t, "laptop-old", ".config/nodkey", "NODKEY_REASON")
 	e.startBroker(t)
-	e.audit.next(t, map[string]string{"version": brokerVersion}, "broker_started")
-	e.startAgent(t)
+	e.audit.next(t, map[string]string{"version": e.brokerProgram.version}, "broker_started")
+	e.startAgent(t, e.laptop)
 	e.writeSSHConfig(t)
 	return e
 }
@@ -300,12 +308,29 @@ func newSSHKey(t *testing.T, kind string) ([]byte, ssh.PublicKey) {
 	return pem.EncodeToMemory(block), signer.PublicKey()
 }
 
-// sealtap runs sealtap with args, and returns its stdout. It fails the test
-// unless sealtap exits with 0.
-func (e *env) sealtap(t *testing.T, args ...string) string {
+// start starts the command of the program pr, such as "broker", with args
+// after it. The rest is as procs.start.
+func (e *env) start(t *testing.T, pr program, dir string, env []string, stdin io.Reader, command string, args ...string) *proc {
 	t.Helper()
-	p := e.procs.start(t, "sealtap "+args[0], "", append([]string{"PATH=" + clientPath}, quickExit()...), nil,
-		append([]string{e.bin}, args...)...)
+	p := e.procs.start(t, pr.name()+" "+command, dir, env, stdin,
+		append(append([]string{pr.path}, strings.Fields(command)...), args...)...)
+	p.command = command
+	return p
+}
+
+// startClient starts the command of a client program pr on the machine c,
+// where it asks the broker that runs now, in the directory dir.
+func (e *env) startClient(t *testing.T, c *client, pr program, dir string, env []string, command string, args ...string) *proc {
+	t.Helper()
+	p := e.start(t, pr, dir, env, nil, command, args...)
+	p.client, p.broker = c, e.brokerProgram
+	return p
+}
+
+// keygen makes a TLS key at path with sealtap keygen, and returns its pin.
+func (e *env) keygen(t *testing.T, path string) string {
+	t.Helper()
+	p := e.start(t, run.client, "", append([]string{"PATH=" + clientPath}, quickExit()...), nil, "keygen", "--out", path)
 	p.mustExit(t, 0)
 	return strings.TrimSpace(p.stdout.text())
 }
@@ -315,7 +340,7 @@ func (e *env) sealtap(t *testing.T, args ...string) string {
 func (e *env) writeBrokerFiles(t *testing.T) {
 	t.Helper()
 	creds := filepath.Join(e.dir, "creds")
-	e.brokerPin = e.sealtap(t, "keygen", "--out", filepath.Join(creds, "broker-tls-key"))
+	e.brokerPin = e.keygen(t, filepath.Join(creds, "broker-tls-key"))
 	writeFile(t, filepath.Join(creds, "telegram-token"), []byte(e.tg.token+"\n"))
 	writeFile(t, filepath.Join(creds, "bws-token"), []byte(e.bwsToken+"\n"))
 
@@ -373,6 +398,9 @@ pin = %q
 [client.ci]
 pin = %q
 
+[client.laptop-old]
+pin = %q
+
 [store.main]
 type = "bws"
 program = %q
@@ -381,37 +409,38 @@ token_file = "${CREDENTIALS_DIRECTORY}/bws-token"
 [secret.%s]
 store = "main"
 id = %q
-clients = ["ci"]
+clients = ["ci", "laptop-old"]
 ask = "always"
 
 [key.%s]
 file = "${CREDENTIALS_DIRECTORY}/ssh-%s"
-clients = ["laptop"]
+clients = ["laptop", "laptop-old"]
 ask = "window"
 window = "15m"
-`, e.brokerAddr, e.auditPath, filepath.Join(e.dir, "etc", "known_hosts"), approverID, e.laptop.pin, e.ci.pin,
+`, e.brokerAddr, e.auditPath, filepath.Join(e.dir, "etc", "known_hosts"), approverID, e.laptop.pin, e.ci.pin, e.old.pin,
 		filepath.Join(e.dir, "bin", "bws"), secretName, e.secretID, keyName, keyName)
 	writeFile(t, filepath.Join(e.dir, "etc", "broker.toml"), []byte(cfg))
 }
 
 // newClient makes the home directory of a client, with its TLS key from
-// sealtap keygen. Its config needs the broker's address
-// (writeClientConfig).
-func (e *env) newClient(t *testing.T, name string) *client {
+// sealtap keygen in the folder configDir. Its config needs the broker's
+// address (writeClientConfig).
+func (e *env) newClient(t *testing.T, name, configDir, reasonVar string) *client {
 	t.Helper()
-	c := &client{name: name, home: filepath.Join(e.dir, name)}
-	for _, sub := range []string{".config/sealtap", "run", "work"} {
+	c := &client{name: name, home: filepath.Join(e.dir, name), configDir: configDir, reasonVar: reasonVar}
+	for _, sub := range []string{configDir, "run", "work"} {
 		mkdirs(t, filepath.Join(c.home, sub))
 	}
-	c.pin = e.sealtap(t, "keygen", "--out", filepath.Join(c.home, ".config", "sealtap", "client.key"))
+	c.pin = e.keygen(t, filepath.Join(c.home, configDir, "client.key"))
 	return c
 }
 
-// writeClientConfig writes ~/.config/sealtap/client.toml of c.
+// writeClientConfig writes client.toml of c.
 func (e *env) writeClientConfig(t *testing.T, c *client) {
 	t.Helper()
-	cfg := fmt.Sprintf("broker = %q\nbroker_pin = %q\ntls_key = \"~/.config/sealtap/client.key\"\n", e.brokerAddr, e.brokerPin)
-	writeFile(t, filepath.Join(c.home, ".config", "sealtap", "client.toml"), []byte(cfg))
+	cfg := fmt.Sprintf("broker = %q\nbroker_pin = %q\ntls_key = %q\n", e.brokerAddr, e.brokerPin,
+		"~/"+c.configDir+"/client.key")
+	writeFile(t, filepath.Join(c.home, c.configDir, "client.toml"), []byte(cfg))
 }
 
 // env returns the environment of a sealtap client of c: its home, and
@@ -442,18 +471,19 @@ func goraceEnv() []string {
 	return nil
 }
 
-// The lines of sealtap broker that the test looks for.
+// The lines of sealtap broker that the test looks for. All but lineProxy
+// come after "sealtap broker: " (program.brokerSays).
 const (
-	lineListening = "sealtap broker: listening; the broker is ready"
+	lineListening = "listening; the broker is ready"
 	lineProxy     = "telegram: calls to Telegram go through a proxy from the environment"
-	lineStopped   = "sealtap broker: stopped"
+	lineStopped   = "stopped"
 	// lineNoCheck: the broker is a build from the source, so it never asks
 	// GitHub for a newer release (DESIGN.md section 15).
-	lineNoCheck = "sealtap broker: the check for a newer release is off: this is a build from the source"
+	lineNoCheck = "the check for a newer release is off: this is a build from the source"
 	// lineCheckRuns: the broker is a release build (SEALTAP_E2E_BROKER_BIN).
 	// Its first check would come 10 minutes after the start, after the
 	// end of the test, so it never reaches GitHub.
-	lineCheckRuns = "sealtap broker: the check for a newer release runs: it asks GitHub 10 minutes after the start"
+	lineCheckRuns = "the check for a newer release runs: it asks GitHub 10 minutes after the start"
 )
 
 // startBroker starts sealtap broker, and waits until it is ready. The port
@@ -475,17 +505,17 @@ func (e *env) startBroker(t *testing.T) {
 			e.brokerAddr = freeAddress(t)
 		}
 		e.writeBrokerConfig(t)
-		e.writeClientConfig(t, e.laptop)
-		e.writeClientConfig(t, e.ci)
-		p := e.procs.start(t, "sealtap broker", "", brokerEnv, nil,
-			e.brokerBin, "broker", "--config", filepath.Join(e.dir, "etc", "broker.toml"))
-		if p.stderr.waitOrEnd(t, "sealtap broker", lineListening) {
+		for _, c := range []*client{e.laptop, e.ci, e.old} {
+			e.writeClientConfig(t, c)
+		}
+		p := e.start(t, e.brokerProgram, "", brokerEnv, nil, "broker", "--config", filepath.Join(e.dir, "etc", "broker.toml"))
+		if p.stderr.waitOrEnd(t, p.name, e.brokerProgram.brokerSays(lineListening)) {
 			e.broker = p
 			break
 		}
 		p.wait(t)
 		if try == 3 || !p.stderr.has("address already in use") {
-			t.Fatalf("sealtap broker did not start; its log:\n%s", redact(p.stderr.text()))
+			t.Fatalf("%s did not start; its log:\n%s", p.name, redact(p.stderr.text()))
 		}
 	}
 	if !e.broker.stderr.has(lineProxy) || !e.broker.stderr.has("proxy_host="+e.tg.proxyAddr) {
@@ -493,12 +523,10 @@ func (e *env) startBroker(t *testing.T) {
 			redact(e.broker.stderr.text()))
 	}
 	wantCheck := lineNoCheck
-	if v, err := binVersion(e.brokerBin); err != nil {
-		t.Fatal(err)
-	} else if releasePattern.MatchString(v) {
+	if e.brokerProgram.isRelease() {
 		wantCheck = lineCheckRuns
 	}
-	if !e.broker.stderr.has(wantCheck) {
+	if wantCheck = e.brokerProgram.brokerSays(wantCheck); !e.broker.stderr.has(wantCheck) {
 		t.Errorf("the broker does not log %q; its log:\n%s", wantCheck, redact(e.broker.stderr.text()))
 	}
 }
@@ -548,15 +576,50 @@ func freeAddress(t *testing.T) string {
 	return ""
 }
 
-// startAgent starts sealtap ssh-agent of laptop on its default socket,
-// $XDG_RUNTIME_DIR/sealtap/agent.sock, and waits until it listens.
-func (e *env) startAgent(t *testing.T) {
+// startAgent starts sealtap ssh-agent of c on its default socket,
+// $XDG_RUNTIME_DIR/sealtap/agent.sock, and waits until it listens. A
+// sealtap also listens on the default socket of nodkey (DESIGN.md section
+// 15).
+func (e *env) startAgent(t *testing.T, c *client) {
 	t.Helper()
-	run := filepath.Join(e.laptop.home, "run")
-	e.socket = filepath.Join(run, "sealtap", "agent.sock")
-	agentEnv := append([]string{"HOME=" + e.laptop.home, "XDG_RUNTIME_DIR=" + run}, goraceEnv()...)
-	e.agent = e.procs.start(t, "sealtap ssh-agent", "", agentEnv, nil, e.bin, "ssh-agent")
-	e.agent.stderr.wait(t, "sealtap ssh-agent", "sealtap: the SSH agent listens on "+e.socket)
+	runtimeDir, pr := filepath.Join(c.home, "run"), run.client
+	c.socket = filepath.Join(runtimeDir, pr.name(), "agent.sock")
+	c.sockets = []string{c.socket}
+	lines := []string{"the SSH agent listens on " + c.socket + "; set SSH_AUTH_SOCK to this path for ssh"}
+	if !pr.isOld() {
+		old := filepath.Join(runtimeDir, "nodkey", "agent.sock")
+		c.sockets = append(c.sockets, old)
+		lines = append(lines, "the SSH agent also listens on "+old+", the socket of nodkey, the old name of sealtap")
+	}
+	agentEnv := append([]string{"HOME=" + c.home, "XDG_RUNTIME_DIR=" + runtimeDir}, goraceEnv()...)
+	c.agent = e.startClient(t, c, pr, "", agentEnv, "ssh-agent")
+	// The agent of laptop starts before nextBroker, and first asks a broker
+	// after it.
+	c.agent.broker = run.broker
+	for _, line := range lines {
+		c.agent.stderr.wait(t, c.agent.name, pr.says(line))
+	}
+}
+
+// stopAgent stops sealtap ssh-agent of c with SIGTERM, as systemd does, and
+// checks that it ends as DESIGN.md section 15 says.
+func (e *env) stopAgent(t *testing.T, c *client) {
+	t.Helper()
+	c.agent.signal(t, syscall.SIGTERM)
+	if code := c.agent.wait(t); code != 128+int(syscall.SIGTERM) {
+		t.Errorf("%s ended with %d, want to die of SIGTERM", c.agent.name, code)
+	}
+	if last, want := c.agent.stderr.last(), run.client.says("stopped by SIGTERM (exit 143)"); last != want {
+		t.Errorf("the last line of %s is %q, want %q", c.agent.name, redact(last), want)
+	}
+	for _, socket := range c.sockets {
+		if fileExists(socket) {
+			t.Errorf("%s left its socket %s", c.agent.name, socket)
+		}
+		if !fileExists(socket + ".lock") {
+			t.Errorf("the lock file of %s, %s.lock, is gone; it stays after the agent ends", c.agent.name, socket)
+		}
+	}
 }
 
 // writeSSHConfig writes the ssh config of laptop, and its known_hosts: ssh
@@ -599,10 +662,10 @@ func (e *env) reason(s string) string {
 	return s
 }
 
-// sshEnv returns the environment of ssh and git on laptop: SSH_AUTH_SOCK
-// is the socket of its sealtap ssh-agent, and SEALTAP_REASON the reason.
-func (e *env) sshEnv(reason string, more ...string) []string {
-	return e.laptop.env(append([]string{"SSH_AUTH_SOCK=" + e.socket, "SEALTAP_REASON=" + reason}, more...)...)
+// sshEnv returns the environment of ssh and git on c: SSH_AUTH_SOCK is the
+// socket of its sealtap ssh-agent, and SEALTAP_REASON the reason.
+func (c *client) sshEnv(reason string, more ...string) []string {
+	return c.env(append([]string{"SSH_AUTH_SOCK=" + c.socket, c.reasonVar + "=" + reason}, more...)...)
 }
 
 // wrapped returns argv run by the wrapper, whose own arguments hold the
@@ -614,19 +677,19 @@ func (e *env) wrapped(argv ...string) []string {
 	return append([]string{e.self, wrapperArg, "--api-token=" + e.canary2, e.canary2, "--"}, argv...)
 }
 
-// ssh starts ssh as user to host, through the wrapper, with the command
-// "echo e2e-ok".
-func (e *env) ssh(t *testing.T, user, host, reason string) *proc {
+// ssh starts ssh on c as user to host, through the wrapper, with the
+// command "echo e2e-ok".
+func (e *env) ssh(t *testing.T, c *client, user, host, reason string) *proc {
 	t.Helper()
-	return e.procs.start(t, "ssh "+user+"@"+host, filepath.Join(e.laptop.home, "work"), e.sshEnv(reason), nil,
+	return e.procs.start(t, "ssh "+user+"@"+host, filepath.Join(c.home, "work"), c.sshEnv(reason), nil,
 		e.wrapped(e.sshPath, "-F", e.sshConfig, user+"@"+host, "echo", "e2e-ok")...)
 }
 
-// git starts git with args in dir, through the wrapper. git runs ssh with
+// git starts git on laptop with args in dir, through the wrapper. git runs ssh with
 // the config of laptop.
 func (e *env) git(t *testing.T, dir, reason string, args ...string) *proc {
 	t.Helper()
-	gitEnv := e.sshEnv(reason,
+	gitEnv := e.laptop.sshEnv(reason,
 		"GIT_SSH_COMMAND="+shellQuote(e.sshPath)+" -F "+shellQuote(e.sshConfig),
 		"GIT_CONFIG_NOSYSTEM=1",
 		"GIT_TERMINAL_PROMPT=0",

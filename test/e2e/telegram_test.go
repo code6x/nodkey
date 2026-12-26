@@ -20,7 +20,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -404,46 +403,41 @@ func (f *fakeTelegram) waitFor(t *testing.T, what string, cond func() bool) {
 //
 // When the client and the broker are two different releases, the notices
 // about the version of a client (DESIGN.md section 10) are left out:
-// versionNotices counts them.
+// versionNotices returns them.
 func (f *fakeTelegram) messagesLocked() []tgCall {
 	var out []tgCall
-	notice := versionNotice()
 	for _, c := range f.calls {
-		if c.method == "sendMessage" && (notice == nil || !isNotice(c, notice)) {
+		if c.method == "sendMessage" && !isVersionNotice(noticeText(c)) {
 			out = append(out, c)
 		}
 	}
 	return out
 }
 
-// versionNotices returns how many notices about the version of a client
-// went out.
-func (f *fakeTelegram) versionNotices() int {
-	notice := versionNotice()
-	if notice == nil {
-		return 0
-	}
+// versionNotices returns the text of each notice about the version of a
+// client that went out.
+func (f *fakeTelegram) versionNotices() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	n := 0
+	var out []string
 	for _, c := range f.calls {
-		if c.method == "sendMessage" && isNotice(c, notice) {
-			n++
+		if text := noticeText(c); c.method == "sendMessage" && isVersionNotice(text) {
+			out = append(out, text)
 		}
 	}
-	return n
+	return out
 }
 
-// isNotice reports whether the message c has no buttons and a text that
-// matches the pattern.
-func isNotice(c tgCall, pattern *regexp.Regexp) bool {
-	if len(c.buttons) > 0 {
-		return false
-	}
+// noticeText returns the text of the message c as the person sees it, when
+// it has no buttons, or else "". A notice has no tags of HTML.
+func noticeText(c tgCall) string {
 	var p struct {
 		Text string `json:"text"`
 	}
-	return json.Unmarshal(c.body, &p) == nil && pattern.MatchString(p.Text)
+	if len(c.buttons) > 0 || json.Unmarshal(c.body, &p) != nil {
+		return ""
+	}
+	return html.UnescapeString(p.Text)
 }
 
 // sent returns how many messages the fake got, with buttons or without.

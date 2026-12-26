@@ -37,18 +37,19 @@ func TestEndToEnd(t *testing.T) {
 		run  func(*testing.T)
 	}{
 		{"sealtap run passes the secret into the command", e.runApproved},
-		{"the broker of the next version goes on with the audit log", e.nextBroker},
+		{nextBrokerCase, e.nextBroker},
 		{"sealtap run denied", e.runDenied},
 		{"ssh login approved", e.loginApproved},
 		{"unknown host key refused", e.unknownHostKey},
 		{"ssh-grant covers exactly the listed hosts", e.sshGrant},
 		{"git over SSH", e.gitOverSSH},
+		{"a client that still has the old names of nodkey", e.oldNames},
 		{"ssh login denied, and the Deny ends the grants", e.loginDenied},
 	} {
-		if c.name == "the broker of the next version goes on with the audit log" {
+		if c.name == nextBrokerCase {
 			// Not a subtest: the next broker must live until the end of
 			// the test, and the processes of a subtest end with it.
-			if run.first != "" {
+			if run.first.path != "" {
 				e.audit.unchecked(t)
 				c.run(t)
 			}
@@ -61,9 +62,13 @@ func TestEndToEnd(t *testing.T) {
 	}
 	t.Run("the clients and the broker stop", e.stop)
 	t.Run("sealtap audit verify passes with every anchor", e.verifyAudit)
+	t.Run("each side says once that the other is another release", e.versions)
 	t.Run("only the messages of requests and the audit log hold claimed text", e.searchClaimed)
 	t.Run("the canaries and the tokens are nowhere", e.searchCanaries)
 }
+
+// nextBrokerCase is the name of the case nextBroker.
+const nextBrokerCase = "the broker of the next version goes on with the audit log"
 
 // TestAgentRefusesAnotherRealUserInDocker runs the root-only test of
 // internal/client (issue #13) as root in a container, where it can switch
@@ -169,8 +174,8 @@ func (e *env) checkMessages(t *testing.T, n, want int) {
 // broker in secretVar, and the command argv.
 func (e *env) sealtapRun(t *testing.T, reason string, argv ...string) *proc {
 	t.Helper()
-	args := append([]string{e.bin, "run", "--secret", secretVar + "=" + secretName, "--reason", reason, "--"}, argv...)
-	return e.procs.start(t, "sealtap run", filepath.Join(e.ci.home, "work"), e.ci.env(), nil, args...)
+	return e.startClient(t, e.ci, run.client, filepath.Join(e.ci.home, "work"), e.ci.env(), "run",
+		append([]string{"--secret", secretVar + "=" + secretName, "--reason", reason, "--"}, argv...)...)
 }
 
 // lookIn returns the path of the program name in the directories of path,
@@ -188,34 +193,41 @@ func lookIn(t *testing.T, path, name string) string {
 }
 
 // secretsSubject returns the fields of every audit entry of a request of
-// sealtap run by ci.
-func secretsSubject(command, reason string) map[string]string {
+// sealtap run by c.
+func secretsSubject(c *client, command, reason string) map[string]string {
 	return map[string]string{
-		"client": "ci", "kind": "secrets", "secrets": secretName, "key": "", "hosts": "", "host_key": "",
+		"client": c.name, "kind": "secrets", "secrets": secretName, "key": "", "hosts": "", "host_key": "",
 		"remote_user": "", "command": command, "reason": reason,
 	}
 }
 
 // runApproved: sealtap run asks, the person taps "Approve once", and the
-// command gets the value of the secret in its environment. It proves this
-// by the SHA-256 of the value, and prints nothing else; sealtap prints only
-// the short code (DESIGN.md section 5).
+// command gets the value of the secret in its environment.
 func (e *env) runApproved(t *testing.T) {
 	reason := e.reason("e2e: give the command the canary secret")
+	e.approveRun(t, e.ci, reason, func(argv ...string) *proc { return e.sealtapRun(t, reason, argv...) })
+}
+
+// approveRun starts sealtap run on c with start, which gets the command,
+// and taps "Approve once". The command proves by the SHA-256 of the value
+// that it has the secret, and prints nothing else; sealtap prints only the
+// short code (DESIGN.md section 5).
+func (e *env) approveRun(t *testing.T, c *client, reason string, start func(argv ...string) *proc) {
+	t.Helper()
 	script := `printf %s "$` + secretVar + `" | sha256sum`
 	n := e.tg.sent()
-	p := e.sealtapRun(t, reason, "sh", "-c", script)
+	p := start("sh", "-c", script)
 	m := e.tg.waitMessage(t, n+1, p)
 	code := shortCode(t, m)
 	command := lookIn(t, clientPath, "sh") + " -c '" + script + "'"
 	checkLines(t, "the message", m.text,
 		lit("🔑 Secrets · request "+code),
-		lit("✅ machine: ci"),
+		lit("✅ machine: "+c.name),
 		lit("✅ secrets: "+secretName),
 		lit("— claimed by the agent —"),
 		lit("as: "+secretVar),
 		lit("command: "+command),
-		`^in: \S+/ci/work$`,
+		`^in: \S+/`+regexp.QuoteMeta(c.name)+`/work$`,
 		lit("reason: "+reason),
 		expiryPattern)
 	if want := []string{tapOnce + m.requestID, tapDeny + m.requestID}; !slices.Equal(m.buttons, want) {
@@ -228,10 +240,10 @@ func (e *env) runApproved(t *testing.T) {
 	if got, want := p.stdout.all(), []string{hex.EncodeToString(sum[:]) + "  -"}; !slices.Equal(got, want) {
 		t.Errorf("the command printed %q, want the SHA-256 of the secret: %q", redact(strings.Join(got, "\n")), want)
 	}
-	if got, want := p.stderr.all(), []string{"sealtap: waiting for approval (request " + code + ")"}; !slices.Equal(got, want) {
-		t.Errorf("sealtap run wrote %q to stderr, want %q", redact(strings.Join(got, "\n")), want)
+	if got, want := p.stderr.all(), []string{waiting(code)}; !slices.Equal(got, want) {
+		t.Errorf("%s wrote %q to stderr, want %q", p.name, redact(strings.Join(got, "\n")), want)
 	}
-	entries := e.audit.next(t, secretsSubject(command, reason), "request", "decision:approve_once", "secret_sent")
+	entries := e.audit.next(t, secretsSubject(c, command, reason), "request", "decision:approve_once", "secret_sent")
 	checkMessageEntry(t, entries[0], m, "[ Approve once ] [ Deny ]")
 	if id := entries[1].field("user_id"); id != strconv.FormatInt(approverID, 10) {
 		t.Errorf("the decision entry has the user ID %q, want the approver's", id)
@@ -251,37 +263,43 @@ func (e *env) runDenied(t *testing.T) {
 	m := e.tg.waitMessage(t, n+1, p)
 	e.tapAndCheck(t, m, tapDeny, "Denied.")
 	p.mustExit(t, 77)
-	if last := p.stderr.last(); last != "sealtap: denied (exit 77)" {
-		t.Errorf("the last line of sealtap run is %q, want %q", redact(last), "sealtap: denied (exit 77)")
+	if last, want := p.stderr.last(), run.client.says("denied (exit 77)"); last != want {
+		t.Errorf("the last line of %s is %q, want %q", p.name, redact(last), want)
 	}
 	if fileExists(marker) {
 		t.Error("the command ran after a Deny")
 	}
 	command := lookIn(t, clientPath, "touch") + " " + file
-	e.audit.next(t, secretsSubject(command, reason), "request", "decision:deny", "denied:approver")
+	e.audit.next(t, secretsSubject(e.ci, command, reason), "request", "decision:deny", "denied:approver")
 	e.checkResult(t, m, `^⛔ denied by you at `+clockPattern+`$`)
 	e.checkMessages(t, n, 1)
 }
 
+// waiting returns the line of a client that waits for the tap on the
+// request with the short code code.
+func waiting(code string) string {
+	return run.client.says("waiting for approval (request " + code + ")")
+}
+
 // loginSubject returns the fields of every audit entry of an SSH login by
-// laptop as user to host, which the broker checked.
-func (e *env) loginSubject(user, host, reason string) map[string]string {
+// c as user to host, which the broker checked.
+func (e *env) loginSubject(c *client, user, host, reason string) map[string]string {
 	return map[string]string{
-		"client": "laptop", "kind": "ssh_login", "key": keyName, "secrets": "", "hosts": host,
+		"client": c.name, "kind": "ssh_login", "key": keyName, "secrets": "", "hosts": host,
 		"host_key": ssh.FingerprintSHA256(e.hostKeys[host]), "remote_user": user, "reason": reason,
 	}
 }
 
-// checkLoginMessage checks the message of an SSH login as user to host
+// checkLoginMessage checks the message of an SSH login by c as user to host
 // that ssh made through the wrapper (DESIGN.md section 7): the verified
 // lines, and the claimed command lines of ssh and its parents, with the
 // second canary masked in the command line of the wrapper.
-func (e *env) checkLoginMessage(t *testing.T, m tgMessage, user, host, reason string) {
+func (e *env) checkLoginMessage(t *testing.T, c *client, m tgMessage, user, host, reason string) {
 	t.Helper()
 	fp := ssh.FingerprintSHA256(e.hostKeys[host])
 	checkLines(t, "the message", m.text,
 		`^🔐 SSH login · request `+codePattern+`$`,
-		lit("✅ machine: laptop"),
+		lit("✅ machine: "+c.name),
 		lit("✅ key: "+keyName),
 		lit("✅ host: "+host+" (host key "+fp[:len("SHA256:")+4]+"…)"),
 		lit("✅ remote user: "+user),
@@ -295,28 +313,28 @@ func (e *env) checkLoginMessage(t *testing.T, m tgMessage, user, host, reason st
 	}
 }
 
-// login logs in with ssh as user to host, and checks what the message
+// login logs in with ssh on c as user to host, and checks what the message
 // shows. It taps the button prefix, and checks that ssh logs in. It
 // returns the audit entries of the login.
-func (e *env) login(t *testing.T, user, host, prefix string) []entry {
+func (e *env) login(t *testing.T, c *client, user, host, prefix string) []entry {
 	t.Helper()
 	reason := e.reason("e2e: log in to " + host + " as " + user)
-	n, agentLines := e.tg.sent(), e.agent.stderr.count()
-	p := e.ssh(t, user, host, reason)
+	n, agentLines := e.tg.sent(), c.agent.stderr.count()
+	p := e.ssh(t, c, user, host, reason)
 	m := e.tg.waitMessage(t, n+1, p)
 	code := shortCode(t, m)
-	e.checkLoginMessage(t, m, user, host, reason)
+	e.checkLoginMessage(t, c, m, user, host, reason)
 	e.tapAndCheck(t, m, prefix, "Approved.")
 	p.mustExit(t, 0)
 	if got := p.stdout.all(); !slices.Equal(got, []string{"e2e-ok"}) {
 		t.Errorf("ssh printed %q, want the output of the command", redact(strings.Join(got, "\n")))
 	}
-	want := []string{"sealtap: waiting for approval (request " + code + ")"}
-	if got := e.agent.stderr.next(agentLines, len(want)); !slices.Equal(got, want) {
-		t.Errorf("sealtap ssh-agent wrote %q, want %q", redact(strings.Join(got, "\n")), want)
+	want := []string{waiting(code)}
+	if got := c.agent.stderr.next(agentLines, len(want)); !slices.Equal(got, want) {
+		t.Errorf("%s wrote %q, want %q", c.agent.name, redact(strings.Join(got, "\n")), want)
 	}
 	answer := map[string]string{tapOnce: "decision:approve_once", tapWindow: "decision:approve_window"}[prefix]
-	entries := e.audit.next(t, e.loginSubject(user, host, reason), "request", answer, "signed")
+	entries := e.audit.next(t, e.loginSubject(c, user, host, reason), "request", answer, "signed")
 	checkMessageEntry(t, entries[0], m, "[ Approve once ] [ Approve 15 min ] [ Deny ]")
 	if command := entries[0].field("command"); !strings.Contains(command, wrapperShown) {
 		t.Errorf("the request entry has the command %q, want the masked command line of the wrapper", redact(command))
@@ -333,18 +351,18 @@ func (e *env) login(t *testing.T, user, host, prefix string) []entry {
 	return entries
 }
 
-// loginByGrant logs in with ssh as user to host, and checks that a grant
+// loginByGrant logs in with ssh on laptop as user to host, and checks that a grant
 // let it in, without a message.
 func (e *env) loginByGrant(t *testing.T, user, host string) {
 	t.Helper()
 	reason := e.reason("e2e: log in to " + host + " as " + user)
 	n := e.tg.sent()
-	p := e.ssh(t, user, host, reason)
+	p := e.ssh(t, e.laptop, user, host, reason)
 	p.mustExit(t, 0)
 	if e.tg.sent() != n {
 		t.Errorf("a message went out for the login to %s; a grant should cover it, without a message", host)
 	}
-	subject := e.loginSubject(user, host, reason)
+	subject := e.loginSubject(e.laptop, user, host, reason)
 	subject["message"] = "" // no message
 	e.audit.next(t, subject, "request", "grant_used:grant", "signed")
 }
@@ -353,15 +371,15 @@ func (e *env) loginByGrant(t *testing.T, user, host string) {
 // once". The message names the host from the broker's own known_hosts,
 // and shows the claimed command lines, masked.
 func (e *env) loginApproved(t *testing.T) {
-	e.login(t, "deploy", "web-1", tapOnce)
+	e.login(t, e.laptop, "deploy", "web-1", tapOnce)
 }
 
 // unknownHostKey: web-3's host key is not in the broker's known_hosts. The
 // broker refuses the login before any message, and its log says why.
 func (e *env) unknownHostKey(t *testing.T) {
 	reason := e.reason("e2e: log in to web-3")
-	n, agentLines := e.tg.sent(), e.agent.stderr.count()
-	p := e.ssh(t, "deploy", unknownTarget, reason)
+	n, agentLines := e.tg.sent(), e.laptop.agent.stderr.count()
+	p := e.ssh(t, e.laptop, "deploy", unknownTarget, reason)
 	p.mustExit(t, 255)
 	if !p.stderr.has("Permission denied (publickey)") {
 		t.Errorf("ssh does not say that the login was refused:\n%s", p.output())
@@ -369,11 +387,11 @@ func (e *env) unknownHostKey(t *testing.T) {
 	if e.tg.sent() != n {
 		t.Error("a message went out about a host that is not in the broker's known_hosts")
 	}
-	want := []string{"sealtap: no signature: denied"}
-	if got := e.agent.stderr.next(agentLines, len(want)); !slices.Equal(got, want) {
-		t.Errorf("sealtap ssh-agent wrote %q, want %q", redact(strings.Join(got, "\n")), want)
+	want := []string{run.client.says("no signature: denied")}
+	if got := e.laptop.agent.stderr.next(agentLines, len(want)); !slices.Equal(got, want) {
+		t.Errorf("%s wrote %q, want %q", e.laptop.agent.name, redact(strings.Join(got, "\n")), want)
 	}
-	e.broker.stderr.settled(t, "sealtap broker", "the host key is not in the broker's known_hosts")
+	e.broker.stderr.settled(t, e.broker.name, "the host key is not in the broker's known_hosts")
 	// The entries name the key, and no host: the check of the host failed.
 	e.audit.next(t, map[string]string{
 		"client": "laptop", "kind": "ssh_login", "key": keyName, "hosts": "", "host_key": "", "remote_user": "",
@@ -388,8 +406,8 @@ func (e *env) unknownHostKey(t *testing.T) {
 func (e *env) sshGrant(t *testing.T) {
 	reason := e.reason("e2e: apply the nginx fix")
 	n := e.tg.sent()
-	p := e.procs.start(t, "sealtap ssh-grant", filepath.Join(e.laptop.home, "work"), e.laptop.env(), nil,
-		e.bin, "ssh-grant", "--key", keyName, "--user", "deploy", "--host", "web-1", "--host", "web-2",
+	p := e.startClient(t, e.laptop, run.client, filepath.Join(e.laptop.home, "work"), e.laptop.env(),
+		"ssh-grant", "--key", keyName, "--user", "deploy", "--host", "web-1", "--host", "web-2",
 		"--for", "15m", "--reason", reason)
 	m := e.tg.waitMessage(t, n+1, p)
 	code := shortCode(t, m)
@@ -408,12 +426,12 @@ func (e *env) sshGrant(t *testing.T) {
 	}
 	e.tapAndCheck(t, m, tapWindow, "Approved.")
 	p.mustExit(t, 0)
-	if lines := p.stderr.all(); len(lines) != 2 || lines[0] != "sealtap: waiting for approval (request "+code+")" ||
-		!regexp.MustCompile(`^sealtap: SSH logins as deploy to 2 hosts allowed until \d\d:\d\d \(exit 0\)$`).MatchString(lines[1]) {
-		t.Errorf("sealtap ssh-grant wrote %q", redact(strings.Join(lines, "\n")))
+	if lines := p.stderr.all(); len(lines) != 2 || lines[0] != waiting(code) ||
+		!regexp.MustCompile("^"+run.client.says(`SSH logins as deploy to 2 hosts allowed until \d\d:\d\d \(exit 0\)$`)).MatchString(lines[1]) {
+		t.Errorf("%s wrote %q", p.name, redact(strings.Join(lines, "\n")))
 	}
 	if out := p.stdout.text(); out != "" {
-		t.Errorf("sealtap ssh-grant printed %q on stdout", redact(out))
+		t.Errorf("%s printed %q on stdout", p.name, redact(out))
 	}
 	entries := e.audit.next(t, map[string]string{
 		"client": "laptop", "kind": "ssh_grant", "key": keyName, "hosts": "web-1,web-2", "host_key": "",
@@ -431,8 +449,8 @@ func (e *env) sshGrant(t *testing.T) {
 	e.loginByGrant(t, "deploy", "web-2")
 	// A host that is not listed still asks, and so does another remote
 	// user on a listed host.
-	e.login(t, "deploy", "db-1", tapOnce)
-	e.login(t, "ops", "web-1", tapOnce)
+	e.login(t, e.laptop, "deploy", "db-1", tapOnce)
+	e.login(t, e.laptop, "ops", "web-1", tapOnce)
 }
 
 // gitOverSSH: git clones the bare repository on db-1, pushes a commit to
@@ -452,8 +470,8 @@ func (e *env) gitOverSSH(t *testing.T) {
 	}
 	e.tapAndCheck(t, m, tapWindow, "Approved.")
 	clone.mustExit(t, 0)
-	e.agent.stderr.settled(t, "sealtap ssh-agent", "sealtap: waiting for approval (request "+code+")")
-	entries := e.audit.next(t, e.loginSubject("deploy", "db-1", reason), "request", "decision:approve_window", "signed")
+	e.laptop.agent.stderr.settled(t, e.laptop.agent.name, waiting(code))
+	entries := e.audit.next(t, e.loginSubject(e.laptop, "deploy", "db-1", reason), "request", "decision:approve_window", "signed")
 	checkMessageEntry(t, entries[0], m, "[ Approve once ] [ Approve 15 min ] [ Deny ]")
 	e.checkResult(t, m, `^👍 approved for 15 min by you at `+clockPattern+`$`)
 
@@ -463,7 +481,7 @@ func (e *env) gitOverSSH(t *testing.T) {
 	e.git(t, one, reason, "add", "README").mustExit(t, 0)
 	e.git(t, one, reason, "commit", "--quiet", "--message", "e2e: a commit over SSH").mustExit(t, 0)
 	e.git(t, one, reason, "push", "--quiet", "origin", "HEAD:refs/heads/main").mustExit(t, 0)
-	subject := e.loginSubject("deploy", "db-1", reason)
+	subject := e.loginSubject(e.laptop, "deploy", "db-1", reason)
 	subject["message"] = ""
 	e.audit.next(t, subject, "request", "grant_used:grant", "signed")
 
@@ -486,6 +504,39 @@ func (e *env) gitOverSSH(t *testing.T) {
 	}
 }
 
+// oldNames: a sealtap client on a machine that had nodkey before, where
+// only the program is new (DESIGN.md section 14, "The old names"). Its
+// config and its key are still in ~/.config/nodkey. Its ssh uses the socket
+// of nodkey, its scripts set NODKEY_REASON, and they start sealtap by a
+// link with the name nodkey, as sealtap setup move leaves it.
+func (e *env) oldNames(t *testing.T) {
+	if run.client.isOld() {
+		t.Skipf("the clients run %s, so each case has the old names already", run.client)
+	}
+	c := e.old
+	e.startAgent(t, c)
+	c.socket = filepath.Join(c.home, "run", "nodkey", "agent.sock")
+	if !slices.Contains(c.sockets, c.socket) {
+		t.Fatalf("%s does not listen on %s", c.agent.name, c.socket)
+	}
+	e.login(t, c, "deploy", "web-2", tapOnce)
+
+	link := run.client
+	link.path = filepath.Join(c.home, "nodkey")
+	if err := os.Symlink(run.client.path, link.path); err != nil {
+		t.Fatal(err)
+	}
+	reason := e.reason("e2e: give an old script the canary secret")
+	e.approveRun(t, c, reason, func(argv ...string) *proc {
+		return e.startClient(t, c, link, filepath.Join(c.home, "work"), c.env(c.reasonVar+"="+reason), "run",
+			append([]string{"--secret", secretVar + "=" + secretName, "--"}, argv...)...)
+	})
+	e.stopAgent(t, c)
+	if dir := filepath.Join(c.home, ".config", "sealtap"); fileExists(dir) {
+		t.Errorf("sealtap made %s; the files of this client are in the old folder", dir)
+	}
+}
+
 // loginDenied: the person taps Deny, and ssh does not log in. The Deny
 // also ends every grant of the key at once, and new requests for the key
 // are denied without a message for 60 seconds (DESIGN.md section 8): a
@@ -493,37 +544,37 @@ func (e *env) gitOverSSH(t *testing.T) {
 // grant of ssh-grant allowed before, is denied now.
 func (e *env) loginDenied(t *testing.T) {
 	reason := e.reason("e2e: log in to db-1 as ops")
-	n, agentLines := e.tg.sent(), e.agent.stderr.count()
-	p := e.ssh(t, "ops", "db-1", reason)
+	n, agentLines := e.tg.sent(), e.laptop.agent.stderr.count()
+	p := e.ssh(t, e.laptop, "ops", "db-1", reason)
 	m := e.tg.waitMessage(t, n+1, p)
 	code := shortCode(t, m)
-	e.checkLoginMessage(t, m, "ops", "db-1", reason)
+	e.checkLoginMessage(t, e.laptop, m, "ops", "db-1", reason)
 	e.tapAndCheck(t, m, tapDeny, "Denied.")
 	p.mustExit(t, 255)
 	if !p.stderr.has("Permission denied (publickey)") {
 		t.Errorf("ssh does not say that the login was refused:\n%s", p.output())
 	}
-	want := []string{"sealtap: waiting for approval (request " + code + ")", "sealtap: no signature (request " + code + "): denied"}
-	if got := e.agent.stderr.next(agentLines, len(want)); !slices.Equal(got, want) {
-		t.Errorf("sealtap ssh-agent wrote %q, want %q", redact(strings.Join(got, "\n")), want)
+	want := []string{waiting(code), run.client.says("no signature (request " + code + "): denied")}
+	if got := e.laptop.agent.stderr.next(agentLines, len(want)); !slices.Equal(got, want) {
+		t.Errorf("%s wrote %q, want %q", e.laptop.agent.name, redact(strings.Join(got, "\n")), want)
 	}
-	entries := e.audit.next(t, e.loginSubject("ops", "db-1", reason), "request", "decision:deny", "denied:approver")
+	entries := e.audit.next(t, e.loginSubject(e.laptop, "ops", "db-1", reason), "request", "decision:deny", "denied:approver")
 	checkMessageEntry(t, entries[0], m, "[ Approve once ] [ Approve 15 min ] [ Deny ]")
 	e.checkResult(t, m, `^⛔ denied by you at `+clockPattern+`$`)
 
 	// The grant of ssh-grant for web-1 has ended.
 	reason = e.reason("e2e: log in to web-1 as deploy")
-	agentLines = e.agent.stderr.count()
-	p = e.ssh(t, "deploy", "web-1", reason)
+	agentLines = e.laptop.agent.stderr.count()
+	p = e.ssh(t, e.laptop, "deploy", "web-1", reason)
 	p.mustExit(t, 255)
 	if e.tg.sent() != n+1 {
 		t.Error("a message went out during the pause after a Deny")
 	}
-	want = []string{"sealtap: no signature: denied by a limit of the broker"}
-	if got := e.agent.stderr.next(agentLines, len(want)); !slices.Equal(got, want) {
-		t.Errorf("sealtap ssh-agent wrote %q, want %q", redact(strings.Join(got, "\n")), want)
+	want = []string{run.client.says("no signature: denied by a limit of the broker")}
+	if got := e.laptop.agent.stderr.next(agentLines, len(want)); !slices.Equal(got, want) {
+		t.Errorf("%s wrote %q, want %q", e.laptop.agent.name, redact(strings.Join(got, "\n")), want)
 	}
-	subject := e.loginSubject("deploy", "web-1", reason)
+	subject := e.loginSubject(e.laptop, "deploy", "web-1", reason)
 	subject["message"] = ""
 	e.audit.next(t, subject, "request", "denied:limit")
 }
@@ -539,11 +590,12 @@ func (e *env) nextBroker(t *testing.T) {
 	e.broker.mustExit(t, 0)
 	e.audit.next(t, map[string]string{}, "broker_stopped")
 	e.journal += e.broker.stderr.text()
-	e.brokerBin = run.broker
+	e.brokerProgram = run.broker
 	e.startBroker(t)
-	e.audit.next(t, map[string]string{"version": run.brokerVersion}, "broker_started")
-	// The Release check looks for this line: it proves that check 5 ran.
-	t.Logf("next broker: sealtap %s goes on with the audit log of sealtap %s", run.brokerVersion, run.firstVersion)
+	e.audit.next(t, map[string]string{"version": run.broker.version}, "broker_started")
+	// The Release check looks for this line, with the names and the
+	// versions: it proves that check 5 ran.
+	t.Logf("next broker: %s goes on with the audit log of %s", run.broker, run.first)
 	for _, bad := range []string{"torn", "alert"} {
 		if e.broker.stderr.has(bad) {
 			t.Errorf("the next broker logs %q at its start; its log:\n%s", bad, redact(e.broker.stderr.text()))
@@ -554,23 +606,12 @@ func (e *env) nextBroker(t *testing.T) {
 // stop stops sealtap ssh-agent and sealtap broker with SIGTERM, as systemd
 // does, and checks that each ends as DESIGN.md section 15 says.
 func (e *env) stop(t *testing.T) {
-	e.agent.signal(t, syscall.SIGTERM)
-	if code := e.agent.wait(t); code != 128+int(syscall.SIGTERM) {
-		t.Errorf("sealtap ssh-agent ended with %d, want to die of SIGTERM", code)
-	}
-	if last := e.agent.stderr.last(); last != "sealtap: stopped by SIGTERM (exit 143)" {
-		t.Errorf("the last line of sealtap ssh-agent is %q", redact(last))
-	}
-	if fileExists(e.socket) {
-		t.Error("sealtap ssh-agent left its socket")
-	}
-	if !fileExists(e.socket + ".lock") {
-		t.Error("the lock file of sealtap ssh-agent is gone; it stays after the agent ends")
-	}
+	e.stopAgent(t, e.laptop)
 	e.broker.signal(t, syscall.SIGTERM)
 	e.broker.mustExit(t, 0)
-	e.broker.stderr.inOrder(t, "sealtap broker", "sealtap broker: stopping, as a signal asked",
-		"sealtap broker: the audit log is closed", lineStopped+`" exit_code=0`)
+	says := e.brokerProgram.brokerSays
+	e.broker.stderr.inOrder(t, e.broker.name, says("stopping, as a signal asked"), says("the audit log is closed"),
+		says(lineStopped+`" exit_code=0`))
 	e.audit.next(t, map[string]string{}, "broker_stopped")
 	e.audit.unchecked(t)
 	if entries := e.audit.entries(t); len(entries) == 0 || entries[0].name() != "broker_started" {
@@ -601,26 +642,21 @@ func (e *env) verifyAudit(t *testing.T) {
 	if got := strings.Count("\n"+journal, "\naudit anchor "); got != n {
 		t.Errorf("the journal has %d anchors, want one for each of the %d entries", got, n)
 	}
-	bins := []string{e.brokerBin}
-	if run.first != "" {
-		bins = append(bins, run.first) // the old version must read the new entries too
+	verify := func(pr program, path string) *proc {
+		return e.start(t, pr, "", append([]string{"PATH=" + clientPath}, quickExit()...),
+			strings.NewReader(journal), "audit verify", path, "--anchors", "-")
 	}
-	verifyWith := func(bin, name, path string) *proc {
-		return e.procs.start(t, name, "", append([]string{"PATH=" + clientPath}, quickExit()...),
-			strings.NewReader(journal), bin, "audit", "verify", path, "--anchors", "-")
+	if run.first.path != "" { // the old version must read the new entries too
+		verify(run.first, e.auditPath).mustExit(t, 0)
 	}
-	verify := func(name, path string) *proc { return verifyWith(e.brokerBin, name, path) }
-	for _, bin := range bins[1:] {
-		verifyWith(bin, "sealtap audit verify (the first broker)", e.auditPath).mustExit(t, 0)
-	}
-	p := verify("sealtap audit verify", e.auditPath)
+	p := verify(e.brokerProgram, e.auditPath)
 	p.mustExit(t, 0)
 	last := sha256.Sum256([]byte(lines[n-1]))
 	logID := sha256.Sum256([]byte(lines[0])) // the log ID is the hash of line 1
 	if !strings.Contains("\n"+journal, "\naudit open ") {
 		t.Error("the journal has no audit open line")
 	}
-	checkLines(t, "the output of sealtap audit verify", strings.TrimSuffix(p.stdout.text(), "\n"),
+	checkLines(t, "the output of "+p.name, strings.TrimSuffix(p.stdout.text(), "\n"),
 		lit("ok: "+strconv.Itoa(n)+" entries (torn lines: 0)"),
 		lit("anchors: "+strconv.Itoa(n)+" checked, all match; the newest is entry "+strconv.Itoa(n)),
 		lit("log ID: "+hex.EncodeToString(logID[:])),
@@ -635,22 +671,22 @@ func (e *env) verifyAudit(t *testing.T) {
 	lines[i] = strings.Replace(lines[i], `"client":"`, `"client":"x`, 1)
 	changed := filepath.Join(e.dir, "state", "changed.jsonl")
 	writeFile(t, changed, []byte(strings.Join(lines, "\n")+"\n"))
-	for _, bin := range bins[1:] {
-		verifyWith(bin, "sealtap audit verify (the first broker, a changed entry)", changed).mustExit(t, 65)
+	if run.first.path != "" {
+		verify(run.first, changed).mustExit(t, 65)
 	}
 	// A cut copy: the line in the middle is gone.
 	lines[i] = strings.Replace(lines[i], `"client":"x`, `"client":"`, 1)
 	cut := filepath.Join(e.dir, "state", "cut.jsonl")
 	writeFile(t, cut, []byte(strings.Join(slices.Delete(slices.Clone(lines), n/2, n/2+1), "\n")+"\n"))
-	for _, bin := range bins {
-		verifyWith(bin, "sealtap audit verify (a cut log)", cut).mustExit(t, 65)
+	for _, pr := range brokers() {
+		verify(pr, cut).mustExit(t, 65)
 	}
-	p = verify("sealtap audit verify (a changed entry)", changed)
+	p = verify(e.brokerProgram, changed)
 	p.mustExit(t, 65)
 	// The changed line fails its anchor, or the line after it fails its
 	// link to it, whichever the check finds first.
 	if !p.stderr.has(": line "+strconv.Itoa(i+1)+": ") && !p.stderr.has(": line "+strconv.Itoa(i+2)+": ") {
-		t.Errorf("sealtap audit verify does not name the changed line %d:\n%s", i+1, p.output())
+		t.Errorf("%s does not name the changed line %d:\n%s", p.name, i+1, p.output())
 	}
 }
 
@@ -659,7 +695,7 @@ func (e *env) verifyAudit(t *testing.T) {
 // and of the variable name.
 func (e *env) claimedTexts() []string {
 	return append(slices.Clone(e.reasons), wrapperArg, "--api-token", "echo e2e-ok", "sha256sum", "the-command-ran",
-		"git-upload-pack", "git-receive-pack", secretVar, "/ci/work")
+		"git-upload-pack", "git-receive-pack", secretVar, "/ci/work", "/laptop-old/work")
 }
 
 // firstOf returns the first of parts that text holds, or "".
@@ -672,46 +708,46 @@ func firstOf(text string, parts []string) string {
 	return ""
 }
 
-// otherBrokers returns the versions of the brokers of the test that are
-// releases and differ from the version of the clients, which is a release
-// too. The clients then warn about the version, and the broker sends a
-// notice about it (DESIGN.md section 10).
-func otherBrokers() []string {
-	if !releasePattern.MatchString(run.clientVersion) {
-		return nil
-	}
-	var out []string
-	for _, v := range []string{run.brokerVersion, run.firstVersion} {
-		if v != run.clientVersion && releasePattern.MatchString(v) && !slices.Contains(out, regexp.QuoteMeta(v)) {
-			out = append(out, regexp.QuoteMeta(v))
+// versions checks what the two sides say about their versions (DESIGN.md
+// section 10). When a client and its broker are two different releases,
+// the broker sends a notice about each client that asked it, and each
+// client command warns in one line. When they are the same build, or when
+// one is a build from the source, neither says a word. It runs after the
+// broker has stopped, when its notices in the background have gone out too.
+func (e *env) versions(t *testing.T) {
+	asked := 0
+	want := make(map[string]bool) // the notices
+	for _, p := range e.procs.all() {
+		if p.client == nil {
+			continue
+		}
+		asked++
+		if text := versionNotice(p.broker, run.client, p.client.name); text != "" {
+			want[text] = true
+		}
+		var warnings []string
+		if line := versionWarning(run.client, p.broker); line != "" {
+			warnings = []string{line}
+		}
+		if got := p.stderr.warnings(); !slices.Equal(got, warnings) {
+			t.Errorf("%s of %s warns about the version of %s with %q, want %q", p.name, p.client.name, p.broker, got, warnings)
 		}
 	}
-	return out
-}
-
-// versionNotice returns the pattern of the notice about the version of a
-// client, or nil when no such notice goes out.
-func versionNotice() *regexp.Regexp {
-	b := otherBrokers()
-	if b == nil {
-		return nil
+	if asked == 0 {
+		t.Fatal("no client asked a broker; the check does not test")
 	}
-	return regexp.MustCompile(`^ℹ️ sealtap: The client (laptop|ci) says that it runs sealtap ` + regexp.QuoteMeta(run.clientVersion) +
-		`, which is (older|newer) than sealtap (` + strings.Join(b, "|") + `) on the broker\. ` +
-		`(To update it, run (there as root|as root there): sealtap update|To update the broker, run as root on the broker host: sealtap update)$`)
-}
-
-// versionWarning returns the pattern of the warning of a client about the
-// version of the broker, or nil when no such warning comes.
-func versionWarning() *regexp.Regexp {
-	b := otherBrokers()
-	if b == nil {
-		return nil
+	got := e.tg.versionNotices()
+	t.Logf("the brokers: %v; the clients: %s; the notices about versions: %q", brokers(), run.client, got)
+	for text := range want {
+		if !slices.Contains(got, text) {
+			t.Errorf("no such notice about the version of a client went out:\n%s\nthe notices: %q", text, got)
+		}
 	}
-	c, bs := regexp.QuoteMeta(run.clientVersion), "("+strings.Join(b, "|")+")"
-	return regexp.MustCompile(`^sealtap: warning: (this machine runs sealtap ` + c + `, which is (older|newer) than sealtap ` + bs +
-		` on the broker|the broker runs sealtap ` + bs + `, which is (older|newer) than sealtap ` + c + ` on this machine); ` +
-		`to update (this machine, run "sealtap update" as root \(docs/setup\.md section 2\)|the broker, run "sealtap update" as root on the broker host)$`)
+	for _, text := range got {
+		if !want[text] {
+			t.Errorf("a notice about the version of a client that did not ask this broker:\n%s", text)
+		}
+	}
 }
 
 // searchClaimed checks where the claimed text of the cases went. DESIGN.md
@@ -726,15 +762,11 @@ func versionWarning() *regexp.Regexp {
 // either (DESIGN.md section 10): every message must have buttons. When
 // they are two releases (SEALTAP_E2E_BROKER_BIN and SEALTAP_E2E_CLIENT_BIN),
 // the only messages without buttons are the notices about the version of
-// a client, and there must be one. It runs after the broker has stopped,
-// when its alerts in the background have gone out too.
+// a client (versions). It runs after the broker has stopped, when its
+// alerts in the background have gone out too.
 func (e *env) searchClaimed(t *testing.T) {
 	for _, text := range e.tg.unasked(t) {
 		t.Errorf("a message without buttons went out, an alert or a notice:\n%s", redact(text))
-	}
-	if versionNotice() != nil && e.tg.versionNotices() == 0 {
-		t.Errorf("the client runs sealtap %s and the broker sealtap %s, but no notice about the version of a client went out (DESIGN.md section 10)",
-			run.clientVersion, run.brokerVersion)
 	}
 	if len(e.reasons) == 0 {
 		t.Fatal("no case sent claimed text; the search does not test")
@@ -747,11 +779,11 @@ func (e *env) searchClaimed(t *testing.T) {
 		}
 	}
 	for _, p := range e.procs.all() {
-		if !strings.HasPrefix(p.name, "sealtap ") {
+		if p.command == "" {
 			continue // ssh and git print what the person ran
 		}
 		outputs := map[string]string{"stderr": p.stderr.fullText()}
-		if p.name != "sealtap run" { // its stdout is the command's
+		if p.command != "run" { // its stdout is the command's
 			outputs["stdout"] = p.stdout.text()
 		}
 		for which, text := range outputs {

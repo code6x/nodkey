@@ -10,10 +10,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
-	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -134,11 +132,11 @@ func goBuild(env []string, args ...string) error {
 	return nil
 }
 
-// The variables that give the test a sealtap binary instead of a build
-// from the source: for the broker, and for the clients. The Release check
-// workflow runs the test with a release candidate and the last release,
-// in each mix (docs/releasing.md). Each must be the absolute path of a
-// sealtap binary.
+// The variables that give the test a binary instead of a build from the
+// source: for the broker, and for the clients. The Release check workflow
+// runs the test with a release candidate and the last release, in each mix
+// (docs/releasing.md). Each must be the absolute path of a sealtap binary,
+// or of one of nodkey, its old name (readProgram).
 const (
 	brokerBinVar = "SEALTAP_E2E_BROKER_BIN"
 	clientBinVar = "SEALTAP_E2E_CLIENT_BIN"
@@ -148,41 +146,34 @@ const (
 	firstBrokerVar = "SEALTAP_E2E_FIRST_BROKER_BIN"
 )
 
-// placeSealtap makes the sealtap binary bin: a copy of the file that the
-// variable names, or else a build from this repository.
-func placeSealtap(bin, variable string) error {
-	src := os.Getenv(variable)
-	if src == "" {
-		return buildSealtap(bin)
+// placeProgram makes a program in dir: a copy of the file that the
+// variable names, or else a build from this repository. Its file has the
+// name of the program, and then suffix.
+func placeProgram(dir, suffix, variable string) (program, error) {
+	path := filepath.Join(dir, "new-program")
+	if src := os.Getenv(variable); src == "" {
+		if err := buildSealtap(path); err != nil {
+			return program{}, err
+		}
+	} else {
+		const fix = "give the absolute path of a sealtap or nodkey binary, or unset it to build from the source"
+		if !filepath.IsAbs(src) {
+			return program{}, fmt.Errorf("%s=%q is not an absolute path; %s", variable, src, fix)
+		}
+		data, err := os.ReadFile(src) //nolint:gosec // G304: the binary that the person who runs the test named.
+		if err != nil {
+			return program{}, fmt.Errorf("%s: %w; %s", variable, err, fix)
+		}
+		if err := os.WriteFile(path, data, 0o700); err != nil { //nolint:gosec // G306: a program of the test, private to its owner.
+			return program{}, err
+		}
 	}
-	if !filepath.IsAbs(src) {
-		return fmt.Errorf("%s=%q is not an absolute path; give the absolute path of a sealtap binary, or unset it to build from the source",
-			variable, src)
-	}
-	data, err := os.ReadFile(src) //nolint:gosec // G304: the binary that the person who runs the test named.
+	p, err := readProgram(path)
 	if err != nil {
-		return fmt.Errorf("%s: %w; give the absolute path of a sealtap binary, or unset it to build from the source", variable, err)
+		return program{}, fmt.Errorf("%s: %w", variable, err)
 	}
-	return os.WriteFile(bin, data, 0o700) //nolint:gosec // G306: a program of the test, private to its owner.
-}
-
-// releasePattern matches a release version of sealtap: X.Y.Z.
-var releasePattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
-
-// binVersion returns the version that "sealtap version --offline" prints:
-// X.Y.Z for a release build, dev for a build from the source.
-func binVersion(bin string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, bin, "version", "--offline").Output()
-	if err != nil {
-		return "", fmt.Errorf("%s version --offline: %w", bin, err)
-	}
-	v, ok := strings.CutPrefix(strings.TrimSpace(string(out)), "sealtap ")
-	if !ok || v == "" || strings.ContainsAny(v, " \n") {
-		return "", fmt.Errorf("%s version --offline printed %q, not \"sealtap VERSION\"", bin, out)
-	}
-	return v, nil
+	p.path = filepath.Join(dir, p.name()+suffix)
+	return p, os.Rename(path, p.path)
 }
 
 // buildSealtap builds the sealtap binary from this repository as bin. When

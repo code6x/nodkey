@@ -339,20 +339,30 @@ without a release do not count.
 | 3 | update path | In a container, the real N-1 and N-2 run `sealtap update`, and the `install.sh` of their own release, against a local HTTPS server with the candidate's files: both install the candidate. A wrong or missing checksum, a missing or changed file, and a failed attestation check are refused, and the old binary stays. The candidate has no attestation, so a fake `gh` stands for it. The release workflow checks the real one. The check also fails when one of the facts that it compares differs between the older release and the candidate (see [The facts about a release](#the-facts-about-a-release)). |
 | 4 | configs | Each config in `test/compat/configs/` gives the same result with N-1 and the candidate (`sealtap broker check`). `ok-*` files must pass N-1, `bad-*` files must fail it. |
 | 5 | audit log | The end-to-end test with N-1 as the first broker: N-1 writes the audit log and stops, and the candidate goes on with it with no alarm. `sealtap audit verify` of both versions passes, and both refuse a changed or a cut copy. |
-| 6 | mixed versions | The end-to-end test three times: candidate broker and clients, N-1 broker with candidate clients, and candidate broker with N-1 clients. The test expects the version notices and warnings of two releases. |
+| 6 | mixed versions | The end-to-end test three times: candidate broker and clients, N-1 broker with candidate clients, and candidate broker with N-1 clients. The test expects the exact notice and warning of each side about the version of the other. |
 | 7 | stress | `go test -race -count=5 -cpu 1,2,4 ./...` |
 | 8 | changelog | Every pull request merged since N-1 is in the notes of the release pull request, or has a hidden type. Every `!` pull request has its section `## Updating from N-1` in [docs/updating.md](updating.md). |
 | 9 | timing report | A login of agent-browser with a fake `bw` that takes 6 s per run: without a pre-approval, the pre-approval on a cold broker, and the login after it. It shows the times, the limit of the plugin (12 s) and the runs of `bw`. **It never fails the workflow.** Timing on shared runners is not stable, so you read it. |
 
 The end-to-end test takes the binaries from these variables. Without
-them it builds sealtap from the source, as before:
+them it builds sealtap from the source:
 
 - `SEALTAP_E2E_BROKER_BIN`: the broker;
 - `SEALTAP_E2E_CLIENT_BIN`: the clients;
 - `SEALTAP_E2E_FIRST_BROKER_BIN`: a broker for the first case only. Then
   the broker of `SEALTAP_E2E_BROKER_BIN` goes on with its audit log.
 
-Each one is the absolute path of a sealtap binary.
+Each one is the absolute path of a sealtap binary, or of a binary of
+nodkey, the old name of sealtap up to 0.15.x. The test asks each program
+for its version, and expects the folders, the variables, the lines and the
+notices of the name at that version. A program that prints a name which
+does not fit its version fails the test, such as `sealtap 0.15.0` or
+`nodkey dev`. For example, with a broker of 0.15.0 and clients of 0.16.0:
+
+```sh
+SEALTAP_E2E_BROKER_BIN=/srv/old/nodkey SEALTAP_E2E_CLIENT_BIN=/srv/new/sealtap \
+  go test -race -count=1 -v -run '^TestEndToEnd$' -tags e2e ./test/e2e/...
+```
 
 ### The facts about a release
 
