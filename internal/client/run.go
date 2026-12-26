@@ -453,7 +453,7 @@ type runOptions struct {
 //
 // It checks what the broker checks too, to give a quick error: 1 to
 // api.MaxSecrets variables, each name valid (api.ValidVar), not on the
-// deny list (api.DeniedVar) and there only once, and each secret name 1
+// deny list (SecretRef.DeniedVar) and there only once, and each secret name 1
 // to api.MaxName bytes. The broker checks all of it again.
 func parseArgs(args []string) (*runOptions, error) {
 	o := &runOptions{}
@@ -547,10 +547,6 @@ func parseArgs(args []string) (*runOptions, error) {
 				return nil, errors.New("--totp is given twice; one command gets at most one TOTP code")
 			}
 			hasTOTP = true
-			ref.Kind = api.KindTOTP
-		}
-		if name == "secret-file" {
-			ref.Kind = api.KindFile
 		}
 		switch {
 		case vars[ref.Var]:
@@ -606,7 +602,14 @@ func splitOption(arg string) (name, value string, hasValue bool) {
 // TOTP code is never a project secret, so --totp takes only NAME.
 func parseSecret(opt, value string) (api.SecretRef, error) {
 	v, name, ok := strings.Cut(value, "=")
-	prefix, denied := api.DeniedVar(v)
+	ref := api.SecretRef{Var: v, Name: name}
+	switch opt {
+	case "totp":
+		ref.Kind = api.KindTOTP
+	case "secret-file":
+		ref.Kind = api.KindFile
+	}
+	prefix, denied := ref.DeniedVar()
 	switch {
 	case !ok && opt == "totp":
 		return api.SecretRef{}, errors.New("--totp needs VAR=NAME, such as NPM_OTP=npm-otp")
@@ -628,7 +631,7 @@ func parseSecret(opt, value string) (api.SecretRef, error) {
 		return api.SecretRef{}, fmt.Errorf("--%s %s=...: the secret name must be NAME or PROJECT/KEY, "+
 			"each part %s", opt, v, grantNameRule)
 	}
-	return api.SecretRef{Var: v, Name: name}, nil
+	return ref, nil
 }
 
 // lookPath finds the command name as a shell does, with the PATH of

@@ -2734,13 +2734,23 @@ What nodkey does:
   command line is: a client can say one and do the other. The value and the
   client are the same in both cases.
 What nodkey does not do:
+- Keep the open file in the command. Every program that the command starts
+  gets it, also with an empty environment (`env -i`), where a variable does
+  not go, or as another user (`setpriv --reuid`), until a program closes its
+  inherited file descriptors. The mode `0400` protects only the path against
+  another user, not the open file.
 - Hide the file from the agent. The agent runs as the same user, so it can
   open `/proc/PID/fd/N` of the command while it runs, as it can read its
   environment (section 5, item 1). The command can copy the file.
 - Mask a part of the file. A tool that prints one line of it shows that
   line to the agent.
 - Keep the file out of swap, as for all memory of the command.
-Risk that remains: as for a secret in a variable.
+- Know every program that runs its file, or prints parts of it when it is
+  not valid. The broker refuses such names for a file, such as `INPUTRC` and
+  `MAKEFILES` (DESIGN.md section 5), but only the ones that it knows.
+Risk that remains: as for a secret in a variable, and also a program that
+the command starts with a clean environment, or as another user, can read
+the file. Use `--secret` when the tool can read a variable.
 
 **T67. Someone else gets paired as a client, or a client trusts a false
 broker.**

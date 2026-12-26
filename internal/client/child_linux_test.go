@@ -115,6 +115,19 @@ func dumpable() int {
 	return int(d)
 }
 
+// memFDs counts the files of newMemFile that the process pid holds.
+// It counts 0 when it may not look at the process.
+func memFDs(pid string) int {
+	n := 0
+	links, _ := filepath.Glob("/proc/" + pid + "/fd/*")
+	for _, l := range links {
+		if to, err := os.Readlink(l); err == nil && strings.HasPrefix(to, "/memfd:nodkey") {
+			n++
+		}
+	}
+	return n
+}
+
 // helper is the command that nodkey run starts in these tests. Its
 // arguments are steps:
 //

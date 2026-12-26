@@ -21,7 +21,7 @@
 //     package api), with their caps, while it holds one of the few places
 //     for reading bodies (maxBodiesPerClient, maxBodies).
 //  5. It checks every input itself: variable names, also against the deny
-//     list (api.DeniedVar), the names of secrets and keys against the
+//     list (SecretRef.DeniedVar), the names of secrets and keys against the
 //     config and the client's lists, the remote user name, and for an SSH
 //     login the data to sign and the session-bind (sshauth.Key.Check),
 //     before any message or place in a queue.

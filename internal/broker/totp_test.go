@@ -159,6 +159,7 @@ func TestTOTPRefused(t *testing.T) {
 		cfg.Secrets["only-laptop"] = config.Secret{Name: "only-laptop", Store: "otp", ID: idOTP, TOTP: true,
 			Clients: []string{"laptop"}, Rule: config.Rule{Ask: config.AskAlways}}
 	}, time.Now)
+	e.approver.Auto(audit.AnswerApproveOnce) // a message must fail the test, not wait
 	two := totpRequest("A", "npm-otp")
 	two.Secrets = append(two.Secrets, api.SecretRef{Var: "B", Name: "other-otp", Kind: api.KindTOTP})
 	asFile := secretsRequest("NPM_OTP", "npm-otp")
@@ -181,7 +182,7 @@ func TestTOTPRefused(t *testing.T) {
 	for i, tc := range cases {
 		res := e.post(t.Context(), e.httpClient(tc.client), api.PathSecrets, tc.req)
 		if res.err != nil || res.status != http.StatusForbidden {
-			t.Errorf("%s: status %d, %v; want 403", tc.name, res.status, res.err)
+			t.Fatalf("%s: status %d, %v; want 403", tc.name, res.status, res.err)
 		}
 		events := e.audit.waitFor(t, 2*(i+1))
 		mustEvents(t, events[2*i:], "request denied:not_allowed")

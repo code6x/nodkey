@@ -124,7 +124,7 @@ func (rq *request) secrets(ctx context.Context, r *http.Request) {
 
 // checkSecrets checks the variables and the secret names of req: 1 to
 // api.MaxSecrets variables, each with a valid name that is not on the
-// deny list (api.DeniedVar), none twice, and each secret in the config and
+// deny list (SecretRef.DeniedVar), none twice, and each secret in the config and
 // allowed for client. The kind of each variable must match the config: a
 // secret with totp = true only as api.KindTOTP, and api.KindTOTP only for
 // such a secret, at most once in a request (DESIGN.md section 5, "TOTP
@@ -138,7 +138,7 @@ func (s *Service) checkSecrets(client string, req *api.SecretsRequest) (names, p
 	cfg := s.view().cfg
 	codes := 0
 	for _, ref := range req.Secrets {
-		_, denied := api.DeniedVar(ref.Var)
+		_, denied := ref.DeniedVar()
 		if !api.ValidVar(ref.Var) || denied || vars[ref.Var] {
 			ok = false
 		}
@@ -176,7 +176,7 @@ func (s *Service) checkSecrets(client string, req *api.SecretsRequest) (names, p
 // about refused SSH logins.
 func (rq *request) logDeniedVar(refs []api.SecretRef) {
 	for _, ref := range refs {
-		prefix, denied := api.DeniedVar(ref.Var)
+		prefix, denied := ref.DeniedVar()
 		if !denied {
 			continue
 		}

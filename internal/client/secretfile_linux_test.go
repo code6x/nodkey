@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"io"
 	"io/fs"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -106,7 +105,7 @@ func TestSecretFileKilled(t *testing.T) {
 			tb.approver.Auto(audit.AnswerApproveOnce)
 			dir := t.TempDir()
 			cmd := tb.child(t, []string{"TMPDIR=" + dir, "XDG_RUNTIME_DIR=" + dir}, flag, "--secret-file", "F=github-token",
-				"--", sh, "-c", `test -r "$F" && echo "$$"; read -r _; :`)
+				"--", sh, "-c", `test -r "$F" || exit 1; echo "$$"; read -r _; :`)
 			stdin, err := cmd.StdinPipe()
 			if err != nil {
 				t.Fatal(err)
@@ -121,7 +120,7 @@ func TestSecretFileKilled(t *testing.T) {
 			buf := make([]byte, 32)
 			n, err := stdout.Read(buf)
 			if err != nil {
-				t.Fatalf("the command did not start: %v", err)
+				t.Fatalf("the command did not start, or cannot read its file: %v", err)
 			}
 			pid := strings.TrimSpace(string(buf[:n]))
 			held := memFDs(pid)
@@ -148,38 +147,36 @@ func TestSecretFileKilled(t *testing.T) {
 	}
 }
 
-// memFDs counts the files of newMemFile that the process pid holds.
-// It counts 0 when it may not look at the process.
-func memFDs(pid string) int {
-	n := 0
-	links, _ := filepath.Glob("/proc/" + pid + "/fd/*")
-	for _, l := range links {
-		if to, err := os.Readlink(l); err == nil && strings.HasPrefix(to, "/memfd:nodkey") {
-			n++
-		}
-	}
-	return n
-}
-
 // TestSecretFileCannot: when the system cannot make the file, nodkey says
 // so before anyone is asked, and the command does not run. Here no file
-// descriptor from 100 on is allowed.
+// descriptor from 100 on is allowed, or the longest value is over the file
+// size limit.
 func TestSecretFileCannot(t *testing.T) {
 	t.Parallel()
 	sh := needProgram(t, "sh")
-	tb := newTestBroker(t)
-	child := tb.child(t, nil, "--secret-file", "F=github-token", "--", "/bin/echo", "ran")
-	cmd := exec.CommandContext(t.Context(), sh, append([]string{"-c", `ulimit -n 90; exec "$@"`, "sh"}, //nolint:gosec // G204: the test's own command.
-		child.Args...)...)
-	cmd.Env = child.Env
-	out, stderr, code := runChild(t, cmd)
-	if code != exitUnavailable || out != "" ||
-		!strings.Contains(stderr, "--secret-file F=...: cannot make a private file in memory") ||
-		!strings.Contains(stderr, "docs/setup.md, section 11") {
-		t.Errorf("exit code %d, output %q, stderr %q; want %d and an error", code, safe(out), safe(stderr), exitUnavailable)
-	}
-	if n := len(tb.approver.Asked()); n != 0 {
-		t.Errorf("%d messages, want none", n)
+	for limit, want := range map[string]string{
+		"ulimit -n 90": "no file descriptor from 100 on is free (ulimit -n)",
+		"ulimit -f 1":  "the file size limit (ulimit -f) is under 64 KiB, the longest value; raise this limit",
+	} {
+		t.Run(limit, func(t *testing.T) {
+			t.Parallel()
+			tb := newTestBroker(t)
+			tb.approver.Auto(audit.AnswerApproveOnce) // a request must fail the test, not wait
+			child := tb.child(t, nil, "--secret-file", "F=github-token", "--", "/bin/echo", "ran")
+			cmd := exec.CommandContext(t.Context(), sh, append([]string{"-c", limit + `; exec "$@"`, "sh"}, //nolint:gosec // G204: the test's own command.
+				child.Args...)...)
+			cmd.Env = child.Env
+			out, stderr, code := runChild(t, cmd)
+			if code != exitUnavailable || out != "" ||
+				!strings.Contains(stderr, "--secret-file F=...: cannot make a private file in memory: "+want) ||
+				!strings.Contains(stderr, "docs/setup.md, section 11") {
+				t.Errorf("exit code %d, output %q, stderr %q; want %d and an error", code, safe(out), safe(stderr),
+					exitUnavailable)
+			}
+			if n := len(tb.approver.Asked()); n != 0 {
+				t.Errorf("%d messages, want none", n)
+			}
+		})
 	}
 }
 
@@ -189,6 +186,7 @@ func TestSecretFileCannot(t *testing.T) {
 func TestSecretFileAfterNotDumpable(t *testing.T) {
 	t.Parallel()
 	tb := newTestBroker(t)
+	tb.approver.Auto(audit.AnswerApproveOnce) // a request must fail the test, not wait
 	child := tb.child(t, []string{childCannotHide + "=1"}, "--secret-file", "F=github-token", "--", "/bin/echo", "ran")
 	out, stderr, code := runChild(t, child)
 	if code != exitUnavailable || out != "" || !strings.Contains(stderr, "0 files in memory") {

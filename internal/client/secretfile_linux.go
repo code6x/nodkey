@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"syscall"
 	"unsafe"
+
+	"github.com/code6x/nodkey/internal/api"
 )
 
 // Linux numbers that the syscall package of Go does not have.
@@ -34,9 +36,11 @@ const minMemFD = 100
 
 // memFile is a file in memory (memfd_create). It has no name in any
 // directory. Only a process that has its file descriptor, or that may read
-// /proc/PID/fd of such a process, can open it: the same processes that can
-// read the environment of the command. The kernel frees it when the last
-// file descriptor of it is closed, also after SIGKILL or a crash.
+// /proc/PID/fd of such a process, can read it. That is more than for a
+// variable: each program that the command starts has it, also with an empty
+// environment or as another user (THREAT-MODEL.md T65). The kernel frees it
+// when the last file descriptor of it is closed, also after SIGKILL or a
+// crash.
 type memFile struct {
 	f *os.File
 	// path opens the file in the command, and in each process that has
@@ -45,7 +49,7 @@ type memFile struct {
 }
 
 // newMemFile makes an empty file in memory, and checks that its path works
-// in this process: /proc must be mounted.
+// in this process (/proc must be mounted), and that the longest value fits.
 func newMemFile() (*memFile, error) {
 	fd, err := memfdCreate()
 	if err != nil {
@@ -64,7 +68,8 @@ func newMemFile() (*memFile, error) {
 	return m, nil
 }
 
-// check sets the mode of the file, and checks that the path names it.
+// check sets the mode of the file, and checks that the path names it and
+// that the longest value fits.
 func (m *memFile) check() error {
 	// Some tools refuse a key file that others can read.
 	if err := m.f.Chmod(0o400); err != nil {
@@ -77,6 +82,17 @@ func (m *memFile) check() error {
 	byPath, err := os.Stat(m.path)
 	if err != nil || !os.SameFile(own, byPath) {
 		return errors.New("/proc/self/fd does not work here; is /proc mounted?")
+	}
+	// The file size limit is also for a file in memory. Find it here, not
+	// at the write after the approval. The file stays empty.
+	if err := m.f.Truncate(api.MaxValue); errors.Is(err, syscall.EFBIG) {
+		return fmt.Errorf("the file size limit (ulimit -f) is under %d KiB, the longest value; raise this limit",
+			api.MaxValue>>10)
+	} else if err != nil {
+		return errors.New("cannot set the size of the file")
+	}
+	if err := m.f.Truncate(0); err != nil {
+		return errors.New("cannot set the size of the file")
 	}
 	return nil
 }

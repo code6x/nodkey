@@ -152,6 +152,31 @@ func TestRunDeniedVars(t *testing.T) {
 	}
 }
 
+// TestRunDeniedFileVars: nodkey run refuses the names of the deny list for
+// files with --secret-file, in any case, before it asks anyone. --secret
+// takes them, as before.
+func TestRunDeniedFileVars(t *testing.T) {
+	t.Parallel()
+	fb := newFakeBroker(t, func(http.ResponseWriter, *http.Request) {
+		t.Error("a request reached the broker")
+	})
+	for _, name := range append(api.FileDenyList(), "inputrc", "Makefiles") {
+		fx := &fakeExec{}
+		code, stderr := runIn(t.Context(), testRunner(fb.b, nil, fx), "--secret-file", name+"=npm-token", "--", self(t))
+		want := "nodkey run: --secret-file " + name + "=...: nodkey refuses the variable " + name +
+			`, because programs show or run its value; see "nodkey run --help" (exit 64)` + "\n"
+		if code != exitUsage || stderr != want || len(fx.ran()) != 0 {
+			t.Errorf("%s: exit code %d, stderr %q; want 64 and %q", name, code, safe(stderr), want)
+		}
+		if _, err := parseArgs([]string{"--secret", name + "=npm-token", "--", "gh"}); err != nil {
+			t.Errorf("--secret %s: %v", name, err)
+		}
+	}
+	if n := fb.requests.Load(); n != 0 {
+		t.Errorf("%d requests reached the broker, want none", n)
+	}
+}
+
 // TestParseArgs: the forms of the options, as the flag package reads
 // them. Everything after "--" is the command, also its own options.
 func TestParseArgs(t *testing.T) {

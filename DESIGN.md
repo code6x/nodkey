@@ -328,8 +328,9 @@ nodkey run --secret GH_TOKEN=github-token \
      the command replaces nodkey in the same process. Its process ID is
      the one that `nodkey run` had, and its parent is the caller of
      `nodkey run`. It gets every file descriptor of nodkey that is not
-     close-on-exec: stdin, stdout, stderr and each descriptor that
-     nodkey inherited. Every signal goes to the command; its exit code
+     close-on-exec: stdin, stdout, stderr, each descriptor that
+     nodkey inherited, and the file of each `--secret-file` ("Secrets as
+     files" below). Every signal goes to the command; its exit code
      or its signal is the end of the run.
    - **Masked (the default when stdout or stderr is not a terminal, or
      `--mask`):** the command is a child of nodkey. Its parent is a
@@ -339,7 +340,8 @@ nodkey run --secret GH_TOKEN=github-token \
      or its environment (root can). The command gets
      nodkey's stdin; its stdout and stderr are two pipes to nodkey. It is
      in the same process group and session as nodkey. nodkey makes no
-     other file descriptor for it, but it does not close inherited ones:
+     other file descriptor for it, except the file of each
+     `--secret-file`, but it does not close inherited ones:
      Go closes only close-on-exec descriptors, so a descriptor that the
      caller passed to `nodkey run` (such as fd 3) reaches the command
      too. nodkey passes `SIGTERM` and `SIGHUP` on; it catches `SIGINT`
@@ -403,6 +405,14 @@ it, such as Terraform (`TF_VAR_db_password`, `TF_TOKEN_app_example_com`).
 Each entry was checked on 2026-10-15 on Ubuntu 24.04, with a made-up value,
 unless the table says otherwise. A test checks that this table and the
 list in the code (`api.DeniedVar`) are the same.
+
+With `--secret-file`, the value of the variable is a path, and the secret
+is the content of the file. So the broker refuses some more names, only for
+`--secret-file`: their program runs the file, or prints parts of it when it
+cannot read it. The table says "Only for `--secret-file`" for them. They
+were checked on 2026-12-26 with a made-up file, on Ubuntu 24.04 or in a
+Debian container. **Check each new name with a file too**, not only with a
+value: a program that does nothing with a value can run or print a file.
 
 | name | what programs do with the value |
 |---|---|
@@ -480,6 +490,16 @@ list in the code (`api.DeniedVar`) are the same.
 | `RUSTFLAGS` | cargo passes them to rustc, which prints a flag that it does not know. Not checked. |
 | `RUSTUP_TOOLCHAIN` | rustup prints a toolchain that is not installed. Not checked. |
 | `CARGO_TARGET_DIR` | cargo makes a directory named after the value. Not checked. |
+| `INPUTRC` | Only for `--secret-file`: an interactive bash, Python and other programs with readline read it as key bindings, and print a line that is not valid. |
+| `LESSKEYIN`, `LESSKEYIN_SYSTEM` | Only for `--secret-file`: less reads it as key bindings, and prints an action that it does not know. |
+| `MAKEFILES` | Only for `--secret-file`: make runs it as a makefile, with `$(shell ...)`, and prints a target in it that it cannot make. |
+| `CONFIG_SITE` | Only for `--secret-file`: a `configure` script of autoconf runs it as a shell script, and the shell prints a command that it cannot find. |
+| `CMAKE_TOOLCHAIN_FILE` | Only for `--secret-file`: cmake runs it, and prints a word that is not valid there. |
+| `GOWORK` | Only for `--secret-file`: the go command prints the first word of a line that it does not know. |
+| `BUNDLE_GEMFILE`, `IRBRC` | Only for `--secret-file`: bundler and irb run it as Ruby code, and print the lines that fail. |
+| `PSQLRC` | Only for `--secret-file`: psql runs it, also shell commands (`\!`), and prints a line that fails. |
+| `MAGIC` | Only for `--secret-file`: file prints each line that is not a rule. |
+| `RIPGREP_CONFIG_PATH` | Only for `--secret-file`: rg reads each line as an option or an argument, and prints one that it cannot use. |
 
 Not on the list, on purpose:
 
@@ -499,6 +519,12 @@ Not on the list, on purpose:
   `LDAP_PASSWORD`, `DOCKER_PASSWORD`, `CARGO_REGISTRY_TOKEN`, and
   Terraform's `TF_TOKEN_` and `TF_VAR_` names. So there is no `DOCKER_*`
   or `TF_*` prefix.
+- Names of files that hold a secret on purpose, such as `KUBECONFIG`,
+  `NETRC`, `GOOGLE_APPLICATION_CREDENTIALS`, `PIP_CONFIG_FILE` and
+  `OPENSSL_CONF` (it can hold a PIN). They pass with `--secret-file` too.
+  But pip prints a line of its config file that is not valid, and
+  `openssl req` and Node.js print a part of such a line of `OPENSSL_CONF`.
+  Use these names only for a file that is valid for the program.
 
 The prefixes also refuse some names that hold a secret on purpose:
 `GIT_CONFIG_VALUE_0` (for example an `http.extraHeader` for git),
@@ -512,7 +538,8 @@ The list has limits:
 - It covers the dynamic loader and the C library, the shells, git, ssh,
   sudo, make, gh, docker, terraform, npm, the runtimes and build tools of
   Go, Java, Node.js, Python, Perl, Ruby and Rust, and names that many
-  programs use. It cannot hold every name of every program. Many other
+  programs use; for a file, also less, autoconf, cmake, psql, file and rg.
+  It cannot hold every name of every program. Many other
   programs print a setting that is not valid, such as `UNZIP` for unzip
   or `COLUMNS` for `ls -C`, and some run a command from a name of their
   own. The person should deny a secret in a name that is not made for a
@@ -543,12 +570,16 @@ file. The value is not in the environment.
   no NUL byte, so a binary file does not work. nodkey seals it before the command starts
   (`F_SEAL_WRITE` and the others), so nobody can change it. On Linux 6.3
   and newer it can never be made executable.
-- **Who can open it:** the command, and each process that has the file
-  descriptor from it. Another process of the same user can open it through
+- **Who gets it:** the command, and every program that it starts, until a
+  program closes its inherited file descriptors. The open file goes on
+  where a variable stops, with an empty environment (`env -i`), and also
+  to a program that runs as another user (`setpriv --reuid`).
+- **Who else can open it:** another process of the same user, through
   `/proc/PID/fd` of the command, as it can read `/proc/PID/environ`. It
-  cannot open it through nodkey, which is not dumpable (section 16). So the
-  file is as private as a variable, not more (THREAT-MODEL.md T65). Another
-  user cannot.
+  cannot open it through nodkey, which is not dumpable (section 16).
+  Another user cannot open the path (mode `0400`), but this protects only
+  the path: a program of another user that got the open file can read it.
+  So the file is a bit less private than a variable (THREAT-MODEL.md T65).
 - **When it is gone:** the kernel frees it when the last process that holds
   it ends. That is the end of the command and of the programs that it
   started and left behind. A crash or `kill -9` of the command or of nodkey
@@ -561,13 +592,14 @@ file. The value is not in the environment.
   path, or cannot pass it on: it gets "No such file or directory". `ssh`
   does that at its start (for SSH keys, use `nodkey ssh-agent`), and `sudo`,
   and Python's `subprocess` for its children, unless it gets
-  `close_fds=False`. A program that a daemon starts, such as a container,
-  does not have the file descriptor either.
+  `close_fds=False`, and Java's `ProcessBuilder`. A program that a daemon
+  starts, such as a container, does not have the file descriptor either.
 - **No way back to the disk.** nodkey makes the files, still empty, before
   it sends the request, and checks that the path works. It makes them only
   after it marked itself as not dumpable, so no other process of the user
   can open one before it is filled. When it cannot (no
-  `memfd_create`, no `/proc`, no free file descriptor, or another system
+  `memfd_create`, no `/proc`, no free file descriptor, a file size limit
+  (`ulimit -f`) under 64 KiB, or another system
   than Linux on amd64 or arm64), it stops with exit 69, and nobody is
   asked. When it cannot write the value after the approval, such as with
   no free memory, the command does not run (69 too).
@@ -577,7 +609,8 @@ file. The value is not in the environment.
   a secret of its own too.
 - **The request** has `"kind": "file"` (`api.KindFile`) for the variable.
   The rules, the grants, the checks of the name of the variable and the
-  audit entries are those of a `--secret`. The message shows
+  audit entries are those of a `--secret`; only the deny list has more
+  names for a file. The message shows
   `as: KUBECONFIG (file)`, in the claimed part: it is what the client says
   that it does. An older broker refuses the field (400), and nodkey then
   says that the broker may need an update. A `--totp` is never a file.

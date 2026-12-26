@@ -3491,7 +3491,8 @@ name `nodkey`. Use this only where the parent check is a convenience,
 not a security boundary.
 
 A masked command gets nodkey's stdin, and its stdout and stderr are
-pipes to nodkey. nodkey opens no other file descriptor for it, but it
+pipes to nodkey. nodkey opens no other file descriptor for it, except the
+file of each `--secret-file` (see "A tool that wants a file" below), but it
 does not close the ones that it got: a descriptor that you pass to
 `nodkey run`, such as fd 3, reaches the command too.
 
@@ -3640,17 +3641,24 @@ Things to know:
   as a Java keystore, does not work.
 - **It is read-only.** A tool that wants to change its file, such as
   `kubectl config set-context`, gets an error.
-- **Only the command and the programs that it starts can use the path.**
-  Some programs close inherited files, and then say "No such file or
-  directory": `ssh` (use `nodkey ssh-agent` for SSH keys), `sudo`, and
-  Python's `subprocess` without `close_fds=False`. A container does not see
-  the file either.
+- **Every program that the command starts gets the open file**, also with an
+  empty environment (`env -i`), where a variable does not go, or as another
+  user (`setpriv --reuid`). Only the path is closed to another user, not the
+  open file. If the tool can read a variable, use `--secret`.
+- **Some programs close inherited files**, and then they or the programs that
+  they start say "No such file or directory": `ssh` (use `nodkey ssh-agent`
+  for SSH keys), `sudo`, Python's `subprocess` without `close_fds=False`, and
+  Java's `ProcessBuilder`. A container does not see the file either.
+- **Some variables are refused** (exit 64), such as `INPUTRC` or `MAKEFILES`:
+  their program runs the file, or prints parts of it. The list is in
+  [DESIGN.md section 5](../DESIGN.md#variable-names-that-the-broker-refuses).
 - **The mask covers only the whole content.** If the tool may print a part
   of the file, such as a token, the agent sees that part.
 - **`cannot make a private file in memory` (exit 69)** means that this system
   has no such file. nodkey never writes a secret to the disk in its place.
-  `--secret-file` needs Linux on amd64 or arm64, with `/proc`, and a limit
-  of open files (`ulimit -n`) over 132. Nobody was asked.
+  `--secret-file` needs Linux on amd64 or arm64, with `/proc`, a limit
+  of open files (`ulimit -n`) over 132, and a file size limit (`ulimit -f`)
+  of 64 KiB or more. Nobody was asked.
 - The broker must know `--secret-file` too: update the broker first
   (section 2).
 
