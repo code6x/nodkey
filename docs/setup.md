@@ -880,8 +880,14 @@ So read every line before you tap.
 
 - Only logins of one client with one key, that need a tap and arrive
   within 1 second, share a message. At most 5 share one.
-- A login with a long command or reason, or with a
-  [strong key](#strong-keys), has its own message.
+- The message shows the command line of `ssh` itself, for example
+  `ssh deploy@web-1 uptime`. It leaves out the command lines of the programs
+  that started `ssh`, such as the shell of the agent, and says how many:
+  `not shown: 2 command lines of parent programs`. The audit log has
+  them, shortened.
+- A login has its own message when its command line of `ssh` or its reason is
+  longer than 150 characters, or when it uses a [strong key](#strong-keys).
+  The command lines of the parents do not count for this.
 - A single login gets its message 1 second later than without the key.
 - A client can then ask for up to 5 times as many logins in a minute.
 - It does not work with ntfy. A change of this key needs a restart of the

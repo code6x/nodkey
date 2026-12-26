@@ -9,8 +9,9 @@ import (
 )
 
 // The message for more than one SSH login (merge_ssh_logins, DESIGN.md
-// section 7, "Merged SSH logins"). It shows every login whole: nothing in
-// it is cut, and the buttons say how many logins a tap is for.
+// section 7, "Merged SSH logins"). It shows the command line of ssh of every
+// login whole, and says how many command lines of its parents it leaves
+// out. The buttons say how many logins a tap is for.
 
 // checkMerged checks a prompt with more than one SSH login: each has
 // verified fields as a login of its own, and a claimed text that is short
@@ -25,7 +26,7 @@ func checkMerged(p approval.Prompt, notice bool) error {
 	for _, l := range p.Merged {
 		if !shortCodePattern.MatchString(l.ShortCode) || !namePattern.MatchString(l.Host) ||
 			!hostKeyPattern.MatchString(l.HostKey) || !remoteUserPattern.MatchString(l.RemoteUser) ||
-			l.Claim.Vars != "" || l.Claim.Dir != "" {
+			l.Claim.Vars != "" || l.Claim.Dir != "" || l.Claim.Parents != 0 || l.Claim.SSH != "" || l.LeftOut < 0 {
 			return bad
 		}
 	}
@@ -39,22 +40,35 @@ func writeMerged(t *text, logins []approval.MergedLogin) {
 	for i, l := range logins {
 		t.write("\n\n" + strconv.Itoa(i+1) + ". request " + l.ShortCode +
 			"\n✅ host: " + l.Host + " (host key " + shortHostKey(l.HostKey) + ")\n✅ remote user: " + l.RemoteUser)
-		head := false
-		for _, f := range []struct{ label, value string }{
-			{"command", claimedValue(l.Claim.Command)}, {"reason", claimedValue(l.Claim.Reason)},
-		} {
-			if f.value == "" {
-				continue
-			}
-			if !head {
-				t.write("\n" + claimedHead)
-				head = true
-			}
-			t.write("\n" + f.label + ": ")
-			t.code(f.value)
+		command, reason := claimedValue(l.Claim.Command), claimedValue(l.Claim.Reason)
+		if command == "" && l.LeftOut > 0 {
+			command = "(not known)"
+		}
+		if command != "" || reason != "" {
+			t.write("\n" + claimedHead)
+		}
+		if command != "" {
+			t.write("\ncommand: ")
+			t.code(command)
+		}
+		if l.LeftOut > 0 {
+			t.write("\n" + leftOutLine(l.LeftOut))
+		}
+		if reason != "" {
+			t.write("\nreason: ")
+			t.code(reason)
 		}
 	}
 	t.write("\n")
+}
+
+// leftOutLine says that the message does not show the command lines of n
+// parents of ssh.
+func leftOutLine(n int) string {
+	if n == 1 {
+		return "⚠️ not shown: 1 command line of a parent program"
+	}
+	return "⚠️ not shown: " + strconv.Itoa(n) + " command lines of parent programs"
 }
 
 // mergedKeyboard returns the buttons of a message for more than one login.

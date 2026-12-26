@@ -2013,13 +2013,15 @@ message.
 ✅ host: web-1 (host key SHA256:abcd…)
 ✅ remote user: deploy
 — claimed by the agent —
-command: uptime
+command: ssh deploy@web-1 uptime
+⚠️ not shown: 2 command lines of parent programs
 
 2. request m2x3
 ✅ host: web-2 (host key SHA256:efgh…)
 ✅ remote user: deploy
 — claimed by the agent —
-command: uptime
+command: ssh deploy@web-2 uptime
+⚠️ not shown: 2 command lines of parent programs
 
 expires 12:01:30 (89 s)
 [ Approve all 2 once ] [ Approve all 2 for 15 min ] [ Deny all 2 ]
@@ -2034,9 +2036,17 @@ expires 12:01:30 (89 s)
   joins it, also while it waits in the queue. A later login makes a new
   message. The broker never edits the list. A login whose client hung up
   before the message is made is not in it.
-- **Nothing is cut.** A login whose claimed command or reason is longer
-  than 150 UTF-16 units has a message of its own. So the longest list fits
-  in one Telegram message with all its lines.
+- **What it shows of the claimed command** (#354). Only the command line of
+  `ssh` itself. The client also sends the command lines of up to three
+  parents of `ssh`, and the shell of an AI agent has a very long one. A
+  shared message leaves those out, and says below each login how many. The
+  number comes from the client too, so it stands below "claimed by the
+  agent". The `request` entry in the audit log has these lines, masked and
+  shortened as in a message of its own ("What a message shows"). A login
+  that is alone in its message shows its parents, as without the key.
+- **Nothing is cut without a word.** A login whose claimed command line of
+  `ssh` or whose reason is longer than 150 UTF-16 units has a message of its
+  own. So the longest list fits in one Telegram message with all its lines.
 - **One tap is for the lines on the phone, no more.** The message has an ID
   of its own in its buttons (section 7, "How an answer is bound to one
   request"), and the buttons say how many logins they are for. Each login
