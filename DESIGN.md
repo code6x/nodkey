@@ -6945,8 +6945,11 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
     name only if it is plain. The role needs ansible-core 2.19 or newer.
   - Its tests: `contrib_ansible_linux_test.go` tests `check-data` and
     `build.sh`; `contrib/ansible/test/ci.sh`, in the CI job `ansible`,
-    runs both sides in a Debian stable container with systemd, against
-    two real releases. For the SSH keys, a broker in that container
+    runs both sides in a Debian stable container with systemd. It uses a
+    build of the commit, which the real gh must refuse, so the test puts
+    that binary on the host by hand. With two real old releases, the role
+    also does the install and the update itself, with every check. For the
+    SSH keys, a broker in that container
     signs a real SSH login with a key that the role made, approved by a
     fake ntfy server (`test/fake-ntfy.py`, `test/sign-setup.sh`). CI runs `ansible-lint` with the `production`
     profile on it.

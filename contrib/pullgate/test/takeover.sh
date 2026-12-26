@@ -1,10 +1,13 @@
 #!/bin/sh
-# takeover.sh OLD NEW: the part of contrib/pullgate/test/ci.sh that runs as
-# root inside the container with systemd, for the takeover of a broker
-# host that runs an older nodkey (docs/setup.md, "Take over a host with an
-# older nodkey"). ci.sh put there:
+# takeover.sh OLD NEW [fake-attestation]: the part of
+# contrib/pullgate/test/ci.sh that runs as root inside the container with
+# systemd, for the takeover of a broker host that runs an older nodkey
+# (docs/setup.md, "Take over a host with an older nodkey"). ci.sh put
+# there:
 #   /opt/test/dist      the files of a test build of NEW (build-release.sh)
-#   /opt/test/*         this script, install.sh and faketg.py
+#   /opt/test/*         this script, faketg.py, install.sh, the install.sh
+#                       of the tag of OLD (install-old.sh), and the
+#                       helpers of fake-attestation
 #   /usr/local/bin/pullgate   pullgate of the pinned release
 #
 # NEW is a published release: the first Apply runs "nodkey update
@@ -12,8 +15,16 @@
 # and checks it. The scripts and the Ansible recipe are those of the test
 # build of NEW.
 #
-# - A broker host set up by hand: nodkey OLD, installed with install.sh,
-#   the stock unit and a broker that runs.
+# With fake-attestation, NEW is a build of this commit that is not
+# published, and THE ATTESTATION CHECK OF NEW THAT PASSES IS A FAKE ONE;
+# the runs without it do the real check. A local server plays GitHub for
+# "nodkey update" of OLD. The first Apply gets NEW from there, and the real
+# gh refuses it. Then "nodkey update --gh" of OLD, run by hand, gets the
+# fake gh, and the Apply goes on after pullgate status --resume. What this
+# mode does not test: an Apply whose own "nodkey update" installs NEW.
+#
+# - A broker host set up by hand: nodkey OLD, installed with its own
+#   install.sh, the stock unit and a broker that runs.
 # - pullgate bootstrap --recipe of the host instance: its setup passes
 #   and says that the first Apply updates nodkey.
 # - The first commit is asked with the ⚠ line of the takeover, tapped and
@@ -22,11 +33,30 @@
 # - A binary replaced with no restart, then a commit: the question has
 #   the restart line, and after the Apply the broker runs the new file.
 # - A commit with no change: no ⚠ line, and no restart.
+# - Not with fake-attestation: install.sh of this commit installs the
+#   published NEW again, with the real check.
 set -eu
 
 old=$1
 new=$2
+fake=${3:-}
 t=/opt/test
+
+# The OLD side: a real release, from GitHub. Its address, file names and
+# attestation identity are the ones that it was published with, whatever
+# the NEW side has. Its install.sh and its nodkey update use them; the
+# test checks that.
+old_repo=code6x/nodkey
+old_tarball=nodkey_${old}_linux_amd64.tar.gz
+old_bundle=nodkey_${old}.sigstore.json
+old_identity=https://github.com/code6x/nodkey/.github/workflows/release.yml@refs/heads/main
+
+# The NEW side: the recipe of this commit.
+new_repo=code6x/nodkey
+new_recipe=nodkey_${new}_pullgate.tar.gz
+new_recipe_bundle=nodkey_${new}_pullgate.sigstore.json
+new_identity=https://github.com/code6x/nodkey/.github/workflows/release.yml@refs/heads/main
+
 dist=$t/dist
 tg=18444
 rel=18445
@@ -60,7 +90,16 @@ runs_installed() {
 }
 
 # --- A broker host set up by hand, with nodkey OLD.
-sh "$t/install.sh" --version "$old"
+grep -qxF "repo=$old_repo" "$t/install-old.sh" || fail "install.sh of nodkey $old does not use the repository $old_repo"
+grep -qxF "cert_identity=$old_identity" "$t/install-old.sh" || fail "install.sh of nodkey $old does not check the identity $old_identity"
+sh "$t/install-old.sh" --version "$old" >/tmp/install-old.out || {
+	cat /tmp/install-old.out
+	fail "install.sh of nodkey $old failed"
+}
+cat /tmp/install-old.out
+grep -qxF "Downloading $old_tarball, SHA256SUMS and $old_bundle." /tmp/install-old.out || fail "install.sh did not get the files of nodkey $old"
+grep -qF "The attestation is valid: the release workflow of $old_repo on main built this file." /tmp/install-old.out ||
+	fail "install.sh did not check the attestation of nodkey $old"
 [ "$(nodkey version --offline)" = "nodkey $old" ] || fail "nodkey $old is not installed"
 useradd --system --home-dir /var/lib/nodkey --shell /usr/sbin/nologin nodkey
 install -d -o root -g root -m 0755 /etc/nodkey
@@ -132,10 +171,10 @@ printf '# host-data\n\nThe host settings of example-host.\n' >/srv/src/host-data
 commit host-data "the host settings"
 
 # --- The fake release of the recipe, a fake gh, a fake Telegram.
-d=/srv/releases/code6x/nodkey/releases/download/v$new
+d=/srv/releases/$new_repo/releases/download/v$new
 install -d -m 0755 "$d"
-cp "$dist/nodkey_${new}_pullgate.tar.gz" "$dist/SHA256SUMS" "$d/"
-printf '{}\n' >"$d/nodkey_${new}_pullgate.sigstore.json"
+cp "$dist/$new_recipe" "$dist/SHA256SUMS" "$d/"
+printf '{}\n' >"$d/$new_recipe_bundle"
 install -d -o root -g root -m 0755 /usr/local/lib/nodkey-test
 cat >/usr/local/lib/nodkey-test/gh <<'EOF'
 #!/bin/sh
@@ -147,6 +186,13 @@ if [ "$1" = --version ]; then echo "gh version 2.102.0 (2026-01-01)"; exit 0; fi
 printf '[{"verificationResult":{"statement":{"subject":[{"name":"%s","digest":{"sha256":"%s"}}]}}}]' "$(basename "$3")" "$(sha256sum "$3" | cut -d ' ' -f 1)"
 EOF
 chmod 0755 /usr/local/lib/nodkey-test/gh
+if [ -n "$fake" ]; then
+	# The strict ones: for the recipe of NEW, and for nodkey update of OLD.
+	sh "$t/fake-gh-setup.sh" /usr/local/lib/nodkey-test "$new_repo" "$new_identity" "$d/$new_recipe"
+	sh "$t/fake-gh-setup.sh" /usr/local/lib/nodkey-test-update "$old_repo" "$old_identity" \
+		"$dist/nodkey_${new}_linux_amd64.tar.gz"
+	sh "$t/local-github.sh" start "$dist" "$new" "$old_repo" "$t/install-old.sh"
+fi
 texts=/srv/work/texts
 install -d -m 0755 /srv/work
 python3 -I "$t/faketg.py" "$tg" /srv/work/tg.log --tap "$texts" &
@@ -156,7 +202,7 @@ wait_for 20 port_open "$tg" || fail "the fake Telegram did not start"
 wait_for 20 port_open "$rel" || fail "the fake release server did not start"
 
 # --- pullgate bootstrap --recipe, the host instance first.
-url=http://127.0.0.1:$rel/code6x/nodkey/releases/download/v$new/nodkey_${new}_pullgate.tar.gz
+url=http://127.0.0.1:$rel/$new_repo/releases/download/v$new/$new_recipe
 boot=/srv/work/bootstrap.out
 printf '123:a-test-token-made-by-the-test\n' |
 	pullgate bootstrap --token-stdin --api-url "http://127.0.0.1:$tg" \
@@ -206,6 +252,40 @@ apply_tip() {
 	done
 }
 
+# --- With fake-attestation: the first Apply refuses the build that is not
+# signed. Then a person installs it with the fake gh, and asks again.
+if [ -n "$fake" ]; then
+	before=$(systemctl show -P MainPID nodkey)
+	# With the reason of gh: gh fails too when it cannot reach Sigstore, and
+	# then it checked nothing.
+	refused() {
+		journalctl --no-pager | grep -F "gh attestation verify failed, so it is not proven that the release workflow built nodkey_${new}_linux_amd64.tar.gz" |
+			grep -F "unsupported media type" >/dev/null
+	}
+	held() { pullgate status nodkey-host | grep -q "^held: .*the last apply failed"; }
+	n=0
+	until refused && held; do
+		systemctl start pullgate-run@nodkey-host.service || :
+		n=$((n + 1))
+		[ "$n" -lt 150 ] || {
+			pullgate status nodkey-host || :
+			journalctl -t pullgate --no-pager | tail -n 80
+			fail "the first Apply did not refuse the build that is not signed"
+		}
+		sleep 2
+	done
+	[ "$(nodkey version --offline)" = "nodkey $old" ] || fail "the refused Apply changed nodkey $old"
+	[ "$(systemctl show -P MainPID nodkey)" = "$before" ] || fail "the refused Apply restarted the broker"
+	ok "the first Apply refuses nodkey $new with the real gh: nobody signed it; nodkey $old stays, and the broker runs"
+
+	nodkey update --version "$new" --gh /usr/local/lib/nodkey-test-update/gh ||
+		fail "nodkey update of $old did not install nodkey $new with the fake gh"
+	[ "$(nodkey version --offline)" = "nodkey $new" ] || fail "nodkey $new is not installed after nodkey update"
+	sh "$t/local-github.sh" stop
+	pullgate status nodkey-host --resume --ask-again
+	ok "nodkey update --gh of $old installed nodkey $new of this commit, with a FAKE attestation check"
+fi
+
 # --- The first commit: asked with the ⚠ line, tapped, applied.
 apply_tip "the first commit"
 grep -q -F "⚠ nodkey $old → $new: Apply updates nodkey and restarts the broker; all grants end" "$texts" ||
@@ -218,7 +298,11 @@ grep -q -F "nodkey host apply: done, nodkey $new" /srv/work/journal || fail "hos
 grep -q "nodkey health: the broker (process [0-9]*) runs /etc/nodkey/broker.toml" /srv/work/journal || fail "the health check did not pass"
 grep -q "^version = \"$new\"$" /etc/pullgate/nodkey-host.recipe || fail "nodkey-host does not run the recipe of $new"
 grep -q -F '/health.sh", "--binary"]' /etc/pullgate/nodkey-host.toml || fail "the health check of nodkey-host has no --binary"
-ok "the first Apply updated nodkey $old to $new; the broker runs the new file; the health check passed"
+if [ -n "$fake" ]; then
+	ok "the Apply after it finished the takeover from $old to $new; the broker runs the new file; the health check passed"
+else
+	ok "the first Apply updated nodkey $old to $new; the broker runs the new file; the health check passed"
+fi
 
 # --- A binary replaced with no restart (as nodkey update by hand), then
 # a commit: the question says that the restart is due, and the Apply
@@ -256,3 +340,15 @@ ok "a commit with no change: no ⚠ line, no restart, changed=0"
 
 pullgate doctor || fail "pullgate doctor found a problem"
 ok "pullgate doctor finds no problem"
+
+# --- The install.sh of this commit takes a real release from GitHub, with
+# the real gh.
+if [ -z "$fake" ]; then
+	sh "$t/install.sh" --version "$new" --reinstall >/tmp/install-new.out || {
+		cat /tmp/install-new.out
+		fail "install.sh of this commit does not install the published nodkey $new"
+	}
+	grep -qF "The attestation is valid: the release workflow of $new_repo on main built this file." /tmp/install-new.out ||
+		fail "install.sh of this commit did not check the attestation of nodkey $new"
+	ok "install.sh of this commit installs the published nodkey $new, with the real check of its attestation"
+fi
