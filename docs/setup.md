@@ -2672,13 +2672,27 @@ broker, so your other rules and SSH go on working. They are for this port
 on every address of the machine: another program with the same port number
 on another address is behind them too. An agent machine that is
 not in the list cannot reach the broker any more. To add one, put its
-address into the file and load it: `nft -f /etc/nodkey/firewall.nft`. When
-you change the port of the broker, change it in both rules too, load the
-file, and restart the broker. Do that right away: until the restart, the
-broker listens on the old port, which every address can reach then, and
-`--check` says that it does not use the saved config. To remove
-the firewall, run `systemctl disable --now nodkey-firewall`, then
+address into the file and load it: `nft -f /etc/nodkey/firewall.nft`. To
+remove the firewall, run `systemctl disable --now nodkey-firewall`, then
 `nft delete table inet nodkey`, and remove the file.
+
+When you change the port of the broker in `broker.toml`, change it in both
+rules of the file too. Then check the rules, stop the broker, load the
+rules, and start the broker, as root and in this order:
+
+```sh
+nft -c -f /etc/nodkey/firewall.nft &&
+  systemctl stop nodkey &&
+  nft -f /etc/nodkey/firewall.nft &&
+  systemctl start nodkey
+```
+
+Each command runs only when the one before it worked. When `nft` prints an
+error, correct the file and run them again; do not start the broker with the
+new port before its rules are loaded. Do not load the rules of a new port
+while the broker runs either: it listens on the old port until it stops, and
+every address can reach that port then. `--check` says when the running
+broker does not use the saved config.
 
 The setup never replaces a file, a table or a unit that has something else.
 `nodkey setup broker --check` compares the loaded rules with the file, and

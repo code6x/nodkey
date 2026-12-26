@@ -161,51 +161,59 @@ func (h *Host) checkFirewall(cfg *config.Broker) Step { return h.lookFirewall(cf
 // lookFirewall looks at the rules for the saved config, and whether the
 // running broker uses that config. It changes nothing. Only a restart of the
 // broker changes where it listens. So until then, the rules can be for another
-// port than the open one, and the step is not done.
+// port than the open one, and the step is not done. The fix never stops a
+// broker that works before the steps above are done, and never loads the
+// rules of a new port while the old one is open.
 func (h *Host) lookFirewall(cfg *config.Broker) firewall {
 	fw := h.lookRules(cfg)
-	why := h.otherConfig(cfg)
-	fix := restartFix
-	if cfg == nil {
-		// A restart now would stop a broker that works.
-		fix = "first fix the saved config, as the step config says, then " + restartFix
-	}
+	why, first := h.otherConfig(cfg)
 	switch {
 	case why == "":
 		return fw
 	case fw.step.State == Done:
-		fw.step.Detail, fw.step.Fix = why, fix
+		fw.step.Detail, fw.step.Fix = why, "restart the broker as root: systemctl restart nodkey"
 	default:
-		fw.step.Detail += "; " + why
-		fw.step.Fix += "; then " + strings.TrimPrefix(fix, "first ")
+		// why comes first, because a long list of addresses can cut the end.
+		fw.step.Detail = why + "; " + fw.step.Detail
+		fw.step.Fix = "as root: systemctl stop nodkey; " + fw.step.Fix + "; if all is right, systemctl start nodkey"
 	}
-	fw.step.State = Different
+	fw.step.State, fw.step.Fix = Different, first+fw.step.Fix
 	return fw
 }
-
-const restartFix = "restart the broker as root: systemctl restart nodkey"
 
 // otherConfig says why the running broker can listen on another address or
 // port than cfg says, or "" when it cannot. When no broker runs, the next one
 // uses the saved config. It finds a broker that is not nodkey.service only by
-// the status file next to the audit log of cfg.
-func (h *Host) otherConfig(cfg *config.Broker) string {
+// the status file next to the audit log of cfg. first is the start of the fix,
+// before a restart of nodkey.service. The broker writes the status file at the
+// end of its start, and systemd says before that the service is active. So
+// when the file is not there, a restart may not be needed.
+func (h *Host) otherConfig(cfg *config.Broker) (why, first string) {
+	const steps = "when the steps above are done, "
 	const so = ", so it can listen on another address or port, which was not checked"
+	const unknown = "cannot see which config the running broker uses" + so
 	service := h.serviceRuns()
 	if cfg == nil {
 		if service {
-			return "a broker runs, but the saved config does not load" + so
+			return "a broker runs, but the saved config does not load" + so, steps
 		}
-		return ""
+		return "", ""
+	}
+	first = steps
+	if !service {
+		// The service cannot start while the other broker runs.
+		first = "when the steps above are done (service can wait), if a broker runs without nodkey.service, stop it; then "
 	}
 	sum, runs, err := h.RunningSum(cfg)
 	switch {
-	case err != nil || service && !runs:
-		return "cannot see which config the running broker uses" + so
+	case err != nil:
+		return unknown, first
+	case service && !runs:
+		return unknown, "if the broker started just now, wait for \"the broker is ready\" in journalctl -fu nodkey and check again; else, " + steps
 	case runs && sum != cfg.Sum:
-		return "the running broker does not use the saved config" + so
+		return "the running broker does not use the saved config" + so, first
 	}
-	return ""
+	return "", ""
 }
 
 // serviceRuns reports whether the service of the broker runs or starts, and
@@ -244,7 +252,7 @@ func (h *Host) lookRules(cfg *config.Broker) firewall {
 	state, detail := h.rootFile(firewallPath)
 	switch state {
 	case Different:
-		wrong, wrongFix = detail, "only root may own "+firewallPath+" and write to it: first correct that as root (chown root:root, chmod 0644), then look at its rules, because others could change them"
+		wrong, wrongFix = detail, "only root may own "+firewallPath+" and write to it: correct that as root (chown root:root, chmod 0644), then look at its rules, because others could change them"
 	case Done:
 		data, err := readCapped(h.Root + firewallPath)
 		if err != nil {
@@ -258,10 +266,10 @@ func (h *Host) lookRules(cfg *config.Broker) firewall {
 			wrong, wrongFix = firewallPath+" has other rules than those of the setup, so they are not checked",
 				"compare it with \"A firewall for the broker port\"; the setup never replaces it"
 		} else if cfg != nil && file.port != cfg.Listen.Port() {
-			wrong, wrongFix = firewallPath+" is for port "+strconv.Itoa(int(file.port))+", but the broker listens on port "+strconv.Itoa(int(cfg.Listen.Port())),
-				"put the port of the broker into both rules of the file, then load it as root: nft -f "+firewallPath
+			wrong, wrongFix = firewallPath+" is for port "+strconv.Itoa(int(file.port))+", but the saved config says port "+strconv.Itoa(int(cfg.Listen.Port())),
+				"put that port into both rules of the file, then load it as root: nft -f "+firewallPath
 		} else if cfg != nil && file.agents[0].Is6() != cfg.Listen.Addr().Is6() {
-			wrong, wrongFix = firewallPath+" has addresses of another kind (IPv4 or IPv6) than the address of the broker, so it lets in no agent machine",
+			wrong, wrongFix = firewallPath+" has addresses of another kind (IPv4 or IPv6) than the address in the saved config, so it lets in no agent machine",
 				"put the addresses of the agent machines into the file that they reach the broker from, then load it as root: nft -f "+firewallPath
 		}
 	}
@@ -281,7 +289,7 @@ func (h *Host) lookRules(cfg *config.Broker) firewall {
 	}
 	lets := "the loaded rules let in " + now.say()
 	if known && cfg != nil && now.port != cfg.Listen.Port() {
-		lets = "the loaded rules are for port " + strconv.Itoa(int(now.port)) + ", so every address can reach port " + strconv.Itoa(int(cfg.Listen.Port())) + " of the broker, unless another firewall stops it"
+		lets = "the loaded rules are for port " + strconv.Itoa(int(now.port)) + ", so every address can reach port " + strconv.Itoa(int(cfg.Listen.Port())) + " of the saved config, unless another firewall stops it"
 	}
 	failed := h.unitFailed()
 
@@ -357,7 +365,7 @@ func (h *Host) lookRules(cfg *config.Broker) firewall {
 	case state == Missing:
 		fix := "put the rules into that file, as the docs show, so that this check can compare them"
 		if cfg != nil && now.port != cfg.Listen.Port() {
-			fix = "put the rules into that file, as the docs show, with the port of the broker, then load it as root: nft -f " + firewallPath
+			fix = "put the rules into that file, as the docs show, with the port of the saved config, then load it as root: nft -f " + firewallPath
 		}
 		return different(lets+"; "+firewallPath+" is not there", fix)
 	case !now.equal(file):
@@ -522,7 +530,7 @@ var ufwOff = regexp.MustCompile(`(?mi)^[ \t]*ENABLED[ \t]*=[ \t]*["']?no["']?[ \
 func (h *Host) otherFirewall(cfg *config.Broker) (detail, fix string) {
 	port, family, note := "PORT", "ipv4", " (PORT is the port of the broker, ADDRESS the address of the agent machine)"
 	if cfg != nil {
-		port, note = strconv.Itoa(int(cfg.Listen.Port())), " (ADDRESS is the address of the agent machine)"
+		port, note = strconv.Itoa(int(cfg.Listen.Port())), " (ADDRESS is its address)"
 		if cfg.Listen.Addr().Is6() {
 			family = "ipv6"
 		}
@@ -543,7 +551,7 @@ func (h *Host) otherFirewall(cfg *config.Broker) (detail, fix string) {
 	if s := strings.TrimSpace(string(out)); s != "inactive" && s != "failed" {
 		return "firewalld is active, so the setup makes no rules, and the rules of firewalld are not checked",
 			"as root, for each agent machine: firewall-cmd --permanent --add-rich-rule='rule family=\"" + family +
-				"\" source address=\"ADDRESS\" port port=\"" + port + "\" protocol=\"tcp\" accept', and then: firewall-cmd --reload" + note
+				"\" source address=\"ADDRESS\" port port=\"" + port + "\" protocol=\"tcp\" accept', then: firewall-cmd --reload" + note
 	}
 	return "", ""
 }

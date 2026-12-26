@@ -5922,9 +5922,17 @@ Two lines, `fix:` and `see:`, follow a step that is not done. The steps:
    does not say which one it uses: only a restart changes `listen`, so the
    broker can still listen on another address or port. A broker that runs
    in another way is found only by that file, next to the saved
-   `audit_log`. It is `done` too when the broker listens on a loopback address.
-   Another firewall is not checked; when ufw or firewalld is active, it
-   says the command for that one.
+   `audit_log`. The broker writes that file at the end of its start, so when
+   it is not there yet, the fix says first to wait for `the broker is
+   ready`. The fix never asks for a restart before the steps above are
+   done, because a restart with a wrong config, file or credential leaves no
+   broker. When rules must be loaded too, it stops the broker first and
+   starts it last, only when the rules are loaded, so neither the old port
+   nor the new one is open meanwhile. For a broker that `nodkey.service`
+   does not run, it says to stop that one first. The step is
+   `done` too when the broker listens on a loopback address. Another
+   firewall is not checked; when ufw or firewalld is active, it says the
+   command for that one.
 10. `journal`: `/var/log/journal` is there, and journald has no
     `Storage=volatile` or `Storage=none`, so the journal stays on the disk.
 

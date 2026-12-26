@@ -103,7 +103,7 @@ func TestFirewallAtBoot(t *testing.T) {
 	t.Run("a new port that the broker does not use yet", func(t *testing.T) {
 		m.run(t, "cd /etc/nodkey; cp -p broker.toml firewall.nft /root/; sed -i s/7743/7744/ broker.toml firewall.nft; systemctl restart nodkey-firewall")
 		if check := m.check(t); !strings.HasPrefix(check, "different  firewall (optional): the running broker does not use the saved config") ||
-			!strings.Contains(check, "fix: restart the broker as root: systemctl restart nodkey") {
+			!strings.Contains(check, "fix: when the steps above are done, restart the broker as root: systemctl restart nodkey") {
 			t.Errorf("the broker listens on the old port: the check says %s", check)
 		}
 		if !reaches(t, image, network, firewallOther) {
@@ -111,9 +111,11 @@ func TestFirewallAtBoot(t *testing.T) {
 		}
 		m.run(t, "systemctl restart nodkey")
 		m.checkDone(t, "7744")
-		m.run(t, "cd /root; mv broker.toml firewall.nft /etc/nodkey/; systemctl restart nodkey-firewall nodkey")
+		// Back, in the order of docs/setup.md, which opens no port.
+		m.run(t, "cd /root; mv broker.toml firewall.nft /etc/nodkey/; nft -c -f /etc/nodkey/firewall.nft && systemctl stop nodkey && nft -f /etc/nodkey/firewall.nft && systemctl start nodkey")
 		m.checkDone(t, "7743")
 		loaded(t, "with the old port again")
+		closed(t)
 	})
 
 	t.Run("the first start of nftables.service since the boot", func(t *testing.T) {
