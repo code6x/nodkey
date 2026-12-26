@@ -272,6 +272,10 @@ func (rq *request) fetcher(name string) (string, func(context.Context) (store.Va
 	case sec.SecretName != "":
 		// An infisical store: the project, environment, path and name.
 		ref = store.InfisicalRef(sec.Project, sec.Environment, sec.Path, sec.SecretName)
+	case sec.FileKey != "":
+		ref = sec.FileKey // a sops store: the place in its file
+	case sec.CommandID != "":
+		ref = sec.CommandID // a command store
 	}
 	return sec.Store, func(ctx context.Context) (store.Value, error) { return rq.s.stores[sec.Store].Fetch(ctx, ref) }
 }

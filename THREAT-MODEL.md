@@ -649,6 +649,8 @@ Risk that remains:
   file.
 
 **T18. The store programs leak a token.**
+(A `command` store gets its token in one variable, as `bws`. A `sops`
+store gets only the path of its age key. See T66.)
 (The `infisical` store is like the `1password` store: no program, no
 environment. The client secret is read from its file once, kept in the
 broker's memory, and sent only to the login of Infisical. The access
@@ -2712,6 +2714,38 @@ decides what arrives together, so it can put a login that it wants to hide
 between harmless ones. So the key is off by default. Keep it off where one
 key opens hosts of a very different weight, or give those hosts a key of
 their own.
+
+**T66. The program of a `sops` or `command` store hands out another value,
+or runs something else.**
+A `command` store runs a program of the owner's choice as the broker's user
+(DESIGN.md section 16, "The sops and command stores"). It can read all that
+the broker can read.
+What stops it:
+- **Only the config names it.** The path, the arguments and the `id` come
+  from the broker config, never from a client. A client sends the name of
+  the `[secret.*]` section. There is no shell, and an `id` never starts with
+  `-`, so it cannot be an option.
+- **The file is checked** as `bws` is: only root or the broker's user may
+  change it or a directory on the way. `config-diff` marks each new store,
+  and each change of its program, its arguments or its files, and shows them
+  in full, so the person who approves a change of the config sees what will
+  run.
+- **The rules of `bws` hold for a run**: a clean environment, a time limit,
+  a limit of the output, and no output in an error or a log.
+- **sops answers are strict.** The broker takes one text at one key, and
+  sops refuses a file whose MAC is wrong. The file itself must be safe from
+  other users too: anyone who has the public key can encrypt a new file.
+What nodkey does not do:
+- Check that a `command` program gives the value that belongs to the `id`.
+- See that two items are the same secret, when a value is in two files, or
+  when two programs (or two names of one program) give it. Then a `strong`
+  or "never" rule of one says nothing about the other.
+- Check the interpreter of a script, or the programs that it calls.
+- Show a change of the encrypted file in `config-diff`. A new value in the
+  store never shows there, as for `bws`.
+Risk that remains: the program is trusted as `bws` is. Each `sops` fetch
+brings every value of the file into the memory of the broker for a moment,
+as `bws secret list` does (T51). Put only secrets for nodkey into the file.
 
 ## 7. Assumptions
 

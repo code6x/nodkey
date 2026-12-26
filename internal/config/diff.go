@@ -389,7 +389,7 @@ func (d *differ) stores(old, next *Broker) {
 		n, inNew := next.Stores[name]
 		switch {
 		case !inOld:
-			d.add("store", name, true, "store %s: new store of type %s", q(name), q(string(n.Type)))
+			d.add("store", name, true, "store %s: new store of type %s%s", q(name), q(string(n.Type)), toolText(n))
 			continue
 		case !inNew:
 			d.add("store", name, false, "store %s: removed", q(name))
@@ -404,10 +404,16 @@ func (d *differ) stores(old, next *Broker) {
 			{"server", o.Server, n.Server},
 			{"client_id", o.ClientID, n.ClientID},
 			{"client_secret_file", o.ClientSecretFile, n.ClientSecretFile},
+			{"file", o.File, n.File},
+			{"age_key_file", o.AgeKeyFile, n.AgeKeyFile},
+			{"token_env", o.TokenEnv, n.TokenEnv},
 		} {
 			if p.old != p.new {
 				d.add("store", name, true, "store %s: %s changed from %s to %s", q(name), p.key, q(p.old), q(p.new))
 			}
+		}
+		if !slices.Equal(o.Args, n.Args) {
+			d.add("store", name, true, "store %s: args changed from %s to %s", q(name), argsText(o.Args), argsText(n.Args))
 		}
 	}
 }
@@ -459,11 +465,13 @@ func (d *differ) secrets(old, next *Broker) {
 				fieldText(o.Field), fieldText(n.Field), secretRef(n))
 		}
 		// ReadBrokerFiles lets only letters, digits and a few signs into
-		// these three, so q shows each difference.
+		// these, so q shows each difference.
 		for _, p := range []struct{ key, old, new string }{
 			{"environment", o.Environment, n.Environment},
 			{"path", o.Path, n.Path},
 			{"name", o.SecretName, n.SecretName},
+			{"key", o.FileKey, n.FileKey},
+			{"id", o.CommandID, n.CommandID},
 		} {
 			if p.old != p.new {
 				d.add("secret", name, true, "%s: now another item: %s changed from %s to %s, %s", what, p.key,
@@ -869,11 +877,18 @@ func fieldText(s string) string {
 // secretRef names the item that a [secret.*] section reads: the item's
 // ID shortened, and the field for 1password when it is not "password";
 // for infisical, the project's ID shortened, the environment, the path
-// and the secret's name.
+// and the secret's name; for sops, the key in the file; for command, the
+// whole id.
 func secretRef(s Secret) string {
 	if s.ID == "" && s.Project != "" {
 		return fmt.Sprintf("project %s, environment %s, path %s, name %s",
 			idText(s.Project), q(s.Environment), q(s.Path), q(s.SecretName))
+	}
+	switch {
+	case s.FileKey != "":
+		return "key " + q(s.FileKey)
+	case s.CommandID != "":
+		return "id " + q(s.CommandID)
 	}
 	ref := "item " + idText(s.ID)
 	if s.Field != "" && s.Field != "password" {
@@ -1196,8 +1211,8 @@ var compared = map[reflect.Type][]string{
 		"SummaryDay", "SummaryMinute"},
 	reflect.TypeFor[Client](): {"Name", "Pin"},
 	reflect.TypeFor[Store](): {"Name", "Type", "Program", "TokenFile", "PasswordFile", "Vault", "Server", "ClientID",
-		"ClientSecretFile"},
-	reflect.TypeFor[Secret](): {"Name", "Store", "ID", "Field", "TOTP", "Project", "Environment", "Path", "SecretName",
+		"ClientSecretFile", "File", "AgeKeyFile", "Args", "TokenEnv"},
+	reflect.TypeFor[Secret](): {"Name", "Store", "ID", "Field", "TOTP", "Project", "Environment", "Path", "SecretName", "FileKey", "CommandID",
 		"Clients", "Access", "Rule"},
 	reflect.TypeFor[Key](): {"Name", "File", "Clients", "Hosts", "Access", "Rule"},
 	// StrongItems follows from strong on other sections, compared there.

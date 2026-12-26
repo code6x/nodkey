@@ -1,11 +1,12 @@
 // Package store gets secret values from the secret stores: Bitwarden
 // Secrets Manager (bws), the Bitwarden Password Manager (bw), 1Password
-// with a service account (1password) and Infisical with a machine identity
-// (infisical). See DESIGN.md sections 5, 11 and 16, and THREAT-MODEL.md
+// with a service account (1password), Infisical with a machine identity
+// (infisical), a file of sops (sops) and a program of the owner's choice
+// (command). See DESIGN.md sections 5, 11 and 16, and THREAT-MODEL.md
 // T18 and T29.
 //
-// nodkey does not link the Bitwarden SDK. A bws or bw store runs the
-// store's own program instead (a 1password store calls the 1Password SDK
+// nodkey does not link the Bitwarden SDK. A bws, bw, sops or command store
+// runs the store's own program instead (a 1password store calls the 1Password SDK
 // in the process, see opStore; an infisical store calls Infisical's API,
 // see infStore):
 //
@@ -48,7 +49,8 @@ type Store interface {
 	// Fetch gets the value of the item with the ID id, the id of a
 	// [secret.*] section. For a 1password store, id is "ITEM_ID/FIELD",
 	// with the field of the section; for an infisical store, it is from
-	// InfisicalRef. The caller must Clear the value when
+	// InfisicalRef; for a sops store, the key in its file; for a command
+	// store, any id that config.ValidCommandID allows. The caller must Clear the value when
 	// it is sent.
 	// Any error means deny.
 	Fetch(ctx context.Context, id string) (Value, error)
@@ -69,6 +71,9 @@ var (
 	ErrTooMuchOutput = errors.New("the program wrote too much output and was stopped")
 	ErrLeftRunning   = errors.New("the program left a process running, which was stopped")
 	ErrBadAnswer     = errors.New("the program's answer is not in the expected form")
+	ErrNoKey         = errors.New("the file has no such key; the key of the [secret.*] section must name a value in it")
+	ErrNotText       = errors.New("the key does not hold one text; name a single value, and write a number in quotes")
+	ErrNotUTF8       = errors.New("the value has a byte that is not UTF-8 text; store binary data as base64 text")
 	ErrNoValue       = errors.New("the item has no value to hand out")
 	ErrBadValue      = errors.New("the value holds a NUL byte, which a command's environment cannot hold")
 	ErrTrashed       = errors.New("the item is in the trash")
@@ -87,6 +92,9 @@ type deps struct {
 	// checkPrivateFile checks the bw password file before bw reads it:
 	// config.CheckPrivateFile.
 	checkPrivateFile func(path string) error
+	// checkConfigFile checks the file of a sops store before sops reads
+	// it: config.CheckConfigFile.
+	checkConfigFile func(path string) error
 	// checkParentDirs checks the directories on the way to a store's home
 	// directory, and the directories in path: config.CheckParentDirs.
 	checkParentDirs func(path string) error
@@ -115,6 +123,7 @@ func realDeps() deps {
 	return deps{
 		readPrivateFile:  config.ReadPrivateFile,
 		checkPrivateFile: config.CheckPrivateFile,
+		checkConfigFile:  config.CheckConfigFile,
 		checkParentDirs:  config.CheckParentDirs,
 		checkProgram:     config.CheckProgram,
 		path:             bwPath,
@@ -163,6 +172,12 @@ func newStore(cfg config.Store, dir string, d deps) (Store, error) {
 		files = append(files, struct{ key, path string }{"token_file", cfg.TokenFile})
 	case config.StoreBW:
 		files = append(files, struct{ key, path string }{"password_file", cfg.PasswordFile})
+	case config.StoreSOPS:
+		files = append(files, struct{ key, path string }{"file", cfg.File}, struct{ key, path string }{"age_key_file", cfg.AgeKeyFile})
+	case config.StoreCommand:
+		if cfg.TokenFile != "" {
+			files = append(files, struct{ key, path string }{"token_file", cfg.TokenFile})
+		}
 	default:
 		return nil, fmt.Errorf("store %q: unknown store type", name)
 	}
@@ -185,8 +200,13 @@ func newStore(cfg config.Store, dir string, d deps) (Store, error) {
 		timeout:   d.timeout,
 		waitDelay: d.waitDelay,
 	}
-	if cfg.Type == config.StoreBWS {
+	switch cfg.Type {
+	case config.StoreBWS:
 		return newBWS(cfg, r, d)
+	case config.StoreSOPS:
+		return newSOPS(cfg, r, d)
+	case config.StoreCommand:
+		return newCommand(cfg, r, d)
 	}
 	r.bwPath = d.path
 	return newBW(cfg, r, d)

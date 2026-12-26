@@ -32,7 +32,7 @@ what it protects against, and what it does not.
 | request | One ask: a set of secrets for one command, one SSH signature, or one SSH pre-approval. |
 | grant | A short permission. It comes from an "Approve N min" tap. |
 | rule | The setting per secret or key: always ask, ask with a time window, or never ask. |
-| store | Where secret values live: Bitwarden Secrets Manager (`bws`), the Bitwarden Password Manager (`bw`) a vault of 1Password (`1password`) or a project of Infisical (`infisical`). |
+| store | Where secret values live: Bitwarden Secrets Manager (`bws`), the Bitwarden Password Manager (`bw`) a vault of 1Password (`1password`), a project of Infisical (`infisical`), a file encrypted with sops (`sops`) or a program of the owner's choice (`command`). |
 | verified | Shown in a message and checked by the broker. The agent cannot fake it. |
 | claimed | Shown in a message but sent by the client. The agent can write anything there. |
 
@@ -121,18 +121,18 @@ cannot use them: no flag, config key or variable turns them on
 
 Inside the broker, the approver and the stores sit behind small Go
 interfaces. There are two approvers, Telegram and ntfy (section 7), and
-four stores (`bws`, `bw`, `1password`, `infisical`). A broker uses one approver: its
+six stores (`bws`, `bw`, `1password`, `infisical`, `sops`, `command`). A broker uses one approver: its
 config has `[telegram]` or `[ntfy]` (section 14). With `[telegram]`, that
 one approver can send each request to up to 10 people (section 7, "More
-than one approver"). Others, such as `sops`,
-can be added later without changing the rest.
+than one approver"). Others can be added later without changing the rest.
 
 Dependencies are kept small on purpose: the Go standard library,
 `golang.org/x/crypto` (`ssh`, `ssh/agent`) and one TOML parser. The
 Telegram client is our own small HTTP code. We do not link the Bitwarden
 SDK; its license is not a standard open-source license. The ntfy client is
 our own small HTTP code too. We run the `bws`
-and `bw` programs instead.
+and `bw` programs instead. We do not link sops either: the broker runs the
+`sops` program (issue #26).
 
 The `1password` store is the one exception, and it is the owner's choice
 (issue #126). The broker links the official 1Password Go SDK,
@@ -2759,7 +2759,10 @@ long grants.
     a grant when an item, the key in a key file, a host key or a TLS pin
     changed. The digest does not say where the credential of the store,
     the program or the key file is: the owner may move them. It holds no
-    secret value.
+    secret value. For a `sops` store, the item is the `file` and the `key`.
+    For a `command` store, the digest also has the name of the store and
+    its `program`, `args`, `token_file` and `token_env`, because its `id`
+    alone does not say which secret it is.
   - A reload has its own checks. It is stricter: any change of the row,
     and another path of the key file, ends the grant. In two cases it is
     not: a new host key that is added to a host of the grant, and a host
@@ -4073,6 +4076,23 @@ More rules:
   default, because a default `/` could quietly pick a secret of the same
   name in another folder. `id` is an error there, and `project`,
   `environment`, `path` and `name` are errors in any other store.
+- A `sops` store has `type`, `program`, `file` and `age_key_file`, all
+  required. A secret in it has `key`, and no `id`: 1 to 16 names with `/`
+  between them, each 1 to 64 letters, digits, `_`, `.`, `@`, `:`, `+` and
+  `-`, and at most 256 characters in all. `db/password` is the value of `password` in `db`. `key` is an error
+  in any other store.
+- A `command` store has `type` and `program`, and three optional keys.
+  `args` has 1 to 16 arguments, each 1 to 256 printable ASCII characters
+  with no two spaces in a row, and at most 600 characters in all with the
+  quotes, so that one line of `config-diff` can show the old and the new
+  list. Exactly one of them is `{id}`; `--item={id}` is an error. Never put a
+  secret into `args`: every user of the host can read the arguments of a
+  process, and `config-diff` shows them. `token_file` and `token_env` go
+  together: the program gets the token in that variable. `token_env` is
+  capital letters, digits and `_`, and not `HOME`, `PATH`, `ENV`,
+  `BASH_ENV`, `SHELLOPTS` or `LD_*`. A secret in it has `id`: 1 to 256
+  letters, digits and `/ _ . @ : + = , -`, and the first is a letter, a
+  digit, `/`, `_`, `.` or `@`. So it is never an option of the program.
 - The config has exactly one approval channel: `[telegram]` or `[ntfy]`.
   Both at once is an error.
 - `[telegram]` has `user_id` or `user_ids`, never both. `user_ids` has 1
@@ -4111,7 +4131,9 @@ More rules:
   `[updates]`, it is `true`: a release of the broker asks GitHub for a
   newer release (section 15). With `false`, the broker never asks.
 - Two secrets with `ask = "never"` must not have the same `id`, also not
-  through two `[store.*]` sections. Otherwise two clients could get one
+  through two `[store.*]` sections. For a `sops` store, the `file` and the
+  `key` count together, and for a `command` store the `program` and the
+  `id`. Otherwise two clients could get one
   item without a tap.
 - In `known_hosts`, the key type must match the key, and certificates are
   not allowed.
@@ -4154,8 +4176,10 @@ any problem:
   the broker user or root, and group and others must not be able to write
   to it. It may be a symbolic link.
 - The `bws` token file is read once, at start; the broker keeps the token
-  in memory. So are the token file of a `1password` store and the client
-  secret file of an `infisical` store. The `bw` password file is checked at start and again before
+  in memory. So are the token file of a `1password` store, the client
+  secret file of an `infisical` store and the token file of a `command`
+  store. The age key file and the encrypted file of a `sops` store are
+  checked at start and again before each run; sops reads them itself. The `bw` password file is checked at start and again before
   each unlock, also that it holds 1 byte to 1 MiB; bw reads it itself
   (section 11).
 - For a `bw` store, each directory in bw's `PATH` (section 16) must pass
@@ -4611,8 +4635,8 @@ doctor broker` uses the same two parts. It reads no credential:
 - With `--files DIR`, `known_hosts` is read from DIR, by the base name of
   its path in the config, and not from that path. So a new config is
   checked with its own new `known_hosts`, also in CI. The files of the
-  broker host (`tls_key`, the token and key files, the store programs and
-  the audit log) are then not checked; the output says so. Without
+  broker host (`tls_key`, the token and key files, the store programs, the
+  encrypted file of a `sops` store and the audit log) are then not checked; the output says so. Without
   `--config`, the config is `DIR/broker.toml`.
 
 So it does not find what only the content of a credential shows, such as
@@ -5560,7 +5584,9 @@ programs. So is the one for [The infisical store](#the-infisical-store).
 
 ### Store programs
 
-The broker runs `bws` and `bw` like this (`internal/store`):
+The broker runs `bws` and `bw` like this (`internal/store`). The same
+rules hold for the programs of a `sops` and a `command` store; what is
+different is in [The sops and command stores](#the-sops-and-command-stores):
 
 - By the absolute path from the config, with no shell. stdin is
   `/dev/null`, and the working directory is the store's home directory.
@@ -5664,6 +5690,95 @@ bws 2.1.0 and bw 2026.9.1 on 2026-10-14
   still be handed out. `--force` downloads the whole vault each time. That
   is more traffic, but the account holds only the items that nodkey may
   hand out (section 11).
+
+### The sops and command stores
+
+Issue #26. Both run a program with the rules above: its absolute path, no
+shell, stdin `/dev/null`, its own home directory and process group, 30
+seconds, 1 MiB of stdout and 64 KiB of stderr, at most 4 runs at a time for
+one store, and never a word of its output in an error or a log. The program
+gets no `PATH`, as `bws`. The error of a failed run ends with `; to check
+the setup, see section 5 of docs/setup.md`: a hint to run the program by
+hand would print the secret.
+
+```toml
+[store.files]                        # one file that sops encrypted to an age key
+type = "sops"
+program = "/usr/local/bin/sops"
+file = "/etc/nodkey/secrets.enc.yaml"
+age_key_file = "${CREDENTIALS_DIRECTORY}/sops-age-key"
+
+[store.tool]                         # any program that prints one secret
+type = "command"
+program = "/usr/local/bin/get-secret"
+args = ["show", "{id}"]              # optional; default ["{id}"]; {id} is the id of the secret
+token_file = "${CREDENTIALS_DIRECTORY}/tool-token" # optional, with token_env
+token_env = "TOOL_TOKEN"             # the variable in which the program gets the token
+
+[secret.db-password]
+store = "files"
+key = "db/password"                 # the place of the value in the file
+access = ["laptop"]
+
+[secret.tool-secret]
+store = "tool"
+id = "infra/db"                     # what the program gets in place of {id}
+access = ["laptop"]
+```
+
+**sops** (`internal/store/sops.go`). For each fetch the broker runs
+`sops decrypt --output-type json FILE`, with `HOME` and
+`SOPS_AGE_KEY_FILE=PATH`. We checked this with sops 3.13.3 on 2026-12-26;
+`sops decrypt` needs sops 3.9 or newer.
+
+- The answer is one strict JSON object, as for `bws`, with every value of
+  the file. The broker reads only the text at `key`, skips the others and
+  clears the whole answer. It does not use `--extract KEY`: sops then prints
+  a part of the file, or a number, in a form that nodkey cannot tell from a
+  text.
+- **Only UTF-8 text.** In JSON, sops writes U+FFFD in place of a byte that
+  is not UTF-8, so nodkey could not see that a value changed. So a value
+  with U+FFFD in it is refused. Store binary data as base64 text.
+- The value must be a text. A number, `true`, a list or a whole part of
+  the file is refused: write a number in quotes. sops picks the format from
+  the end of the name of the file (`.yaml`, `.json`, `.env`, `.ini`). For
+  another file, the whole content is the key `data`.
+- sops checks the MAC of the file, so a file that was changed without the
+  key is refused.
+- The broker checks both files at start and before each run: the key file
+  as a token file, and the encrypted file as `known_hosts` (anyone may read
+  it, but only root or the broker's user may change it).
+- Only age is supported. sops can also ask a key service that the file
+  names, but it gets no login for one here, and gpg is not found with no
+  `PATH`.
+
+**command** (`internal/store/command.go`). For each fetch the broker runs
+`program` with `args`, and the `id` of the secret in place of `{id}`. The
+environment is `HOME`, and the token in `token_env` if there is one.
+
+- The value is stdout, without one line break at the end (`\n` or
+  `\r\n`). An empty value and one with a NUL byte are refused, and so is
+  any exit code that is not 0.
+- The broker cannot check that the answer is the secret of that `id`, as it
+  does for `bws`: the program decides. The owner picks a program that fails
+  when it does not find the secret.
+- With no `PATH`, a script must call other programs by their absolute path.
+  The broker checks the file of `program`, not the interpreter of a script
+  or the programs that it calls.
+
+The names work as for `bws`: a request, a message, the audit log and
+`doctor` use the name of the `[secret.*]` section. `config-diff` shows the
+program, the arguments, the file and the key or `id` in full. They are
+names, not secrets. A grant that is opened again after a restart (section
+8) needs the same `file` and `key`, or for a `command` store the same store
+section, `program`, `args`, `token_file`, `token_env` and `id`: the `id` alone
+does not say which account it is in.
+
+Two sections that reach one value share the checks of "never" and `strong`
+rules: the same `file` and `key`, or the same `program` and `id`. The broker
+refuses two `sops` stores with two paths of one file, such as a symbolic
+link. It does not see a copy of a file, or two programs that give the same
+secret.
 
 ### The 1password store
 

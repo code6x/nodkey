@@ -59,7 +59,8 @@ Try it on a test setup first. See the
 - A small daemon, the **broker**, runs on a trusted machine. It holds the
   SSH keys and the access to your secret stores (Bitwarden Secrets Manager
   through `bws`, the Bitwarden Password Manager through `bw`, a vault of
-  1Password, or a project of Infisical).
+  1Password, a project of Infisical, a file encrypted with sops, or a
+  program of your own).
 - The agent's machine gets only the `nodkey` client. The agent never
   gets an SSH key or a store token. The client's own TLS key lets it
   ask, not approve.

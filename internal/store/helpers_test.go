@@ -37,6 +37,10 @@ func testDeps() deps {
 			_, err := os.Stat(path) //nolint:gosec // G703: tests check only files in their own temporary directory.
 			return err
 		},
+		checkConfigFile: func(path string) error {
+			_, err := os.Stat(path) //nolint:gosec // G703: tests check only files in their own temporary directory.
+			return err
+		},
 		checkParentDirs: func(string) error { return nil },
 		checkProgram:    func(string) error { return nil },
 		path:            bwPath,
@@ -107,6 +111,16 @@ func setupFake(t *testing.T, typ config.StoreType, sc fakeScenario) *testFake {
 	case config.StoreBW:
 		f.cfg.PasswordFile = filepath.Join(base, "bw-password")
 		writeFile(t, f.cfg.PasswordFile, sc.Password+"\n")
+	case config.StoreSOPS:
+		f.cfg.File = filepath.Join(base, "secrets.enc.yaml")
+		writeFile(t, f.cfg.File, "encrypted\n")
+		f.cfg.AgeKeyFile = filepath.Join(base, "age-key")
+		writeFile(t, f.cfg.AgeKeyFile, sc.Token+"\n")
+	case config.StoreCommand:
+		f.cfg.Args = []string{"show", "--raw", config.IDArg}
+		f.cfg.TokenEnv = "TOOL_TOKEN"
+		f.cfg.TokenFile = filepath.Join(base, "tool-token")
+		writeFile(t, f.cfg.TokenFile, sc.Token+"\n")
 	}
 	f.home = filepath.Join(f.dir, f.cfg.Name)
 	if err := os.MkdirAll(f.home, 0o700); err != nil {

@@ -40,7 +40,8 @@ type runner struct {
 	home      string        // the program's private home and working directory
 	timeout   time.Duration // the time limit of one run
 	waitDelay time.Duration // see deps.waitDelay
-	bwPath    string        // the PATH of bw; empty for bws
+	bwPath    string        // the PATH of bw; empty for the others
+	check     string        // what hint says for a sops or a command store; empty for bws and bw
 }
 
 // hint is the fixed end of the error of a failed run. It is never an
@@ -48,6 +49,9 @@ type runner struct {
 // logout (they end the broker's session), not bws secret get (it prints a
 // secret), and never a token as an argument.
 func (r *runner) hint() string {
+	if r.check != "" {
+		return r.check
+	}
 	if r.bwPath != "" {
 		return fmt.Sprintf("to check the login, run as the broker's user: env -i -C %s HOME=%s PATH=%s %s status; never bw unlock, lock or logout", r.home, r.home, r.bwPath, r.program)
 	}

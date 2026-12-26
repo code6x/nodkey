@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -261,5 +262,46 @@ func TestConfigDiffReload(t *testing.T) {
 	writeTestFile(t, cfg, append(slices.Clone(data), "\n[client.bad]\npin = \"not-a-pin\"\n"...), 0o600)
 	if code, out, errOut := runDiff(t, "--reload", oldDir, newDir); code != exitDiffUnreadable || out != "" || errOut == "" {
 		t.Errorf("an invalid NEW: exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+}
+
+// TestConfigDiffLongArgs: the longest args of a command store show in
+// full, for a new store and for a change.
+func TestConfigDiffLongArgs(t *testing.T) {
+	t.Setenv("CREDENTIALS_DIRECTORY", "")
+	e := newBrokerEnv(t, brokerOptions{})
+	oldDir, newDir := diffDirs(t, e)
+	data, err := os.ReadFile(filepath.Join(oldDir, "broker.toml")) //nolint:gosec // G304: the test's own file.
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 600 characters with the quotes: ["...." "...." "{id}" "--end-N"].
+	args := func(n int) (toml, shown string) {
+		list := []string{strings.Repeat("a", 255) + strconv.Itoa(n), strings.Repeat("b", 256), "{id}",
+			strings.Repeat("c", 64) + "--end-" + strconv.Itoa(n)}
+		shown = fmt.Sprintf("%q", list)
+		return strings.ReplaceAll(shown, `" "`, `", "`), shown
+	}
+	write := func(dir, args string) {
+		t.Helper()
+		writeTestFile(t, filepath.Join(dir, "broker.toml"), append(slices.Clone(data),
+			"\n[store.tool]\ntype = \"command\"\nprogram = \"/usr/local/bin/tool\"\nargs = "+args+
+				"\ntoken_file = \"/etc/nodkey/tool-token\"\ntoken_env = \"TOOL_TOKEN\"\n"...), 0o600)
+	}
+	toml1, shown1 := args(1)
+	toml2, shown2 := args(2)
+	if len(shown1) != 600 {
+		t.Fatalf("the test's args are %d characters, not the most that the config takes", len(shown1))
+	}
+	write(newDir, toml1)
+	_, out, errOut := runDiff(t, oldDir, newDir)
+	if !strings.Contains(out, "args "+shown1+`, token_file "/etc/nodkey/tool-token" in TOOL_TOKEN`) || strings.Contains(out, "…") {
+		t.Errorf("new store: stdout %q, stderr %q", out, errOut)
+	}
+	write(oldDir, toml1)
+	write(newDir, toml2)
+	_, out, errOut = runDiff(t, oldDir, newDir)
+	if !strings.Contains(out, "args changed from "+shown1+" to "+shown2) || strings.Contains(out, "…") {
+		t.Errorf("changed args: stdout %q, stderr %q", out, errOut)
 	}
 }

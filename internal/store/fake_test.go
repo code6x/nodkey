@@ -63,6 +63,10 @@ func TestMain(m *testing.M) {
 		syscall.Exit(runFake("bws"))
 	case "bw":
 		syscall.Exit(runFake("bw"))
+	case "sops":
+		syscall.Exit(runFake("sops"))
+	case "command":
+		syscall.Exit(runFake("command"))
 	case fakeSleeper:
 		time.Sleep(time.Hour)
 		syscall.Exit(0)
@@ -152,10 +156,13 @@ func runFake(program string) int {
 	}
 	time.Sleep(sc.Pause)
 	var code int
-	if program == "bws" {
+	switch program {
+	case "bws":
 		code = fakeBWS(home, &sc)
-	} else {
+	case "bw":
 		code = fakeBW(home, &sc)
+	default:
+		code = fakeTool(home, program, &sc)
 	}
 	_ = os.Remove(running) //nolint:gosec // G703: the fake removes only its own file in the home directory that its test made.
 	return code
@@ -180,6 +187,30 @@ func fakeBWS(home string, sc *fakeScenario) int {
 	item, ok := answers[strings.ToLower(args[2])]
 	if !ok {
 		return fakeFail("Error: \n   0: Received error message from server: [404 Not Found]", 1)
+	}
+	_, _ = fakeStdout.WriteString(item)
+	return 0
+}
+
+// fakeTool acts as sops, or as the program of a command store: it writes
+// the item of its last argument. The step "run" replaces that.
+func fakeTool(home, program string, sc *fakeScenario) int {
+	args := os.Args[1:]
+	if step, ok := sc.Steps["run"]; ok {
+		return fakeOverride(home, step)
+	}
+	if len(args) == 0 {
+		return fakeFail("no arguments", 2)
+	}
+	if program == "sops" {
+		key, err := firstLine(os.Getenv("SOPS_AGE_KEY_FILE"))
+		if err != nil || key != sc.Token {
+			return fakeFail("Failed to get the data key required to decrypt the SOPS file.", 128)
+		}
+	}
+	item, ok := sc.Items[args[len(args)-1]]
+	if !ok {
+		return fakeFail("not found", 1)
 	}
 	_, _ = fakeStdout.WriteString(item)
 	return 0

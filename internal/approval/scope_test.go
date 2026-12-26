@@ -29,6 +29,11 @@ func scopeConfig(t *testing.T) (*config.Broker, hosts) {
 	cfg.Secrets["op"] = config.Secret{Name: "op", Store: "vault", ID: "item1", Field: "password", Clients: []string{"laptop"}, Rule: rule}
 	cfg.Secrets["inf"] = config.Secret{Name: "inf", Store: "cloud", Project: "p1", Environment: "prod", Path: "/", SecretName: "A",
 		Clients: []string{"laptop"}, Rule: rule}
+	cfg.Stores["tool"] = config.Store{Name: "tool", Type: config.StoreCommand, Program: "/usr/bin/tool", Args: []string{"show", "{id}"}}
+	cfg.Stores["tool2"] = cfg.Stores["tool"]
+	cfg.Stores["files"] = config.Store{Name: "files", Type: config.StoreSOPS, Program: "/usr/bin/sops", File: "/etc/s.yaml"}
+	cfg.Secrets["cmd"] = config.Secret{Name: "cmd", Store: "tool", CommandID: "a", Clients: []string{"laptop"}, Rule: rule}
+	cfg.Secrets["sops"] = config.Secret{Name: "sops", Store: "files", FileKey: "a", Clients: []string{"laptop"}, Rule: rule}
 	cfg.Projects = map[string]config.Project{"ci": {Name: "ci", Store: "main", Project: scopeProjectID, Clients: []string{"laptop"}, Rule: rule}}
 	setSecretRule(cfg, "github-token", rule)
 	setKeyRule(cfg, "web", rule)
@@ -76,6 +81,25 @@ func TestRestoreScope(t *testing.T) {
 			edit: secret("op", func(s *config.Secret) { s.Field = "admin" })},
 		{name: "vault", req: req("op"), reason: approval.DropScope,
 			edit: store("vault", func(s *config.Store) { s.Vault = "v2" })},
+		{name: "same command secret", req: req("cmd")},
+		{name: "same sops secret", req: req("sops"),
+			edit: store("files", func(s *config.Store) { s.Program = "/usr/local/bin/sops" })},
+		{name: "command id", req: req("cmd"), reason: approval.DropScope,
+			edit: secret("cmd", func(s *config.Secret) { s.CommandID = "b" })},
+		{name: "command store", req: req("cmd"), reason: approval.DropScope,
+			edit: secret("cmd", func(s *config.Secret) { s.Store = "tool2" })},
+		{name: "command token file", req: req("cmd"), reason: approval.DropScope,
+			edit: store("tool", func(s *config.Store) { s.TokenFile = "/etc/nodkey/new" })},
+		{name: "command token variable", req: req("cmd"), reason: approval.DropScope,
+			edit: store("tool", func(s *config.Store) { s.TokenEnv = "OTHER" })},
+		{name: "command program", req: req("cmd"), reason: approval.DropScope,
+			edit: store("tool", func(s *config.Store) { s.Program = "/usr/bin/other" })},
+		{name: "command arguments", req: req("cmd"), reason: approval.DropScope,
+			edit: store("tool", func(s *config.Store) { s.Args = []string{"print", "{id}"} })},
+		{name: "sops key", req: req("sops"), reason: approval.DropScope,
+			edit: secret("sops", func(s *config.Secret) { s.FileKey = "b" })},
+		{name: "sops file", req: req("sops"), reason: approval.DropScope,
+			edit: store("files", func(s *config.Store) { s.File = "/etc/t.yaml" })},
 		{name: "server", req: req("inf"), reason: approval.DropScope,
 			edit: store("cloud", func(s *config.Store) { s.Server = "https://other.example.com" })},
 		{name: "infisical project", req: req("inf"), reason: approval.DropScope,

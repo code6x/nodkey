@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -141,7 +142,7 @@ func TestLoadBrokerValid(t *testing.T) {
 	}
 	check := func(what string, got, want any) {
 		t.Helper()
-		if got != want {
+		if !reflect.DeepEqual(got, want) { // a Store has a slice
 			t.Errorf("%s = %v, want %v", what, got, want)
 		}
 	}
@@ -529,7 +530,7 @@ func TestLoadBrokerErrors(t *testing.T) {
 		{name: "store type missing", edits: []edit{{"type = \"bws\"\n", ""}},
 			want: "[store.main] type: is missing"},
 		{name: "store type unknown", edits: []edit{{`type = "bws"`, `type = "vault"`}},
-			want: `[store.main] type: must be "bws", "bw", "1password" or "infisical"`},
+			want: `[store.main] type: must be "bws", "bw", "1password", "infisical", "sops" or "command"`},
 		{name: "store program missing", edits: []edit{{"program = \"{{dir}}/bin/bws\"\n", ""}},
 			want: "[store.main] program: is missing"},
 		{name: "store program relative", edits: []edit{{`program = "{{dir}}/bin/bws"`, `program = "bws"`}},

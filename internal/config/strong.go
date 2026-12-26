@@ -90,6 +90,9 @@ func (b *Broker) itemOf(s Secret) string {
 	if b.Stores[s.Store].Type == StoreInfisical {
 		return infisicalKey(s)
 	}
+	if st := b.Stores[s.Store]; st.Type == StoreSOPS || st.Type == StoreCommand {
+		return toolItem(s, st)
+	}
 	return strings.ToLower(s.ID)
 }
 

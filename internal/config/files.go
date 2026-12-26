@@ -236,6 +236,34 @@ func ReadConfigFile(path string) ([]byte, error) {
 	return readAndClose(f, path)
 }
 
+// CheckConfigFile makes the checks of ReadConfigFile without reading the
+// file, for a file that a store's program reads: the encrypted file of a
+// sops store.
+func CheckConfigFile(path string) error {
+	self, err := currentUser()
+	if err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	return checkConfigFileAs(path, self)
+}
+
+// checkConfigFileAs is CheckConfigFile for the user ID self.
+func checkConfigFileAs(path string, self uint32) error {
+	name, lfi, err := walkPath(path, self, lastFollow)
+	if err != nil {
+		return err
+	}
+	f, err := openRegular(name, lfi, path)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	if err := checkOpenConfigFile(f, self); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	return nil
+}
+
 // checkOpenConfigFile makes the checks of ReadConfigFile on the open file
 // itself.
 func checkOpenConfigFile(f *os.File, self uint32) error {

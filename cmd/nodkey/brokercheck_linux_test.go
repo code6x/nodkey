@@ -111,7 +111,7 @@ func TestBrokerCheckFiles(t *testing.T) {
 	if code != exitOK || errOut != "" || !strings.Contains(out, filepath.Join(files, "broker.toml")+" passed") {
 		t.Fatalf("check --files: exit %d, stdout %q, stderr %q", code, out, errOut)
 	}
-	for _, want := range []string{"needs the credential \"telegram-token\"", "the store programs and audit_log"} {
+	for _, want := range []string{"needs the credential \"telegram-token\"", "the store programs, the file of a sops store and audit_log"} {
 		if !strings.Contains(out, "skipped: ") || !strings.Contains(out, want) {
 			t.Errorf("stdout %q does not say %q", out, want)
 		}
