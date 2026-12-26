@@ -65,7 +65,8 @@ Planned. Each v1 issue adds its part.
     `nodkey doctor broker`: read only, with the text and JSON form of
     the result (DESIGN.md section 15).
   - `internal/setup/` - `nodkey setup broker`: it makes what is missing on
-    a broker host, and `--check` only looks (DESIGN.md section 15,
+    a broker host, and `--check` only looks; and `nodkey setup key NAME`:
+    it makes an SSH key of the broker (DESIGN.md section 15,
     THREAT-MODEL.md T62). Its tests use a fake root folder and fake
     commands; never run it as root on your own machine to test it.
   - `internal/release/` - the newest release of nodkey on GitHub: the
