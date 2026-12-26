@@ -175,8 +175,8 @@ func TestFirewallAtBoot(t *testing.T) {
 			[2]string{"nodkey.service", "ExecMainStartTimestamp"})
 	})
 
-	// Then nothing starts network.target, which is between the rules and the
-	// broker.
+	// Then nothing starts network.target, so the order of the broker after the
+	// network says nothing about the rules.
 	t.Run("the rules come before the broker without a network service", func(t *testing.T) {
 		m.run(t, "systemctl disable systemd-networkd.service systemd-networkd.socket")
 		m.restart(t)

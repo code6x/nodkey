@@ -7,7 +7,7 @@ Documentation=https://github.com/code6x/nodkey/blob/main/docs/setup.md
 DefaultDependencies=no
 RequiresMountsFor=/etc/nodkey
 Wants=network-pre.target
-Before=network-pre.target shutdown.target
+Before=network-pre.target nodkey.service shutdown.target
 Conflicts=shutdown.target
 # /etc/nftables.conf often starts with "flush ruleset", which removes these
 # rules too. So they come after it, and again when nftables.service restarts

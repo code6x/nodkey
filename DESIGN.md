@@ -5806,8 +5806,10 @@ cannot do:
    is built into the binary. `/etc/nftables.conf` belongs to the person, so
    it is not changed. This file often starts with `flush ruleset`, so the
    unit starts after `nftables.service`, and loads the rules again when that
-   service restarts or reloads. The rules stay away when that service stops
-   and flushes them, or starts while the unit is active already;
+   service restarts or reloads. At boot, the network and `nodkey.service`
+   wait for it, but they start also when it fails. The rules stay away when
+   that service stops and flushes them, or starts while the unit is active
+   already;
    docs/setup.md section 9 has the command for these cases. The setup offers
    nothing when `nft` does not work, when ufw is on (`ENABLED=` in
    `/etc/ufw/ufw.conf` is not `no`), when firewalld is active or systemd
