@@ -711,12 +711,17 @@ func TestPullgateCredsSigners(t *testing.T) {
 	}
 	owner, stranger := keygen("owner"), keygen("stranger")
 	pub := strings.TrimSpace(string(readFile(t, owner+".pub")))
+	// The namespace of the signatures that the owner made is in the data of
+	// their config repo. Old data must stay valid: never change this value.
+	// It is written in parts, so that a search and replace over the
+	// repository cannot change it here.
+	const namespace = "nod" + "key-credential:"
 	// sign signs data as NAME.age with key, for the name ns, and returns
 	// the signature.
 	sign := func(key, data, ns string) string {
 		p := filepath.Join(t.TempDir(), "x.age")
 		pgWrite(t, p, data)
-		if out, err := exec.CommandContext(t.Context(), "ssh-keygen", "-Y", "sign", "-f", key, "-n", "nodkey-credential:"+ns, p).CombinedOutput(); err != nil { //nolint:gosec // G204: the test's own key.
+		if out, err := exec.CommandContext(t.Context(), "ssh-keygen", "-Y", "sign", "-f", key, "-n", namespace+ns, p).CombinedOutput(); err != nil { //nolint:gosec // G204: the test's own key.
 			t.Fatalf("ssh-keygen -Y sign: %v: %s", err, out)
 		}
 		return string(readFile(t, p+".sig"))
