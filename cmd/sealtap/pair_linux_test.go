@@ -208,6 +208,81 @@ func TestPair(t *testing.T) {
 	}
 }
 
+// TestPairBrokenNewFolder: ~/.config/sealtap is a link to a folder that is
+// not there. sealtap pair stops with that path before it asks anything, and
+// writes nothing into the old folder.
+func TestPairBrokenNewFolder(t *testing.T) { // not parallel: it sets HOME
+	home := t.TempDir()
+	oldDir, newDir := filepath.Join(home, ".config", "nodkey"), filepath.Join(home, ".config", "sealtap")
+	if err := errors.Join(os.MkdirAll(oldDir, 0o700), os.Symlink("missing", newDir)); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	var out, errOut bytes.Buffer
+	c := run([]string{"pair", "--broker", "192.0.2.10:7743"}, strings.NewReader("\n"), &out, &errOut)
+	if c != exitFailure || out.Len() > 0 || !strings.Contains(errOut.String(), newDir) ||
+		!strings.Contains(errOut.String(), "not a link that leads nowhere") {
+		t.Errorf("exit %d, stdout %q, stderr %q", c, out.String(), errOut.String())
+	}
+	if files, err := os.ReadDir(oldDir); err != nil || len(files) > 0 {
+		t.Errorf("the old folder has %v, %v; want it empty", files, err)
+	}
+}
+
+// TestPairOldFolder: without --config, sealtap pair writes next to the files
+// that the client has. With only ~/.config/nodkey, the old folder, it takes
+// the key there and writes the config there, and never makes
+// ~/.config/sealtap: so one client is not in two folders.
+func TestPairOldFolder(t *testing.T) { // not parallel: it sets HOME
+	e := startListening(t, brokerOptions{})
+	e.stderr.wait(t, lineListening)
+	home := filepath.Join(e.dir, "home")
+	oldDir, newDir := filepath.Join(home, ".config", "nodkey"), filepath.Join(home, ".config", "sealtap")
+	if err := os.MkdirAll(oldDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := transport.GenerateKeyFile(filepath.Join(oldDir, "client.key")); err != nil {
+		t.Fatal(err)
+	}
+	key := readFile(t, filepath.Join(oldDir, "client.key"))
+	t.Setenv("HOME", home)
+	code, opener := openPairing(t, e, "web-1")
+	done := make(chan pairResultOf, 1)
+	go func() {
+		var out, errOut bytes.Buffer
+		c := run([]string{"pair", "--broker", e.addr}, strings.NewReader(code+"\n"), &out, &errOut)
+		done <- pairResultOf{c, out.String(), errOut.String()}
+	}()
+	tapPairing(t, e, 0, "o:")
+	if r := waitPair(t, e, done); r.code != exitOK || !strings.Contains(r.out, filepath.Join(oldDir, "client.toml")) {
+		t.Fatalf("sealtap pair: exit %d, stdout %q, stderr %q", r.code, r.out, r.errOut)
+	}
+	if r := waitPair(t, e, opener); r.code != exitOK {
+		t.Fatalf("sealtap broker pair: exit %d, stderr %q", r.code, r.errOut)
+	}
+	cfg, err := config.LoadClient(filepath.Join(oldDir, "client.toml"))
+	if err != nil || cfg.TLSKey != filepath.Join(oldDir, "client.key") || readFile(t, cfg.TLSKey) != key {
+		t.Errorf("the config %+v, %v; want the key that was there", cfg, err)
+	}
+	if _, err := os.Lstat(newDir); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("%s is there: %v", newDir, err)
+	}
+	if path, err := client.ConfigPath(); err != nil || path != filepath.Join(oldDir, "client.toml") {
+		t.Errorf("the commands read %q, %v", path, err)
+	}
+
+	// With a config of another broker in the old folder, the command stops
+	// before it asks anything, and makes no second config in the new one.
+	var out, errOut bytes.Buffer
+	c := run([]string{"pair", "--broker", "192.0.2.10:7743"}, strings.NewReader("\n"), &out, &errOut)
+	if c != exitFailure || !strings.Contains(errOut.String(), filepath.Join(oldDir, "client.toml")+" is there already") {
+		t.Errorf("another broker: exit %d, stdout %q, stderr %q", c, out.String(), errOut.String())
+	}
+	if _, err := os.Lstat(newDir); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("another broker: %s is there: %v", newDir, err)
+	}
+}
+
 // TestPairNotApproved: a Deny, a reload and a stop of the command add
 // nothing on either side.
 func TestPairNotApproved(t *testing.T) {

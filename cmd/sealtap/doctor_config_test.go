@@ -37,7 +37,7 @@ func TestDoctorConfigChoice(t *testing.T) {
 				}
 				return ""
 			}
-			chooseDoctorConfig(&env, c.flag, getenv, defaultPath)
+			chooseDoctorConfig(&env, c.flag, getenv, defaultPath, noUnusedConfig)
 			var loaded string
 			env.Load = func(path string) (doctor.Prober, error) { loaded = path; return nil, fs.ErrNotExist }
 			if env.ConfigPath != c.wantPath || env.ConfigErr != nil {
@@ -65,7 +65,7 @@ func TestDoctorConfigChoice(t *testing.T) {
 				}
 				return ""
 			}
-			chooseDoctorConfig(&env, flag, getenv, defaultPath)
+			chooseDoctorConfig(&env, flag, getenv, defaultPath, noUnusedConfig)
 			if env.ConfigErr == nil || env.ConfigPath != "" {
 				t.Fatalf("flag %q: path %q, error %v; want an error", flag, env.ConfigPath, env.ConfigErr)
 			}
@@ -84,11 +84,58 @@ func TestDoctorConfigChoice(t *testing.T) {
 	t.Run("no home directory", func(t *testing.T) {
 		env := okDoctorEnv()
 		chooseDoctorConfig(&env, "", func(string) string { return "" },
-			func() (string, error) { return "", errors.New("no home") })
+			func() (string, error) { return "", errors.New("no home") }, noUnusedConfig)
 		if env.ConfigErr != nil || env.ConfigPath != "" {
 			t.Fatalf("path %q, error %v", env.ConfigPath, env.ConfigErr)
 		}
 	})
+}
+
+// noUnusedConfig is client.UnusedConfig when only one folder has a config.
+func noUnusedConfig() string { return "" }
+
+// TestDoctorOldNames: sealtap doctor reads NODKEY_CONFIG as the other
+// client commands do, and says which file it used. It names a config that
+// was set or is in the old folder, and that no command uses.
+func TestDoctorOldNames(t *testing.T) {
+	const def, unused = "/home/agent/.config/sealtap/client.toml", "/home/agent/.config/nodkey/client.toml"
+	for _, c := range []struct {
+		name, flag, vNew, vOld, unused string
+		wantPath, wantFrom, wantNote   string
+		wantUnused                     string
+	}{
+		{"the old variable", "", "", "/etc/old.toml", unused, "/etc/old.toml", "NODKEY_CONFIG", "", ""},
+		{"both, the same", "", "/etc/a.toml", "/etc/a.toml", unused, "/etc/a.toml", "SEALTAP_CONFIG", "", ""},
+		{"both, two files", "", "/etc/new.toml", "/etc/old.toml", unused, "/etc/new.toml", "SEALTAP_CONFIG",
+			`sealtap uses "/etc/new.toml" (from SEALTAP_CONFIG), not "/etc/old.toml"`, ""},
+		{"the flag", "/srv/a.toml", "/etc/new.toml", "/etc/old.toml", unused, "/srv/a.toml", "--config", "", ""},
+		{"both folders", "", "", "", unused, def, "the default file", "", unused},
+		{"one folder", "", "", "", "", def, "the default file", "", ""},
+	} {
+		env := okDoctorEnv()
+		getenv := func(name string) string {
+			return map[string]string{client.ConfigVar: c.vNew, client.OldConfigVar: c.vOld}[name]
+		}
+		chooseDoctorConfig(&env, c.flag, getenv, func() (string, error) { return def, nil }, func() string { return c.unused })
+		if env.ConfigErr != nil || env.ConfigPath != c.wantPath || env.ConfigFrom != c.wantFrom ||
+			(c.wantNote == "") != (env.ConfigNote == "") || !strings.Contains(env.ConfigNote, c.wantNote) ||
+			env.UnusedConfig != c.wantUnused {
+			t.Errorf("%s: path %q, from %q, note %q, unused %q, error %v", c.name, env.ConfigPath, env.ConfigFrom, env.ConfigNote,
+				env.UnusedConfig, env.ConfigErr)
+		}
+		env.Load = func(string) (doctor.Prober, error) { return nil, fs.ErrNotExist }
+		var out bytes.Buffer
+		_ = doctor.Run(doctor.ClientChecks(context.Background(), env)).WriteText(&out)
+		if !strings.Contains(out.String(), c.wantNote) || !strings.Contains(out.String(), c.wantUnused) {
+			t.Errorf("%s: the output does not say %q and %q:\n%s", c.name, c.wantNote, c.wantUnused, out.String())
+		}
+	}
+	env := okDoctorEnv()
+	chooseDoctorConfig(&env, "", func(name string) string { return map[string]string{client.OldConfigVar: "team.toml"}[name] },
+		func() (string, error) { t.Fatal("the default was read"); return "", nil }, noUnusedConfig)
+	if env.ConfigErr == nil || !strings.Contains(env.ConfigErr.Error(), "(from NODKEY_CONFIG)") || env.ConfigPath != "" {
+		t.Errorf("a relative path in NODKEY_CONFIG: path %q, error %v", env.ConfigPath, env.ConfigErr)
+	}
 }
 
 // TestDoctorConfigFlag: runDoctor passes --config to the client checks,

@@ -83,7 +83,7 @@ func (e *tryEnv) env(mode string, extra ...string) []string {
 		"TMPDIR=" + e.tmp, "PATH=" + os.Getenv("PATH"),
 		// sealtap try and sealtap try run never read the client config
 		// variable: every trial runs with one that no client could use.
-		"SEALTAP_CONFIG=not/absolute/client.toml"}
+		"SEALTAP_CONFIG=not/absolute/client.toml", "NODKEY_CONFIG=not/absolute/old.toml"}
 	if !e.noRuntime {
 		env = append(env, "XDG_RUNTIME_DIR="+e.runtime)
 	}

@@ -82,8 +82,8 @@ const (
 	// seamFastAlertTries makes the tries of the alert messages of the
 	// start short: 1.5 seconds each, and 0.1 to 0.4 seconds between them.
 	seamFastAlertTries = "fast-alert-tries"
-	// seamReleaseVersion makes the child the release 0.2.0, as a release
-	// build is with -ldflags "-X main.version=0.2.0".
+	// seamReleaseVersion makes the child the release 0.17.0, as a release
+	// build is with -ldflags "-X main.version=0.17.0".
 	seamReleaseVersion = "release-version"
 	// seamFastReleaseCheck makes the check for a newer release ask at once,
 	// not 10 minutes after the start.
@@ -153,7 +153,7 @@ func TestBrokerChild(t *testing.T) {
 		case seamFastAlertTries:
 			alertTimeout, alertFirstWait, alertMaxWait = 1500*time.Millisecond, 100*time.Millisecond, 400*time.Millisecond
 		case seamReleaseVersion:
-			version = "0.2.0"
+			version = "0.17.0"
 		case seamFastReleaseCheck:
 			releaseFirstWait = 0
 		case seamSlowLoginStore:
@@ -375,7 +375,7 @@ type brokerOptions struct {
 	// port (freeAddress).
 	listen string
 	// newestRelease is the tag of the newest release at the fake GitHub;
-	// the default is v0.2.0, the version of seamReleaseVersion.
+	// the default is v0.17.0, the version of seamReleaseVersion.
 	newestRelease string
 	// securityRelease gives the newest release at the fake GitHub the
 	// line "### Security" in its notes.
@@ -756,6 +756,7 @@ func (e *brokerEnv) start(seams ...string) {
 		// The broker never reads the client config variable: every
 		// broker test runs with one that no client could use.
 		"SEALTAP_CONFIG=not/absolute/client.toml",
+		"NODKEY_CONFIG=not/absolute/old.toml",
 	}
 	for _, name := range []string{"GORACE", "GOCOVERDIR", "TMPDIR"} {
 		if v, ok := os.LookupEnv(name); ok {

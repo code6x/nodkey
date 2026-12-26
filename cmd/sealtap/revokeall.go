@@ -118,9 +118,12 @@ func runRevoke(args []string, stdout, stderr io.Writer) int {
 		return fail(err.Error())
 	}
 	if !before.RevokeAll {
-		// SIGUSR1 would stop a broker from before this command.
-		return fail("the broker is older than sealtap revoke --all; update it (sealtap update), as root, " +
-			"then run sealtap revoke --all again; until then, systemctl stop sealtap, as root, ends every grant")
+		// SIGUSR1 would stop a broker from before this command. Every
+		// sealtap has it, so this is a nodkey up to 0.13.0, whose unit has
+		// the old name.
+		return fail("the broker is older than sealtap revoke --all: it is nodkey 0.13.0 or older, the old name of " +
+			"sealtap; install sealtap on this host (docs/setup.md section 13), as root, then run sealtap revoke --all " +
+			"again; until then, systemctl stop nodkey, as root, ends every grant")
 	}
 	if err := signalBroker(before, uid, sigRevokeAll); err != nil {
 		return fail(err.Error())

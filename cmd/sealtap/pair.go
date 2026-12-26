@@ -36,7 +36,9 @@ broker. It never replaces a config.
 
   --broker HOST:PORT  the address of the broker, such as 192.0.2.10:7743
   --config FILE       the client config to write (default
-                      ~/.config/sealtap/client.toml)
+                      ~/.config/sealtap/client.toml, or the same file in the
+                      old folder ~/.config/nodkey when the files of this
+                      client are there; it never uses both folders)
   --key FILE          the TLS key (default client.key next to the config)
 
 Exit codes: 0 paired, 1 not paired, 64 wrong usage.
@@ -166,7 +168,8 @@ func pairedConfig(path, addr, key string) (*config.ClientConfig, error) {
 func pairKey(path, key string) (tls.Certificate, config.Pin, error) {
 	for _, dir := range []string{filepath.Dir(path), filepath.Dir(key)} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return tls.Certificate{}, config.Pin{}, fmt.Errorf("cannot make the directory of the config: %w", err)
+			return tls.Certificate{}, config.Pin{}, fmt.Errorf("cannot make the directory of the config or the key: %w; "+
+				"check that this path is a folder, not a link that leads nowhere, and that you may write there", err)
 		}
 	}
 	if _, err := os.Lstat(key); errors.Is(err, fs.ErrNotExist) {

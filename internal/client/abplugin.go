@@ -40,7 +40,9 @@ const (
 	PluginCommandTime = 50 * time.Second
 )
 
-// The request types and the capabilities of the plugin.
+// The request types and the capabilities of the plugin. The answers do not
+// hold the type, so the answer to an old type (pluginType) is the same as
+// to the new one.
 const (
 	pluginManifest = "plugin.manifest"
 	pluginResolve  = "credential.resolve"
@@ -65,9 +67,10 @@ spaces: the subcommand goes in "args".
 
   --config FILE  the client config, an absolute path, for a second broker:
                  "args": ["agent-browser-plugin", "--config", "FILE"].
-                 Without it, the config is ~/.config/sealtap/client.toml.
-                 The plugin does not read SEALTAP_CONFIG. Give sealtap
-                 preapprove the same config.
+                 Without it, the config is ~/.config/sealtap/client.toml,
+                 or the same file in the old folder ~/.config/nodkey. The
+                 plugin does not read SEALTAP_CONFIG or NODKEY_CONFIG. Give
+                 sealtap preapprove the same config.
 
 First let the person approve the login on the phone, then log in at once:
 
@@ -85,6 +88,7 @@ Requests:
   sealtap.totp        agent-browser plugin run sealtap sealtap.totp
                       --payload '{"itemRef":"ITEM","url":"https://example.com/"}'
                       the current TOTP code, once, after the login
+  The old names of the last two, nodkey.list and nodkey.totp, work too.
 
 Guide: docs/agent-browser.md.
 `
@@ -95,8 +99,9 @@ type pluginRunner struct {
 	configPath func() (string, error)
 	version    string
 	// configFlag is the file of --config in the plugin entry's args, or
-	// "". The plugin never reads SEALTAP_CONFIG: agent-browser may run it
-	// with the environment of its daemon, not of the agent's shell.
+	// "". The plugin never reads SEALTAP_CONFIG or NODKEY_CONFIG:
+	// agent-browser may run it with the environment of its daemon, not of
+	// the agent's shell.
 	configFlag string
 	// notDumpable hides the memory of sealtap before it asks: notDumpable.
 	// Tests in the test process replace it.
@@ -209,7 +214,8 @@ func (r pluginRunner) serve(ctx context.Context, stdin io.Reader, stderr io.Writ
 			"; use agent-browser " + PluginVersion + ", the version that sealtap is tested with (docs/agent-browser.md)"}
 	}
 	var want string
-	switch req.Type {
+	kind := pluginType(req.Type)
+	switch kind {
 	case pluginManifest:
 		return manifestAnswer(), nil
 	case pluginResolve:
@@ -231,7 +237,7 @@ func (r pluginRunner) serve(ctx context.Context, stdin io.Reader, stderr io.Writ
 	if err := r.notDumpable(); err != nil {
 		return nil, &pluginError{exitUnavailable, "cannot mark sealtap as not dumpable: " + err.Error()}
 	}
-	switch req.Type {
+	switch kind {
 	case pluginResolve:
 		return r.resolve(ctx, req.Request, stderr)
 	case pluginList:
@@ -280,11 +286,12 @@ func (r pluginRunner) broker(stderr io.Writer) (*Broker, *pluginError) {
 	if err != nil {
 		return nil, &pluginError{exitUnavailable, err.Error()}
 	}
-	b, err := loadChosen(r.load, choice)
+	warn := func(text string) { warnLine(stderr, text) }
+	b, err := loadChosen(r.load, choice, warn)
 	if err != nil {
 		return nil, &pluginError{exitUnavailable, err.Error()}
 	}
-	b.warnVersions(r.version, func(text string) { warnLine(stderr, text) })
+	b.warnVersions(r.version, warn)
 	return b, nil
 }
 

@@ -181,9 +181,9 @@ func (tb *testBroker) child(t *testing.T, env []string, args ...string) *exec.Cm
 }
 
 // withEnv returns base without the variables of extra and without
-// SEALTAP_REASON, and then extra.
+// SEALTAP_REASON and NODKEY_REASON, and then extra.
 func withEnv(base, extra []string) []string {
-	drop := map[string]bool{reasonVar: true}
+	drop := map[string]bool{reasonVar: true, oldReasonVar: true}
 	for _, kv := range extra {
 		name, _, _ := strings.Cut(kv, "=")
 		drop[name] = true

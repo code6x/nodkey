@@ -37,10 +37,13 @@ keys still ask.
                   or 1h; it must be at most the window of the key, or the
                   broker refuses it with no prompt
   --reason TEXT   why the logins are needed. Without it, the reason is the
-                  environment variable SEALTAP_REASON.
+                  environment variable SEALTAP_REASON, or its old name
+                  NODKEY_REASON.
   --config FILE   the client config, an absolute path. Without it, the
                   config is the file in the environment variable
-                  SEALTAP_CONFIG, or else ~/.config/sealtap/client.toml.
+                  SEALTAP_CONFIG (or its old name NODKEY_CONFIG), or else
+                  ~/.config/sealtap/client.toml, or the same file in the
+                  old folder ~/.config/nodkey.
 
 sealtap ssh-grant exits
 with 0 when the person approved, or with 64 (wrong usage), 69 (the broker
@@ -93,6 +96,9 @@ type granter struct {
 	version string
 }
 
+// getenv returns the value of the variable name, or "".
+func (g granter) getenv(name string) string { return lookupEnv(g.environ(), name) }
+
 // main is SSHGrant with the parts of g.
 func (g granter) main(args []string, stderr io.Writer) int {
 	ctx, cancel := context.WithCancelCause(context.Background())
@@ -125,22 +131,22 @@ func (g granter) run(ctx context.Context, args []string, w io.Writer) int {
 	}
 	reason := o.reason
 	if !o.reasonSet {
-		reason = lookupEnv(g.environ(), reasonVar)
+		reason = envReason(g.getenv)
 	}
 	body, err := encodeGrantRequest(newGrantRequest(o, reason))
 	if err != nil {
 		return fail(stderr, exitUsage, err.Error())
 	}
-	choice, err := ChooseConfig(o.config, func(name string) string { return lookupEnv(g.environ(), name) },
-		g.configPath)
+	choice, err := ChooseConfig(o.config, g.getenv, g.configPath)
 	if err != nil {
 		return fail(stderr, exitUnavailable, err.Error())
 	}
-	b, err := loadChosen(g.load, choice)
+	warn := func(text string) { warnLine(stderr, text) }
+	b, err := loadChosen(g.load, choice, warn)
 	if err != nil {
 		return fail(stderr, exitUnavailable, err.Error())
 	}
-	b.warnVersions(g.version, func(text string) { warnLine(stderr, text) })
+	b.warnVersions(g.version, warn)
 	// The broker fixes the end of the grants when the request comes: its
 	// time plus the minutes. This time is taken before the request goes
 	// out, so the end in the last line is not later than the real end,

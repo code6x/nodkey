@@ -92,7 +92,9 @@ func TestRevokeAllOldBroker(t *testing.T) {
 	writeTestFile(t, filepath.Join(filepath.Dir(e.auditPath), reloadStatusName), data, 0o600)
 	code, out, errOut := runRevokeAll(e)
 	if code != exitFailure || out != "" || !strings.Contains(errOut, "older than sealtap revoke --all") ||
-		strings.Count(errOut, "\n") != 1 {
+		strings.Count(errOut, "\n") != 1 || !strings.Contains(errOut, "it is nodkey 0.13.0 or older") ||
+		!strings.Contains(errOut, "docs/setup.md section 13") || !strings.Contains(errOut, "systemctl stop nodkey, as root,") ||
+		strings.Contains(errOut, "sudo") || strings.Contains(errOut, "sealtap update") {
 		t.Fatalf("exit %d, stdout %q, stderr %q", code, out, errOut)
 	}
 }

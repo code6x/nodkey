@@ -55,35 +55,41 @@ const RequestTimeout = config.MaxTimeout + 5*time.Minute
 // looks at them, so Post counts them itself.
 const maxInformational = 4
 
-// ConfigFile is the client config, in the home directory (DESIGN.md
-// section 14).
-const ConfigFile = ".config/sealtap/client.toml"
+// The default client config, in the home directory (DESIGN.md section 14).
+const (
+	configDir  = ".config/sealtap"
+	configName = "client.toml"
+	keyName    = "client.key" // the TLS key that sealtap pair makes next to it
+)
 
-// ConfigPath returns the path of the client config:
-// ~/.config/sealtap/client.toml.
+// ConfigPath returns the path of the default client config:
+// ~/.config/sealtap/client.toml, or ~/.config/nodkey/client.toml for a
+// client that has its files in the old folder (clientConfigPath).
 func ConfigPath() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil || !filepath.IsAbs(home) {
-		return "", errors.New("the home directory is not known, so the client config ~/" + ConfigFile +
-			" cannot be found")
+		return "", errors.New("the home directory is not known, so the client config ~/" + configDir + "/" +
+			configName + " cannot be found; set HOME, or give the config with --config FILE")
 	}
-	return filepath.Join(home, ConfigFile), nil
+	return clientConfigPath(home), nil
 }
 
 // ConfigVar is the environment variable that chooses the client config,
-// as --config does (DESIGN.md section 14). Only the client commands read
-// it; the broker commands never do.
+// as --config does (DESIGN.md section 14). OldConfigVar is its old name.
+// Only the client commands read them; the broker commands never do.
 const ConfigVar = "SEALTAP_CONFIG"
 
 // ConfigSource says what chose the client config.
 type ConfigSource int
 
 // The sources of a client config, from the strongest: --config wins over
-// SEALTAP_CONFIG, and SEALTAP_CONFIG wins over the default file.
+// SEALTAP_CONFIG, SEALTAP_CONFIG wins over its old name NODKEY_CONFIG, and
+// both win over the default file.
 const (
-	FromDefault ConfigSource = iota // ~/.config/sealtap/client.toml
+	FromDefault ConfigSource = iota // ConfigPath
 	FromFlag                        // --config FILE
 	FromVar                         // SEALTAP_CONFIG
+	FromOldVar                      // NODKEY_CONFIG
 )
 
 // String names the source as sealtap doctor shows it.
@@ -93,6 +99,8 @@ func (s ConfigSource) String() string {
 		return "--config"
 	case FromVar:
 		return ConfigVar
+	case FromOldVar:
+		return OldConfigVar
 	default:
 		return "the default file"
 	}
@@ -103,11 +111,34 @@ func (s ConfigSource) String() string {
 type ConfigChoice struct {
 	Path   string
 	Source ConfigSource
+	// Ignored is the path in NODKEY_CONFIG when SEALTAP_CONFIG chose
+	// another one, or "".
+	Ignored string
+}
+
+// Warning returns one line of text when SEALTAP_CONFIG and its old name
+// NODKEY_CONFIG name two files, or "". The new name wins, but never
+// silently: the caller may have meant the other broker. Both can be right:
+// sealtap run gives its command the config in NODKEY_CONFIG, so a call in
+// the command with its own SEALTAP_CONFIG has two. The line says so.
+func (c ConfigChoice) Warning() string {
+	if c.Ignored == "" {
+		return ""
+	}
+	return fmt.Sprintf("warning: %s and its old name %s name two client configs; sealtap uses %.256q (from %s), "+
+		"not %.256q (from %s, which sealtap run also sets for its command); if that is the right one, unset %s; "+
+		"if not, unset %s, or give --config FILE",
+		ConfigVar, OldConfigVar, c.Path, c.Source, c.Ignored, OldConfigVar, OldConfigVar, ConfigVar)
 }
 
 // ChooseConfig returns the client config: the file of --config (flag,
-// "" when it is not given), else the file of SEALTAP_CONFIG (getenv; an
-// empty value counts as not set), else defaultPath, normally ConfigPath.
+// "" when it is not given), else the file of SEALTAP_CONFIG, else the one
+// of its old name NODKEY_CONFIG (getenv; an empty value counts as not
+// set), else defaultPath, normally ConfigPath. A file that cannot be used
+// is an error: the next one in this order never takes its place.
+//
+// When both variables name a file and the two differ, SEALTAP_CONFIG wins,
+// and Warning of the choice says so; loadChosen gives it to the caller.
 // A file from the flag or the variable must be an absolute path: a
 // relative path depends on the working directory, which the agent
 // chooses for each command. The file itself gets the checks of
@@ -116,6 +147,12 @@ func ChooseConfig(flag string, getenv func(string) string, defaultPath func() (s
 	c := ConfigChoice{Path: flag, Source: FromFlag}
 	if flag == "" {
 		c = ConfigChoice{Path: getenv(ConfigVar), Source: FromVar}
+		switch old := getenv(OldConfigVar); {
+		case c.Path == "":
+			c = ConfigChoice{Path: old, Source: FromOldVar}
+		case old != "" && filepath.Clean(old) != filepath.Clean(c.Path):
+			c.Ignored = old
+		}
 	}
 	if c.Path == "" {
 		path, err := defaultPath()
@@ -134,8 +171,12 @@ func ChooseConfig(flag string, getenv func(string) string, defaultPath func() (s
 
 // loadChosen loads the client config of c with load. When the flag or
 // the variable chose it, the error says so: the person then knows which
-// setting to fix.
-func loadChosen(load func(string) (*Broker, error), c ConfigChoice) (*Broker, error) {
+// setting to fix. Before that, warn gets the line of c.Warning, if there
+// is one.
+func loadChosen(load func(string) (*Broker, error), c ConfigChoice, warn func(text string)) (*Broker, error) {
+	if text := c.Warning(); text != "" {
+		warn(text)
+	}
 	b, err := load(c.Path)
 	switch {
 	case err == nil || c.Source == FromDefault:

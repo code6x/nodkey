@@ -215,8 +215,8 @@ func TestBrokerVersionNotice(t *testing.T) {
 	for range 2 {
 		a := e.post(c, api.PathKeys, api.KeysRequest{})
 		mustStatus(t, a, http.StatusOK)
-		if got := a.header.Values(api.VersionHeader); !slices.Equal(got, []string{"0.2.0"}) {
-			t.Errorf("the answer has the version %q, want 0.2.0", got)
+		if got := a.header.Values(api.VersionHeader); !slices.Equal(got, []string{"0.17.0"}) {
+			t.Errorf("the answer has the version %q, want 0.17.0", got)
 		}
 	}
 	var notice struct {
@@ -227,22 +227,22 @@ func TestBrokerVersionNotice(t *testing.T) {
 			IsDisabled bool `json:"is_disabled"`
 		} `json:"link_preview_options"`
 	}
-	if err := json.Unmarshal([]byte(e.tg.waitAlert("sent no version of sealtap")), &notice); err != nil {
+	if err := json.Unmarshal([]byte(e.tg.waitAlert("sent no valid version")), &notice); err != nil {
 		t.Fatal(err)
 	}
-	want := "ℹ️ sealtap: The client laptop sent no version of sealtap, so it may run an older sealtap. The broker " +
-		"runs sealtap 0.2.0. To update laptop, follow section 13 of docs/setup.md."
+	want := "ℹ️ sealtap: The client laptop sent no valid version, so it may run nodkey 0.1, a very old sealtap. The " +
+		"broker runs sealtap 0.17.0. To update laptop, follow docs/setup.md section 13, &quot;From nodkey to sealtap&quot;."
 	if notice.ChatID != approverID || !notice.DisableNotification || !notice.LinkPreviewOptions.IsDisabled ||
 		notice.Text != want {
 		t.Errorf("the notice: %+v", notice)
 	}
-	e.stderr.wait(t, "broker: a client sent no version of sealtap")
+	e.stderr.wait(t, "broker: a client sent no valid version, so it may run nodkey 0.1")
 	e.signal(syscall.SIGTERM)
 	e.mustExit(exitOK)
-	if n := e.tg.alertCount("sent no version of sealtap"); n != 1 {
+	if n := e.tg.alertCount("sent no valid version"); n != 1 {
 		t.Errorf("%d notices, want 1", n)
 	}
-	if n := e.stderr.count("a client sent no version of sealtap"); n != 1 {
+	if n := e.stderr.count("a client sent no valid version"); n != 1 {
 		t.Errorf("%d lines in the journal, want 1", n)
 	}
 }
@@ -257,7 +257,7 @@ func TestBrokerVersionNotice(t *testing.T) {
 // and the stop is clean.
 func TestBrokerReleaseNotice(t *testing.T) {
 	t.Parallel()
-	e := startListening(t, brokerOptions{newestRelease: "v0.3.0"}, seamReleaseVersion, seamFastReleaseCheck)
+	e := startListening(t, brokerOptions{newestRelease: "v0.18.0"}, seamReleaseVersion, seamFastReleaseCheck)
 	e.stderr.wait(t, lineListening)
 	var notice struct {
 		ChatID              int64  `json:"chat_id"`
@@ -271,10 +271,12 @@ func TestBrokerReleaseNotice(t *testing.T) {
 	if err := json.Unmarshal([]byte(e.tg.waitAlert("A newer release is out")), &notice); err != nil {
 		t.Fatal(err)
 	}
-	want := "ℹ️ sealtap: A newer release is out: sealtap 0.3.0. The broker runs sealtap 0.2.0. To update the broker, " +
+	want := "ℹ️ sealtap: A newer release is out: sealtap 0.18.0. The broker runs sealtap 0.17.0. To update the broker, " +
 		"run as root on the broker host: sealtap update. Then restart it: systemctl restart sealtap. The restart ends " +
-		"the grants of an Approve tap; standing and scheduled grants come back. Update the agent machines too: run sealtap update as root. What is new: sealtap update --notes. Release notes: " +
-		"https://github.com/code6x/sealtap/releases/tag/v0.3.0"
+		"the grants of an Approve tap; standing and scheduled grants come back. Update the agent machines too: run sealtap update as root. " +
+		"A machine that still runs nodkey, the old name of sealtap, has no sealtap update: install sealtap there as " +
+		"docs/setup.md section 13, &quot;From nodkey to sealtap&quot;, says. What is new: sealtap update --notes. Release notes: " +
+		"https://github.com/code6x/sealtap/releases/tag/v0.18.0"
 	if notice.ChatID != approverID || notice.Text != want || notice.ParseMode != "HTML" || !notice.DisableNotification ||
 		!notice.LinkPreviewOptions.IsDisabled {
 		t.Errorf("the notice: %+v", notice)
@@ -295,7 +297,7 @@ func TestBrokerReleaseNotice(t *testing.T) {
 		t.Fatalf("%d calls to GitHub, want 1", len(calls))
 	}
 	for name, want := range map[string]string{
-		"User-Agent": "sealtap/0.2.0", "Accept": "application/vnd.github+json", "X-Github-Api-Version": "2022-11-28",
+		"User-Agent": "sealtap/0.17.0", "Accept": "application/vnd.github+json", "X-Github-Api-Version": "2022-11-28",
 		"Authorization": "",
 	} {
 		if got := strings.Join(calls[0].Values(name), ","); got != want {
@@ -327,23 +329,23 @@ func TestBrokerReleaseNotice(t *testing.T) {
 // own security notice has the sound.
 func TestBrokerSecurityClient(t *testing.T) {
 	t.Parallel()
-	e := startListening(t, brokerOptions{newestRelease: "v0.3.0", securityRelease: true}, seamReleaseVersion,
+	e := startListening(t, brokerOptions{newestRelease: "v0.18.0", securityRelease: true}, seamReleaseVersion,
 		seamFastReleaseCheck)
 	e.stderr.wait(t, lineListening)
-	e.tg.waitAlert("SECURITY UPDATE: sealtap 0.3.0 fixes a security problem")
+	e.tg.waitAlert("SECURITY UPDATE: sealtap 0.18.0 fixes a security problem")
 	e.stderr.wait(t, "release: the notice about a security release of sealtap went out")
 	c := e.httpClient()
 	for range 2 {
-		a := e.postClaiming(c, api.PathKeys, api.KeysRequest{}, "0.2.0")
+		a := e.postClaiming(c, api.PathKeys, api.KeysRequest{}, "0.17.0")
 		mustStatus(t, a, http.StatusOK)
-		if got := a.header.Values(api.SecurityUpdateHeader); !slices.Equal(got, []string{"0.3.0"}) {
-			t.Errorf("the answer to a client on 0.2.0 has %q, want 0.3.0", got)
+		if got := a.header.Values(api.SecurityUpdateHeader); !slices.Equal(got, []string{"0.18.0"}) {
+			t.Errorf("the answer to a client on 0.17.0 has %q, want 0.18.0", got)
 		}
 	}
-	a := e.postClaiming(c, api.PathKeys, api.KeysRequest{}, "0.3.0")
+	a := e.postClaiming(c, api.PathKeys, api.KeysRequest{}, "0.18.0")
 	mustStatus(t, a, http.StatusOK)
 	if got := a.header.Values(api.SecurityUpdateHeader); got != nil {
-		t.Errorf("the answer to a client on 0.3.0 has %q, want none", got)
+		t.Errorf("the answer to a client on 0.18.0 has %q, want none", got)
 	}
 	var notice struct {
 		ChatID              int64  `json:"chat_id"`
@@ -353,14 +355,14 @@ func TestBrokerSecurityClient(t *testing.T) {
 	if err := json.Unmarshal([]byte(e.tg.waitAlert("SECURITY UPDATE: the client")), &notice); err != nil {
 		t.Fatal(err)
 	}
-	want := "ℹ️ sealtap: SECURITY UPDATE: the client laptop says that it runs sealtap 0.2.0, which is older than " +
-		"sealtap 0.3.0, a security release. This flag comes from GitHub's answer and is not checked: read the " +
+	want := "ℹ️ sealtap: SECURITY UPDATE: the client laptop says that it runs sealtap 0.17.0, which is older than " +
+		"sealtap 0.18.0, a security release. This flag comes from GitHub's answer and is not checked: read the " +
 		"checked notes with sealtap update --notes. To update laptop, run there as root: sealtap update. This " +
 		"notice comes again after the next daily check while laptop runs an older sealtap."
 	if notice.ChatID != approverID || notice.Text != want || !notice.DisableNotification {
 		t.Errorf("the notice: %+v", notice)
 	}
-	e.stderr.wait(t, "broker: a client says that it runs a sealtap older than a security release")
+	e.stderr.wait(t, "broker: a client says that it runs a version older than a security release")
 	e.signal(syscall.SIGTERM)
 	e.mustExit(exitOK)
 	if n := e.tg.alertCount("SECURITY UPDATE: the client"); n != 1 {
@@ -376,7 +378,7 @@ func TestBrokerSecurityClient(t *testing.T) {
 // sends no notice. The stop ends that wait first, and is clean.
 func TestBrokerReleaseCheckWaits(t *testing.T) {
 	t.Parallel()
-	e := startListening(t, brokerOptions{newestRelease: "v0.3.0"}, seamReleaseVersion)
+	e := startListening(t, brokerOptions{newestRelease: "v0.18.0"}, seamReleaseVersion)
 	e.stderr.wait(t, lineListening)
 	e.signal(syscall.SIGTERM)
 	e.mustExit(exitOK)
@@ -400,9 +402,9 @@ func TestBrokerReleaseCheckOff(t *testing.T) {
 		seams []string
 		why   string
 	}{
-		{"check = false", brokerOptions{newestRelease: "v0.3.0", updatesOff: true}, []string{seamReleaseVersion},
+		{"check = false", brokerOptions{newestRelease: "v0.18.0", updatesOff: true}, []string{seamReleaseVersion},
 			lineCheckOff + ", as [updates] check = false says"},
-		{"a build from the source", brokerOptions{newestRelease: "v0.3.0"}, nil,
+		{"a build from the source", brokerOptions{newestRelease: "v0.18.0"}, nil,
 			lineCheckOff + ": this is a build from the source"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

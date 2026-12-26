@@ -122,3 +122,52 @@ func TestCheck(t *testing.T) {
 		}
 	}
 }
+
+// TestName: the program has the name nodkey up to 0.15.x, and sealtap from
+// 0.16.0 on. A pre-release has the name of its release. For a version that
+// is not a release, the name is the one of today.
+func TestName(t *testing.T) {
+	for v, want := range map[string]string{
+		"0.1.0":          "nodkey",
+		"0.9.99":         "nodkey",
+		"0.14.0":         "nodkey",
+		"0.15.0":         "nodkey",
+		"0.15.999999":    "nodkey",
+		"0.16.0":         "sealtap",
+		"0.16.1":         "sealtap",
+		"0.100.0":        "sealtap",
+		"1.0.0":          "sealtap",
+		"0.15.1-rc.1":    "nodkey",
+		"v0.15.0":        "nodkey",
+		"0.15.0+build.5": "nodkey",
+		"0.16.0-rc.1":    "sealtap",
+		"v0.16.0-rc.1":   "sealtap",
+		// Not known.
+		"":              "sealtap",
+		"dev":           "sealtap",
+		"1a2b3c4":       "sealtap",
+		"0.15":          "sealtap",
+		"0.15.x":        "sealtap",
+		"-0.15.0":       "sealtap",
+		"<b>0.15.0</b>": "sealtap",
+	} {
+		if got := Name(v); got != want {
+			t.Errorf("Name(%q) = %q, want %q", v, got, want)
+		}
+		if got := IsNodkey(v); got != (want == "nodkey") {
+			t.Errorf("IsNodkey(%q) = %v", v, got)
+		}
+		if r, ok := ParseRelease(v); ok && r.Name() != want {
+			t.Errorf("%v.Name() = %q, want %q", r, r.Name(), want)
+		}
+	}
+}
+
+// TestFromNodkeyIsASafeHint: the hint says to run it as root, never sudo,
+// and names the section of the guide (AGENTS.md, "A hint is safe").
+func TestFromNodkeyIsASafeHint(t *testing.T) {
+	if !strings.Contains(FromNodkey, "as root") || strings.Contains(FromNodkey, "sudo") ||
+		!strings.Contains(FromNodkey, "docs/setup.md section 13") {
+		t.Errorf("FromNodkey = %q", FromNodkey)
+	}
+}

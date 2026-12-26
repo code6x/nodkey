@@ -3754,12 +3754,15 @@ sealtap pair --broker 192.0.2.10:7743
 ```
 
 It makes the TLS key of the machine, `~/.config/sealtap/client.key`, and
-prints its pin. Your phone then shows `Pair a new client`, the name, and a
+prints its pin. On a machine that has its files in the old folder
+`~/.config/nodkey`, the key and the config stay there
+([section 13](#from-nodkey-to-sealtap)). Your phone then shows `Pair a new client`, the name, and a
 pin. **Tap Approve only if the two pins are the same.** When `sealtap pair`
 fails, and the phone asks, tap **Deny**: someone else
 used the code. When `sealtap pair` says that it is paired, but you did not tap
-Approve, or `sealtap broker pair` does not say that it is done, delete
-`~/.config/sealtap/client.toml`: it may pin a false broker.
+Approve, or `sealtap broker pair` does not say that it is done, delete the
+config that `sealtap pair` named (`the config is ...`): it may pin a false
+broker.
 
 Then the machine has its `client.toml`, and the broker config has the
 section of the new client. The client may ask for nothing yet: add its name
@@ -3896,20 +3899,22 @@ replace itself with the command: it stays as the command's parent
 ([DESIGN.md section 5](../DESIGN.md#5-flow-secrets-for-one-command), "What
 the command gets"). A script that checks that its parent is the process
 that started `sealtap run` must accept a parent named `sealtap` and look
-at that process's parent. sealtap is not dumpable, so `/proc/PID/exe`
+at that process's parent. When a caller starts it as `nodkey run`, the
+parent has the name `nodkey`: so accept both names until each caller has
+changed. sealtap is not dumpable, so `/proc/PID/exe`
 cannot be read; read the name and the parent's process ID from
 `/proc/PID/stat`:
 
 ```sh
 parent=$PPID
 name=$(sed 's/^[0-9]* (\(.*\)) .*/\1/' "/proc/$parent/stat")
-if [ "$name" = sealtap ]; then
+if [ "$name" = sealtap ] || [ "$name" = nodkey ]; then
   parent=$(awk '{print $4}' "/proc/$parent/stat")
 fi
 ```
 
-A process name is not proof: any program of the same user can take the
-name `sealtap`. Use this only where the parent check is a convenience,
+A process name is not proof: any program of the same user can take one of
+these names. Use this only where the parent check is a convenience,
 not a security boundary.
 
 A masked command gets sealtap's stdin, and its stdout and stderr are
@@ -3971,13 +3976,20 @@ WantedBy=default.target
 ```
 
 Then run `systemctl --user enable --now sealtap-ssh-agent`. The short
-codes are in `journalctl --user -u sealtap-ssh-agent -f`.
+codes are in `journalctl --user -u sealtap-ssh-agent -f`. If the machine has
+the service `nodkey-ssh-agent`, from the old name of sealtap, stop it first
+([section 13](#from-nodkey-to-sealtap)).
 
 In the shell of the agent, for example in `~/.profile`:
 
 ```sh
 export SSH_AUTH_SOCK="$XDG_RUNTIME_DIR/sealtap/agent.sock"
 ```
+
+Without `--socket`, `sealtap ssh-agent` also listens on
+`$XDG_RUNTIME_DIR/nodkey/agent.sock`, the socket of its old name. So an old
+`SSH_AUTH_SOCK` or `IdentityAgent` still works for a time
+([updating.md](updating.md)).
 
 Check it:
 
@@ -4004,7 +4016,7 @@ know:
   ```
 
 - The message shows `SEALTAP_REASON` from the environment of `ssh` as the
-  reason.
+  reason, or `NODKEY_REASON`, its old name.
 - An approved login is one SSH session. That session can stay open, and
   ssh can share it with later commands (`ControlMaster`,
   `ControlPersist`), without a new tap.
@@ -4478,8 +4490,10 @@ tls_key = "~/.config/sealtap/team.key"
 Choose the config of a command with `--config FILE` or the variable
 `SEALTAP_CONFIG=FILE`. The path must be absolute. The flag wins over the
 variable, and the variable wins over `~/.config/sealtap/client.toml`. The
-client commands `run`, `ssh-grant`, `ssh-agent`, `preapprove` and
-`doctor` take both:
+old name of the variable, `NODKEY_CONFIG`, works too. If both are set to two
+files, `SEALTAP_CONFIG` wins, and a warning line says so. The client
+commands `run`, `ssh-grant`, `ssh-agent`, `preapprove` and `doctor` take
+both:
 
 ```sh
 sealtap run --config ~/.config/sealtap/team.toml --secret GH_TOKEN=github-token -- gh repo list
@@ -4489,11 +4503,16 @@ SEALTAP_CONFIG=~/.config/sealtap/team.toml sealtap doctor
 The shell expands `~` in these two forms. In a quoted path, or in a
 file such as the systemd unit, write the full path.
 
-When `--config` or `SEALTAP_CONFIG` chose the config, `sealtap run` gives
-the command the variable `SEALTAP_CONFIG` with the path. So a `sealtap`
-call inside the command asks the same broker. With the default file,
-the command gets no `SEALTAP_CONFIG`. `sealtap doctor` says which config
-it checks and what chose it, for example
+When `--config` or a variable chose the config, `sealtap run` gives
+the command its path in the variable `NODKEY_CONFIG`, and never in
+`SEALTAP_CONFIG`. A `sealtap` and an old `nodkey` inside the command both
+read the old name, so they ask the same broker. A script in the command can
+choose another config for a call, with either name: its own value wins.
+With `SEALTAP_CONFIG`, that call also prints the warning line about two
+configs; `NODKEY_CONFIG` or `--config` gives no line. With the default
+file, the command gets neither variable.
+
+`sealtap doctor` says which config it checks and what chose it, for example
 `ok   config: /home/agent/.config/sealtap/team.toml (chosen by SEALTAP_CONFIG)`.
 With the default file, it shows only the path.
 
@@ -4514,8 +4533,8 @@ WantedBy=default.target
 
 Then run `systemctl --user enable --now sealtap-ssh-agent-team`. Its
 short codes are in `journalctl --user -u sealtap-ssh-agent-team -f`.
-`sealtap ssh-agent` also reads `SEALTAP_CONFIG` from its own environment.
-So do not set `SEALTAP_CONFIG` for all user services (in
+`sealtap ssh-agent` also reads `SEALTAP_CONFIG` and `NODKEY_CONFIG` from
+its own environment. So do not set them for all user services (in
 `environment.d`), and give each agent unit its own `--config` when you
 use two.
 
@@ -4532,7 +4551,8 @@ A grant is for the broker that approved it. Use the same config for
 website login, see docs/agent-browser.md, "A second broker".
 
 The broker commands (`sealtap broker`, `broker check`, `broker reload`,
-`doctor broker`) and `sealtap try run` never read `SEALTAP_CONFIG`.
+`doctor broker`) and `sealtap try run` never read `SEALTAP_CONFIG` or
+`NODKEY_CONFIG`.
 
 The agent can choose either broker for each command. It gains nothing
 by it: it could already do this with another `HOME`, and each broker
@@ -4637,7 +4657,7 @@ writes a line in its journal, and sends you one silent notice in each
 start:
 
 ```text
-ℹ️ sealtap: A newer release is out: sealtap 0.3.0. The broker runs sealtap 0.2.0. To update the broker, run as root on the broker host: sealtap update. Then restart it: systemctl restart sealtap. The restart ends the grants of an Approve tap; standing and scheduled grants come back. Update the agent machines too: run sealtap update as root. What is new: sealtap update --notes. Release notes: https://github.com/code6x/sealtap/releases/tag/v0.3.0
+ℹ️ sealtap: A newer release is out: sealtap 0.17.0. The broker runs sealtap 0.16.0. To update the broker, run as root on the broker host: sealtap update. Then restart it: systemctl restart sealtap. The restart ends the grants of an Approve tap; standing and scheduled grants come back. Update the agent machines too: run sealtap update as root. A machine that still runs nodkey, the old name of sealtap, has no sealtap update: install sealtap there as docs/setup.md section 13, "From nodkey to sealtap", says. What is new: sealtap update --notes. Release notes: https://github.com/code6x/sealtap/releases/tag/v0.17.0
 ```
 
 If the check or the notice fails, the journal says why, and the broker
@@ -4660,24 +4680,22 @@ get a silent notice that names that client.
    Then it prints the changes since your version, security fixes first.
    If there is none, it says `No security fixes after sealtap X.Y.Z, up to
    sealtap A.B.C.` and lists the changes under `# CHANGES`.
-   `sealtap changes --since 0.2.0` prints the same from the changelog that
+   `sealtap changes --since 0.16.0` prints the same from the changelog that
    is built into the sealtap that you run. A normal `sealtap update` prints
-   the changes after it installs. A host on nodkey 0.2.0 has no
-   `--notes`: read the release notes on GitHub, and update once.
+   the changes after it installs. A host that still runs nodkey has no
+   `sealtap update`: see [From nodkey to sealtap](#from-nodkey-to-sealtap).
 2. On the broker host, as root, set `VERSION` to the new version, such
-   as `0.2.0`, and install it:
+   as `0.17.0`, and install it:
 
    ```sh
-   VERSION=0.2.0
+   VERSION=0.17.0
    sealtap update --version "$VERSION"
    ```
 
    It runs the installer that is built into the installed sealtap, and
    checks the new release in the same way ([section 2](#2-get-sealtap)).
-   It also takes an older version. nodkey 0.1.0 has no `nodkey update`:
-   update it with the installer of section 2, with
-   `--version "$VERSION"`. Or get the new version by hand, check it, and
-   install it with
+   It also takes an older version, from 0.16.0 on. Or get the new version
+   by hand, check it, and install it with
    `install -o root -g root -m 0755 sealtap /usr/local/bin/sealtap`.
 3. Get the example unit of the same version from its tag, as in
    [section 8](#8-the-systemd-unit), but save it as `sealtap.service`, not
@@ -4699,7 +4717,7 @@ get a silent notice that names that client.
 
 5. On each agent machine, in a root shell as in
    [section 2](#2-get-sealtap), install the same version, such as with
-   `sealtap update --version 0.2.0`. Then restart `sealtap ssh-agent`
+   `sealtap update --version 0.17.0`. Then restart `sealtap ssh-agent`
    there.
 
 With the Ansible role ([section 2](#the-ansible-role)), get the role of
@@ -4730,29 +4748,29 @@ program uses the token, start the broker again with
 
 Until every machine runs the new version, sealtap tells you. Each client
 sends its version to the broker, and the broker sends its own back.
-nodkey 0.1 sends no version.
+nodkey 0.1 sends no version. A version up to 0.15.x is one of nodkey, the
+old name: the texts below then say `nodkey`, and point to
+[From nodkey to sealtap](#from-nodkey-to-sealtap).
 
 - On the agent machine, `sealtap run`, `sealtap ssh-grant` and
   `sealtap ssh-agent` print a warning on stderr. It says which side is
   older, and what to do there:
 
   ```text
-  sealtap: warning: the broker runs sealtap 0.2.0, which is older than sealtap 0.3.0 on this machine; to update the broker, run "sealtap update" as root on the broker host
+  sealtap: warning: the broker runs sealtap 0.16.0, which is older than sealtap 0.17.0 on this machine; to update the broker, run "sealtap update" as root on the broker host
   ```
 
-  With a broker of nodkey 0.1, the warning says that the broker runs an
-  older sealtap that does not send its version, and points to this
-  section: nodkey 0.1 has no `nodkey update`.
+  With a broker of nodkey 0.1, the warning says that the broker sent no
+  valid version.
 - The broker writes a line in its journal, once in each start for each
   client that runs another version, or that sends none. It also sends
   you one silent notice for such a client:
 
   ```text
-  ℹ️ sealtap: The client laptop says that it runs sealtap 0.2.0, which is older than sealtap 0.3.0 on the broker. To update it, run there as root: sealtap update
+  ℹ️ sealtap: The client laptop says that it runs sealtap 0.16.0, which is older than sealtap 0.17.0 on the broker. To update it, run as root there: sealtap update
   ```
 
-  For a client of nodkey 0.1, the notice points to this section too. If
-  the notice cannot go out, such as while Telegram cannot be reached
+  If the notice cannot go out, such as while Telegram cannot be reached
   after a power cut, the journal says so, and the next request of that
   client a minute later or more tries again. Rarely, the same notice
   comes more than once.
@@ -4777,6 +4795,90 @@ shows how to change them, with the mask still on.
 change that can break a program or a script that uses sealtap, with what
 to do. Read its sections from your version up to the new one before you
 update.
+
+### From nodkey to sealtap
+
+Up to 0.15.x, sealtap had the name nodkey. `nodkey update` cannot install
+sealtap: it looks for release files with the old name. So a machine with
+nodkey needs the new installer once. After that, `sealtap update` works as
+above.
+
+A nodkey client works with a sealtap broker, and a sealtap client with a
+nodkey broker. So you can change one machine at a time, in any order.
+Until you change the last one, sealtap tells you which one still runs
+nodkey.
+
+**An agent machine.**
+
+1. Get a root shell as in [section 2](#2-get-sealtap). Download the new
+   installer, read it, and run it:
+
+   ```sh
+   curl --proto '=https' --tlsv1.2 -fsSL -o /root/install.sh https://raw.githubusercontent.com/code6x/sealtap/main/install.sh
+   less /root/install.sh
+   sh /root/install.sh
+   ```
+
+   It checks the release and puts `/usr/local/bin/sealtap` next to
+   `/usr/local/bin/nodkey`. It does not change or stop nodkey.
+2. As the user of the agent, check the setup:
+
+   ```sh
+   sealtap doctor
+   ```
+
+   sealtap uses the config and the key that you have in `~/.config/nodkey`.
+   So the pin of the machine stays the same, and the broker config needs no
+   change.
+3. If `nodkey ssh-agent` runs as a user service, write the new unit
+   `sealtap-ssh-agent.service` as in
+   [section 11](#ssh-sealtap-ssh-agent). Then stop the old service, and
+   after it start the new one, as the user of the agent:
+
+   ```sh
+   systemctl --user disable --now nodkey-ssh-agent
+   systemctl --user daemon-reload
+   systemctl --user enable --now sealtap-ssh-agent
+   ```
+
+   `sealtap ssh-agent` also listens on the old socket,
+   `$XDG_RUNTIME_DIR/nodkey/agent.sock`, so shells that are open keep
+   working. It never takes this socket from a nodkey ssh-agent that still
+   runs: then it says so in its journal. Stop the old one, and restart the
+   new one.
+4. Change your scripts and configs to the new names when you have time.
+   [docs/updating.md](updating.md) lists the old names that still work, and
+   says for how long. The program `/usr/local/bin/nodkey` stays the old one
+   until you replace it: `sealtap setup move`, as root, puts a link to
+   sealtap in its place.
+
+**The config folder.** You may keep `~/.config/nodkey` for good. sealtap
+uses it as long as `~/.config/sealtap` has no `client.toml`, and
+`sealtap pair` writes there too. When both folders have a `client.toml`,
+sealtap uses the new one, and `sealtap doctor` names the old one. A nodkey
+that still runs on this machine uses the old one, so remove it only when
+none does. When `~/.config/sealtap` is a link that leads nowhere, or
+sealtap cannot look at it, that is an error: the old folder does not take
+its place. To move the folder, move all of it at once, as the user of the agent:
+
+```sh
+mv ~/.config/nodkey ~/.config/sealtap
+```
+
+If `~/.config/sealtap` is there already, this command puts the old folder
+into it. So look first. Then change the paths in the files that name the
+old folder: `tls_key` in each client config, `--config` in units and in the
+agent-browser config, and `NODKEY_CONFIG`. `sealtap doctor` shows whether
+the config and the key load.
+
+**The broker host.** Its folders, its user and its unit have the old name.
+First install sealtap with the new installer, as in step 1. It restarts
+nothing: the nodkey broker still runs. Then look at what the move would
+do, as root. This changes nothing:
+
+```sh
+sealtap setup move --check
+```
 
 ### New versions of bws and bw
 
@@ -4877,11 +4979,11 @@ add `--json`. On a machine with no access to GitHub, add `--offline` to
 
 ```
 $ sealtap doctor
-ok   version: sealtap 0.3.0; the newest release
+ok   version: sealtap 0.17.0; the newest release
 ok   config: /home/agent/.config/sealtap/client.toml
 FAIL broker: cannot connect to the broker at 192.0.2.10:7743: connect: connection refused
      why: sealtap run, ssh-agent, ssh-grant and preapprove need the broker
-     fix: check that the broker runs (systemctl status sealtap on the broker host), broker and broker_pin in the client config, and that the pin of this client's TLS key is in the broker config
+     fix: check that the broker runs (systemctl status sealtap on the broker host, or nodkey for a broker with the old name), broker and broker_pin in the client config, and that the pin of this client's TLS key is in the broker config
      see: docs/setup.md section 14
 skip broker version: needs broker
 ok   ssh: OpenSSH 9.6
@@ -4900,10 +5002,12 @@ error names the file, the section or the key, never a secret value.
 | The installer says that `group or others can write to` a directory or a file, or that a path `is owned by user`. | As root, the installer runs programs from these places, so only root may be able to change them, and each directory above them. Fix the owner or the mode, such as with `chmod go-w /usr/local/bin`, or choose another place with `--bin-dir`, `--gh` or `TMPDIR`. `sealtap update` does not pass `TMPDIR` on and always uses `/tmp`: to use another `TMPDIR`, run `install.sh` as root. A Debian system that was set up long ago may still have `/usr/local/bin` writable by the group `staff`. |
 | systemd does not start the broker: `systemctl status sealtap` shows `status=243/CREDENTIALS`. | systemd cannot decrypt a credential, so the broker does not run, and nothing is handed out. Check that each file of a `LoadCredentialEncrypted=` line is there, and was made with that name. After a firmware update or a change of the Secure Boot settings, the TPM2 chip may refuse credentials that are bound to PCR 7 ([section 3](#encrypted-credentials)). If you did not update the firmware or change Secure Boot, find out why first: someone may have changed how the machine starts. Then make each credential again, as in [section 13](#13-upgrades-and-key-changes): a new TLS key (and its pin on each client), the bot token, a new `bws` token, the `bw` master password, and new SSH keys. |
 | The journal says that the bot may not send to this chat. | You did not tap **Start** in the chat with the bot, or you blocked it. |
-| The client prints `sealtap: warning: ...` with the versions of this machine and the broker. | They run different versions of sealtap. Update the older side, as the line says ([section 13](#a-new-version-of-sealtap)). Requests can fail until then, for example with `the answer of the broker is not valid`. |
-| A silent notice says that a client runs another version of sealtap, or sent no version. | Update sealtap on the older side, as the notice says ([section 13](#a-new-version-of-sealtap)). The broker sends one such notice for each client in each start, rarely more than one, and the journal has a line about it. |
+| The client prints `sealtap: warning: ...` with the versions of this machine and the broker. | They run different versions of sealtap. Update the older side, as the line says ([section 13](#a-new-version-of-sealtap), and for a side that runs nodkey [From nodkey to sealtap](#from-nodkey-to-sealtap)). Requests can fail until then, for example with `the answer of the broker is not valid`. |
+| A silent notice says that a client runs another version of sealtap, or sent no version. | Update sealtap on the older side, as the notice says ([section 13](#a-new-version-of-sealtap), and for a side that runs nodkey [From nodkey to sealtap](#from-nodkey-to-sealtap)). The broker sends one such notice for each client in each start, rarely more than one, and the journal has a line about it. |
 | `a store could not start` | The broker runs without that store, denies requests for its secrets, and tries again with each request. The error names the store and the step. For bw: check the login ([section 5](#bw-a-separate-bitwarden-account)). For bw, the error ends with the check `env -i -C HOME HOME=HOME PATH=PATH PROGRAM status`: run it as the broker's user, never `bw unlock`, `bw lock` or `bw logout`. For bws, it points to section 5: the token goes in the environment, never in an argument. |
 | The broker does not start, and the error says `unknown key ... the key may be from a newer release`. | The config has a key that this sealtap does not know. It is a typo, or the key is from a newer release ([section 13](#a-new-version-of-sealtap)). The error names the version that runs. |
+| The client says `warning: SEALTAP_CONFIG and its old name NODKEY_CONFIG name two client configs`. | It uses the file of `SEALTAP_CONFIG`. If that is the right one, unset `NODKEY_CONFIG`; if not, unset `SEALTAP_CONFIG`, or give `--config FILE`. Inside a command of `sealtap run`, `NODKEY_CONFIG` has the config of that `sealtap run`, so the line is normal there when your script sets its own `SEALTAP_CONFIG` ([section 11](#one-machine-two-brokers)). |
+| `sealtap ssh-agent` says that it `does not listen on` the socket of nodkey. | Its own socket works. An ssh with the old path in `SSH_AUTH_SOCK` does not reach it. The line says why: most often a `nodkey ssh-agent` still runs. Stop it, and restart `sealtap ssh-agent` ([section 13](#from-nodkey-to-sealtap)). |
 | The client says `config: ... no such file or directory` and points to section 11 (exit 69). | There is no client config. Make it as in [section 11](#11-a-client-on-the-agent-machine). |
 | A command prints one line that ends with `see "sealtap CMD --help" (exit 64)`. | You used the command wrongly. The line says how. Run `sealtap CMD --help` for the usage. |
 | The broker refuses a file: the owner, the mode, or a directory that group or others can write to. | The broker checks every file that it reads, and every directory on the way ([DESIGN.md section 14](../DESIGN.md#14-configuration)). Fix the owner or the mode that the error names. |

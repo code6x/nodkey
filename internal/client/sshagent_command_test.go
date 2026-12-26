@@ -168,6 +168,8 @@ func TestSSHAgentRun(t *testing.T) {
 	}
 	want := []string{
 		"sealtap: the SSH agent listens on " + path + "; set SSH_AUTH_SOCK to this path for ssh",
+		"sealtap: the SSH agent also listens on " + filepath.Join(xdg, "nodkey", socketName) +
+			", the socket of nodkey, the old name of sealtap",
 		"sealtap: stopped by SIGTERM (exit 143)",
 	}
 	if got := linesOf(stderr.String()); !slices.Equal(got, want) {

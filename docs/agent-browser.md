@@ -52,7 +52,9 @@ agent-browser plugin show sealtap
 
 ### A second broker
 
-The plugin uses the client config `~/.config/sealtap/client.toml`. For a
+The plugin uses the client config `~/.config/sealtap/client.toml`, or the
+same file in the old folder `~/.config/nodkey` (docs/setup.md section 13,
+"From nodkey to sealtap"). For a
 second broker, for example one that a team shares, add a second entry
 with its own name and `--config` with the absolute path of the other
 client config:
@@ -76,8 +78,8 @@ client config:
 }
 ```
 
-The plugin does not read the variable `SEALTAP_CONFIG`: agent-browser may
-run it with the environment of its daemon, not of your shell. Only
+The plugin does not read the variables `SEALTAP_CONFIG` and
+`NODKEY_CONFIG`: agent-browser may run it with the environment of its daemon, not of your shell. Only
 `--config` in `args` chooses its config.
 
 A login with the second entry uses `--credential-provider sealtap-team`
@@ -91,6 +93,18 @@ agent-browser auth login example --credential-provider sealtap-team --item 11111
 ```
 
 See also docs/setup.md, "One machine, two brokers".
+
+### An entry with the old name
+
+sealtap had the name nodkey up to 0.15.x. An entry with
+`"name": "nodkey"` works when its `command` is sealtap: agent-browser uses
+the name that you give. The request types `nodkey.list` and `nodkey.totp`
+still work too, and do the same as `sealtap.list` and `sealtap.totp`
+([docs/updating.md](updating.md) says for how long):
+
+```sh
+agent-browser plugin run nodkey nodkey.list --payload '{"url":"https://example.com/sign-in"}'
+```
 
 ## 2. Log in
 

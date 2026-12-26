@@ -1062,6 +1062,12 @@ of any other user, also of root, before it reads a request. It never
 removes a file that is not a socket of the user, or a socket that a
 program serves, and it holds a lock while it runs, so a second agent on
 the same path does not start (DESIGN.md section 15).
+Without `--socket`, the agent also listens on the default socket of its
+old name, `$XDG_RUNTIME_DIR/nodkey/agent.sock`. That one is a second way
+to the same keys, for the same user only: it has every check of the first
+one. It gives a process of the user nothing that the first socket does
+not give, and each request needs the same tap. A nodkey ssh-agent that
+still runs there is never removed or replaced.
 Risk that remains: root on the agent machine can still act as the user,
 and so use the socket. Root can read the client's TLS key anyway (T11),
 and every request still needs the approver. Any process of the user can
@@ -1195,6 +1201,9 @@ versions, which are digits and dots, and has its own limit of 3 in a
 minute. So it does not take from the limits of the notices of "never
 ask" uses (T9), and it cannot fill the notice chat. The check is cheap,
 so it adds nothing to T28.
+For a claim up to 0.15.x, the texts say how to get from nodkey, the old
+name, to sealtap. A false claim can choose only between these fixed
+texts, and each of them points to steps that check the release.
 The other way, the client takes the broker's version only from the
 pinned connection (T10), and shows only release versions from it. So
 every pinned client, also a hostile agent with the client's key (T11),
@@ -1827,8 +1836,9 @@ still miss the time limit of agent-browser.
 
 **T48. The agent-browser plugin hands a login to the agent.**
 The credential plugin (DESIGN.md section 21.10) answers agent-browser
-with the username and the password, and `sealtap.totp` prints a TOTP
-code. agent-browser fills the form.
+with the username and the password, and `sealtap.totp` (or its old name
+`nodkey.totp`, with the same checks) prints a TOTP code. agent-browser
+fills the form.
 What sealtap does:
 - The plugin never asks for a tap: its login request has the no-tap
   header. A login goes out only on a pre-approval that the person
@@ -2300,7 +2310,9 @@ account for about 30 s), and the number of uses for a scheduled grant.
 `SEALTAP_CONFIG`.**
 A client machine can be a client of two brokers: `--config FILE` or
 `SEALTAP_CONFIG` chooses the client config (DESIGN.md section 14). The
-agent can choose either broker for each command.
+agent can choose either broker for each command. The old names of
+sealtap give more places for a config: `NODKEY_CONFIG` and
+`~/.config/nodkey/client.toml`.
 What sealtap does:
 - **No gain from the choice.** The agent could already choose with
   another `HOME`. Each broker trusts only the pins in its own config,
@@ -2311,15 +2323,30 @@ What sealtap does:
   variable is an error, so the working directory cannot change the
   config. The file gets the checks of the default file: owner and modes,
   and strict keys.
-- **The plugin does not read the variable.** agent-browser may start
+- **No other config wins silently.** The order is fixed: the flag,
+  `SEALTAP_CONFIG`, `NODKEY_CONFIG`, then the default file. When the two
+  variables name two files, a warning line says which one is used. The
+  first config that is there is the one: when it cannot be used, such as
+  with a wrong owner or mode, the command stops with its path, and no
+  other config takes its place. The same holds between the new and the old
+  folder, also when the new one is a link that leads nowhere, and the files
+  of both folders get the same checks.
+  `sealtap doctor` names the file that is used and one that is not.
+  `sealtap run` gives its command the chosen path only under the old name,
+  `NODKEY_CONFIG`, so a nested call, also of an old nodkey, asks the same
+  broker. A config that a script in the command sets for its own call wins,
+  under either name: an inherited `SEALTAP_CONFIG` would win over its
+  `NODKEY_CONFIG` and send the request to the outer broker. The reason goes
+  on in the same way, so the phone shows the reason of the call that asks.
+- **The plugin does not read the variables.** agent-browser may start
   `sealtap agent-browser-plugin` with the environment of its daemon; only
   `--config` in its plugin entry chooses its config.
-- **The broker commands never read it.** `sealtap broker`, `broker check`,
+- **The broker commands never read them.** `sealtap broker`, `broker check`,
   `broker reload`, `doctor broker` and `sealtap try` use only their own
   config, so a variable in root's shell cannot change them.
 - **No secret in a `SEALTAP_` variable.** `SEALTAP_*` is a refused VAR, on
-  the client and in `api.DeniedVar`, and so is `NODKEY_*`, the old name.
-  Else `--secret SEALTAP_CONFIG=NAME`
+  the client and in `api.DeniedVar`, and so is `NODKEY_*`, the old name,
+  which sealtap still reads. Else `--secret SEALTAP_CONFIG=NAME`
   would put a value where a nested `sealtap` call prints it in an error,
   and `SEALTAP_REASON` would put it into the approval message.
 Risk that remains: none beyond T11. A person who taps for the wrong

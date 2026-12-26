@@ -52,8 +52,8 @@ Planned. Each v1 issue adds its part.
   - `internal/api/` - the protocol between the clients and the broker:
     the paths, the headers, the request and answer types, and their caps.
   - `internal/version/` - versions of sealtap: the rule of a version that
-    the other side sends, release versions, and how two compare (DESIGN.md
-    section 10).
+    the other side sends, release versions, how two compare, and which name
+    (nodkey or sealtap) a version has (DESIGN.md section 10).
   - `internal/grantkey/` - the token of a standing grant: make, parse,
     hash, and hide it in every format (DESIGN.md section 8).
   - `internal/pair/` - the one-time code and the proofs of a pairing:
@@ -88,7 +88,8 @@ Planned. Each v1 issue adds its part.
     (sections 6 and 15), `sealtap ssh-grant` (sections 13 and 15) and
     `sealtap preapprove` (sections 8 and 15), and `sealtap agent-browser-plugin`
     (section 21.10), with recorded requests of agent-browser in
-    `testdata/`.
+    `testdata/`. `oldnames.go` has the names from before 0.16.0 that the
+    client still knows (DESIGN.md section 14, "The old names").
 - `contrib/pullgate/` - the pullgate recipe: the broker host pulls its
   config from git, and the owner taps each change (docs/setup.md,
   "Change the config from git with pullgate"; THREAT-MODEL.md T52). It

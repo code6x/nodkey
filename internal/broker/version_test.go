@@ -126,7 +126,7 @@ func headerOf(t testing.TB, head string) textproto.MIMEHeader {
 // Processing, which still has the short code. A broker without a valid
 // version sends none.
 func TestVersionOnEveryAnswer(t *testing.T) {
-	e := newEnv(t, envOptions{version: "0.2.0"})
+	e := newEnv(t, envOptions{version: "0.17.0"})
 	post := func(path, ctype string, body string) string {
 		return "POST " + path + " HTTP/1.1\r\nHost: broker\r\nContent-Type: " + ctype + "\r\nContent-Length: " +
 			strconv.Itoa(len(body)) + "\r\n\r\n" + body
@@ -154,8 +154,8 @@ func TestVersionOnEveryAnswer(t *testing.T) {
 			t.Errorf("%s: the answer is %q", tt.name, last)
 			continue
 		}
-		if got := headerOf(t, last).Values(api.VersionHeader); !slices.Equal(got, []string{"0.2.0"}) {
-			t.Errorf("%s: the version header is %q, want 0.2.0", tt.name, got)
+		if got := headerOf(t, last).Values(api.VersionHeader); !slices.Equal(got, []string{"0.17.0"}) {
+			t.Errorf("%s: the version header is %q, want 0.17.0", tt.name, got)
 		}
 	}
 
@@ -171,7 +171,7 @@ func TestVersionOnEveryAnswer(t *testing.T) {
 		t.Fatalf("answers %q, want a 102 and a final one", heads)
 	}
 	if !strings.HasPrefix(heads[0], "HTTP/1.1 102 Processing\r\nNodkey-Short-Code: ") ||
-		!strings.HasSuffix(heads[0], "\r\nNodkey-Version: 0.2.0\r\n\r\n") {
+		!strings.HasSuffix(heads[0], "\r\nNodkey-Version: 0.17.0\r\n\r\n") {
 		t.Errorf("the 102 answer is %q", heads[0])
 	}
 	if code, ok := api.ShortCode(http.StatusProcessing, headerOf(t, heads[0])); !ok ||
@@ -179,27 +179,27 @@ func TestVersionOnEveryAnswer(t *testing.T) {
 		t.Errorf("the short code of the 102 is %q, %v", code, ok)
 	}
 	if !strings.HasPrefix(heads[1], "HTTP/1.1 403 Forbidden\r\n") ||
-		headerOf(t, heads[1]).Get(api.VersionHeader) != "0.2.0" {
+		headerOf(t, heads[1]).Get(api.VersionHeader) != "0.17.0" {
 		t.Errorf("the final answer is %q", heads[1])
 	}
 
 	// 429: over the cap of requests in progress.
 	e.svc.setMaxPerClient(0)
-	res := e.claim(e.httpClient("laptop"), api.PathKeys, api.KeysRequest{}, "0.2.0")
-	if res.status != http.StatusTooManyRequests || res.header.Get(api.VersionHeader) != "0.2.0" {
+	res := e.claim(e.httpClient("laptop"), api.PathKeys, api.KeysRequest{}, "0.17.0")
+	if res.status != http.StatusTooManyRequests || res.header.Get(api.VersionHeader) != "0.17.0" {
 		t.Errorf("429: status %d, version %q", res.status, res.header.Values(api.VersionHeader))
 	}
 
 	// 503: before Run.
-	ne := newEnv(t, envOptions{version: "0.2.0", noRun: true})
+	ne := newEnv(t, envOptions{version: "0.17.0", noRun: true})
 	res = ne.claim(ne.httpClient("laptop"), api.PathKeys, api.KeysRequest{})
-	if res.status != http.StatusServiceUnavailable || res.header.Get(api.VersionHeader) != "0.2.0" {
+	if res.status != http.StatusServiceUnavailable || res.header.Get(api.VersionHeader) != "0.17.0" {
 		t.Errorf("503: status %d, version %q", res.status, res.header.Values(api.VersionHeader))
 	}
 
 	// A source build sends its version as it is; a broker without a valid
 	// version sends none.
-	for v, want := range map[string][]string{"dev": {"dev"}, "": nil, "0.2.0 beta": nil} {
+	for v, want := range map[string][]string{"dev": {"dev"}, "": nil, "0.17.0 beta": nil} {
 		ve := newEnv(t, envOptions{version: v})
 		for _, path := range []string{api.PathKeys, "/v1/nope"} {
 			res := ve.claim(ve.httpClient("laptop"), path, api.KeysRequest{})
@@ -236,21 +236,21 @@ func (e *env) versionLines() []string {
 // which side is older and what to run. A value that is not a valid
 // version is never logged or shown.
 func TestVersionNoticeOncePerClient(t *testing.T) {
-	e := newEnv(t, envOptions{version: "0.2.0"})
+	e := newEnv(t, envOptions{version: "0.17.0"})
 	laptop, ci := e.httpClient("laptop"), e.httpClient("ci")
-	claims := [][]string{{"0.1.0"}, {"0.1.1"}, {"0.3.0"}, nil, {"<b>evil</b>"}, {"0.1.0", "0.3.0"}, {"dev"}, {"0.2.0"}}
+	claims := [][]string{{"0.16.0"}, {"0.16.1"}, {"0.18.0"}, nil, {"<b>evil</b>"}, {"0.16.0", "0.18.0"}, {"dev"}, {"0.17.0"}}
 	for _, c := range claims {
 		mustAnswer(t, e.claim(laptop, api.PathKeys, api.KeysRequest{}, c...), http.StatusOK)
 	}
-	for _, c := range [][]string{{"0.1.0 <b>evil</b>"}, {"0.1.0"}, {"0.4.0"}, nil} {
+	for _, c := range [][]string{{"0.16.0 <b>evil</b>"}, {"0.16.0"}, {"0.19.0"}, nil} {
 		mustAnswer(t, e.claim(ci, api.PathKeys, api.KeysRequest{}, c...), http.StatusOK)
 	}
 	notices := e.waitNotices()
 	want := []string{
-		"The client laptop says that it runs sealtap 0.1.0, which is older than sealtap 0.2.0 on the broker. " +
+		"The client laptop says that it runs sealtap 0.16.0, which is older than sealtap 0.17.0 on the broker. " +
 			"To update it, run as root there: sealtap update",
-		"The client ci sent no version of sealtap, so it may run an older sealtap. The broker runs sealtap 0.2.0. " +
-			"To update ci, follow section 13 of docs/setup.md.",
+		"The client ci sent no valid version, so it may run nodkey 0.1, a very old sealtap. The broker runs sealtap " +
+			`0.17.0. To update ci, follow docs/setup.md section 13, "From nodkey to sealtap".`,
 	}
 	slices.Sort(notices)
 	slices.Sort(want)
@@ -261,11 +261,11 @@ func TestVersionNoticeOncePerClient(t *testing.T) {
 	if len(lines) != 2 ||
 		!slices.ContainsFunc(lines, func(l string) bool {
 			return strings.Contains(l, `msg="broker: a client says that it runs an older sealtap than the broker; `+
-				`update sealtap there" client=laptop client_version=0.1.0 broker_version=0.2.0`)
+				`update sealtap there" client=laptop client_version=0.16.0 broker_version=0.17.0`)
 		}) ||
 		!slices.ContainsFunc(lines, func(l string) bool {
-			return strings.Contains(l, `msg="broker: a client sent no version of sealtap, so it may run an older `+
-				`sealtap; update sealtap there" client=ci broker_version=0.2.0`)
+			return strings.Contains(l, `msg="broker: a client sent no valid version, so it may run nodkey 0.1, a very `+
+				`old sealtap; install sealtap there (docs/setup.md section 13)" client=ci broker_version=0.17.0`)
 		}) {
 		t.Errorf("the log lines about versions:\n%s", strings.Join(lines, "\n"))
 	}
@@ -277,19 +277,42 @@ func TestVersionNoticeOncePerClient(t *testing.T) {
 	}
 }
 
+// TestVersionNoticeNodkeyClient: a client up to 0.15.x is a nodkey, the old
+// name of sealtap. It has no sealtap update, and its nodkey update cannot
+// install sealtap, so the notice names neither as the way, and says how
+// to install sealtap there. A release candidate gives no notice, as
+// before.
+func TestVersionNoticeNodkeyClient(t *testing.T) {
+	for _, claimed := range []string{"0.15.0", "0.15.7", "0.2.0"} {
+		e := newEnv(t, envOptions{version: "0.16.0"})
+		mustAnswer(t, e.claim(e.httpClient("laptop"), api.PathKeys, api.KeysRequest{}, claimed), http.StatusOK)
+		want := []string{"The client laptop says that it runs nodkey " + claimed + ", which is older than sealtap 0.16.0 " +
+			`on the broker. nodkey is the old name of sealtap, and "nodkey update" cannot install sealtap: install it ` +
+			`there as root with the new install.sh, as docs/setup.md section 13, "From nodkey to sealtap", says.`}
+		if got := e.waitNotices(); !slices.Equal(got, want) {
+			t.Errorf("notices %q, want %q", got, want)
+		}
+		if lines := e.versionLines(); len(lines) != 1 || !strings.Contains(lines[0],
+			`a client says that it runs nodkey, the old name of sealtap; install sealtap there (docs/setup.md section `+
+				`13)" client=laptop client_version=`+claimed+` broker_version=0.16.0`) {
+			t.Errorf("the log lines about versions:\n%s", strings.Join(lines, "\n"))
+		}
+	}
+}
+
 // TestVersionNoticeNewerClient: a client that claims a newer release than
 // the broker's gets a notice that says to update the broker.
 func TestVersionNoticeNewerClient(t *testing.T) {
-	e := newEnv(t, envOptions{version: "0.2.0"})
-	mustAnswer(t, e.claim(e.httpClient("laptop"), "/v1/nope", api.KeysRequest{}, "0.10.0"), http.StatusNotFound)
-	want := []string{"The client laptop says that it runs sealtap 0.10.0, which is newer than sealtap 0.2.0 on the " +
+	e := newEnv(t, envOptions{version: "0.17.0"})
+	mustAnswer(t, e.claim(e.httpClient("laptop"), "/v1/nope", api.KeysRequest{}, "0.100.0"), http.StatusNotFound)
+	want := []string{"The client laptop says that it runs sealtap 0.100.0, which is newer than sealtap 0.17.0 on the " +
 		"broker. To update the broker, run as root on the broker host: sealtap update"}
 	if got := e.waitNotices(); !slices.Equal(got, want) {
 		t.Errorf("notices %q, want %q", got, want)
 	}
 	if lines := e.versionLines(); len(lines) != 1 || !strings.Contains(lines[0],
 		`a client says that it runs a newer sealtap than the broker; update sealtap on the broker host" `+
-			`client=laptop client_version=0.10.0 broker_version=0.2.0`) {
+			`client=laptop client_version=0.100.0 broker_version=0.17.0`) {
 		t.Errorf("the log lines about versions:\n%s", strings.Join(lines, "\n"))
 	}
 }
@@ -303,10 +326,10 @@ func TestNoVersionNotice(t *testing.T) {
 		broker  string
 		claimed [][]string
 	}{
-		{"0.2.0", [][]string{{"0.2.0"}, {"dev"}, {"1a2b3c4"}, {"0.3.0-rc.1"}, {"v0.1.0"}}},
-		{"dev", [][]string{{"0.1.0"}, nil, {"<b>x</b>"}, {"dev"}}},
-		{"", [][]string{{"0.1.0"}, nil}},
-		{"0.2.0 beta", [][]string{{"0.1.0"}, nil}},
+		{"0.17.0", [][]string{{"0.17.0"}, {"dev"}, {"1a2b3c4"}, {"0.18.0-rc.1"}, {"v0.16.0"}}},
+		{"dev", [][]string{{"0.16.0"}, nil, {"<b>x</b>"}, {"dev"}}},
+		{"", [][]string{{"0.16.0"}, nil}},
+		{"0.17.0 beta", [][]string{{"0.16.0"}, nil}},
 	} {
 		e := newEnv(t, envOptions{version: tt.broker})
 		for _, c := range tt.claimed {
@@ -324,7 +347,7 @@ func TestNoVersionNotice(t *testing.T) {
 
 	// A key that no [client.*] section pins: the TLS layer refuses it, so
 	// the claim never reaches the broker.
-	e := newEnv(t, envOptions{version: "0.2.0"})
+	e := newEnv(t, envOptions{version: "0.17.0"})
 	stranger, err := transport.NewClient(e.addr, newTLSKey(t, "").cert, e.broker.pin)
 	if err != nil {
 		t.Fatal(err)
@@ -335,7 +358,7 @@ func TestNoVersionNotice(t *testing.T) {
 		t.Fatal(err)
 	}
 	req.Header.Set("Content-Type", api.ContentType)
-	req.Header.Set(api.VersionHeader, "0.1.0")
+	req.Header.Set(api.VersionHeader, "0.16.0")
 	if resp, err := stranger.Do(req); err == nil {
 		_ = resp.Body.Close()
 		t.Errorf("a client with an unknown key got an answer: %d", resp.StatusCode)
@@ -353,10 +376,10 @@ func TestNoVersionNotice(t *testing.T) {
 // entries: for the list of keys, for a secret that the client may not
 // use, for a wrong path, and for a secret that the person approves.
 func TestVersionClaimChangesNothing(t *testing.T) {
-	e := newEnv(t, envOptions{version: "0.2.0"})
+	e := newEnv(t, envOptions{version: "0.17.0"})
 	e.approver.Auto(audit.AnswerApproveOnce)
 	c := e.httpClient("laptop")
-	claims := [][]string{nil, {"0.2.0"}, {"0.1.0"}, {"0.3.0"}, {"dev"}, {"bad value"}, {"0.1.0", "0.2.0"},
+	claims := [][]string{nil, {"0.17.0"}, {"0.16.0"}, {"0.18.0"}, {"dev"}, {"bad value"}, {"0.16.0", "0.17.0"},
 		{strings.Repeat("9", 4000)}}
 	type outcome struct {
 		statuses []int
@@ -413,15 +436,15 @@ func TestVersionClaimChangesNothing(t *testing.T) {
 // the client still gets all of its approval.MaxNoticesPerMinute uses with
 // a notice, and then the limit denies, as without it.
 func TestVersionNoticeKeepsNeverAskNotices(t *testing.T) {
-	e := newEnv(t, envOptions{version: "0.2.0"})
+	e := newEnv(t, envOptions{version: "0.17.0"})
 	ci := e.httpClient("ci")
 	for i := range approval.MaxNoticesPerMinute {
-		res := e.claim(ci, api.PathSecrets, secretsRequest("B", "backup-token"), "0.1."+strconv.Itoa(i))
+		res := e.claim(ci, api.PathSecrets, secretsRequest("B", "backup-token"), "0.16."+strconv.Itoa(i))
 		if res.status != http.StatusOK {
 			t.Fatalf("\"never ask\" use %d: status %d", i+1, res.status)
 		}
 	}
-	res := e.claim(ci, api.PathSecrets, secretsRequest("B", "backup-token"), "0.1.0")
+	res := e.claim(ci, api.PathSecrets, secretsRequest("B", "backup-token"), "0.16.0")
 	if res.status != http.StatusTooManyRequests {
 		t.Errorf("one use over the limit: status %d, want 429", res.status)
 	}
@@ -452,7 +475,7 @@ func failWith(failing *atomic.Bool) func(string) error {
 // more tries come in this start. The log line about the version comes
 // once.
 func TestVersionNoticeRetry(t *testing.T) {
-	e := newEnv(t, envOptions{version: "0.2.0"})
+	e := newEnv(t, envOptions{version: "0.17.0"})
 	e.svc.setNow(e.clock.Now)
 	var failing atomic.Bool
 	failing.Store(true)
@@ -460,7 +483,7 @@ func TestVersionNoticeRetry(t *testing.T) {
 	laptop := e.httpClient("laptop")
 	request := func() {
 		t.Helper()
-		mustAnswer(t, e.claim(laptop, api.PathKeys, api.KeysRequest{}, "0.1.0"), http.StatusOK)
+		mustAnswer(t, e.claim(laptop, api.PathKeys, api.KeysRequest{}, "0.16.0"), http.StatusOK)
 		e.svc.waitVersionTry(t, "laptop")
 	}
 	tries := func(want int) {
@@ -504,12 +527,12 @@ func TestVersionNoticeRetry(t *testing.T) {
 // TestVersionNoticeHangs: a try that hangs does not hold the requests,
 // and Close ends it. Its log line says that no new try comes.
 func TestVersionNoticeHangs(t *testing.T) {
-	e := newEnv(t, envOptions{version: "0.2.0"})
+	e := newEnv(t, envOptions{version: "0.17.0"})
 	e.notices.set(func(n *noticeLog) { n.gate = make(chan struct{}) }) // never opens
 	laptop := e.httpClient("laptop")
 	start := time.Now()
 	for range 3 {
-		mustAnswer(t, e.claim(laptop, api.PathKeys, api.KeysRequest{}, "0.1.0"), http.StatusOK)
+		mustAnswer(t, e.claim(laptop, api.PathKeys, api.KeysRequest{}, "0.16.0"), http.StatusOK)
 	}
 	if d := time.Since(start); d > waitLimit/2 {
 		t.Errorf("the requests took %s while the notice hung", d)
@@ -538,7 +561,7 @@ func TestVersionNoticeHangs(t *testing.T) {
 // TestVersionNoticeFailsAfterTheApproverStopped: a try that fails after
 // the approver stopped says that no new try comes, and none comes.
 func TestVersionNoticeFailsAfterTheApproverStopped(t *testing.T) {
-	e := newEnv(t, envOptions{version: "0.2.0", noRun: true})
+	e := newEnv(t, envOptions{version: "0.17.0", noRun: true})
 	e.svc.setNow(e.clock.Now)
 	gate := make(chan struct{})
 	var failing atomic.Bool
@@ -547,7 +570,7 @@ func TestVersionNoticeFailsAfterTheApproverStopped(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	e.startRun(ctx)
 	laptop := e.httpClient("laptop")
-	mustAnswer(t, e.claim(laptop, api.PathKeys, api.KeysRequest{}, "0.1.0"), http.StatusOK)
+	mustAnswer(t, e.claim(laptop, api.PathKeys, api.KeysRequest{}, "0.16.0"), http.StatusOK)
 	cancel() // the approver stops while the try waits at the gate
 	select {
 	case <-e.runErr:
@@ -562,7 +585,7 @@ func TestVersionNoticeFailsAfterTheApproverStopped(t *testing.T) {
 		t.Errorf("the log promises a new try after the approver stopped:\n%s", logs)
 	}
 	e.clock.Advance(versionRetry)
-	e.claim(laptop, api.PathKeys, api.KeysRequest{}, "0.1.0") // 503 now
+	e.claim(laptop, api.PathKeys, api.KeysRequest{}, "0.16.0") // 503 now
 	if got, _ := e.notices.tried(); len(got) != 1 {
 		t.Errorf("%d tries, want 1", len(got))
 	}
@@ -571,7 +594,7 @@ func TestVersionNoticeFailsAfterTheApproverStopped(t *testing.T) {
 // TestVersionNoticeOneTryAtATime: many requests of one client at the same
 // time, while a try runs, start no other try.
 func TestVersionNoticeOneTryAtATime(t *testing.T) {
-	e := newEnv(t, envOptions{version: "0.2.0"})
+	e := newEnv(t, envOptions{version: "0.17.0"})
 	e.svc.setNow(e.clock.Now)
 	gate := make(chan struct{})
 	var failing atomic.Bool
@@ -584,7 +607,7 @@ func TestVersionNoticeOneTryAtATime(t *testing.T) {
 		statuses := make([]int, 20)
 		for i := range statuses {
 			wg.Go(func() {
-				res, err := e.tryClaim(laptop, api.PathKeys, api.KeysRequest{}, "0.1.0")
+				res, err := e.tryClaim(laptop, api.PathKeys, api.KeysRequest{}, "0.16.0")
 				if err == nil {
 					statuses[i] = res.status
 				}
@@ -618,7 +641,7 @@ func TestVersionNoticeOneTryAtATime(t *testing.T) {
 // old client.
 func TestVersionNoticeForEveryClient(t *testing.T) {
 	more := []string{"agent-1", "agent-2", "agent-3"}
-	e := newEnv(t, envOptions{version: "0.2.0", clients: more})
+	e := newEnv(t, envOptions{version: "0.17.0", clients: more})
 	e.svc.setNow(e.clock.Now)
 	var mu sync.Mutex
 	var sentAt []time.Time
@@ -639,7 +662,7 @@ func TestVersionNoticeForEveryClient(t *testing.T) {
 	round := func() {
 		t.Helper()
 		for _, name := range clients {
-			mustAnswer(t, e.claim(e.httpClient(name), api.PathKeys, api.KeysRequest{}, "0.1.0"), http.StatusOK)
+			mustAnswer(t, e.claim(e.httpClient(name), api.PathKeys, api.KeysRequest{}, "0.16.0"), http.StatusOK)
 			e.svc.waitVersionTry(t, name)
 		}
 	}
@@ -653,7 +676,7 @@ func TestVersionNoticeForEveryClient(t *testing.T) {
 	got := e.waitNotices()
 	var want []string
 	for _, name := range clients {
-		want = append(want, "The client "+name+" says that it runs sealtap 0.1.0, which is older than sealtap 0.2.0 "+
+		want = append(want, "The client "+name+" says that it runs sealtap 0.16.0, which is older than sealtap 0.17.0 "+
 			"on the broker. To update it, run as root there: sealtap update")
 	}
 	slices.Sort(got)
@@ -670,15 +693,15 @@ func TestVersionNoticeForEveryClient(t *testing.T) {
 // no notice goes out, and none is lost: a later request of the client,
 // while Run runs, gets it.
 func TestVersionNoticeNeedsRun(t *testing.T) {
-	e := newEnv(t, envOptions{version: "0.2.0", noRun: true})
+	e := newEnv(t, envOptions{version: "0.17.0", noRun: true})
 	laptop := e.httpClient("laptop")
-	res := e.claim(laptop, api.PathKeys, api.KeysRequest{}, "0.1.0")
+	res := e.claim(laptop, api.PathKeys, api.KeysRequest{}, "0.16.0")
 	if res.status != http.StatusServiceUnavailable {
 		t.Fatalf("before Run: status %d", res.status)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	e.startRun(ctx)
-	mustAnswer(t, e.claim(laptop, api.PathKeys, api.KeysRequest{}, "0.1.0"), http.StatusOK)
+	mustAnswer(t, e.claim(laptop, api.PathKeys, api.KeysRequest{}, "0.16.0"), http.StatusOK)
 	waitLog(t, e.logs, "a client says that it runs an older sealtap")
 	cancel()
 	select {
@@ -687,7 +710,7 @@ func TestVersionNoticeNeedsRun(t *testing.T) {
 		t.Fatal("Run did not return")
 	}
 	// The approver stopped: no notice for ci.
-	e.claim(e.httpClient("ci"), api.PathKeys, api.KeysRequest{}, "0.1.0")
+	e.claim(e.httpClient("ci"), api.PathKeys, api.KeysRequest{}, "0.16.0")
 	if got := e.waitNotices(); len(got) != 1 || !strings.Contains(got[0], "The client laptop ") {
 		t.Errorf("notices %q, want one for laptop", got)
 	}

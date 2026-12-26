@@ -269,8 +269,9 @@ func TestCheckNotices(t *testing.T) {
 	}
 	if want := "A newer release is out: sealtap 0.3.0. The broker runs sealtap 0.2.0. To update the broker, run as " +
 		"root on the broker host: sealtap update. Then restart it: systemctl restart sealtap. The restart ends the " +
-		"grants of an Approve tap; standing and scheduled grants come back. Update the agent machines too: run sealtap update as root. What is new: sealtap update --notes. " +
-		"Release notes: " +
+		"grants of an Approve tap; standing and scheduled grants come back. Update the agent machines too: run sealtap update as root. " +
+		"A machine that still runs nodkey, the old name of sealtap, has no sealtap update: install sealtap there as " +
+		"docs/setup.md section 13, \"From nodkey to sealtap\", says. What is new: sealtap update --notes. Release notes: " +
 		"https://github.com/code6x/sealtap/releases/tag/v0.3.0"; tries[0] != want {
 		t.Errorf("the notice:\n%s\nwant:\n%s", tries[0], want)
 	}
@@ -463,7 +464,9 @@ func TestCheckSecurity(t *testing.T) {
 		"Advisories: " + id + ". This flag comes from GitHub's answer and is not checked: read the checked " +
 		"notes with sealtap update --notes. To update the broker, run as root on the broker host: sealtap update. " +
 		"Then restart it: systemctl restart sealtap. The restart ends the grants of an Approve tap; standing and scheduled grants come back. Update the agent machines too: " +
-		"run sealtap update as root. This notice comes again each day until the broker runs sealtap 0.3.1 or " +
+		"run sealtap update as root. A machine that still runs nodkey, the old name of sealtap, has no sealtap " +
+		"update: install sealtap there as docs/setup.md section 13, \"From nodkey to sealtap\", says. " +
+		"This notice comes again each day until the broker runs sealtap 0.3.1 or " +
 		"newer. Release notes: https://github.com/code6x/sealtap/releases/tag/v0.3.1"; tries[0] != want {
 		t.Errorf("the notice:\n%s\nwant:\n%s", tries[0], want)
 	}

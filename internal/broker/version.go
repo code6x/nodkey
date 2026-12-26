@@ -114,16 +114,23 @@ func (s *Service) noteVersion(notice NoticeFunc, n *versionNote, client, claimed
 // versionTexts returns the log line and the text of the notice about the
 // version that client claimed. claimed and own are release versions, so
 // they hold only digits and dots; claimed is "" when the client sent no
-// version. The client name comes from the config. A client that sends no
-// version runs nodkey 0.1, which has no nodkey update: the text points to
-// the steps of docs/setup.md instead.
+// version. The client name comes from the config. A client up to 0.15.x
+// is a nodkey (version.IsNodkey): it has no sealtap update, so the texts
+// say how to get from nodkey to sealtap. A client that sends no version
+// runs nodkey 0.1: the texts point to the steps too.
 func versionTexts(client, claimed, own string, diff version.Diff) (line, text string) {
-	switch diff {
-	case version.NotSent:
-		return "broker: a client sent no version of sealtap, so it may run an older sealtap; update sealtap there",
-			"The client " + client + " sent no version of sealtap, so it may run an older sealtap. The broker " +
-				"runs sealtap " + own + ". To update " + client + ", follow section 13 of docs/setup.md."
-	case version.OtherOlder:
+	switch {
+	case diff == version.NotSent:
+		return "broker: a client sent no valid version, so it may run nodkey 0.1, a very old sealtap; install sealtap there " +
+				"(docs/setup.md section 13)",
+			"The client " + client + " sent no valid version, so it may run nodkey 0.1, a very old sealtap. The broker runs " +
+				"sealtap " + own + ". To update " + client + `, follow docs/setup.md section 13, "From nodkey to sealtap".`
+	case diff == version.OtherOlder && version.IsNodkey(claimed):
+		return "broker: a client says that it runs nodkey, the old name of sealtap; install sealtap there " +
+				"(docs/setup.md section 13)",
+			"The client " + client + " says that it runs nodkey " + claimed + ", which is older than sealtap " +
+				own + " on the broker. " + version.FromNodkey + "."
+	case diff == version.OtherOlder:
 		return "broker: a client says that it runs an older sealtap than the broker; update sealtap there",
 			"The client " + client + " says that it runs sealtap " + claimed + ", which is older than sealtap " +
 				own + " on the broker. To update it, run as root there: sealtap update"

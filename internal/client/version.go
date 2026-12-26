@@ -118,17 +118,22 @@ func (v *versions) checkVersion(h http.Header) {
 
 // versionWarning returns the warning about the version of the broker, or
 // "" for none. own and broker are the versions of the client and the
-// broker, and diff is how they compare (version.Check). A broker that
-// sends no version runs nodkey 0.1, which has no nodkey update: the
-// warning points to the steps of docs/setup.md instead.
+// broker, and diff is how they compare (version.Check). A broker up to
+// 0.15.x is a nodkey (version.Name): it has no sealtap update, so the
+// warning says how to get from nodkey to sealtap. A broker that sends no
+// version runs nodkey 0.1: the warning points to the steps too.
 func versionWarning(own, broker string, diff version.Diff) string {
 	switch diff {
 	case version.NotSent:
-		return "warning: the broker runs an older sealtap that does not send its version, and this machine " +
-			"runs sealtap " + own + "; to update the broker, follow section 13 of docs/setup.md"
+		return "warning: the broker sent no valid version, so it may run nodkey 0.1, a very old sealtap, and this " +
+			"machine runs sealtap " + own + `; to update the broker, follow docs/setup.md section 13, "From nodkey to sealtap"`
 	case version.OtherOlder:
-		return "warning: the broker runs sealtap " + broker + ", which is older than sealtap " + own +
-			` on this machine; to update the broker, run "sealtap update" as root on the broker host`
+		text := "warning: the broker runs " + version.Name(broker) + " " + broker + ", which is older than sealtap " +
+			own + " on this machine; "
+		if version.IsNodkey(broker) {
+			return text + version.FromNodkey
+		}
+		return text + `to update the broker, run "sealtap update" as root on the broker host`
 	case version.OtherNewer:
 		return "warning: this machine runs sealtap " + own + ", which is older than sealtap " + broker +
 			` on the broker; to update this machine, run "sealtap update" as root (docs/setup.md section 2)`

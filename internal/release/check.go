@@ -160,6 +160,12 @@ func (c *Check) security(ctx context.Context, fixes []version.Release, ids []str
 	return every
 }
 
+// oldMachines is the part of a notice about the agent machines that still
+// run nodkey, up to 0.15.x: they have no sealtap update. It goes away with
+// the old names (the list in internal/client/oldnames.go).
+const oldMachines = `A machine that still runs nodkey, the old name of sealtap, has no sealtap update: ` +
+	`install sealtap there as docs/setup.md section 13, "From nodkey to sealtap", says.`
+
 // securityText returns the text of the notice about the security releases
 // fixes, for a broker that runs own. It holds fixed text, release
 // versions, GHSA IDs in their strict form (at most 3), and the link made
@@ -174,7 +180,7 @@ func securityText(fixes []version.Release, ids []string, own version.Release) st
 		" This flag comes from GitHub's answer and is not checked: read the checked notes with " +
 		"sealtap update --notes. To update the broker, run as root on the broker host: sealtap update. " +
 		"Then restart it: systemctl restart sealtap. The restart ends the grants of an Approve tap; standing and scheduled grants come back. Update the agent machines " +
-		"too: run sealtap update as root. This notice comes again each day until the broker runs sealtap " +
+		"too: run sealtap update as root. " + oldMachines + " This notice comes again each day until the broker runs sealtap " +
 		newest.String() + " or newer. Release notes: " + PageURL(newest)
 }
 
@@ -186,7 +192,7 @@ func noticeText(newest, own version.Release) string {
 	return "A newer release is out: sealtap " + newest.String() + ". The broker runs sealtap " + own.String() +
 		". To update the broker, run as root on the broker host: sealtap update. Then restart it: " +
 		"systemctl restart sealtap. The restart ends the grants of an Approve tap; standing and scheduled grants come back. Update the agent machines too: " +
-		"run sealtap update as root. What is new: sealtap update --notes. Release notes: " + PageURL(newest)
+		"run sealtap update as root. " + oldMachines + " What is new: sealtap update --notes. Release notes: " + PageURL(newest)
 }
 
 // sleep waits for d, or until ctx ends. A ctx that has ended returns at

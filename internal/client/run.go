@@ -72,17 +72,22 @@ environment variable VAR. sealtap never prints a value.
                      it runs COMMAND, and never prints it. If FILE cannot be
                      saved, COMMAND does not run (exit 77).
   --reason TEXT      why COMMAND needs the secrets. Without it, the reason
-                     is the environment variable SEALTAP_REASON.
+                     is the environment variable SEALTAP_REASON, or its
+                     old name NODKEY_REASON.
   --mask             mask the output also when stdout and stderr are both
                      a terminal (see below).
   --no-mask          do not mask: COMMAND replaces sealtap, and its output
                      is not checked.
   --config FILE      the client config, an absolute path. Without it, the
                      config is the file in the environment variable
-                     SEALTAP_CONFIG, or else ~/.config/sealtap/client.toml.
-                     When --config or SEALTAP_CONFIG chose the config,
-                     COMMAND gets SEALTAP_CONFIG with its path, so a sealtap
-                     call in COMMAND uses the same broker.
+                     SEALTAP_CONFIG (or its old name NODKEY_CONFIG), or
+                     else ~/.config/sealtap/client.toml, or the same file
+                     in the old folder ~/.config/nodkey. When --config or a
+                     variable chose the config, COMMAND gets its path in
+                     NODKEY_CONFIG, so a sealtap call in COMMAND uses the
+                     same broker. COMMAND gets the reason of the environment
+                     in NODKEY_REASON. It never gets them under the new
+                     names, which would win over a value that COMMAND sets.
 
 By default, sealtap replaces each value in the stdout and stderr of COMMAND
 with ***. COMMAND then runs as a child of sealtap, and its stdout and stderr
@@ -131,7 +136,7 @@ func Run(args []string, stderr io.Writer, version string) int {
 // RunWithConfig is Run with the client config at path, in place of
 // ConfigPath. sealtap try run uses it with the config of the trial, so it
 // never reads ~/.config/sealtap/client.toml. It refuses --config and does
-// not read SEALTAP_CONFIG.
+// not read SEALTAP_CONFIG or NODKEY_CONFIG.
 func RunWithConfig(args []string, stderr io.Writer, version, path string) int {
 	r := runner{load: Load, configPath: func() (string, error) { return path, nil }, environ: os.Environ,
 		exec: syscall.Exec, notDumpable: notDumpable, masked: runMasked, terminal: onTerminal,
@@ -212,7 +217,7 @@ func (r runner) run(ctx context.Context, args []string, w io.Writer, beforeExec 
 	env := r.environ()
 	reason := o.reason
 	if !o.reasonSet {
-		reason = lookupEnv(env, reasonVar)
+		reason = envReason(func(name string) string { return lookupEnv(env, name) })
 	}
 	dir, err := os.Getwd()
 	if err != nil {
@@ -242,11 +247,12 @@ func (r runner) run(ctx context.Context, args []string, w io.Writer, beforeExec 
 	if err != nil {
 		return fail(stderr, exitUnavailable, err.Error())
 	}
-	b, err := loadChosen(r.load, choice)
+	warn := func(text string) { warnLine(stderr, text) }
+	b, err := loadChosen(r.load, choice, warn)
 	if err != nil {
 		return fail(stderr, exitUnavailable, err.Error())
 	}
-	b.warnVersions(r.version, func(text string) { warnLine(stderr, text) })
+	b.warnVersions(r.version, warn)
 	// From here on, sealtap may hold values. So it writes no core dump, and
 	// other processes of the user cannot read its memory. execve makes the
 	// command dumpable again (DESIGN.md section 16).
@@ -281,16 +287,17 @@ func (r runner) run(ctx context.Context, args []string, w io.Writer, beforeExec 
 		}
 		return fail(stderr, exitUnavailable, err.Error())
 	}
-	envv, err := commandEnv(env, o.secrets, ans, files)
+	envv, err := commandEnv(passReason(env), o.secrets, ans, files)
 	switch {
 	case err != nil:
 	case r.fixedConfig:
 		// sealtap try run: nothing chose a config, so the command gets
-		// no SEALTAP_CONFIG from the environment either.
-		envv = dropEnv(envv, ConfigVar)
+		// no SEALTAP_CONFIG from the environment either, under no name.
+		envv = dropEnv(dropEnv(envv, ConfigVar), OldConfigVar)
 	case choice.Source != FromDefault:
-		// A sealtap call inside the command talks to the same broker.
-		envv = setEnv(envv, ConfigVar, choice.Path)
+		// A sealtap or an old nodkey call inside the command talks to the
+		// same broker, but a config that the command sets for it wins.
+		envv = passConfig(envv, choice.Path)
 	}
 	// The output is masked by default; on a terminal, the command owns it.
 	mask := o.mask || (!o.noMask && !r.terminal())

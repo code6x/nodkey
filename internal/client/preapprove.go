@@ -73,15 +73,17 @@ planned.
                   --weekly and --grant-token.
   --url URL       the https page of the login, with --login
   --reason TEXT   why the grant is needed. Without it, the reason is the
-                  environment variable SEALTAP_REASON.
+                  environment variable SEALTAP_REASON, or its old name
+                  NODKEY_REASON.
   --cancel ID     end a grant of this machine now, without a tap; ID is
                   what sealtap preapprove printed on its standard output
   --config FILE   the client config, an absolute path. Without it, the
                   config is the file in the environment variable
-                  SEALTAP_CONFIG, or else ~/.config/sealtap/client.toml. A
-                  grant is for the broker of this config: the command that
-                  uses it must use the same config, also the
-                  agent-browser plugin (its --config).
+                  SEALTAP_CONFIG (or its old name NODKEY_CONFIG), or else
+                  ~/.config/sealtap/client.toml, or the same file in the
+                  old folder ~/.config/nodkey. A grant is for the broker
+                  of this config: the command that uses it must use the
+                  same config, also the agent-browser plugin (its --config).
 
 After an approval, the ID of the grant is printed on standard output. For a
 standing grant, sealtap run --grant-token FILE uses the token, or for a
@@ -156,7 +158,7 @@ func (g granter) runPreapprove(ctx context.Context, args []string, stdout, w io.
 	}
 	reason := o.reason
 	if !o.reasonSet {
-		reason = lookupEnv(g.environ(), reasonVar)
+		reason = envReason(g.getenv)
 	}
 	if o.windows != nil {
 		// Fail before the tap, not after: the token would have no place.
@@ -171,16 +173,16 @@ func (g granter) runPreapprove(ctx context.Context, args []string, stdout, w io.
 	if err != nil {
 		return fail(stderr, exitUsage, err.Error())
 	}
-	choice, err := ChooseConfig(o.config, func(name string) string { return lookupEnv(g.environ(), name) },
-		g.configPath)
+	choice, err := ChooseConfig(o.config, g.getenv, g.configPath)
 	if err != nil {
 		return fail(stderr, exitUnavailable, err.Error())
 	}
-	b, err := loadChosen(g.load, choice)
+	warn := func(text string) { warnLine(stderr, text) }
+	b, err := loadChosen(g.load, choice, warn)
 	if err != nil {
 		return fail(stderr, exitUnavailable, err.Error())
 	}
-	b.warnVersions(g.version, func(text string) { warnLine(stderr, text) })
+	b.warnVersions(g.version, warn)
 	if o.cancel != "" {
 		ans, err := Post[api.PreapproveCancelAnswer](ctx, b, path, body, nil)
 		if err != nil {

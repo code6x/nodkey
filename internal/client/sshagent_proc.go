@@ -13,11 +13,12 @@ import (
 
 // The claimed context of an SSH login (DESIGN.md section 6, step 5): the
 // command lines of the ssh process and of at most 3 of its parents, and
-// SEALTAP_REASON from the environment of ssh. sealtap ssh-agent reads them
-// from /proc, for the process that connected to the agent (SO_PEERCRED).
-// They are claims: the agent machine can write anything there, and a
-// process ID can be used again by a new process. The broker shows them
-// under the "claimed by the agent" line, after it masked them.
+// SEALTAP_REASON, or its old name NODKEY_REASON, from the environment of
+// ssh. sealtap ssh-agent reads them from /proc, for the process that
+// connected to the agent (SO_PEERCRED). They are claims: the agent machine
+// can write anything there, and a process ID can be used again by a new
+// process. The broker shows them under the "claimed by the agent" line,
+// after it masked them.
 
 // procDir is where Linux shows its processes.
 const procDir = "/proc"
@@ -52,7 +53,7 @@ type procFS struct {
 
 // claimedContext returns the claimed context of a sign request from the
 // process pid: the command lines of pid and of at most maxParents of its
-// parents, pid first, and SEALTAP_REASON from the environment of pid. It
+// parents, pid first, and the reason from the environment of pid. It
 // returns nothing when pid is 0 (not known, such as a process in another
 // PID namespace) or its command line cannot be read. The chain of parents
 // stops at the first one that cannot be read, has no command line, such
@@ -206,17 +207,22 @@ func (pr *process) parent() (int, bool) {
 	return ppid, true
 }
 
-// reason returns SEALTAP_REASON from the environment of the process, from
+// reason returns the reason from the environment of the process, as
+// envReason: SEALTAP_REASON, or its old name NODKEY_REASON when the first
+// is not set or empty.
+func (pr *process) reason() string { return envReason(pr.env) }
+
+// env returns the variable name from the environment of the process, from
 // /proc/PID/environ, as claimedText makes it: "" when it is not set or
 // cannot be read, and "[hidden: too long]" when it is longer than
 // api.MaxText bytes.
-func (pr *process) reason() string {
+func (pr *process) env(name string) string {
 	f, err := pr.dir.Open("environ")
 	if err != nil {
 		return ""
 	}
 	defer func() { _ = f.Close() }()
-	value, found, long := envValue(io.LimitReader(f, maxEnviron), reasonVar, api.MaxText)
+	value, found, long := envValue(io.LimitReader(f, maxEnviron), name, api.MaxText)
 	switch {
 	case !found:
 		return ""

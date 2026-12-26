@@ -238,7 +238,7 @@ var (
 		"LC_",          // bash and perl print a locale that is not valid; ssh sends LC_ names to the server
 		"LD_",          // the dynamic loader prints LD_PRELOAD, LD_AUDIT and LD_DEBUG, and loads code
 		"NPM_CONFIG_",  // npm runs NPM_CONFIG_SCRIPT_SHELL, and makes or prints its other settings
-		"NODKEY_",      // the old name of sealtap: up to 0.15.x it reads NODKEY_CONFIG and NODKEY_REASON
+		"NODKEY_",      // the old name of sealtap: sealtap still reads NODKEY_CONFIG and NODKEY_REASON, and a nodkey does too
 		"SEALTAP_",     // sealtap itself: a nested call reads SEALTAP_CONFIG and SEALTAP_REASON, and prints them in errors
 		"RESOLV_",      // the glibc resolver prints a RESOLV_MULTI or RESOLV_REORDER that is not valid
 		"TF_CLI_ARGS_", // terraform adds TF_CLI_ARGS_plan and the like to the options of one command

@@ -214,6 +214,78 @@ func TestClientFails(t *testing.T) {
 	}
 }
 
+// TestClientOldSocket: the default socket of the old name, nodkey, is OK,
+// and the detail names the new path.
+func TestClientOldSocket(t *testing.T) {
+	env := goodClient(t)
+	env.Getenv = func(k string) string {
+		return map[string]string{"SSH_AUTH_SOCK": "/run/user/1000/nodkey/agent.sock", "XDG_RUNTIME_DIR": "/run/user/1000"}[k]
+	}
+	res := result(t, Run(ClientChecks(t.Context(), env)), "ssh agent")
+	if res.Status != OK || !strings.HasPrefix(res.Detail, "the socket of nodkey, the old name of sealtap") ||
+		!strings.Contains(res.Detail, `set SSH_AUTH_SOCK to "/run/user/1000/sealtap/agent.sock"`) {
+		t.Errorf("ssh agent %+v", res)
+	}
+	// It must be a socket, as any other.
+	env.Lstat = func(string) (fs.FileInfo, error) { return nil, fs.ErrNotExist }
+	if res := result(t, Run(ClientChecks(t.Context(), env)), "ssh agent"); res.Status != Fail {
+		t.Errorf("no socket there: %+v", res)
+	}
+}
+
+// TestClientConfigNote: the config check shows the note about a config
+// that no command uses, when the config loads and when it does not.
+func TestClientConfigNote(t *testing.T) {
+	env := goodClient(t)
+	env.ConfigNote = "warning: two client configs"
+	res := result(t, Run(ClientChecks(t.Context(), env)), "config")
+	if res.Status != OK || res.Detail != env.ConfigPath+"; "+env.ConfigNote {
+		t.Errorf("config %+v", res)
+	}
+	env.Load = func(string) (Prober, error) { return nil, fs.ErrNotExist }
+	res = result(t, Run(ClientChecks(t.Context(), env)), "config")
+	if res.Status != Fail || !strings.HasSuffix(res.What, "; "+env.ConfigNote) {
+		t.Errorf("a config that does not load: %+v", res)
+	}
+}
+
+// TestClientUnusedConfig: the config check names a config in the old
+// folder that sealtap does not use, and that a nodkey which still runs on
+// this machine uses it. It gives the advice to remove it only when the
+// config in the new folder loads: until then, the old one may be the only
+// good one.
+func TestClientUnusedConfig(t *testing.T) {
+	const old = "/home/agent/.config/nodkey/client.toml"
+	const what = `; sealtap does not use "` + old + `", the config in the old folder, but a nodkey that still runs on this machine does`
+	env := goodClient(t)
+	env.UnusedConfig = old
+	res := result(t, Run(ClientChecks(t.Context(), env)), "config")
+	if res.Status != OK || res.Detail != env.ConfigPath+what+"; when none runs here any more, remove it, or move what you need out of it" {
+		t.Errorf("config %+v", res)
+	}
+	for _, err := range []error{fs.ErrNotExist, errors.New("config x: broker_pin: is missing")} {
+		env.Load = func(string) (Prober, error) { return nil, err }
+		res = result(t, Run(ClientChecks(t.Context(), env)), "config")
+		if res.Status != Fail || !strings.HasSuffix(res.What, what) || strings.Contains(res.What+res.Fix, "remove") {
+			t.Errorf("a config that does not load: %+v", res)
+		}
+	}
+}
+
+// TestClientVersionFixKnowsNodkey: a side that runs nodkey has no sealtap
+// update, so the fix for two versions says what to do there too.
+func TestClientVersionFixKnowsNodkey(t *testing.T) {
+	env := goodClient(t)
+	env.Load = func(string) (Prober, error) {
+		return fakeProber{warnings: []string{"warning: the broker runs nodkey 0.15.0, which is older"}}, nil
+	}
+	res := result(t, Run(ClientChecks(t.Context(), env)), "broker version")
+	if res.Status != Fail || !strings.Contains(res.Fix, "a side that runs nodkey, the old name of sealtap, has no sealtap update") ||
+		!strings.Contains(res.Fix, `docs/setup.md section 13, "From nodkey to sealtap"`) {
+		t.Errorf("broker version %+v", res)
+	}
+}
+
 func TestClientOtherSocket(t *testing.T) {
 	env := goodClient(t)
 	env.Getenv = func(k string) string { return map[string]string{"SSH_AUTH_SOCK": "/tmp/agent.sock"}[k] }

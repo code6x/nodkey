@@ -116,7 +116,9 @@ socket:
 
   --socket PATH  the socket. The default is $XDG_RUNTIME_DIR/sealtap/agent.sock.
                  Its directory must have mode 0700; sealtap makes it if it is
-                 missing.
+                 missing. Without --socket, the agent also listens on the
+                 old default, $XDG_RUNTIME_DIR/nodkey/agent.sock, when no
+                 other agent uses it.
   --grant-token FILE
                  use the standing grant of this token file for each
                  login, and never ask for a tap (sealtap preapprove --key
@@ -125,15 +127,17 @@ socket:
                  login that the grant does not cover is denied.
   --config FILE  the client config, an absolute path. Without it, the
                  config is the file in the environment variable
-                 SEALTAP_CONFIG, or else ~/.config/sealtap/client.toml. For
-                 a second broker, run a second agent with its own
-                 --config and --socket.
+                 SEALTAP_CONFIG (or its old name NODKEY_CONFIG), or else
+                 ~/.config/sealtap/client.toml, or the same file in the
+                 old folder ~/.config/nodkey. For a second broker, run a
+                 second agent with its own --config and --socket.
 
-The message shows SEALTAP_REASON from the environment of ssh as the reason.
-The agent cannot add, remove or lock keys. sealtap ssh-agent runs until
-SIGINT or SIGTERM, and then removes the socket. It exits with 64 (wrong
-usage, or a token file that is not safe), 69 (the client config or the TLS
-key cannot be read) or 1 (the socket cannot be made).
+The message shows SEALTAP_REASON (or its old name NODKEY_REASON) from the
+environment of ssh as the reason. The agent cannot add, remove or lock
+keys. sealtap ssh-agent runs until SIGINT or SIGTERM, and then removes its
+sockets. It exits with 64 (wrong usage, or a token file that is not safe),
+69 (the client config or the TLS key cannot be read) or 1 (the socket
+cannot be made).
 `
 
 // SSHAgent runs sealtap ssh-agent with args, the arguments after
@@ -165,7 +169,7 @@ type agentRunner struct {
 	// configPath returns the path of the client config: ConfigPath.
 	configPath func() (string, error)
 	// getenv reads the agent's own environment, for XDG_RUNTIME_DIR and
-	// SEALTAP_CONFIG.
+	// SEALTAP_CONFIG or NODKEY_CONFIG.
 	getenv func(string) string
 	// checkDirs checks the directories on the way to the socket:
 	// config.CheckParentDirs.
@@ -213,7 +217,8 @@ func (r agentRunner) run(ctx context.Context, args []string, w io.Writer) int {
 		return exitOK
 	}
 	path, tokenFile, configFlag, err := parseAgentArgs(args)
-	if err == nil && path == "" {
+	isDefault := err == nil && path == ""
+	if isDefault {
 		path, err = defaultSocket(r.getenv)
 	}
 	if err == nil {
@@ -232,12 +237,14 @@ func (r agentRunner) run(ctx context.Context, args []string, w io.Writer) int {
 	if err != nil {
 		return fail(log, exitUnavailable, err.Error())
 	}
-	b, err := loadChosen(r.load, choice)
+	// At most one line about the config, and one for each version of the
+	// broker, so no budget.
+	warn := func(text string) { log.say("%s", text) }
+	b, err := loadChosen(r.load, choice, warn)
 	if err != nil {
 		return fail(log, exitUnavailable, err.Error())
 	}
-	// At most one line for each version of the broker, so no budget.
-	b.warnVersions(r.version, func(text string) { log.say("%s", text) })
+	b.warnVersions(r.version, warn)
 	self, err := currentUID()
 	if err != nil {
 		return fail(log, exitAgentFailed, err.Error())
@@ -255,11 +262,23 @@ func (r agentRunner) run(ctx context.Context, args []string, w io.Writer) int {
 		r.tune(a)
 	}
 	log.say("the SSH agent listens on %s; set SSH_AUTH_SOCK to this path for ssh", path)
+	var old *agentSocket
+	var more []*net.UnixListener
+	if isDefault {
+		// Only next to the default socket: an agent with --socket serves
+		// that one socket, such as the agent of a second broker.
+		if old = listenOld(ctx, oldSocket(path), path, self, r.checkDirs, log); old != nil {
+			more = append(more, old.ln)
+		}
+	}
 	if r.ready != nil {
 		r.ready(path)
 	}
-	a.serve(ctx, sock.ln)
+	a.serve(ctx, sock.ln, more...)
 	sock.close()
+	if old != nil {
+		old.close()
+	}
 	log.flush()
 	if code, ok := stoppedBySignal(ctx, log); ok {
 		return code
@@ -405,11 +424,30 @@ func newSSHAgent(b *Broker, log *agentLog, proc procFS, peer func(*net.UnixConn)
 		stopWait: stopWait}
 }
 
-// serve serves the connections to ln until ctx ends or ln fails. Then it
-// closes ln and every connection, and waits until each has ended. A
-// request to the broker that still runs then ends too: the connection to
-// the broker closes, so the broker cancels the request.
-func (a *sshAgent) serve(ctx context.Context, ln *net.UnixListener) {
+// serve serves the connections to ln, and to each of more in the same way,
+// until ctx ends or ln fails. Then it closes the listeners and every
+// connection, and waits until each has ended. A request to the broker that
+// still runs then ends too: the connection to the broker closes, so the
+// broker cancels the request.
+func (a *sshAgent) serve(ctx context.Context, ln *net.UnixListener, more ...*net.UnixListener) {
+	var others sync.WaitGroup
+	for _, l := range more {
+		others.Go(func() { a.accept(ctx, l) })
+	}
+	a.accept(ctx, ln)
+	for _, l := range more {
+		_ = l.Close()
+	}
+	others.Wait()
+	a.closeAll()
+	a.waitConns()
+}
+
+// accept serves the connections to ln, each in a goroutine of its own,
+// until ctx ends or ln fails or is closed. All listeners share the limit
+// of the connections (track). When it returns, ln is closed or does not
+// work.
+func (a *sshAgent) accept(ctx context.Context, ln *net.UnixListener) {
 	stop := context.AfterFunc(ctx, func() { _ = ln.Close() })
 	defer stop()
 	var backoff time.Duration
@@ -440,8 +478,6 @@ func (a *sshAgent) serve(ctx context.Context, ln *net.UnixListener) {
 			a.serveConn(ctx, c)
 		})
 	}
-	a.closeAll()
-	a.waitConns()
 }
 
 // waitConns waits until every connection has ended, but at most

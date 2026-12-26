@@ -15,6 +15,54 @@ From 2026-11-17 on, the release notes list such a change under
 ([docs/releasing.md](releasing.md#changes-in-behavior-for-callers)).
 Older releases listed it as a normal feature.
 
+## Updating from 0.15.0
+
+**What changed.** nodkey has the new name sealtap. The client knows the old
+names too, so your scripts keep working while you change them. When both
+the old and the new name are set, the new one wins:
+
+| old name | new name | how the old one works |
+|---|---|---|
+| the program `nodkey` | `sealtap` | It stays the old program until you run `sealtap setup move` as root. Then `nodkey` is a link to sealtap. |
+| `NODKEY_CONFIG`, `NODKEY_REASON` | `SEALTAP_CONFIG`, `SEALTAP_REASON` | They count when the new ones are not set or empty. If the two config variables name two files, a warning line on stderr says which one is used. |
+| `~/.config/nodkey/` | `~/.config/sealtap/` | sealtap uses the old folder as long as the new one has no `client.toml`. This one stays for good. |
+| `$XDG_RUNTIME_DIR/nodkey/agent.sock` | `$XDG_RUNTIME_DIR/sealtap/agent.sock` | Without `--socket`, `sealtap ssh-agent` listens on both, and says so in one more line on stderr. |
+| `nodkey.list`, `nodkey.totp` | `sealtap.list`, `sealtap.totp` | The agent-browser plugin takes both. |
+
+Except for the folder, the old names go away in a later release, but not
+before 0.18.0. A section of this page will say when. From that release on,
+`sealtap run` gives its command the config and the reason under the new
+names, `SEALTAP_CONFIG` and `SEALTAP_REASON`, and no longer under the old
+ones.
+
+Some things have no old form. Each line of sealtap on stderr starts with
+`sealtap: ` in place of `nodkey: `, also the last line with the exit code.
+The exit codes are the same. The parent of a masked command has the process
+name `sealtap`, or `nodkey` when the caller started it by the link.
+
+`sealtap run` gives its command the config and the reason only under the
+old names, `NODKEY_CONFIG` and `NODKEY_REASON`, as nodkey did, also when you
+set the new ones. A `sealtap` and an old `nodkey` in the command both read
+them. And a value that a script in the command sets for its own call wins,
+under either name. When it sets `SEALTAP_CONFIG` to another file, that call
+prints the warning line about two configs.
+
+**Who is affected.** A program that reads the lines on stderr, or that checks
+the name of its parent. A script that removes `NODKEY_CONFIG` or
+`NODKEY_REASON` for a command: it must remove the new ones too, because
+they win. A command of `sealtap run` that itself reads `$SEALTAP_CONFIG` or
+`$SEALTAP_REASON`: they are not there, so it must read the old names too.
+Each host: `nodkey update` cannot install sealtap.
+
+**What to do.** Install sealtap on each host with the new `install.sh`
+([setup.md, "From nodkey to sealtap"](setup.md#from-nodkey-to-sealtap)).
+Then find the old names in your scripts, units and configs, and change
+them. To call sealtap with the default config, whatever is set:
+
+```sh
+env -u SEALTAP_CONFIG -u NODKEY_CONFIG sealtap doctor
+```
+
 ## Updating from 0.14.0 or older: more variable names are refused
 
 **What changed (#35, #371).** The broker and the client refuse more variable

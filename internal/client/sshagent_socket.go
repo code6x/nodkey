@@ -13,7 +13,9 @@ import (
 	"time"
 )
 
-// The socket of sealtap ssh-agent (DESIGN.md section 15). It is in a
+// The sockets of sealtap ssh-agent (DESIGN.md section 15): the one of
+// --socket, or the default one and the default one of the old name, nodkey
+// (listenOld). All of them follow the same rules. A socket is in a
 // directory with mode 0700, owned by the user that runs the agent, such
 // as $XDG_RUNTIME_DIR/sealtap; sealtap makes the directory when it is
 // missing. The socket has mode 0600. Every directory on the way passes
@@ -46,6 +48,44 @@ func defaultSocket(getenv func(string) string) (string, error) {
 		return "", errors.New("XDG_RUNTIME_DIR is not set, or not an absolute path; give the socket with --socket PATH")
 	}
 	return filepath.Join(dir, socketDirName, socketName), nil
+}
+
+// oldSocket returns the default socket of the old name, nodkey, for path,
+// the one of defaultSocket: $XDG_RUNTIME_DIR/nodkey/agent.sock.
+func oldSocket(path string) string {
+	return filepath.Join(filepath.Dir(filepath.Dir(path)), oldSocketDirName, socketName)
+}
+
+// socketInUse is the error of a path whose socket another program uses: it
+// holds the lock, or it serves the socket.
+type socketInUse struct{ text string }
+
+func (e *socketInUse) Error() string { return e.text }
+
+// listenOld makes the default socket of the old name at path, next to the
+// one at main, for an ssh whose SSH_AUTH_SOCK or IdentityAgent still has
+// the old path. It has every check of listenAgent. So a nodkey ssh-agent
+// that still runs keeps its socket. A failure never stops the agent: a
+// line says why, and listenOld returns nil.
+func listenOld(ctx context.Context, path, main string, self uint32, checkDirs func(string) error,
+	log *agentLog) *agentSocket {
+	s, err := listenAgent(ctx, path, self, checkDirs)
+	var inUse *socketInUse
+	switch {
+	case err == nil:
+		log.say("the SSH agent also listens on %s, the socket of nodkey, the old name of sealtap", path)
+		return s
+	case ctx.Err() != nil:
+		return nil // a signal came while the agent started
+	case errors.As(err, &inUse):
+		log.say("the SSH agent does not listen on %s, the socket of nodkey, the old name of sealtap: another "+
+			"program serves it, such as a nodkey ssh-agent that still runs, and it stays as it is; stop that "+
+			"program and restart sealtap ssh-agent, or set SSH_AUTH_SOCK to %s", path, main)
+	default:
+		log.say("the SSH agent does not listen on %s, the socket of nodkey, the old name of sealtap: %s; fix this "+
+			"and restart sealtap ssh-agent, or set SSH_AUTH_SOCK to %s", path, err.Error(), main)
+	}
+	return nil
 }
 
 // checkSocketPath checks the form of the socket's path: absolute, clean
@@ -212,8 +252,7 @@ func lockSocket(path string, self uint32) (*os.File, error) {
 	if err := lockFile(f); err != nil {
 		_ = f.Close()
 		if errors.Is(err, syscall.EWOULDBLOCK) {
-			return nil, fmt.Errorf("%s: another sealtap ssh-agent uses this socket; stop it, or give another --socket",
-				path)
+			return nil, &socketInUse{path + ": another sealtap ssh-agent uses this socket; stop it, or give another --socket"}
 		}
 		return nil, fmt.Errorf("cannot lock the socket: %w", err)
 	}
@@ -284,8 +323,8 @@ func removeStale(ctx context.Context, path string, self uint32) error {
 	c, err := (&net.Dialer{}).DialContext(dialCtx, "unix", path)
 	if err == nil {
 		_ = c.Close()
-		return fmt.Errorf("%s: another program serves this socket, such as another sealtap ssh-agent; stop it, "+
-			"or give another --socket", path)
+		return &socketInUse{path + ": another program serves this socket, such as another sealtap ssh-agent; stop it, " +
+			"or give another --socket"}
 	}
 	if !errors.Is(err, syscall.ECONNREFUSED) {
 		return fmt.Errorf("%s: cannot check the socket that is there: %w", path, err)

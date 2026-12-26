@@ -267,10 +267,10 @@ func TestPluginConfig(t *testing.T) {
 	}
 }
 
-// TestRunPassesTheConfigOn: the command that sealtap run starts gets
-// SEALTAP_CONFIG with the path of the config only when --config or
-// SEALTAP_CONFIG chose it. With the default file, its environment is as it
-// was.
+// TestRunPassesTheConfigOn: the command that sealtap run starts gets the
+// path of the config only when --config or SEALTAP_CONFIG chose it, in
+// NODKEY_CONFIG and never in SEALTAP_CONFIG (TestRunPassesTheOldNamesOn).
+// With the default file, its environment is as it was.
 func TestRunPassesTheConfigOn(t *testing.T) {
 	t.Parallel()
 	tb := newTestBroker(t)
@@ -280,7 +280,7 @@ func TestRunPassesTheConfigOn(t *testing.T) {
 		name  string
 		args  []string
 		env   []string
-		want  string // SEALTAP_CONFIG of the command; "" for none
+		want  string // NODKEY_CONFIG of the command; "" for none
 		fixed bool   // sealtap try run
 	}{
 		{"try run", nil, []string{"HOME=/home/dev", "SEALTAP_CONFIG=/etc/team.toml"}, "", true},
@@ -303,8 +303,11 @@ func TestRunPassesTheConfigOn(t *testing.T) {
 		}
 		var got []string
 		for _, kv := range calls[0].envv {
-			if v, ok := strings.CutPrefix(kv, ConfigVar+"="); ok {
+			if v, ok := strings.CutPrefix(kv, OldConfigVar+"="); ok {
 				got = append(got, v)
+			}
+			if strings.HasPrefix(kv, ConfigVar+"=") {
+				t.Errorf("%s: the command got SEALTAP_CONFIG", c.name)
 			}
 		}
 		want := []string{c.want}
@@ -312,7 +315,7 @@ func TestRunPassesTheConfigOn(t *testing.T) {
 			want = nil
 		}
 		if !slices.Equal(got, want) {
-			t.Errorf("%s: the command got SEALTAP_CONFIG %q, want %q", c.name, got, want)
+			t.Errorf("%s: the command got NODKEY_CONFIG %q, want %q", c.name, got, want)
 		}
 		if c.want != "" && !slices.Equal(loaded, want) {
 			t.Errorf("%s: loaded %q", c.name, loaded)

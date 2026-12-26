@@ -1,6 +1,8 @@
 package config
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -142,6 +144,34 @@ func TestLoadClientMissingFile(t *testing.T) {
 	path := filepath.Join(privateTempDir(t), "client.toml")
 	_, err := LoadClient(path)
 	checkError(t, err, "config: lstat "+path+": no such file or directory; make the client config as in docs/setup.md, section 11 \"A client on the agent machine\"", "")
+}
+
+// TestLoadClientBrokenLink: when the path goes through a link that leads
+// nowhere, the error names the path that was asked for, and not only the
+// place where the link leads. A folder that is not there is no link.
+func TestLoadClientBrokenLink(t *testing.T) {
+	dir := privateTempDir(t)
+	link := filepath.Join(dir, "sealtap")
+	if err := os.Symlink("missing", link); err != nil {
+		t.Fatal(err)
+	}
+	broken := ": a link in this path leads to " + dir + "/missing, which is not there; correct the link " +
+		"(docs/setup.md, section 11 \"A client on the agent machine\")"
+	missing := "config: lstat " + dir + "/no: no such file or directory; make the client config as in docs/setup.md, " +
+		"section 11 \"A client on the agent machine\""
+	for _, c := range []struct {
+		path, want string
+		notExist   bool
+	}{
+		{filepath.Join(link, "client.toml"), "config " + link + "/client.toml" + broken, false},
+		{link, "config " + link + broken, false},
+		{filepath.Join(dir, "no", "client.toml"), missing, true},
+		{dir + "/./no//client.toml", missing, true},
+	} {
+		if _, err := LoadClient(c.path); err == nil || err.Error() != c.want || errors.Is(err, fs.ErrNotExist) != c.notExist {
+			t.Errorf("%s: %v\nwant %s", c.path, err, c.want)
+		}
+	}
 }
 
 // TestLoadClientChecksTheFile: the client config is read as the broker

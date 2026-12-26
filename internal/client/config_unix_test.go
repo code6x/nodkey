@@ -33,16 +33,21 @@ func TestChosenConfigFileChecks(t *testing.T) {
 		{writable, "the client config %q (from %s) cannot be used", "group or others can write"},
 	} {
 		for _, src := range []ConfigSource{FromFlag, FromVar} {
-			_, err := loadChosen(Load, ConfigChoice{Path: c.path, Source: src})
+			_, err := loadChosen(Load, ConfigChoice{Path: c.path, Source: src}, noWarning(t))
 			if err == nil || !strings.HasPrefix(err.Error(), fmt.Sprintf(c.first, c.path, src)) ||
 				!strings.Contains(err.Error(), c.want) {
 				t.Errorf("%s from %v: %v", c.path, src, err)
 			}
 		}
 	}
-	if _, err := loadChosen(Load, ConfigChoice{Path: missing}); err == nil || strings.Contains(err.Error(), "(from ") {
+	if _, err := loadChosen(Load, ConfigChoice{Path: missing}, noWarning(t)); err == nil || strings.Contains(err.Error(), "(from ") {
 		t.Errorf("the default file: %v", err)
 	}
+}
+
+// noWarning returns a warn that fails the test.
+func noWarning(t *testing.T) func(string) {
+	return func(text string) { t.Errorf("the warning %q, want none", text) }
 }
 
 // TestTwoBrokers: one machine, two brokers. Each client config has its

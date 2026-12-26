@@ -17,12 +17,17 @@ import (
 
 // The warnings of the tests below.
 const (
-	warnClientOlder = `sealtap: warning: this machine runs sealtap 0.1.0, which is older than sealtap 0.2.0 on the ` +
+	warnClientOlder = `sealtap: warning: this machine runs sealtap 0.16.0, which is older than sealtap 0.17.0 on the ` +
 		`broker; to update this machine, run "sealtap update" as root (docs/setup.md section 2)`
-	warnBrokerOlder = `sealtap: warning: the broker runs sealtap 0.1.0, which is older than sealtap 0.2.0 on this ` +
+	warnBrokerOlder = `sealtap: warning: the broker runs sealtap 0.16.0, which is older than sealtap 0.17.0 on this ` +
 		`machine; to update the broker, run "sealtap update" as root on the broker host`
-	warnNotSent = `sealtap: warning: the broker runs an older sealtap that does not send its version, and this ` +
-		`machine runs sealtap 0.2.0; to update the broker, follow section 13 of docs/setup.md`
+	warnNotSent = `sealtap: warning: the broker sent no valid version, so it may run nodkey 0.1, a very old sealtap, ` +
+		`and this machine runs sealtap 0.17.0; to update the broker, follow docs/setup.md section 13, ` +
+		`"From nodkey to sealtap"`
+	// A broker up to 0.15.x has the name nodkey, and no sealtap update.
+	warnBrokerNodkey = `sealtap: warning: the broker runs nodkey 0.15.0, which is older than sealtap 0.17.0 on this ` +
+		`machine; nodkey is the old name of sealtap, and "nodkey update" cannot install sealtap: install it there as ` +
+		`root with the new install.sh, as docs/setup.md section 13, "From nodkey to sealtap", says`
 )
 
 // withVersion wraps handler so that each answer has these values in the
@@ -74,24 +79,26 @@ func TestRunVersion(t *testing.T) {
 		status int      // the status of the answer
 		want   string   // the warning line, or ""
 	}{
-		{"the same version", "0.2.0", []string{"0.2.0"}, 200, ""},
-		{"an older client", "0.1.0", []string{"0.2.0"}, 200, warnClientOlder},
-		{"an older broker", "0.2.0", []string{"0.1.0"}, 200, warnBrokerOlder},
-		{"a broker without the header", "0.2.0", nil, 200, warnNotSent},
-		{"an older broker that denies", "0.2.0", []string{"0.1.0"}, 403, warnBrokerOlder},
-		{"a broker without the header that fails", "0.2.0", nil, 400, warnNotSent},
-		{"markup", "0.2.0", []string{"0.3.0<b>BAD</b>"}, 200, warnNotSent},
-		{"a space", "0.2.0", []string{"0.3.0 BAD"}, 200, warnNotSent},
-		{"too long", "0.2.0", []string{strings.Repeat("9", 65)}, 200, warnNotSent},
-		{"two headers", "0.2.0", []string{"0.1.0", "0.3.0"}, 200, warnNotSent},
-		{"an empty header", "0.2.0", []string{""}, 200, warnNotSent},
-		{"a client from the source", "dev", []string{"0.2.0"}, 200, ""},
+		{"the same version", "0.17.0", []string{"0.17.0"}, 200, ""},
+		{"an older client", "0.16.0", []string{"0.17.0"}, 200, warnClientOlder},
+		{"an older broker", "0.17.0", []string{"0.16.0"}, 200, warnBrokerOlder},
+		{"a nodkey broker", "0.17.0", []string{"0.15.0"}, 200, warnBrokerNodkey},
+		{"a nodkey broker that denies", "0.17.0", []string{"0.15.0"}, 403, warnBrokerNodkey},
+		{"a broker without the header", "0.17.0", nil, 200, warnNotSent},
+		{"an older broker that denies", "0.17.0", []string{"0.16.0"}, 403, warnBrokerOlder},
+		{"a broker without the header that fails", "0.17.0", nil, 400, warnNotSent},
+		{"markup", "0.17.0", []string{"0.18.0<b>BAD</b>"}, 200, warnNotSent},
+		{"a space", "0.17.0", []string{"0.18.0 BAD"}, 200, warnNotSent},
+		{"too long", "0.17.0", []string{strings.Repeat("9", 65)}, 200, warnNotSent},
+		{"two headers", "0.17.0", []string{"0.16.0", "0.18.0"}, 200, warnNotSent},
+		{"an empty header", "0.17.0", []string{""}, 200, warnNotSent},
+		{"a client from the source", "dev", []string{"0.17.0"}, 200, ""},
 		{"a client from the source, a broker without the header", "dev", nil, 200, ""},
 		{"a client without a version", "", nil, 200, ""},
-		{"a client with a version that is not valid", "0.1.0 beta", []string{"0.2.0"}, 200, ""},
-		{"a broker from the source", "0.2.0", []string{"dev"}, 200, ""},
-		{"a broker at a commit", "0.2.0", []string{"1a2b3c4"}, 200, ""},
-		{"a broker with a release candidate", "0.2.0", []string{"0.3.0-rc.1"}, 200, ""},
+		{"a client with a version that is not valid", "0.16.0 beta", []string{"0.17.0"}, 200, ""},
+		{"a broker from the source", "0.17.0", []string{"dev"}, 200, ""},
+		{"a broker at a commit", "0.17.0", []string{"1a2b3c4"}, 200, ""},
+		{"a broker with a release candidate", "0.17.0", []string{"0.18.0-rc.1"}, 200, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -142,15 +149,15 @@ func TestRunVersion(t *testing.T) {
 func TestPostSendsVersion(t *testing.T) {
 	t.Parallel()
 	for own, want := range map[string][]string{
-		"0.2.0":      {"0.2.0"},
-		"dev":        {"dev"},
-		"1a2b3c4":    {"1a2b3c4"},
-		"":           nil,
-		"0.2.0 beta": nil,
-		"0.2.0\nX":   nil,
-		"0.2.0<b>":   nil,
+		"0.17.0":      {"0.17.0"},
+		"dev":         {"dev"},
+		"1a2b3c4":     {"1a2b3c4"},
+		"":            nil,
+		"0.17.0 beta": nil,
+		"0.17.0\nX":   nil,
+		"0.17.0<b>":   nil,
 	} {
-		v := &withVersion{answer: []string{"0.2.0"}}
+		v := &withVersion{answer: []string{"0.17.0"}}
 		fb := newFakeBroker(t, v.wrap(answer(http.StatusOK, `{"keys":[]}`)))
 		fb.b.warnVersions(own, func(string) {})
 		for range 2 {
@@ -182,20 +189,20 @@ func TestSSHGrantVersion(t *testing.T) {
 		answer http.HandlerFunc
 		code   int
 	}{
-		{[]string{"0.1.0"}, answer(http.StatusOK, `{"minutes":15}`), exitOK},
-		{[]string{"0.1.0"}, answer(http.StatusForbidden, `{"error":"Forbidden"}`), exitDenied},
+		{[]string{"0.16.0"}, answer(http.StatusOK, `{"minutes":15}`), exitOK},
+		{[]string{"0.16.0"}, answer(http.StatusForbidden, `{"error":"Forbidden"}`), exitDenied},
 	} {
 		v := &withVersion{answer: tt.broker}
 		fb := newFakeBroker(t, v.wrap(tt.answer))
 		g := testGranter(fb.b, nil)
-		g.version = "0.2.0"
+		g.version = "0.17.0"
 		code, stderr := grantIn(t.Context(), g, grantArgs()...)
 		lines := linesOf(stderr)
 		if code != tt.code || len(lines) != 2 || lines[0] != warnBrokerOlder ||
 			!strings.HasSuffix(lines[1], "(exit "+strconv.Itoa(tt.code)+")") {
 			t.Errorf("exit code %d, stderr %q; want %d, the warning, and the last line", code, stderr, tt.code)
 		}
-		if got := v.requests(); len(got) != 1 || !slices.Equal(got[0], []string{"0.2.0"}) {
+		if got := v.requests(); len(got) != 1 || !slices.Equal(got[0], []string{"0.17.0"}) {
 			t.Errorf("the request had %q", got)
 		}
 	}
@@ -211,7 +218,7 @@ func TestSSHAgentVersion(t *testing.T) {
 	fb := newFakeBroker(t, v.wrap(answer(http.StatusOK, `{"keys":[]}`)))
 	xdg := shortTempDir(t)
 	r := testAgentRunner(fb.b, xdg)
-	r.version = "0.2.0"
+	r.version = "0.17.0"
 	ready := make(chan string, 1)
 	r.ready = func(p string) { ready <- p }
 	ctx, cancel := context.WithCancelCause(context.Background())
@@ -227,15 +234,15 @@ func TestSSHAgentVersion(t *testing.T) {
 	}
 	for _, values := range [][]string{
 		// An older broker: one line for both answers.
-		{"0.1.0"}, {"0.1.0"},
+		{"0.16.0"}, {"0.16.0"},
 		// A new version: one more line.
-		{"0.1.1"},
+		{"0.16.1"},
 		// No version: one line for all of them.
-		nil, nil, {"<b>BAD</b>"}, {"0.3.0", "0.3.1"},
+		nil, nil, {"<b>BAD</b>"}, {"0.18.0", "0.18.1"},
 		// Nothing to say, and versions with a line before.
-		{"0.2.0"}, {"dev"}, {"1a2b3c4"}, {"0.1.0"}, {"0.1.1"},
+		{"0.17.0"}, {"dev"}, {"1a2b3c4"}, {"0.16.0"}, {"0.16.1"},
 		// A newer broker.
-		{"0.3.0"},
+		{"0.18.0"},
 	} {
 		v.set(values...)
 		if _, err := listKeys(t, path); err != nil {
@@ -250,10 +257,11 @@ func TestSSHAgentVersion(t *testing.T) {
 	}
 	want := []string{
 		"sealtap: the SSH agent listens on " + path + "; set SSH_AUTH_SOCK to this path for ssh",
+		"sealtap: the SSH agent also listens on " + oldSocket(path) + ", the socket of nodkey, the old name of sealtap",
 		warnBrokerOlder,
-		strings.Replace(warnBrokerOlder, "0.1.0", "0.1.1", 1),
+		strings.Replace(warnBrokerOlder, "0.16.0", "0.16.1", 1),
 		warnNotSent,
-		`sealtap: warning: this machine runs sealtap 0.2.0, which is older than sealtap 0.3.0 on the broker; ` +
+		`sealtap: warning: this machine runs sealtap 0.17.0, which is older than sealtap 0.18.0 on the broker; ` +
 			`to update this machine, run "sealtap update" as root (docs/setup.md section 2)`,
 		"sealtap: stopped by SIGTERM (exit 143)",
 	}
@@ -264,8 +272,8 @@ func TestSSHAgentVersion(t *testing.T) {
 		t.Error("the agent shows a value of the header that is not a version")
 	}
 	for i, got := range v.requests() {
-		if !slices.Equal(got, []string{"0.2.0"}) {
-			t.Errorf("request %d had the version %q, want 0.2.0", i, got)
+		if !slices.Equal(got, []string{"0.17.0"}) {
+			t.Errorf("request %d had the version %q, want 0.17.0", i, got)
 		}
 	}
 }
@@ -290,10 +298,10 @@ func TestVersionWarningsAreBounded(t *testing.T) {
 // last line.
 func TestVersionWithTheRealBroker(t *testing.T) {
 	t.Parallel()
-	tb := newTestBrokerWith(t, "0.1.0")
+	tb := newTestBrokerWith(t, "0.16.0")
 	fx := &fakeExec{}
 	r := testRunner(tb.client(t), nil, fx)
-	r.version = "0.2.0"
+	r.version = "0.17.0"
 	tb.approver.Auto(audit.AnswerDeny)
 	code, stderr := runIn(t.Context(), r, "--secret", "GH_TOKEN=github-token", "--", self(t))
 	lines := linesOf(stderr)
@@ -303,9 +311,9 @@ func TestVersionWithTheRealBroker(t *testing.T) {
 	}
 }
 
-// warnSecurity is the line about the security release 0.3.1 for a client
-// on 0.3.0.
-const warnSecurity = "sealtap: SECURITY UPDATE: sealtap 0.3.1 fixes a security problem. This is sealtap 0.3.0. " +
+// warnSecurity is the line about the security release 0.18.1 for a client
+// on 0.18.0.
+const warnSecurity = "sealtap: SECURITY UPDATE: sealtap 0.18.1 fixes a security problem. This is sealtap 0.18.0. " +
 	"Ask the owner of the broker host to update this host: run sealtap update as root (docs/setup.md section 2)."
 
 // TestSecurityWarning: the client takes the header api.SecurityUpdateHeader
@@ -319,26 +327,26 @@ func TestSecurityWarning(t *testing.T) {
 		values []string
 		want   string
 	}{
-		{"0.3.0", []string{"0.3.1"}, "SECURITY UPDATE: sealtap 0.3.1 fixes a security problem. This is sealtap " +
-			"0.3.0. Ask the owner of the broker host to update this host: run sealtap update as root (docs/setup.md section 2)."},
-		{"0.3.0", []string{"1.0.0"}, "SECURITY UPDATE: sealtap 1.0.0 fixes a security problem. This is sealtap " +
-			"0.3.0. Ask the owner of the broker host to update this host: run sealtap update as root (docs/setup.md section 2)."},
-		{"0.3.0", []string{"0.3.0"}, ""},
-		{"0.3.0", []string{"0.2.9"}, ""},
-		{"0.3.0", []string{"0.3.1-rc1"}, ""},
-		{"0.3.0", []string{"v0.3.1"}, ""},
-		{"0.3.0", []string{"1.2"}, ""},
-		{"0.3.0", []string{"0.3.01"}, ""},
-		{"0.3.0", []string{" 0.3.1"}, ""},
-		{"0.3.0", []string{"0.3.1<b>BAD</b>"}, ""},
-		{"0.3.0", []string{"BAD"}, ""},
-		{"0.3.0", []string{""}, ""},
-		{"0.3.0", []string{"0.3." + strings.Repeat("9", 4096)}, ""},
-		{"0.3.0", []string{"0.3.1", "0.3.1"}, ""},
-		{"0.3.0", nil, ""},
-		{"dev", []string{"0.3.1"}, ""},
-		{"", []string{"0.3.1"}, ""},
-		{"1a2b3c4", []string{"0.3.1"}, ""},
+		{"0.18.0", []string{"0.18.1"}, "SECURITY UPDATE: sealtap 0.18.1 fixes a security problem. This is sealtap " +
+			"0.18.0. Ask the owner of the broker host to update this host: run sealtap update as root (docs/setup.md section 2)."},
+		{"0.18.0", []string{"1.0.0"}, "SECURITY UPDATE: sealtap 1.0.0 fixes a security problem. This is sealtap " +
+			"0.18.0. Ask the owner of the broker host to update this host: run sealtap update as root (docs/setup.md section 2)."},
+		{"0.18.0", []string{"0.18.0"}, ""},
+		{"0.18.0", []string{"0.17.9"}, ""},
+		{"0.18.0", []string{"0.18.1-rc1"}, ""},
+		{"0.18.0", []string{"v0.18.1"}, ""},
+		{"0.18.0", []string{"1.2"}, ""},
+		{"0.18.0", []string{"0.18.01"}, ""},
+		{"0.18.0", []string{" 0.18.1"}, ""},
+		{"0.18.0", []string{"0.18.1<b>BAD</b>"}, ""},
+		{"0.18.0", []string{"BAD"}, ""},
+		{"0.18.0", []string{""}, ""},
+		{"0.18.0", []string{"0.18." + strings.Repeat("9", 4096)}, ""},
+		{"0.18.0", []string{"0.18.1", "0.18.1"}, ""},
+		{"0.18.0", nil, ""},
+		{"dev", []string{"0.18.1"}, ""},
+		{"", []string{"0.18.1"}, ""},
+		{"1a2b3c4", []string{"0.18.1"}, ""},
 	} {
 		b := &Broker{}
 		var lines []string
@@ -364,12 +372,12 @@ func TestSecurityWarningOnce(t *testing.T) {
 	t.Parallel()
 	b := &Broker{}
 	var lines []string
-	b.warnVersions("0.3.0", func(text string) { lines = append(lines, text) })
-	for _, v := range []string{"0.3.1", "0.3.1", "0.3.2", "0.4.0"} {
-		b.versions.check(http.Header{api.VersionHeader: {"0.3.0"}, api.SecurityUpdateHeader: {v}})
+	b.warnVersions("0.18.0", func(text string) { lines = append(lines, text) })
+	for _, v := range []string{"0.18.1", "0.18.1", "0.18.2", "0.19.0"} {
+		b.versions.check(http.Header{api.VersionHeader: {"0.18.0"}, api.SecurityUpdateHeader: {v}})
 	}
-	if len(lines) != 1 || !strings.Contains(lines[0], "sealtap 0.3.1 fixes") {
-		t.Errorf("lines %q, want one about 0.3.1", lines)
+	if len(lines) != 1 || !strings.Contains(lines[0], "sealtap 0.18.1 fixes") {
+		t.Errorf("lines %q, want one about 0.18.1", lines)
 	}
 }
 
@@ -385,13 +393,13 @@ func TestRunSecurityWarning(t *testing.T) {
 		}
 		inner := answer(status, body)
 		fb := newFakeBroker(t, func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set(api.VersionHeader, "0.3.0")
-			w.Header().Set(api.SecurityUpdateHeader, "0.3.1")
+			w.Header().Set(api.VersionHeader, "0.18.0")
+			w.Header().Set(api.SecurityUpdateHeader, "0.18.1")
 			inner(w, r)
 		})
 		fx := &fakeExec{}
 		r := testRunner(fb.b, []string{"HOME=/home/dev"}, fx)
-		r.version = "0.3.0"
+		r.version = "0.18.0"
 		code, stderr := runIn(t.Context(), r, "--secret", "GH_TOKEN=github-token", "--", self(t))
 		lines := linesOf(stderr)
 		want := []string{warnSecurity}

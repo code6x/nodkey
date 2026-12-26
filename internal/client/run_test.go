@@ -84,7 +84,8 @@ func TestRunApproves(t *testing.T) {
 	if calls[0].path != cmd || !slices.Equal(calls[0].argv, []string{cmd, "release", "create", "v1.2.0"}) {
 		t.Errorf("started %q with %q", calls[0].path, calls[0].argv)
 	}
-	want := []string{"HOME=/home/dev", "PATH=/usr/bin", "SEALTAP_REASON=from the environment",
+	// The reason goes on under its old name (TestRunPassesTheOldNamesOn).
+	want := []string{"HOME=/home/dev", "PATH=/usr/bin", "NODKEY_REASON=from the environment",
 		"GH_TOKEN=" + tb.values["github-token"], "NPM_TOKEN=" + tb.values["npm-token"]}
 	if !slices.Equal(calls[0].envv, want) {
 		// The environment holds the values: show only the names.

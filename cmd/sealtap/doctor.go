@@ -39,8 +39,10 @@ it, and the docs section. It changes nothing, and reads no secret value.
 
   --config FILE  the client config, an absolute path. Without it, the
                  config is the file in the environment variable
-                 SEALTAP_CONFIG, or ~/.config/sealtap/client.toml. The
-                 config check says which one was used.
+                 SEALTAP_CONFIG (or its old name NODKEY_CONFIG), or else
+                 ~/.config/sealtap/client.toml, or the same file in the
+                 old folder ~/.config/nodkey. The config check says which
+                 one was used.
   --offline      do not ask GitHub for a newer release
   --json         print the result as JSON (DESIGN.md section 15)
 
@@ -54,7 +56,7 @@ the error lines of its last start from the journal; and whether an
 approver paused the broker. It never calls Telegram.
 
   --config FILE  the broker config. sealtap doctor broker never reads
-                 SEALTAP_CONFIG.
+                 SEALTAP_CONFIG or NODKEY_CONFIG.
 
 The exit code is 0 when every check passes, 1 otherwise, and 64 on
 wrong usage.
@@ -156,20 +158,28 @@ func realDoctorEnv(offline bool, configFlag string) doctor.ClientEnv {
 			return release.New(own).Lookup(ctx)
 		}
 	}
-	chooseDoctorConfig(&env, configFlag, os.Getenv, client.ConfigPath)
+	chooseDoctorConfig(&env, configFlag, os.Getenv, client.ConfigPath, client.UnusedConfig)
 	return env
 }
 
 // chooseDoctorConfig sets the client config of env, as the other client
-// commands choose it (client.ChooseConfig). When the home directory is
-// not known, ConfigPath stays "", and the config check says why.
+// commands choose it (client.ChooseConfig), and a config that is set or
+// there but that sealtap does not use: ConfigNote is about NODKEY_CONFIG
+// with another path than SEALTAP_CONFIG, and for the default file,
+// UnusedConfig is the path from unused, normally client.UnusedConfig. When
+// the home directory is not known, ConfigPath stays "", and the config
+// check says why.
 func chooseDoctorConfig(env *doctor.ClientEnv, configFlag string, getenv func(string) string,
-	defaultPath func() (string, error)) {
+	defaultPath func() (string, error), unused func() string) {
 	choice, err := client.ChooseConfig(configFlag, getenv, defaultPath)
 	switch {
 	case err == nil:
 		env.ConfigPath, env.ConfigFrom = choice.Path, choice.Source.String()
-	case configFlag != "" || getenv(client.ConfigVar) != "":
+		env.ConfigNote = choice.Warning()
+		if choice.Source == client.FromDefault {
+			env.UnusedConfig = unused()
+		}
+	case configFlag != "" || getenv(client.ConfigVar) != "" || getenv(client.OldConfigVar) != "":
 		env.ConfigErr = err
 	}
 }
