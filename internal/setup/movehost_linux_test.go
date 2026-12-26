@@ -2,31 +2,40 @@ package setup
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
 
+	"golang.org/x/crypto/ssh"
+
 	"sealtap.dev/sealtap/internal/audit"
 	"sealtap.dev/sealtap/internal/config"
 	"sealtap.dev/sealtap/internal/doctor"
+	"sealtap.dev/sealtap/internal/transport"
 )
 
 const (
-	unitsDir     = "/etc/systemd/system"
-	multiUser    = unitsDir + "/multi-user.target.wants"
-	brokerConfig = "listen = \"192.0.2.10:7743\"\n"
-	oldAuditLog  = oldState + "/audit.jsonl"
-	journalOf    = "journal of "
+	unitsDir    = "/etc/systemd/system"
+	multiUser   = unitsDir + "/multi-user.target.wants"
+	oldAuditLog = oldState + "/audit.jsonl"
+	journalOf   = "journal of "
 )
 
 // fakeUnit is what the fake systemd has loaded of a unit.
@@ -40,6 +49,7 @@ type fakeUnit struct {
 // fakeBroker is a running broker: its audit log is open, with the lock of
 // the real one.
 type fakeBroker struct {
+	config   string // the SHA-256 of the config that it has loaded
 	pid      int
 	unit     string
 	exe      string
@@ -56,20 +66,29 @@ type moveHost struct {
 	*fakeHost
 	loaded  map[string]fakeUnit
 	brokers map[string]*fakeBroker
-	loops   map[string]bool          // units that failed, and that Restart= starts again and again
-	journal map[string]*bytes.Buffer // the journal of each unit
-	order   []string                 // the lines of all units: "UNIT LINE"
-	procs   []Process                // other processes
-	pid     int
-	notUp   bool   // a started broker never gets ready
-	nft     string // the table inet nodkey
-	mounts  string
-	show    map[string]string // properties that systemctl show gets wrong
-	busy    bool              // usermod fails
-	after   func(what string) // each change of the move
-	onStop  func(unit string) // systemctl stop of a unit that runs
-	synced  []*disk           // what each sync wrote to the disk
-	changes []string          // the changes of the last during
+	loops   map[string]bool // units that failed, and that Restart= starts again and again
+	// How often it did so since the last start by a person or a program.
+	restarts map[string]int
+	journal  map[string]*bytes.Buffer // the journal of each unit
+	order    []string                 // the lines of all units: "UNIT LINE"
+	procs    []Process                // other processes
+	pid      int
+	notUp    bool   // a started broker never gets ready
+	nft      string // the table inet nodkey
+	mounts   string
+	show     map[string]string // properties that systemctl show gets wrong
+	busy     bool              // usermod fails
+	// The machine has no /etc/shadow and no /etc/gshadow.
+	noShadow bool
+	lockPID  string            // what is in the lock files of a usermod that was stopped
+	after    func(what string) // each change of the move
+	onStop   func(unit string) // systemctl stop of a unit that runs
+	synced   []*disk           // what each sync wrote to the disk
+	badDisk  string            // the folder with a disk that takes no change
+	badSync  int               // the number of the sync that fails, from 1
+	// The number of the call of a program that fails, from 1.
+	failCall int
+	changes  []string // the changes of the last during
 	// What a wrong status file has, if it is not "" or 0.
 	statusConfig, statusResult string
 	statusPID                  int
@@ -78,12 +97,104 @@ type moveHost struct {
 	// after it that we know (252, 257, 259) refuse it.
 	follows bool
 	stateOf uint32 // the user ID that systemd gave the state folder to
+	scratch string // a folder outside of the machine
+	version string // what systemctl --version prints
+	shown   int    // calls of systemctl show
 }
 
-// privateDir returns a new folder with no folder on the way that others can
-// write to: the audit log opens only there, and /tmp is not one.
-func privateDir(t *testing.T) string {
-	t.Helper()
+// brokerConfig is a config as docs/setup.md has it: it names files with the
+// old paths, credentials and a store with a program.
+var brokerConfig = sync.OnceValue(func() string {
+	_, pin, err := transport.NewKey()
+	if err != nil {
+		panic(err)
+	}
+	return `listen = "192.0.2.10:7743"
+tls_key = "${CREDENTIALS_DIRECTORY}/broker-tls-key"
+audit_log = "/var/lib/nodkey/audit.jsonl"
+known_hosts = "/etc/nodkey/known_hosts"
+
+[telegram]
+token_file = "${CREDENTIALS_DIRECTORY}/telegram-token"
+user_id = 123456789
+
+[client.laptop]
+pin = "` + pin.String() + `"
+
+[store.main]
+type = "bws"
+program = "/usr/local/bin/bws"
+token_file = "${CREDENTIALS_DIRECTORY}/bws-token"
+
+[secret.db]
+store = "main"
+id = "11111111-1111-4111-8111-111111111111"
+clients = ["laptop"]
+ask = "always"
+
+[key.deploy]
+file = "${CREDENTIALS_DIRECTORY}/ssh-deploy"
+hosts = ["web-1"]
+clients = ["laptop"]
+ask = "always"
+`
+})
+
+// knownHosts is the known_hosts of brokerConfig.
+var knownHosts = sync.OnceValue(func() string {
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		panic(err)
+	}
+	key, err := ssh.NewPublicKey(pub)
+	if err != nil {
+		panic(err)
+	}
+	return "web-1 " + string(ssh.MarshalAuthorizedKey(key))
+})
+
+// readConfig reads the config at p with the reader of the real broker. The
+// paths in it are those of this machine, so a file that it names is found
+// only through the folders and the links that are there now.
+func (m *moveHost) readConfig(p string) (*config.Broker, error) {
+	here := func(err error) error {
+		return errors.New(strings.ReplaceAll(strings.ReplaceAll(err.Error(), m.scratch+"/config", p), m.Root, ""))
+	}
+	data, err := config.ReadConfigFile(p)
+	if err != nil {
+		return nil, here(err)
+	}
+	text := strings.NewReplacer("${CREDENTIALS_DIRECTORY}", m.Root+m.Doctor.CredDir,
+		`"/etc/`, `"`+m.Root+`/etc/`, `"/var/`, `"`+m.Root+`/var/`, `"/usr/`, `"`+m.Root+`/usr/`, `"/run/`, `"`+m.Root+`/run/`).Replace(string(data))
+	if err := os.WriteFile(m.scratch+"/config", []byte(text), 0o600); err != nil {
+		return nil, err
+	}
+	cfg, err := config.ReadBroker(m.scratch + "/config")
+	if err != nil {
+		return nil, here(err)
+	}
+	sum := sha256.Sum256(data)
+	cfg.Path, cfg.Sum, cfg.AuditLog = p, hex.EncodeToString(sum[:]), strings.TrimPrefix(cfg.AuditLog, m.Root)
+	return cfg, nil
+}
+
+// checkFiles is the check of the real broker for the files of the config.
+func (m *moveHost) checkFiles(b *config.Broker, self uint32, skip func(string) bool) error {
+	cfg := *b
+	cfg.AuditLog = m.Root + b.AuditLog
+	err := cfg.CheckFilesAs(self, func(p string) bool { return skip(strings.TrimPrefix(p, m.Root)) })
+	if err != nil {
+		return errors.New(strings.ReplaceAll(err.Error(), m.Root, ""))
+	}
+	return nil
+}
+
+// testFolder makes the one folder of this test run, with no folder on the
+// way that others can write to: the audit log opens only there, and /tmp is
+// not one. t.Cleanup does not run for the other tests when one panics, or when
+// the run is killed. So a shell waits for the end of this process, and then
+// removes the folder.
+var testFolder = sync.OnceValues(func() (string, error) {
 	bases := []string{os.Getenv("XDG_RUNTIME_DIR")}
 	if d, err := os.UserCacheDir(); err == nil {
 		bases = append(bases, d)
@@ -96,16 +207,39 @@ func privateDir(t *testing.T) string {
 		if err != nil {
 			continue
 		}
-		t.Cleanup(func() { _ = os.RemoveAll(dir) }) //nolint:gosec // G703: the test's own new folder.
+		wait := exec.Command("sh", "-c", `trap "" HUP INT TERM; cat; rm -rf -- "$1"`, "sh", dir) //nolint:gosec // G204: the test's own new folder.
+		if untilTheEnd, err = wait.StdinPipe(); err == nil {
+			err = wait.Start()
+		}
+		if err != nil {
+			return "", errors.Join(err, os.Remove(dir))
+		}
 		if config.CheckParentDirs(dir+"/x") == nil {
-			return dir
+			return dir, nil
 		}
 	}
-	if os.Getenv("CI") != "" {
-		t.Fatalf("no folder passes the file checks of sealtap: tried %q", bases)
+	return "", fmt.Errorf("no folder passes the file checks of sealtap: tried %q", bases)
+})
+
+// untilTheEnd is what the shell of testFolder reads. A variable keeps it open.
+var untilTheEnd io.Closer
+
+// privateDir returns a new folder in testFolder.
+func privateDir(t *testing.T) string {
+	t.Helper()
+	all, err := testFolder()
+	if err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatal(err)
+		}
+		t.Skip(err)
 	}
-	t.Skipf("no folder passes the file checks of sealtap: tried %q", bases)
-	return ""
+	dir, err := os.MkdirTemp(all, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) }) //nolint:gosec // G703: the test's own new folder.
+	return dir
 }
 
 func newMoveHost(t *testing.T) *moveHost {
@@ -113,19 +247,16 @@ func newMoveHost(t *testing.T) *moveHost {
 	if os.Getuid() == 0 {
 		t.Skip("the fake broker's user must not be root")
 	}
-	m := &moveHost{fakeHost: newHostIn(t, privateDir(t)), loaded: map[string]fakeUnit{}, brokers: map[string]*fakeBroker{}, loops: map[string]bool{},
-		journal: map[string]*bytes.Buffer{}, pid: 1000, alone: true, show: map[string]string{}, mounts: "20 1 0:1 / / rw - ext4 /dev/sda1 rw\n"}
+	m := &moveHost{fakeHost: newHostIn(t, privateDir(t)), loaded: map[string]fakeUnit{}, brokers: map[string]*fakeBroker{}, loops: map[string]bool{}, restarts: map[string]int{},
+		scratch: privateDir(t), version: "systemd 257 (257.9-1)\n+PAM\n",
+		journal: map[string]*bytes.Buffer{}, pid: 1000, alone: true, lockPID: "4242", show: map[string]string{}, mounts: "20 1 0:1 / / rw - ext4 /dev/sda1 rw\n"}
 	h := m.Host
 	h.Version = "0.16.0"
 	uid, gid := strconv.Itoa(os.Getuid()), strconv.Itoa(os.Getgid())
 	h.Doctor.CredDir = "/run/credentials/" + doctor.Unit
-	h.Doctor.ReadConfig = func(p string) (*config.Broker, error) {
-		data, err := os.ReadFile(p) //nolint:gosec // G304: a file of the test.
-		if err != nil || !strings.HasPrefix(string(data), "listen") {
-			return nil, errors.New("line 1: made-up error")
-		}
-		return &config.Broker{AuditLog: oldAuditLog}, nil
-	}
+	h.Doctor.ReadConfig = m.readConfig
+	h.Doctor.CheckFiles = m.checkFiles
+	h.Doctor.SystemdVersion = func() (string, error) { return m.version, nil }
 	h.Doctor.ReadFile = func(p string) ([]byte, error) {
 		if p == "/proc/self/mountinfo" {
 			return []byte(m.mounts), nil
@@ -133,7 +264,7 @@ func newMoveHost(t *testing.T) *moveHost {
 		return nil, fs.ErrNotExist
 	}
 	h.Run = m.run
-	h.MoveEnv = MoveEnv{Journal: m.readJournal, Processes: m.processes, Sleep: func(time.Duration) { m.tick() }, Sync: func() { m.synced = append(m.synced, m.disk()) },
+	h.MoveEnv = MoveEnv{Journal: m.readJournal, Processes: m.processes, Sleep: func(time.Duration) { m.tick() },
 		Installed: func(p string) (string, error) {
 			data, err := os.ReadFile(p) //nolint:gosec // G304: a file of the test.
 			return string(data), err
@@ -143,13 +274,31 @@ func newMoveHost(t *testing.T) *moveHost {
 			m.after(what)
 		}
 	}
+	h.synced = func(dir string) error {
+		if dir == "/etc" {
+			m.badSync--
+		}
+		if dir == m.badDisk || dir == "/var/lib" && m.badSync == 0 {
+			return errors.New("input/output error")
+		}
+		if dir == "/etc" {
+			m.synced = append(m.synced, m.disk())
+		}
+		return nil
+	}
 	h.Doctor.ReadDir = nil
 	m.write(binaryPath, "sealtap 0.16.0\n", 0o755)
 	m.write(oldBinary, "nodkey 0.15.0\n", 0o755)
+	m.write("/usr/local/bin/bws", "bws\n", 0o755)
 	m.write("/etc/passwd", "root:x:0:0:root:/root:/bin/sh\nnodkey:x:"+uid+":"+gid+"::/var/lib/nodkey:/usr/sbin/nologin\n"+
 		"nodkeyx:x:4000:4000::/home/nodkeyx:/bin/sh\n", 0o644)
-	m.write("/etc/group", "root:x:0:\nnodkey:x:"+gid+":\n", 0o644)
-	m.write(oldConfig, brokerConfig, 0o644)
+	// The broker's user is in another group too, for its TPM2 chip.
+	m.write("/etc/group", "root:x:0:\ntss:x:4001:nodkey\nnodkey:x:"+gid+":\n", 0o644)
+	m.write("/etc/shadow", "root:*:20000:0:99999:7:::\nnodkey:!:20000::::::\nnodkeyx:!:20000::::::\n", 0o600)
+	m.write("/etc/.pwd.lock", "", 0o600)
+	m.write("/etc/gshadow", "root:*::\ntss:!::nodkey\nnodkey:!::\n", 0o600)
+	m.write(oldConfig, brokerConfig(), 0o644)
+	m.write(oldEtc+"/known_hosts", knownHosts(), 0o644)
 	m.write(oldEtc+"/credentials/broker-tls-key.cred", "sealed\n", 0o600)
 	m.write(oldState+"/stores/main/state", "store\n", 0o600)
 	m.write(oldUnitPath, oldStockUnit(t), 0o644)
@@ -248,16 +397,20 @@ func (m *moveHost) load(unit string) fakeUnit {
 	switch {
 	case err != nil:
 		return fakeUnit{state: "not-found"}
-	case fi.Mode()&fs.ModeSymlink != 0:
+	case m.isLink(path, "/dev/null"):
 		return fakeUnit{state: "masked"}
+	case !fi.Mode().IsRegular():
+		return fakeUnit{state: "error"}
 	}
 	u := fakeUnit{state: "loaded", path: path, text: m.read(path)}
-	for _, dir := range []string{unitsDir, "/run/systemd/system", "/usr/lib/systemd/system"} {
+	for _, dir := range []string{unitsDir, "/run/systemd/system", "/usr/local/lib/systemd/system", "/usr/lib/systemd/system"} {
 		for _, name := range []string{unit, "service"} {
 			files, _ := filepath.Glob(m.Root + dir + "/" + name + ".d/*.conf")
 			for _, f := range files {
-				u.dropIns = append(u.dropIns, strings.TrimPrefix(f, m.Root))
-				u.text += "\n" + m.read(strings.TrimPrefix(f, m.Root))
+				if data, err := os.ReadFile(f); err == nil { //nolint:gosec // G304: a file of the test.
+					u.dropIns = append(u.dropIns, strings.TrimPrefix(f, m.Root))
+					u.text += "\n" + string(data)
+				}
 			}
 		}
 	}
@@ -273,6 +426,7 @@ func (m *moveHost) reload() {
 // tick is one look of the move at a unit.
 func (m *moveHost) tick() {
 	for unit := range m.loops {
+		m.restarts[unit]++
 		_ = m.start(unit)
 	}
 	for unit, b := range m.brokers {
@@ -300,13 +454,9 @@ func (m *moveHost) kill(unit string) {
 
 // status writes the status file of a broker that is ready.
 func (m *moveHost) status(b *fakeBroker) {
-	config, err := os.ReadFile(m.Root + oldConfig)
-	if err != nil {
-		m.t.Fatal(err)
-	}
-	pid, result := b.pid, "started"
+	pid, result, config := b.pid, "started", b.config
 	if m.statusConfig != "" {
-		config = []byte(m.statusConfig)
+		config = m.statusConfig
 	}
 	if m.statusResult != "" {
 		result = m.statusResult
@@ -314,8 +464,7 @@ func (m *moveHost) status(b *fakeBroker) {
 	if m.statusPID != 0 {
 		pid = m.statusPID
 	}
-	sum := sha256.Sum256(config)
-	data, _ := json.Marshal(map[string]any{"pid": pid, "start": b.pid, "result": result, "config_sha256": hex.EncodeToString(sum[:])})
+	data, _ := json.Marshal(map[string]any{"pid": pid, "start": b.pid, "result": result, "config_sha256": config})
 	m.write(oldState+"/reload-status.json", string(data)+"\n", 0o600)
 }
 
@@ -325,6 +474,14 @@ func (m *moveHost) start(unit string) error {
 	if state := m.loaded[unit].state; state != "loaded" {
 		delete(m.loops, unit)
 		return errors.New("the unit is " + state)
+	}
+	const isLink = "\nConditionPathIsSymbolicLink=!"
+	if _, path, ok := strings.Cut(m.loaded[unit].text, isLink); ok {
+		path, _, _ = strings.Cut(path, "\n")
+		if fi, err := os.Lstat(m.Root + path); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
+			delete(m.loops, unit)
+			return nil // systemd skips the start, and calls it done
+		}
 	}
 	err := m.exec(unit)
 	if m.loops[unit] = true; err == nil {
@@ -350,8 +507,9 @@ func (m *moveHost) exec(unit string) error {
 		}
 	}
 	name := strings.TrimSuffix(unit, ".service")
-	user, found, err := m.passwd(name)
-	if err != nil || !found {
+	a, err := m.account(name)
+	user := a.user
+	if err != nil || !a.passwd {
 		return errors.New("no user " + name + ": exit code 217")
 	}
 	switch dir := "/var/lib/" + name; {
@@ -363,15 +521,33 @@ func (m *moveHost) exec(unit string) error {
 		return errors.New("StateDirectory= is a link: exit code 238")
 	}
 	m.stateOf = user.UID
-	if !m.exists("/etc/" + name + "/broker.toml") {
-		return errors.New("no config")
+	for _, s := range unitSettings(u.text) {
+		for word := range strings.FieldsSeq(s.value) {
+			switch s.key {
+			case "[Service] SupplementaryGroups":
+				if a, _ := m.account(word); !a.group {
+					return errors.New("no group " + word + ": exit code 216")
+				}
+			case "[Service] EnvironmentFile":
+				if word[0] != '-' && !m.exists(word) {
+					return errors.New("no environment file " + word)
+				}
+			}
+		}
+	}
+	cfg, err := m.readConfig(m.Root + "/etc/" + name + "/broker.toml")
+	if err == nil {
+		err = m.checkFiles(cfg, user.UID, func(p string) bool { return strings.HasPrefix(p, m.Doctor.CredDir+"/") })
+	}
+	if err != nil {
+		return err
 	}
 	exe, err := filepath.EvalSymlinks(m.Root + "/usr/local/bin/" + name)
 	if err != nil {
 		return err
 	}
 	exe = strings.TrimPrefix(exe, m.Root)
-	log, err := audit.Open(m.Root+oldAuditLog, audit.Options{Journal: journalWriter{m, unit}, Alert: func(audit.Recovery) {}})
+	log, err := audit.Open(m.Root+cfg.AuditLog, audit.Options{Journal: journalWriter{m, unit}, Alert: func(audit.Recovery) {}})
 	if err != nil {
 		return err // such as the lock of another broker
 	}
@@ -380,7 +556,7 @@ func (m *moveHost) exec(unit string) error {
 		return err
 	}
 	m.pid++
-	m.brokers[unit] = &fakeBroker{pid: m.pid, unit: unit, exe: exe, log: log, text: u.text, starting: 2}
+	m.brokers[unit] = &fakeBroker{pid: m.pid, unit: unit, exe: exe, log: log, text: u.text, starting: 2, config: cfg.Sum}
 	return nil
 }
 
@@ -403,6 +579,7 @@ func (m *moveHost) reboot() {
 	for _, unit := range []string{oldUnit, doctor.Unit} {
 		m.kill(unit)
 	}
+	m.procs = nil
 	m.reload()
 	for _, unit := range []string{oldUnit, doctor.Unit} {
 		if m.enabled(unit) {
@@ -416,6 +593,9 @@ func (m *moveHost) reboot() {
 func (m *moveHost) run(name string, args []string, in []byte) ([]byte, error) {
 	call := name + " " + strings.Join(args, " ")
 	m.calls = append(m.calls, call)
+	if m.failCall--; m.failCall == 0 {
+		return nil, errors.New("failed")
+	}
 	if m.fail[name+" "+args[0]] {
 		return nil, errors.New("failed")
 	}
@@ -443,6 +623,7 @@ func (m *moveHost) run(name string, args []string, in []byte) ([]byte, error) {
 		}
 		return nil, nil
 	case "systemctl start":
+		m.restarts[unit] = 0
 		if err := m.start(unit); err != nil && !m.loops[unit] {
 			return nil, err
 		}
@@ -458,22 +639,30 @@ func (m *moveHost) run(name string, args []string, in []byte) ([]byte, error) {
 			m.remove(alias)
 			m.link(unitsDir+"/"+unit, alias)
 		}
+		m.reload()
 		return nil, nil
 	case "systemctl disable":
 		m.remove(multiUser + "/" + unit)
 		for _, alias := range m.aliases(unit) {
 			m.remove(alias)
 		}
+		for _, ext := range []string{"wants", "requires", "upholds"} { // also those of systemctl add-wants
+			links, _ := filepath.Glob(m.Root + unitsDir + "/*." + ext + "/" + unit)
+			for _, path := range links {
+				m.remove(strings.TrimPrefix(path, m.Root))
+			}
+		}
+		m.reload()
 		return nil, nil
 	case "usermod --login":
 		if len(args) != 5 || args[2] != "--home" || m.busy {
 			return nil, errors.New("wrong arguments")
 		}
 		m.holdsLock(name)
-		return nil, m.account("/etc/passwd", args[4], func(f []string) { f[0], f[5] = args[1], args[3] })
+		return nil, m.rename4("usermod", args[4], args[1], args[3])
 	case "groupmod --new-name":
 		m.holdsLock(name)
-		return nil, m.account("/etc/group", args[2], func(f []string) { f[0] = args[1] })
+		return nil, m.rename4("groupmod", args[2], args[1], "")
 	}
 	return nil, errors.New("no such program: " + call)
 }
@@ -511,21 +700,75 @@ func (m *moveHost) holdsLock(name string) {
 	m.t.Errorf("%s does not get the lock %s", name, lockPath)
 }
 
-func (m *moveHost) account(path, name string, change func(f []string)) error {
-	found := false
-	var out []string
-	for _, line := range strings.Split(strings.TrimSuffix(m.read(path), "\n"), "\n") {
-		f := strings.Split(line, ":")
-		if f[0] == name {
-			found = true
-			change(f)
+// rename4 is usermod --login or groupmod --new-name of the package shadow
+// (4.13 in Debian 12 and Ubuntu 24.04, 4.17 in Debian 13 and Ubuntu 26.04). It
+// takes the locks, writes one file after the other, and removes the locks.
+// Only the first file must have the name: a file without it stays as it is.
+// A test can stop it after each file: the locks stay then, and so do the
+// files that it did not write.
+func (m *moveHost) rename4(program, from, to, home string) error {
+	files := []string{"/etc/passwd", "/etc/shadow", "/etc/group", "/etc/gshadow"}
+	if m.noShadow {
+		files = []string{files[0], files[2]}
+	}
+	if program == "groupmod" {
+		files = files[len(files)/2:]
+	}
+	for _, f := range files {
+		if data, err := os.ReadFile(m.Root + f + ".lock"); err == nil { //nolint:gosec // G304: a file of the test.
+			all, _ := m.processes()
+			pid, err := strconv.Atoi(string(data))
+			if err != nil || slices.ContainsFunc(all, func(p Process) bool { return p.PID == pid }) {
+				return errors.New("cannot lock " + f)
+			}
 		}
-		out = append(out, strings.Join(f, ":"))
 	}
-	if !found {
-		return errors.New("no such name")
+	if !strings.Contains("\n"+m.read(files[0]), "\n"+from+":") {
+		return errors.New(from + " does not exist")
 	}
-	m.write(path, strings.Join(out, "\n")+"\n", 0o644)
+	if strings.Contains("\n"+m.read(files[0]), "\n"+to+":") {
+		return errors.New(to + " exists")
+	}
+	for _, f := range files {
+		m.write(f+".lock", m.lockPID, 0o600)
+	}
+	for i, f := range files {
+		if m.fail[program+" "+f] {
+			for _, f := range files {
+				m.remove(f + ".lock")
+			}
+			return errors.New("failure while writing changes to " + f)
+		}
+		m.write(f+"-", m.read(f), 0o600)
+		m.remove(f + "-")
+		var out []string
+		for _, line := range strings.Split(strings.TrimSuffix(m.read(f), "\n"), "\n") {
+			w := strings.Split(line, ":")
+			members := w[len(w)-1]
+			switch {
+			case w[0] == from && (program == "groupmod" || i < len(files)/2):
+				if w[0] = to; i == 0 && program == "usermod" {
+					w[5] = home
+				}
+			case program == "usermod" && i >= len(files)/2:
+				list := strings.Split(members, ",")
+				if at := slices.Index(list, from); at >= 0 {
+					list[at] = to
+				}
+				w[len(w)-1] = strings.Join(list, ",")
+			}
+			out = append(out, strings.Join(w, ":"))
+		}
+		fi, err := os.Stat(m.Root + f)
+		if err != nil {
+			return err
+		}
+		m.write(f, strings.Join(out, "\n")+"\n", fi.Mode().Perm())
+		m.changed(program + " wrote " + f)
+	}
+	for _, f := range files {
+		m.remove(f + ".lock")
+	}
 	return nil
 }
 
@@ -533,6 +776,7 @@ func (m *moveHost) account(path, name string, change func(f []string)) error {
 // fake systemd has loaded.
 func (m *moveHost) showUnit(unit, properties string) []byte {
 	u := m.loaded[unit]
+	m.shown++
 	p := map[string]string{"LoadState": u.state, "ActiveState": "inactive", "MainPID": "0", "FragmentPath": u.path,
 		"DropInPaths": strings.Join(u.dropIns, " "), "NeedDaemonReload": "no", "UnitFileState": ""}
 	if u.state == "loaded" {
@@ -544,6 +788,7 @@ func (m *moveHost) showUnit(unit, properties string) []byte {
 	if disk := m.load(unit); disk.state != u.state || disk.text != u.text {
 		p["NeedDaemonReload"] = "yes"
 	}
+	p["NRestarts"] = strconv.Itoa(m.restarts[unit])
 	if m.loops[unit] {
 		p["ActiveState"] = "activating"
 	}
@@ -559,13 +804,36 @@ func (m *moveHost) showUnit(unit, properties string) []byte {
 		_, key, _ := strings.Cut(s.key, "] ")
 		switch {
 		case strings.HasPrefix(key, "Exec"):
-			more[key] = append(more[key], "{ path="+strings.Fields(s.value)[0]+" ; argv[]="+s.value+" ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid="+
-				p["MainPID"]+" ; code=(null) ; status=0/0 }")
+			if s.value == "" { // it takes the lines before it back
+				delete(more, key)
+				delete(more, key+"Ex")
+				break
+			}
+			// What stands before the path is only in the flags of the second one.
+			argv := strings.TrimLeft(s.value, "@-:+!|")
+			flags := s.value[:len(s.value)-len(argv)]
+			for k, how := range map[string]string{key: "ignore_errors=" + map[bool]string{true: "yes", false: "no"}[strings.Contains(flags, "-")], key + "Ex": "flags=" + flags} {
+				more[k] = append(more[k], "{ path="+strings.Fields(argv)[0]+" ; argv[]="+argv+" ; "+how+" ; start_time=[n/a] ; stop_time=[n/a] ; pid="+
+					p["MainPID"]+" ; code=(null) ; status=0/0 }")
+			}
 		case strings.HasPrefix(key, "LoadCredential"):
-			more[key] = append(more[key], s.value)
+			// systemd 255 and 257 show no value of them.
+			more[key] = []string{"[unprintable]"}
+		case key == "IPAddressAllow":
+			// systemd keeps a set, and prints it in another order each time.
+			words := strings.Fields(p[key] + " " + s.value)
+			for i, n := 0, m.shown%len(words); i < n; i++ {
+				words = append(words[1:], words[0])
+			}
+			p[key] = strings.Join(words, " ")
 		default:
 			p[key] = s.value
 		}
+	}
+	if !strings.HasPrefix(m.version, "systemd 252") {
+		p["ImportCredentialEx"] = "" // a property that 252 does not know
+	} else {
+		delete(p, "MemoryZSwapMax")
 	}
 	for key, values := range more {
 		p[key] = strings.Join(values, "\n"+key+"=")
@@ -609,8 +877,18 @@ func (m *moveHost) tree() map[string]string {
 			var data []byte
 			data, err = os.ReadFile(p) //nolint:gosec // G304, G122: a file of the test.
 			content = string(data)
+			if path == moveMark { // it has a random name for the half written files
+				content = regexp.MustCompile(`"temp": "[^"]*"`).ReplaceAllString(content, "")
+			}
 		}
-		out[path] = fi.Mode().String() + " " + content
+		// The file system of the test can lack access control lists.
+		names := make([]byte, 1024)
+		n, _ := syscall.Listxattr(p, names)
+		more := fmt.Sprintf("%d %q ", fileGroup(fi), names[:max(n, 0)])
+		if fi.Mode()&fs.ModeSymlink != 0 {
+			more = "" // the group of a link means nothing, and the list is that of the other end
+		}
+		out[path] = fi.Mode().String() + " " + more + content
 		return err
 	})
 	if err != nil {
@@ -626,7 +904,13 @@ func diff(a, b map[string]string) []string {
 		if w, ok := b[p]; !ok {
 			out = append(out, "- "+p)
 		} else if v != w {
-			out = append(out, "! "+p+": "+v+" and "+w)
+			// Only the first line that is not the same.
+			old, now := strings.Split(v, "\n"), strings.Split(w, "\n")
+			i := 0
+			for i < min(len(old), len(now))-1 && old[i] == now[i] {
+				i++
+			}
+			out = append(out, "! "+p+": "+old[i]+" and "+now[i])
 		}
 	}
 	for p := range b {
@@ -755,10 +1039,11 @@ func (m *moveHost) role() {
 	if fi, err := os.Lstat(m.Root + oldBinary); err != nil || !fi.Mode().IsRegular() {
 		return // it stops at a link
 	}
-	if _, found, _ := m.Host.group(oldName); !found {
+	a, _ := m.account(oldName)
+	if !a.group {
 		m.write("/etc/group", m.read("/etc/group")+"nodkey:x:990:\n", 0o644)
 	}
-	if _, found, _ := m.passwd(oldName); !found {
+	if !a.passwd {
 		m.write("/etc/passwd", m.read("/etc/passwd")+"nodkey:x:991:990::/var/lib/nodkey:/usr/sbin/nologin\n", 0o644)
 	}
 	if !m.exists(oldEtc) {
@@ -775,4 +1060,30 @@ func (m *moveHost) role() {
 	_ = m.start(oldUnit)
 	m.tick()
 	m.tick()
+}
+
+// edit changes the field n of the line of sealtap in /etc/passwd or
+// /etc/group.
+func (m *moveHost) edit(path string, n int, value string) error {
+	lines := strings.Split(m.read(path), "\n")
+	i := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, userName+":") })
+	if i < 0 {
+		return errors.New("no such name")
+	}
+	f := strings.Split(lines[i], ":")
+	f[n] = value
+	lines[i] = strings.Join(f, ":")
+	m.write(path, strings.Join(lines, "\n"), 0o644)
+	return nil
+}
+
+// kept returns the path of the copy whose name ends with end.
+func (m *moveHost) kept(end string) string {
+	m.t.Helper()
+	names, err := m.dirNames(keptDir)
+	i := slices.IndexFunc(names, func(n string) bool { return strings.HasSuffix(n, end) })
+	if err != nil || i < 0 {
+		m.t.Fatalf("no copy %s in %q, %v", end, names, err)
+	}
+	return keptDir + "/" + names[i]
 }

@@ -40,7 +40,9 @@ On a machine without a broker, it puts a link to sealtap in place of
 nothing; it names what is left for you there.
 
 When it is stopped in the middle, run the same command again: it goes on.
-Two brokers never run at once.
+Two brokers never run at once. When someone changed a file of the broker
+or of its unit after the move began, both ways refuse before they stop a
+broker, and say how to put the change aside.
 
   --check  change nothing; say what the move would do, and everything
            that stands in its way

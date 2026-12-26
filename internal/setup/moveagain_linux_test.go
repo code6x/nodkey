@@ -47,15 +47,8 @@ func (m *moveHost) refused(opts MoveOptions, want string) {
 	m.t.Helper()
 	before, running := m.tree(), len(m.brokers)
 	r, err := m.MoveCheck(nil)
-	said := MoveRefused(r.Refusals).Error()
-	if opts.Back {
-		said += strings.Join(r.Notes, "\n")
-	}
-	if err != nil || !strings.Contains(said, want) {
-		// After the move, --check does not look at the way back.
-		if st, rerr := m.readMove(); rerr != nil || st.Phase != phaseMoved {
-			m.t.Errorf("--check: %+v, %v, want %q", r, err, want)
-		}
+	if said := MoveRefused(r.Refusals).Error() + strings.Join(r.Notes, "\n"); err != nil || !strings.Contains(said, want) {
+		m.t.Errorf("--check: %+v, %v, want %q", r, err, want)
 	}
 	var refused MoveRefused
 	if _, err := m.move(opts, -1); !errors.As(err, &refused) || !strings.Contains(err.Error(), want) {
@@ -121,9 +114,6 @@ func TestMovePowerCut(t *testing.T) {
 					continue
 				}
 				for _, opts := range []MoveOptions{{}, {Back: true}} { // the next run
-					if undo && !opts.Back {
-						continue
-					}
 					t.Run(strconv.FormatBool(undo)+"/"+strconv.Itoa(i)+" "+what+"/"+strconv.FormatBool(late)+"/"+strconv.FormatBool(opts.Back), func(t *testing.T) {
 						t.Parallel()
 						m := newMoveHost(t)
@@ -144,6 +134,20 @@ func TestMovePowerCut(t *testing.T) {
 						if opts.Back {
 							want, unit = before, oldUnit
 						}
+						if late {
+							// The disk lied: the move can refuse, and nothing changes then.
+							tree := m.tree()
+							var refused MoveRefused
+							if _, err := m.move(opts, -1); errors.As(err, &refused) {
+								if d := diff(tree, m.tree()); len(d) > 0 || len(m.brokers) > 1 {
+									t.Errorf("the refused move changed %q", d)
+								}
+								return
+							}
+						}
+						if st, err := m.readMove(); err == nil && !opts.Back && st.Phase == phaseBack && st.Step == "keep" {
+							m.mustMove(MoveOptions{Back: true}) // its last step must be done first
+						}
 						if !opts.Back || m.exists(moveDir) {
 							m.mustMove(opts)
 						}
@@ -159,25 +163,24 @@ func TestMovePowerCut(t *testing.T) {
 	}
 }
 
-// TestMoveSyncBeforeForget: --back syncs once more right before it removes
-// the mark file, also if a step after the last mark changes something one day.
-func TestMoveSyncBeforeForget(t *testing.T) {
-	m := newMovedHost(t)
-	marked := 0
-	if err := m.during(MoveOptions{Back: true}, "mark back keep", func() { marked = len(m.synced) }); err != nil {
-		t.Fatal(err)
-	}
-	if len(m.synced) != marked+1 {
-		t.Errorf("%d syncs after the last mark, not 1", len(m.synced)-marked)
-	}
-}
-
 // follow does what the refusals after an old Ansible role say.
 func (m *moveHost) follow(said string) {
 	m.t.Helper()
-	if strings.Contains(said, "systemctl disable --now "+oldUnit) {
+	if strings.Contains(said, maskAgain) {
 		m.kill(oldUnit)
 		m.remove(multiUser + "/" + oldUnit)
+		m.remove(oldUnitPath)
+		names, err := m.dirNames(oldUnitPath + ".d")
+		if err != nil {
+			m.t.Fatal(err)
+		}
+		for _, name := range names {
+			if path := oldUnitPath + ".d/" + name; path != guardPath {
+				m.remove(path)
+			}
+		}
+		m.link("/dev/null", oldUnitPath)
+		m.reload()
 	}
 	for _, p := range [][3]string{{oldEtc, etcDir, "broker.toml"}, {oldState, stateDir, "stores"}} {
 		if m.isDir(p[0]) && m.isDir(p[1]) {
@@ -192,10 +195,11 @@ func (m *moveHost) follow(said string) {
 			}
 		}
 	}
-	if u, found, _ := m.passwd(oldName); found && u.UID != m.RootUID {
+	a, _ := m.account(oldName)
+	if a.passwd && a.user.UID != m.RootUID {
 		m.write("/etc/passwd", regexp.MustCompile(`(?m)^nodkey:.*\n`).ReplaceAllString(m.read("/etc/passwd"), ""), 0o644)
 	}
-	if g, found, _ := m.Host.group(oldName); found && g == 990 {
+	if a.group && a.gid == 990 {
 		m.write("/etc/group", strings.Replace(m.read("/etc/group"), "nodkey:x:990:\n", "", 1), 0o644)
 	}
 }
@@ -250,8 +254,8 @@ func TestMoveRole(t *testing.T) {
 						for _, x := range refused {
 							checkFix(t, x)
 							if !slices.ContainsFunc([]string{"there is a user nodkey with the user ID 991", "there is a group nodkey with the group ID 990",
-								oldEtc + " and " + etcDir + notAsLeft, oldState + " and " + stateDir + notAsLeft, "the unit of nodkey or a drop-in" + changedText,
-								oldUnit + " runs, and the step "},
+								oldEtc + " and " + etcDir + foldersMixed, oldState + " and " + stateDir + foldersMixed, oldUnitPath + " is new, or it changed",
+								oldUnit + " runs, or something can start it"},
 								func(s string) bool { return strings.HasPrefix(x.What, s) }) {
 								t.Errorf("Move(%+v): %s", opts, x)
 							}
@@ -260,10 +264,6 @@ func TestMoveRole(t *testing.T) {
 							t.Fatalf("the refused move changed %q, and %d brokers run, not %d", d, len(m.brokers), running)
 						}
 						m.follow(err.Error())
-						if strings.Contains(err.Error(), changedText) {
-							m.mustMove(MoveOptions{Back: true}) // as it says
-							m.current(oldUnit)
-						}
 						tree, running = m.tree(), len(m.brokers)
 					}
 					want, unit := moved, doctor.Unit
@@ -286,42 +286,6 @@ func TestMoveRole(t *testing.T) {
 	}
 }
 
-// TestMoveLinkIsGone: the links with the old names are not there any more.
-// The config still names the old paths, so the move makes them again.
-func TestMoveLinkIsGone(t *testing.T) {
-	want := newMovedHost(t).tree()
-	for _, path := range []string{oldEtc, oldState} {
-		m := newMoveHost(t)
-		_, _ = m.move(MoveOptions{}, at(t, "mark move start"))
-		m.remove(path)
-		m.mustMove(MoveOptions{})
-		m.runs(doctor.Unit)
-		if d := diff(want, m.tree()); len(d) > 0 {
-			t.Errorf("%s: %q", path, d)
-		}
-	}
-}
-
-// TestMoveCheckOnTheWayBack: --check names the way back, and only --back goes
-// on from there.
-func TestMoveCheckOnTheWayBack(t *testing.T) {
-	m := newMovedHost(t)
-	_, _ = m.move(MoveOptions{Back: true}, at(t, "mark move user")) // some change in the middle
-	st, err := m.readMove()
-	if err != nil || st.Phase != phaseBack {
-		t.Fatalf("the mark is %+v, %v", st, err)
-	}
-	r, err := m.MoveCheck(nil)
-	if err != nil || r.State != "A way back to nodkey stopped at the step "+st.Step+"." || len(r.Refusals) > 0 ||
-		!strings.Contains(r.Next, "sealtap setup move --back goes on") {
-		t.Errorf("--check: %+v, %v", r, err)
-	}
-	if _, err := m.move(MoveOptions{}, -1); err == nil || !strings.Contains(err.Error(), "--back") {
-		t.Errorf("Move: %v", err)
-	}
-	m.mustMove(MoveOptions{Back: true})
-}
-
 // TestMoveOwnerNote: something gave the live files to another user, such as
 // systemd 255 when it starts the old unit for a new user nodkey. The next
 // start gives them back, and the move says so.
@@ -341,267 +305,6 @@ func TestMoveOwnerNote(t *testing.T) {
 	if all := strings.Join(r.Notes, "\n"); err != nil || !strings.Contains(all, "the files in "+stateDir+" do not belong to the user of the broker") ||
 		!strings.Contains(all, "systemctl restart "+doctor.Unit) {
 		t.Errorf("notes %q, %v", all, err)
-	}
-}
-
-// TestMoveRoleSaysAll: the old role ran, and systemd starts its unit again
-// and again. --back names everything that stands in its way at once.
-func TestMoveRoleSaysAll(t *testing.T) {
-	m := newMoveHost(t)
-	_, _ = m.move(MoveOptions{}, at(t, "mark move start"))
-	m.alone = false
-	m.role()
-	for _, want := range []string{oldUnit + " runs, and the step folders", "there is a user nodkey with the user ID 991"} {
-		m.refused(MoveOptions{Back: true}, want)
-	}
-}
-
-// TestMoveKeepsEdits: a person changes a file of nodkey while the move waits
-// for the old broker. The move stops, and --back keeps the change.
-func TestMoveKeepsEdits(t *testing.T) {
-	unit, dropIn := oldStockUnit(t)+"# edited\n", oldUnitPath+".d/local.conf"
-	for name, edit := range map[string]struct{ path, text string }{
-		"the unit": {oldUnitPath, unit}, "a drop-in": {dropIn, "[Service]\nMemoryMax=2G\n"}, "a new drop-in": {oldUnitPath + ".d/new.conf", "[Service]\nMemoryMax=3G\n"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			m := newMoveHost(t)
-			m.onStop = func(string) { m.write(edit.path, edit.text, 0o600) }
-			_, err := m.move(MoveOptions{}, -1)
-			if err == nil || !strings.Contains(err.Error(), edit.path+changedText) || !strings.Contains(err.Error(), "No broker runs now") {
-				t.Fatalf("Move: %v", err)
-			}
-			m.onStop = nil
-			m.refused(MoveOptions{}, "changed after the move began")
-			m.mustMove(MoveOptions{Back: true})
-			m.runs(oldUnit)
-			if got := m.read(edit.path); got != edit.text {
-				t.Errorf("%s is %q", edit.path, got)
-			}
-		})
-	}
-	// Before the stop: then the broker goes on.
-	m := newMoveHost(t)
-	if err := m.during(MoveOptions{}, "mark move stop", func() { m.write(oldUnitPath, unit, 0o644) }); err == nil ||
-		!strings.Contains(err.Error(), oldUnitPath+changedText) || strings.Contains(err.Error(), "No broker runs now") {
-		t.Errorf("a change before the stop: %v", err)
-	}
-	m.runs(oldUnit)
-	// systemd does not take the mask.
-	m = newMoveHost(t)
-	if err := m.during(MoveOptions{}, "masked "+oldUnit, func() { m.show[oldUnit+" LoadState"] = "loaded" }); err == nil ||
-		!strings.Contains(err.Error(), "does not show nodkey.service as masked") || !m.isDir(oldState) {
-		t.Errorf("no mask: %v", err)
-	}
-	// A drop-in that is removed in this time stays removed.
-	m = newMoveHost(t)
-	m.alone = false
-	m.onStop = func(string) { m.remove(dropIn) }
-	if _, err := m.move(MoveOptions{}, -1); err == nil || !strings.Contains(err.Error(), dropIn+changedText) {
-		t.Errorf("a removed drop-in: %v", err)
-	}
-	// A drop-in that becomes a link stays one.
-	m = newMoveHost(t)
-	m.alone = false
-	m.onStop = func(string) { m.remove(dropIn); m.link("/dev/null", dropIn) }
-	if _, err := m.move(MoveOptions{}, -1); err == nil || !strings.Contains(err.Error(), dropIn+changedText) {
-		t.Errorf("a drop-in that is a link: %v", err)
-	}
-	m.onStop = nil
-	m.mustMove(MoveOptions{Back: true})
-	if !m.isLink(dropIn, "/dev/null") {
-		t.Error("--back replaced a link that a person made")
-	}
-	// Between the mask and the end of the step.
-	m = newMoveHost(t)
-	err := m.during(MoveOptions{}, "masked "+oldUnit, func() { m.write(dropIn, "x", 0o600) })
-	if err == nil || !strings.Contains(err.Error(), dropIn+changedText) || m.read(dropIn) != "x" {
-		t.Errorf("a drop-in after the mask: %v", err)
-	}
-}
-
-// TestMoveKeepsNewEdits: a person changes the unit of sealtap while --back
-// runs.
-func TestMoveKeepsNewEdits(t *testing.T) {
-	for _, path := range []string{unitPath, unitPath + ".d/local.conf", unitPath + ".d/new.conf"} {
-		m := newMovedHost(t)
-		m.alone = false
-		marks := 0
-		var err error
-		m.after = func(what string) {
-			if what == "mark back unit" {
-				if marks++; marks == 2 { // --back has read the unit
-					m.write(path, "[Service]\nMemoryMax=5G\n", 0o600)
-				}
-			}
-		}
-		err = m.Move(MoveOptions{Back: true}, func(string) {})
-		m.after = nil
-		if err == nil || !strings.Contains(err.Error(), path+" changed, or is new, since --back read the unit") {
-			t.Fatalf("%s: %v", path, err)
-		}
-		if got := m.read(path); got != "[Service]\nMemoryMax=5G\n" {
-			t.Errorf("%s is %q", path, got)
-		}
-		m.refused(MoveOptions{Back: true}, path+" changed, or is new, since --back read the unit")
-		m.remove(path)
-		m.mustMove(MoveOptions{Back: true})
-		m.runs(oldUnit)
-	}
-	// A unit that a person masked has nothing to keep; another link has.
-	m := newMovedHost(t)
-	m.alone = false
-	m.remove(unitPath)
-	m.link("/opt/x", unitPath)
-	m.refused(MoveOptions{Back: true}, unitPath+" is not a plain file")
-	m.remove(unitPath)
-	m.link("/dev/null", unitPath)
-	m.kill(doctor.Unit)
-	m.mustMove(MoveOptions{Back: true})
-	if m.runs(oldUnit); m.read(oldUnitPath) != oldStockUnit(t) {
-		t.Error("the old unit is not as before the move")
-	}
-}
-
-// TestMoveKeepsUserUnit: the unit of sealtap ssh-agent, both ways, and the
-// programs.
-func TestMoveKeepsUserUnit(t *testing.T) {
-	old, now := userUnitDir+"/"+oldUserUnit, userUnitDir+"/"+newUserUnit
-	m := newClient(t)
-	m.userUnit()
-	for _, what := range []string{"mark move program", "wrote " + now} {
-		if err := m.during(MoveOptions{}, what, func() { m.write(old, "edited", 0o644) }); err == nil || !strings.Contains(err.Error(), old+changedText) {
-			t.Errorf("after %q: %v", what, err)
-		}
-		if m.read(old) != "edited" {
-			t.Error("the change is lost")
-		}
-		m.refused(MoveOptions{}, old+" is new, or it changed")
-		m.refused(MoveOptions{Back: true}, old+" is new, or it changed")
-		m.write(old, oldUserUnitText, 0o644)
-		m.mustMove(MoveOptions{Back: true})
-	}
-	m.mustMove(MoveOptions{})
-	m.write(now, "edited", 0o644)
-	m.refused(MoveOptions{Back: true}, now+" is new, or it changed")
-	m.write(now, newUserUnitText, 0o644)
-	m.write(old, "new", 0o644)
-	m.refused(MoveOptions{Back: true}, old+" is new, or it changed")
-
-	// The link that enables it.
-	m = newClient(t)
-	m.userUnit()
-	link := userWantsDir + "/" + oldUserUnit
-	if err := m.during(MoveOptions{}, "wrote "+now, func() { m.remove(link); m.link("/opt/x", link) }); err == nil || !strings.Contains(err.Error(), link+changedText) {
-		t.Errorf("another link: %v", err)
-	}
-	m.refused(MoveOptions{}, link+" is not the link that was there")
-
-	// The program of nodkey.
-	m = newClient(t)
-	err := m.during(MoveOptions{}, "mark move program", func() { m.write(oldBinary, "nodkey 0.13.0\n", 0o755) })
-	if err == nil || !strings.Contains(err.Error(), oldBinary+" changed after the move began") || m.read(oldBinary) != "nodkey 0.13.0\n" {
-		t.Errorf("another program: %v", err)
-	}
-}
-
-// TestMoveForeignUnit: a file at the place of the new unit is never
-// replaced.
-func TestMoveForeignUnit(t *testing.T) {
-	for _, path := range []string{unitPath, unitPath + ".d/local.conf", unitPath + ".d/new.conf"} {
-		m := newMoveHost(t)
-		m.alone = false
-		err := m.during(MoveOptions{}, "renamed the group", func() { m.write(path, "[Service]\nMemoryMax=9G\n", 0o600) })
-		if err == nil {
-			t.Errorf("%s: the move goes on", path)
-		}
-		if m.read(path) != "[Service]\nMemoryMax=9G\n" {
-			t.Errorf("%s was replaced", path)
-		}
-		m.runs("")
-		m.refused(MoveOptions{}, path+" is ")
-		m.refused(MoveOptions{Back: true}, path+" is ")
-		m.remove(path)
-		m.mustMove(MoveOptions{})
-		m.runs(doctor.Unit)
-	}
-}
-
-// TestMoveSettings: systemd shows another value for one setting of the new
-// unit. No broker starts, whichever it is.
-func TestMoveSettings(t *testing.T) {
-	for _, key := range []string{"ExecStart", "ExecStartPre", "LoadCredential", "LoadCredentialEncrypted", "SetCredential", "LogLevelMax", "LogFilterPatterns",
-		"ProtectSystem", "MemoryMax", "MemorySwapMax", "LimitCORE", "User", "SystemCallFilter", "Environment", "UMask", "StateDirectoryMode", "LogRateLimitIntervalUSec"} {
-		if !slices.Contains(sandboxSettings, key) {
-			t.Errorf("the move does not compare %s", key)
-		}
-	}
-	for _, key := range sandboxSettings {
-		t.Run(key, func(t *testing.T) {
-			t.Parallel()
-			m := newMoveHost(t)
-			m.show[doctor.Unit+" "+key] = "other"
-			_, err := m.move(MoveOptions{}, -1)
-			if err == nil || !strings.Contains(err.Error(), "for these settings of sealtap.service than for nodkey.service: "+key) || strings.Contains(err.Error(), "other;") {
-				t.Fatalf("Move: %v", err)
-			}
-			if m.exists(unitPath) {
-				t.Error("the unit stays")
-			}
-			m.runs("")
-		})
-	}
-}
-
-// TestMoveDropIns: systemd has other drop-ins for the new unit than those
-// that the move made.
-func TestMoveDropIns(t *testing.T) {
-	const text = "[Unit]\nDescription=x\n" // it changes no setting that the move compares
-	for _, dir := range []string{"/run/systemd/system", "/usr/lib/systemd/system"} {
-		path := dir + "/" + doctor.Unit + ".d/x.conf"
-		m := newMoveHost(t)
-		m.write(path, text, 0o644)
-		m.reload()
-		m.refused(MoveOptions{}, dir+"/"+doctor.Unit+".d is there already")
-		m.runs(oldUnit)
-		m.remove(dir + "/" + doctor.Unit + ".d")
-		m.reload()
-		err := m.during(MoveOptions{}, "renamed the group", func() { m.write(path, text, 0o644) })
-		if err == nil || !strings.Contains(err.Error(), "other drop-ins for sealtap.service than the move made") || m.exists(unitPath) {
-			t.Errorf("%s: %v", path, err)
-		}
-		m.runs("")
-		m.remove(dir + "/" + doctor.Unit + ".d")
-		m.mustMove(MoveOptions{})
-	}
-	// One that does not get loaded.
-	m := newMoveHost(t)
-	m.show[doctor.Unit+" DropInPaths"] = ""
-	if _, err := m.move(MoveOptions{}, -1); err == nil || !strings.Contains(err.Error(), "other drop-ins") {
-		t.Errorf("a lost drop-in: %v", err)
-	}
-	// A drop-in for every service is the same for both.
-	m = newMoveHost(t)
-	m.write("/usr/lib/systemd/system/service.d/10-all.conf", text, 0o644)
-	m.reload()
-	m.mustMove(MoveOptions{})
-	m.runs(doctor.Unit)
-}
-
-// TestMoveReady: the unit is active, but the broker that answers is not the
-// one that the move started with its config.
-func TestMoveReady(t *testing.T) {
-	for name, set := range map[string]func(m *moveHost, b *fakeBroker){
-		"another program":    func(_ *moveHost, b *fakeBroker) { b.exe = "/opt/sealtap" },
-		"the old program":    func(_ *moveHost, b *fakeBroker) { b.exe = oldBinary },
-		"another config":     func(m *moveHost, _ *fakeBroker) { m.statusConfig = "listen other\n" },
-		"another process ID": func(m *moveHost, _ *fakeBroker) { m.statusPID = 7 },
-		"a refused reload":   func(m *moveHost, _ *fakeBroker) { m.statusResult = "refused" },
-	} {
-		m := newMoveHost(t)
-		err := m.during(MoveOptions{}, "started "+doctor.Unit, func() { set(m, m.brokers[doctor.Unit]) })
-		if err == nil || !strings.Contains(err.Error(), doctor.Unit+" did not get ready") {
-			t.Errorf("%s: %v", name, err)
-		}
 	}
 }
 
@@ -629,47 +332,6 @@ func TestMoveAuditAtTheEnd(t *testing.T) {
 	}
 }
 
-// TestMoveCopiesChanged: no copy is used without a check of its hash.
-func TestMoveCopiesChanged(t *testing.T) {
-	kept := func(m *moveHost, name string) string {
-		m.t.Helper()
-		names, err := m.dirNames(keptDir)
-		i := slices.IndexFunc(names, func(n string) bool { return strings.HasSuffix(n, "-"+name) })
-		if err != nil || i < 0 {
-			m.t.Fatalf("no copy of %s in %q, %v", name, names, err)
-		}
-		return keptDir + "/" + names[i]
-	}
-	for _, tt := range []struct {
-		name, copy, after string
-		back              bool
-	}{
-		{"the new unit", oldUnit, "renamed the group", false},
-		{"a new drop-in", "local.conf", "renamed the group", false},
-		{"the old unit", oldUnit, "mark back stop", true},
-		{"an old drop-in", "local.conf", "mark back stop", true},
-		{"the old program", oldName, "mark back program", true},
-	} {
-		m := newMoveHost(t)
-		if tt.back {
-			m.mustMove(MoveOptions{})
-		}
-		var path, was string
-		err := m.during(MoveOptions{Back: tt.back}, tt.after, func() {
-			path = kept(m, tt.copy)
-			was = m.read(path)
-			m.write(path, was+"# changed\n", 0o600)
-		})
-		if err == nil || !strings.Contains(err.Error(), "the copy "+path+" of ") {
-			t.Errorf("%s: %v", tt.name, err)
-			continue
-		}
-		m.refused(MoveOptions{Back: tt.back}, "the copy "+path+" of ")
-		m.write(path, was, 0o600)
-		m.mustMove(MoveOptions{Back: tt.back})
-	}
-}
-
 // TestMoveKeepReadsAgain: a file that changes between the check of the move
 // and its copy stops the move while nodkey still runs.
 func TestMoveKeepReadsAgain(t *testing.T) {
@@ -694,11 +356,13 @@ func TestMoveKeepReadsAgain(t *testing.T) {
 // TestMoveAccountsAtTheEnd: the move reads the user and the group again after
 // usermod and groupmod, and stops when they are not those of the files.
 func TestMoveAccountsAtTheEnd(t *testing.T) {
+	want := map[string]string{"user ID": "there is a user sealtap with the user ID 4711", "group": "the group ID ", "home": "the home directory " + stateDir,
+		"group ID": "there is a group sealtap with the group ID 4711"}
 	for name, change := range map[string]func(m *moveHost) error{
-		"user ID":  func(m *moveHost) error { return m.account("/etc/passwd", userName, func(f []string) { f[2] = "4711" }) },
-		"group":    func(m *moveHost) error { return m.account("/etc/passwd", userName, func(f []string) { f[3] = "4711" }) },
-		"home":     func(m *moveHost) error { return m.account("/etc/passwd", userName, func(f []string) { f[5] = "/" }) },
-		"group ID": func(m *moveHost) error { return m.account("/etc/group", userName, func(f []string) { f[2] = "4711" }) },
+		"user ID":  func(m *moveHost) error { return m.edit("/etc/passwd", 2, "4711") },
+		"group":    func(m *moveHost) error { return m.edit("/etc/passwd", 3, "4711") },
+		"home":     func(m *moveHost) error { return m.edit("/etc/passwd", 5, "/") },
+		"group ID": func(m *moveHost) error { return m.edit("/etc/group", 2, "4711") },
 	} {
 		m := newMoveHost(t)
 		err := m.during(MoveOptions{}, "renamed the group", func() {
@@ -706,23 +370,9 @@ func TestMoveAccountsAtTheEnd(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
-		if err == nil || !strings.Contains(err.Error(), "the user or the group sealtap does not have the user ID") || m.exists(unitPath) {
+		if err == nil || !strings.Contains(err.Error(), want[name]) || m.exists(unitPath) {
 			t.Errorf("%s: %v", name, err)
 		}
-	}
-}
-
-// TestMoveCopiesLost: the copies are gone after the program became a link.
-// Then the move does not begin again: it would call this machine done, and
-// nobody could go back.
-func TestMoveCopiesLost(t *testing.T) {
-	m := newClient(t)
-	if _, err := m.move(MoveOptions{}, slices.Index(newClient(t).mustMove(MoveOptions{}), "linked "+oldBinary)); err != nil {
-		t.Fatal(err)
-	}
-	m.remove(keptDir)
-	for _, opts := range []MoveOptions{{}, {Back: true}} {
-		m.refused(opts, "the copy "+keptDir+"/0-nodkey of "+oldBinary+" is not there")
 	}
 }
 
@@ -733,7 +383,7 @@ func TestMoveLeftProcess(t *testing.T) {
 		m.procs = []Process{{PID: 88, UID: m.RootUID, Exe: "/opt/bws", Cgroup: "0::/system.slice/nodkey.service"}}
 	}
 	m := newMoveHost(t)
-	for _, step := range []string{"masked " + oldUnit, "mark move folders", "mark move user"} {
+	for _, step := range []string{"linked " + oldUnitPath, "mark move folders", "mark move user"} {
 		m.procs = nil
 		err := m.during(MoveOptions{}, step, func() { left(m) })
 		if err == nil || !strings.Contains(err.Error(), "processes of the broker's user still run: 88") {
@@ -764,16 +414,16 @@ func TestMoveLeftProcess(t *testing.T) {
 func TestMoveMarkNotWritten(t *testing.T) {
 	m := newMoveHost(t)
 	m.alone = false
-	err := m.during(MoveOptions{}, "masked "+oldUnit, func() { m.chmod(moveDir, 0o500) })
+	err := m.during(MoveOptions{}, "reloaded", func() { m.chmod(moveDir, 0o500) })
 	m.chmod(moveDir, 0o700)
-	if err == nil || !strings.Contains(err.Error(), "cannot write "+moveMark) || !strings.Contains(err.Error(), "the move stopped at the step stop") ||
+	if err == nil || !strings.Contains(err.Error(), "cannot write "+moveMark) || !strings.Contains(err.Error(), "the move stopped at the step mask") ||
 		!strings.Contains(err.Error(), "No broker runs now: every request is refused until then") {
 		t.Errorf("Move: %v", err)
 	}
 	m.mustMove(MoveOptions{})
 	err = m.during(MoveOptions{Back: true}, "stopping "+doctor.Unit, func() { m.chmod(moveDir, 0o500) })
 	m.chmod(moveDir, 0o700)
-	if err == nil || !strings.Contains(err.Error(), "the move stopped at the step start") || !strings.Contains(err.Error(), "No broker runs now") {
+	if err == nil || !strings.Contains(err.Error(), "the way back stopped at the step start") || !strings.Contains(err.Error(), "No broker runs now") {
 		t.Errorf("--back: %v", err)
 	}
 	m.mustMove(MoveOptions{Back: true})
@@ -800,12 +450,15 @@ func inTheWay() map[string]struct {
 		}, "cannot read the processes"},
 		"a config that does not load": {func(m *moveHost) {
 			m.Doctor.ReadConfig = func(string) (*config.Broker, error) { return nil, errors.New("made-up error") }
-		}, "the config does not load, so no broker would start: made-up error"},
-		"no usermod":            {func(m *moveHost) { m.fail["usermod --help"] = true }, "the program usermod is not there"},
-		"no systemd":            {func(m *moveHost) { m.remove("/run/systemd") }, "systemd does not run"},
-		"another account tool":  {func(m *moveHost) { m.write("/etc/passwd.lock", "1", 0o600) }, "/etc/passwd.lock is there"},
-		"a copy that changed":   {func(m *moveHost) { m.write(keptDir+"/1-nodkey.service", "x", 0o600) }, "the copy " + keptDir + "/1-nodkey.service of "},
-		"a program of a person": {func(m *moveHost) { m.remove(oldBinary); m.write(oldBinary, "nodkey 9\n", 0o755) }, oldBinary + " is another program"},
+		}, "the config does not load, so no broker would start with it: made-up error"},
+		"no usermod":           {func(m *moveHost) { m.fail["usermod --help"] = true }, "the program usermod is not there"},
+		"no systemd":           {func(m *moveHost) { m.remove("/run/systemd") }, "systemd does not run"},
+		"another account tool": {func(m *moveHost) { m.write("/etc/passwd.lock", "1", 0o600) }, "/etc/passwd.lock is there"},
+		"a copy that changed": {func(m *moveHost) {
+			m.write(m.kept("-old-local.conf"), "x", 0o600)
+			m.write(m.kept("-new-local.conf"), "x", 0o600)
+		}, "-local.conf for "},
+		"a program of a person": {func(m *moveHost) { m.remove(oldBinary); m.write(oldBinary, "nodkey 9\n", 0o755) }, oldBinary + " is new, or it changed"},
 	}
 }
 
@@ -816,15 +469,15 @@ func TestMoveGoOnRefuses(t *testing.T) {
 	}{
 		"a new user nodkey": {func(m *moveHost) {
 			m.write("/etc/passwd", regexp.MustCompile(`(?m)^nodkey:x:[0-9]+`).ReplaceAllString(m.read("/etc/passwd"), "nodkey:x:991"), 0o644)
-		}, "/etc/passwd has no user nodkey or sealtap with the user ID"},
-		"a new group nodkey": {func(m *moveHost) { m.write("/etc/group", "nodkey:x:990:\n", 0o644) }, "/etc/group has no group nodkey or sealtap with the group ID"},
+		}, "there is a user nodkey with the user ID 991"},
+		"a new group nodkey": {func(m *moveHost) { m.write("/etc/group", "nodkey:x:990:\n", 0o644) }, "there is a group nodkey with the group ID 990"},
 		"a user sealtap":     {func(m *moveHost) { m.write("/etc/passwd", m.read("/etc/passwd")+"sealtap:x:5:5::/:/x\n", 0o644) }, "there is a user sealtap with the user ID 5"},
 		"a group sealtap":    {func(m *moveHost) { m.write("/etc/group", m.read("/etc/group")+"sealtap:x:5:\n", 0o644) }, "there is a group sealtap with the group ID 5"},
 		"both config folders": {func(m *moveHost) {
 			m.remove(oldEtc) // the link
-			m.write(oldEtc+"/broker.toml", brokerConfig, 0o644)
-		}, oldEtc + " and " + etcDir + notAsLeft},
-		"the unit of a person":    {func(m *moveHost) { m.write(unitPath, "x", 0o644) }, unitPath + " is there, and the move did not write it so"},
+			m.write(oldEtc+"/broker.toml", brokerConfig(), 0o644)
+		}, oldEtc + " and " + etcDir + foldersMixed},
+		"the unit of a person":    {func(m *moveHost) { m.write(unitPath, "x", 0o644) }, unitPath + " is new, or it changed"},
 		"a drop-in of a person":   {func(m *moveHost) { m.write(unitPath+".d/x.conf", "x", 0o644) }, unitPath + ".d/x.conf is new, or it changed"},
 		"a unit in another place": {func(m *moveHost) { m.write("/run/systemd/system/"+doctor.Unit, "x", 0o644) }, "/run/systemd/system/sealtap.service is there already"},
 		"a new old drop-in":       {func(m *moveHost) { m.write(oldUnitPath+".d/x.conf", "x", 0o644) }, oldUnitPath + ".d/x.conf"},
@@ -858,17 +511,17 @@ func TestMoveBackRefusesFirst(t *testing.T) {
 		"a new group nodkey": {func(m *moveHost) { m.write("/etc/group", m.read("/etc/group")+"nodkey:x:990:\n", 0o644) }, "there is a group nodkey with the group ID 990"},
 		"the user is gone": {func(m *moveHost) {
 			m.write("/etc/passwd", regexp.MustCompile(`(?m)^sealtap:.*\n`).ReplaceAllString(m.read("/etc/passwd"), ""), 0o644)
-		}, "/etc/passwd has no user sealtap or nodkey"},
+		}, "do not have the user and the group of the broker as the move left them: the name sealtap"},
 		"a new state folder": {func(m *moveHost) {
 			m.remove(oldState)
 			m.write(oldState+"/x", "x", 0o600)
-		}, oldState + " and " + stateDir + notAsLeft},
+		}, oldState + " and " + stateDir + foldersMixed},
 		"a unit of nodkey": {func(m *moveHost) {
 			m.remove(oldUnitPath)
 			m.write(oldUnitPath, oldStockUnit(m.t)+"# x\n", 0o644)
-		}, "something put " + oldUnitPath + " there"},
+		}, oldUnitPath + " is new, or it changed"},
 		"a drop-in of nodkey":        {func(m *moveHost) { m.write(oldUnitPath+".d/x.conf", "x", 0o644) }, oldUnitPath + ".d/x.conf is new"},
-		"a drop-in that is a folder": {func(m *moveHost) { m.write(unitPath+".d/x.old/y", "x", 0o644) }, unitPath + ".d/x.old is not a plain file"},
+		"a drop-in that is a folder": {func(m *moveHost) { m.write(unitPath+".d/x.old/y", "x", 0o644) }, unitPath + ".d/x.old is new, or it changed"},
 	}
 	for name, tt := range inTheWay() {
 		if name != "another sealtap" { // the way back does not start it
@@ -891,8 +544,8 @@ func TestMoveBackRefusesFirst(t *testing.T) {
 // the gaps that the person accepted.
 func TestMoveAcceptedAgain(t *testing.T) {
 	m := newMoveHost(t)
-	head := m.cut()
-	_, _ = m.move(MoveOptions{Accept: []audit.Anchor{head}}, at(t, "kept "+oldBinary))
+	head := m.cut(oldUnit)
+	_, _ = m.move(MoveOptions{Accept: []audit.Anchor{head}}, at(t, "kept 0-old-nodkey"))
 	if r, err := m.MoveCheck(nil); err != nil || len(r.Refusals) > 0 {
 		t.Errorf("MoveCheck: %+v, %v", r, err)
 	}
@@ -972,7 +625,7 @@ func TestMoveBothBrokers(t *testing.T) {
 	m.write("/etc/passwd", m.read("/etc/passwd")+"sealtap:x:9:9::/:/bin/sh\n", 0o644)
 	r, err := m.MoveCheck(nil)
 	if err != nil || len(r.Refusals) != 3 {
-		t.Fatalf("MoveCheck: %+v, %v", r, err)
+		t.Fatalf("MoveCheck: %q, %v", r.Refusals, err)
 	}
 	for _, x := range r.Refusals {
 		if !strings.Contains(x.Fix, "Remove nothing") || strings.Contains(x.Fix, "userdel") {

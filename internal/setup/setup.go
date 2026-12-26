@@ -125,6 +125,9 @@ type Host struct {
 	MoveEnv MoveEnv
 
 	changed func(what string) // a test stops the move here, after each change
+	// synced is called after the sync of the disk of a folder, so that a test
+	// can look at it, or let it fail.
+	synced func(dir string) error
 	// device returns the file system of a file, in place of fileDevice in a
 	// test.
 	device func(path string, fi fs.FileInfo) uint64

@@ -455,7 +455,6 @@ func realSetupHost() *setup.Host {
 				return string(out), err
 			},
 			Sleep: time.Sleep,
-			Sync:  syncDisks,
 		},
 	}
 	h.Doctor.ReadConfig = readAsBroker(h.LookupUser)

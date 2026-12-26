@@ -82,7 +82,9 @@ func (m *moveHost) rules(what string) {
 			m.t.Fatalf("after %q, %s has mode %04o, want %04o", what, path, fi.Mode().Perm(), mode)
 		}
 	}
-	files, _ := filepath.Glob(m.Root + keptDir + "/*")
+	// The copies have the modes of the files, in a folder that only root can
+	// open. No half written file is open to others.
+	files, _ := filepath.Glob(m.Root + keptDir + "/*-local.conf")
 	for _, f := range files {
 		if fi, err := os.Lstat(f); err == nil && fi.Mode() != 0o600 {
 			m.t.Fatalf("after %q, %s has mode %s", what, f, fi.Mode())
@@ -147,8 +149,8 @@ func TestMove(t *testing.T) {
 	if got := m.read(unitPath + ".d/local.conf"); got != wantDropIn {
 		t.Errorf("the new drop-in is\n%s", got)
 	}
-	if m.exists(oldUnitPath+".d") || m.enabled(oldUnit) || !m.enabled(doctor.Unit) {
-		t.Error("the old unit still has a drop-in or its link")
+	if names, err := m.dirNames(oldUnitPath + ".d"); err != nil || len(names) != 1 || m.read(guardPath) != guardText || m.enabled(oldUnit) || !m.enabled(doctor.Unit) {
+		t.Errorf("the old unit still has its link, or the drop-ins %q", names)
 	}
 	uid, gid := strconv.Itoa(os.Getuid()), strconv.Itoa(os.Getgid())
 	if got := m.read("/etc/passwd"); !strings.Contains(got, "\nsealtap:x:"+uid+":"+gid+"::/var/lib/sealtap:/usr/sbin/nologin\nnodkeyx:x:4000:") {
@@ -209,9 +211,17 @@ var meanwhile = []struct {
 	{"someone starts the old unit", func(m *moveHost) { m.reload(); _ = m.start(oldUnit); m.tick(); m.tick() }},
 	{"someone starts the new unit", func(m *moveHost) { m.reload(); _ = m.start(doctor.Unit); m.tick(); m.tick() }},
 	{"files that are half written", func(m *moveHost) {
-		for _, dir := range []string{"/var/lib", unitsDir, "/usr/local/bin", moveDir, keptDir, unitPath + ".d", oldUnitPath + ".d"} {
-			if m.isDir(dir) && m.isDir(moveDir) {
-				m.write(dir+"/"+tempPrefix+"123", "half", 0o600)
+		st, err := m.readMove()
+		if err != nil || st.Phase == phaseMoved {
+			return
+		}
+		dirs := []string{moveDir, keptDir, "/etc", "/var/lib", unitsDir, "/usr/local/bin", unitPath + ".d", oldUnitPath + ".d"}
+		if st.Step == "keep" || st.Step == "stop" {
+			dirs = dirs[:2] // the move writes nothing in the other folders then
+		}
+		for _, dir := range dirs {
+			if m.isDir(dir) {
+				m.write(dir+"/"+st.Temp, "half", 0o600)
 			}
 		}
 	}},
@@ -257,12 +267,13 @@ func TestMoveStops(t *testing.T) {
 	}
 }
 
-// TestMoveBackStops stops the way back after each single change. The move
-// is refused then; --back goes on.
+// TestMoveBackStops stops the way back after each single change. Then --back
+// goes on, or the move goes to sealtap again.
 func TestMoveBackStops(t *testing.T) {
 	ref := newMoveHost(t)
 	before := ref.tree()
 	ref.mustMove(MoveOptions{})
+	moved := ref.tree()
 	changes := ref.mustMove(MoveOptions{Back: true})
 	for i, what := range changes {
 		for _, w := range meanwhile {
@@ -273,11 +284,6 @@ func TestMoveBackStops(t *testing.T) {
 				_, _ = m.move(MoveOptions{Back: true}, i)
 				w.do(m)
 				m.rules("the stop")
-				if m.exists(moveMark) {
-					if _, err := m.move(MoveOptions{}, -1); err == nil || !strings.Contains(err.Error(), "--back") {
-						t.Fatalf("the move in the middle of a way back: %v", err)
-					}
-				}
 				if m.exists(moveDir) {
 					m.mustMove(MoveOptions{Back: true})
 				}
@@ -285,6 +291,21 @@ func TestMoveBackStops(t *testing.T) {
 				m.audited()
 				if d := diff(before, m.tree()); len(d) > 0 {
 					t.Errorf("--back: %q", d)
+				}
+
+				m = newMoveHost(t)
+				m.mustMove(MoveOptions{})
+				_, _ = m.move(MoveOptions{Back: true}, i)
+				w.do(m)
+				if st, err := m.readMove(); err == nil && st.Phase == phaseBack && st.Step == "keep" {
+					m.refused(MoveOptions{}, "the way back to nodkey is done but for its last step")
+					m.mustMove(MoveOptions{Back: true})
+				}
+				m.mustMove(MoveOptions{})
+				m.runs(doctor.Unit)
+				m.audited()
+				if d := diff(moved, m.tree()); len(d) > 0 {
+					t.Errorf("the move again: %q", d)
 				}
 			})
 		}
@@ -305,6 +326,9 @@ func TestMoveBrokerOff(t *testing.T) {
 	}
 	m.mustMove(MoveOptions{Back: true})
 	m.runs("")
+	if n := strings.Count(strings.Join(m.said, "\n"), "did not run before the move"); n != 1 {
+		t.Errorf("the way back said %d times that the broker was off: %q", n, m.said)
+	}
 	if d := diff(before, m.tree()); len(d) > 0 {
 		t.Errorf("after --back: %q", d)
 	}
@@ -424,8 +448,8 @@ func TestMoveRefuses(t *testing.T) {
 		{"the new state folder is there", func(m *moveHost) { m.write(stateDir+"/x", "x", 0o600) }, stateDir + " is there already"},
 		{"the new unit is there", func(m *moveHost) { m.write(unitPath, "x", 0o600) }, unitPath + " is there already"},
 		{"a drop-in of the new unit is there", func(m *moveHost) { m.write(unitPath+".d/x.conf", "x", 0o600) }, unitPath + ".d is there already"},
-		{"the new user is there", func(m *moveHost) { m.write("/etc/passwd", m.read("/etc/passwd")+"sealtap:x:9:9::/:/bin/sh\n", 0o644) }, "there is a user sealtap already"},
-		{"the new group is there", func(m *moveHost) { m.write("/etc/group", m.read("/etc/group")+"sealtap:x:9:\n", 0o644) }, "there is a group sealtap already"},
+		{"the new user is there", func(m *moveHost) { m.write("/etc/passwd", m.read("/etc/passwd")+"sealtap:x:9:9::/:/bin/sh\n", 0o644) }, "there is a user or a group sealtap already"},
+		{"the new group is there", func(m *moveHost) { m.write("/etc/group", m.read("/etc/group")+"sealtap:x:9:\n", 0o644) }, "there is a user or a group sealtap already"},
 		{"the config folder is a link", func(m *moveHost) {
 			m.rename(oldEtc, "/srv-etc")
 			m.link("../srv-etc", oldEtc)
@@ -455,9 +479,10 @@ func TestMoveRefuses(t *testing.T) {
 		}, "does not run exactly"},
 		{"a static unit", func(m *moveHost) { m.show[oldUnit+" UnitFileState"] = "static" }, `is "static", neither enabled nor disabled`},
 		{"a broker that starts again and again", func(m *moveHost) { m.show[oldUnit+" ActiveState"] = "activating" }, `is "activating": it starts or stops now`},
-		{"a config that does not load", func(m *moveHost) { m.write(oldConfig, "x", 0o644) }, "the config does not load in this sealtap"},
+		{"a config that does not load", func(m *moveHost) { m.write(oldConfig, "x", 0o644) }, "the config does not load, so no broker would start with it"},
 		{"a config with the folder of the credentials", func(m *moveHost) {
-			m.write(oldConfig, brokerConfig+"# /run/credentials/nodkey.service/x\ntls_key = \"/run/credentials/nodkey.service/broker-tls-key\"\n", 0o644)
+			m.write(oldConfig, "# /run/credentials/nodkey.service/x\n"+
+				strings.Replace(brokerConfig(), "${CREDENTIALS_DIRECTORY}/broker", "/run/credentials/nodkey.service/broker", 1), 0o644)
 		}, "names the folder of the credentials of nodkey.service in line 3,"},
 		{"the user is in a directory", func(m *moveHost) { m.write("/etc/passwd", "root:x:0:0::/root:/bin/sh\n", 0o644) }, "is not in /etc/passwd and /etc/group"},
 		{"the user is root", func(m *moveHost) {

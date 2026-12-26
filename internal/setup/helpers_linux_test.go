@@ -331,7 +331,7 @@ func (f *fakeHost) write(path, data string, mode fs.FileMode) {
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil { //nolint:gosec // G301: like the real folders.
 		f.t.Fatal(err)
 	}
-	if err := os.WriteFile(p, []byte(data), mode); err != nil {
+	if err := os.WriteFile(p, []byte(data), mode); err != nil { //nolint:gosec // G703: a path of the test, below its root folder.
 		f.t.Fatal(err)
 	}
 	if err := os.Chmod(p, mode); err != nil {

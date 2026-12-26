@@ -140,7 +140,7 @@ func TestMoveClientRefuses(t *testing.T) {
 	m = newClient(t)
 	_, _ = m.move(MoveOptions{}, slices.Index(newClient(t).mustMove(MoveOptions{}), "mark move program"))
 	m.write(oldBinary, "nodkey 0.13.0\n", 0o755)
-	if _, err := m.move(MoveOptions{}, -1); err == nil || !strings.Contains(err.Error(), "is another program than the one that the move keeps a copy of") {
+	if _, err := m.move(MoveOptions{}, -1); err == nil || !strings.Contains(err.Error(), oldBinary+" is new, or it changed") {
 		t.Errorf("another program in the middle: %v", err)
 	}
 }
@@ -183,93 +183,6 @@ func at(t *testing.T, what string) int {
 	return i
 }
 
-// TestMoveOldUnitIsBack: something puts the old unit back in the middle. The
-// same unit is masked again; another one stops the move, both ways.
-func TestMoveOldUnitIsBack(t *testing.T) {
-	put := func(m *moveHost, text string) {
-		m.alone = false
-		m.remove(oldUnitPath)
-		m.write(oldUnitPath, text, 0o644)
-		m.reload()
-	}
-	for _, step := range []string{"audit", "folders", "user", "unit", "start"} {
-		m := newMoveHost(t)
-		_, _ = m.move(MoveOptions{}, at(t, "mark move "+step))
-		put(m, oldStockUnit(t)+"# another one\n")
-		for _, opts := range []MoveOptions{{}, {Back: true}} {
-			before := m.tree()
-			var refused MoveRefused
-			if _, err := m.move(opts, -1); !errors.As(err, &refused) || !strings.Contains(err.Error(), "something put "+oldUnitPath+" there") {
-				t.Errorf("at the step %s, Move(%+v): %v", step, opts, err)
-			}
-			if d := diff(before, m.tree()); len(d) > 0 {
-				t.Errorf("at the step %s, the refused Move(%+v) changed %q", step, opts, d)
-			}
-		}
-		put(m, oldStockUnit(t))
-		m.mustMove(MoveOptions{})
-		if !strings.Contains(strings.Join(m.said, "\n"), "but the step stop is not done any more") {
-			t.Errorf("at the step %s, it said %q", step, m.said)
-		}
-		m.runs(doctor.Unit)
-		m.audited()
-	}
-	// At the last step, sealtap runs: the move cannot mask the unit again, as
-	// it would have to stop sealtap.
-	again := newMoveHost(t)
-	_, _ = again.move(MoveOptions{}, at(t, "mark move program"))
-	put(again, oldStockUnit(t))
-	again.refused(MoveOptions{}, "something put "+oldUnitPath+" there")
-	again.runs(doctor.Unit)
-	// In the same run, between two steps.
-	m := newMoveHost(t)
-	m.after = func(what string) {
-		if what == "linked "+oldEtc {
-			m.after = nil
-			put(m, oldStockUnit(t))
-			_ = m.start(oldUnit) // it fails, and systemd starts it again and again
-		}
-	}
-	if err := m.Move(MoveOptions{}, func(string) {}); err == nil || !strings.Contains(err.Error(), "is not stopped and masked any more") ||
-		!strings.Contains(err.Error(), "No broker runs now") {
-		t.Errorf("in the same run: %v", err)
-	}
-	m.mustMove(MoveOptions{})
-	m.runs(doctor.Unit)
-
-	// After the move, also when the folder of the move is gone. No fix
-	// takes the live folders away.
-	for _, gone := range []bool{false, true} {
-		m = newMovedHost(t)
-		if gone {
-			m.remove(moveDir)
-		}
-		put(m, oldStockUnit(t))
-		_, err := m.move(MoveOptions{}, -1)
-		r, cerr := m.MoveCheck(nil)
-		if err == nil || cerr != nil || len(r.Refusals) != 1 {
-			t.Fatalf("Move: %v; MoveCheck: %+v, %v", err, r, cerr)
-		}
-		s := m.MoveStep()
-		checkStep(t, s)
-		for _, text := range []string{err.Error(), r.Refusals[0].String(), s.Detail + s.Fix} {
-			for _, want := range []string{"this machine was moved to sealtap, and " + oldUnitPath + " of nodkey is there again", "keep them",
-				"systemctl disable --now nodkey.service", "systemctl mask nodkey.service", "systemctl start sealtap.service"} {
-				if !strings.Contains(text, want) {
-					t.Errorf("no %q in %q", want, text)
-				}
-			}
-		}
-	}
-	// Someone starts it, also with a user nodkey: no old broker runs on the
-	// links.
-	m.role()
-	m.write("/etc/passwd", m.read("/etc/passwd")+"nodkey:x:991:990::/var/lib/nodkey:/usr/sbin/nologin\n", 0o644)
-	if err := m.start(oldUnit); err == nil {
-		t.Error("the old unit starts")
-	}
-}
-
 // TestMoveStartedInBetween: someone starts the old broker after the move
 // stopped it, and before its unit is masked.
 func TestMoveStartedInBetween(t *testing.T) {
@@ -287,37 +200,37 @@ func TestMoveStartedInBetween(t *testing.T) {
 	m.audited()
 }
 
-// TestMoveSandbox: systemd shows the new unit with less protection, such as
-// from a drop-in in another folder. No broker starts.
-func TestMoveSandbox(t *testing.T) {
-	m := newMoveHost(t)
-	m.show[doctor.Unit+" NoNewPrivileges"] = "no"
-	_, err := m.move(MoveOptions{}, -1)
-	if err == nil || !strings.Contains(err.Error(), "other values for these settings of sealtap.service than for nodkey.service: NoNewPrivileges") {
-		t.Fatalf("Move: %v", err)
-	}
-	if m.exists(unitPath) {
-		t.Error("the unit with less protection stays")
-	}
-	m.runs("")
-	m.reboot()
-	m.runs("")
-	delete(m.show, doctor.Unit+" NoNewPrivileges")
-	m.mustMove(MoveOptions{})
-	m.runs(doctor.Unit)
-}
-
 // TestMoveNotReady: the new broker does not start well. The move goes on
 // after a fix, or back.
 func TestMoveNotReady(t *testing.T) {
+	// It only needs longer than others, so the same run goes on.
+	m := newMoveHost(t)
+	if err := m.during(MoveOptions{}, "started "+doctor.Unit, func() { m.brokers[doctor.Unit].starting = slowPolls - 1 }); err != nil {
+		t.Errorf("Move: %v", err)
+	}
+	if !strings.Contains(strings.Join(m.said, "\n"), "sealtap.service runs, and is not ready after 2 minutes. The move waits at most 8 minutes more") {
+		t.Errorf("said %q", m.said)
+	}
+	m.runs(doctor.Unit)
+	// systemd started it again, so it does not only need longer.
+	m = newMoveHost(t)
+	m.notUp = true
+	err := m.during(MoveOptions{}, "started "+doctor.Unit, func() { m.restarts[doctor.Unit] = 1 })
+	if err == nil || !strings.Contains(err.Error(), "did not get ready") || strings.Contains(strings.Join(m.said, "\n"), "is not ready after 2 minutes") {
+		t.Errorf("Move: %v, said %q", err, m.said)
+	}
+	m.runs("")
+	// It never gets ready.
 	for _, back := range []bool{false, true} {
 		m := newMoveHost(t)
 		_, _ = m.move(MoveOptions{}, at(t, "mark move start"))
 		m.notUp = true
-		if _, err := m.move(MoveOptions{}, -1); err == nil || !strings.Contains(err.Error(), "sealtap.service did not get ready") ||
+		if _, err := m.move(MoveOptions{}, -1); err == nil || !strings.Contains(err.Error(), "sealtap.service did not get ready; as root, read journalctl -u sealtap.service -b") ||
+			!strings.Contains(err.Error(), "No broker runs now") || m.enabled(doctor.Unit) ||
 			!strings.Contains(err.Error(), "sealtap setup move --back to undo it") {
 			t.Fatalf("Move: %v", err)
 		}
+		m.runs("")
 		m.notUp = false
 		m.mustMove(MoveOptions{Back: back})
 		if back {
@@ -331,13 +244,13 @@ func TestMoveNotReady(t *testing.T) {
 
 // cut takes the last anchor out of the journal, as a power cut does when
 // journald did not write it to the disk yet, and starts the broker again.
-func (m *moveHost) cut() audit.Anchor {
+func (m *moveHost) cut(unit string) audit.Anchor {
 	m.t.Helper()
-	m.kill(oldUnit)
-	m.mustStart(oldUnit)
-	m.kill(oldUnit)
+	m.kill(unit)
+	m.mustStart(unit)
+	m.kill(unit)
 	m.order = m.order[:len(m.order)-1]
-	m.mustStart(oldUnit)
+	m.mustStart(unit)
 	return m.openHead()
 }
 
@@ -359,7 +272,7 @@ func (m *moveHost) openHead() audit.Anchor {
 
 func TestMoveAcceptOpen(t *testing.T) {
 	m := newMoveHost(t)
-	head := m.cut()
+	head := m.cut(oldUnit)
 	if _, err := m.move(MoveOptions{}, -1); err == nil || !strings.Contains(err.Error(), "--accept-open") {
 		t.Fatalf("Move with a gap: %v", err)
 	}
@@ -442,35 +355,6 @@ func TestMoveKeepsInstall(t *testing.T) {
 	}
 }
 
-// TestMoveBackKeepsChanges: what a person changed in the new unit after the
-// move goes back too, with the old names.
-func TestMoveBackKeepsChanges(t *testing.T) {
-	m := newMoveHost(t)
-	m.mustMove(MoveOptions{})
-	m.alone = false
-	m.write(unitPath, strings.Replace(m.read(unitPath), "\n[Service]\n", "\n[Service]\nLoadCredentialEncrypted=new:/etc/sealtap/credentials/new.cred\n", 1), 0o644)
-	m.write(unitPath+".d/new.conf", "[Service]\nReadOnlyPaths=/etc/sealtap/x\n", 0o640)
-	m.remove(unitPath + ".d/local.conf")
-	m.reload()
-	before := slices.Index(newMovedHost(t).mustMove(MoveOptions{Back: true}), "removed "+unitPath)
-	_, _ = m.move(MoveOptions{Back: true}, before) // also after a stop
-	m.mustMove(MoveOptions{Back: true})
-	m.runs(oldUnit)
-	want := strings.Replace(oldStockUnit(t), "\n[Service]\n", "\n[Service]\nLoadCredentialEncrypted=new:/etc/nodkey/credentials/new.cred\n", 1)
-	if got := m.read(oldUnitPath); got != want {
-		t.Errorf("the old unit is\n%s", got)
-	}
-	if got := m.read(oldUnitPath + ".d/new.conf"); got != "[Service]\nReadOnlyPaths=/etc/nodkey/x\n" {
-		t.Errorf("the new drop-in is %q", got)
-	}
-	if fi, err := os.Stat(m.Root + oldUnitPath + ".d/new.conf"); err != nil || fi.Mode() != 0o640 {
-		t.Errorf("the mode of the new drop-in: %v, %v", fi, err)
-	}
-	if m.exists(oldUnitPath + ".d/local.conf") {
-		t.Error("a removed drop-in came back")
-	}
-}
-
 func newMovedHost(t *testing.T) *moveHost {
 	t.Helper()
 	m := newMoveHost(t)
@@ -485,10 +369,10 @@ func TestMoveBackRefuses(t *testing.T) {
 		want  string
 	}{
 		{"a config with the new folder", func(m *moveHost) {
-			m.write(oldConfig, brokerConfig+"# /etc/sealtap/x\nknown_hosts = \"/etc/sealtap/known_hosts\"\n", 0o644)
-		}, "names /etc/sealtap or /var/lib/sealtap, in line 3,"},
-		{"a kept file that changed", func(m *moveHost) { m.write(keptDir+"/0-nodkey", "x", 0o600) }, "the copy " + keptDir + "/0-nodkey of " + oldBinary},
-		{"a kept file that is gone", func(m *moveHost) { m.remove(keptDir + "/1-nodkey.service") }, "the copy " + keptDir + "/1-nodkey.service of "},
+			m.write(oldConfig, "# /etc/sealtap/x\n"+strings.Replace(brokerConfig(), "/etc/nodkey/known", "/etc/sealtap/known", 1), 0o644)
+		}, "names /etc/sealtap or /var/lib/sealtap, in line 5,"},
+		{"a kept file that changed", func(m *moveHost) { m.write(m.kept("-old-nodkey"), "x", 0o755) }, "-old-nodkey for " + oldBinary + " is not there, or it changed"},
+		{"a kept file that is gone", func(m *moveHost) { m.remove(m.kept("-old-nodkey.service")) }, "-old-nodkey.service for " + oldUnitPath + " is not there, or it changed"},
 		{"an active pullgate instance", func(m *moveHost) {
 			m.write("/etc/pullgate/broker.toml", "[commands]\napply = [\"/etc/pullgate-recipes/sealtap-broker/apply.sh\"]\n", 0o644)
 		}, "the pullgate instance broker is active"},
@@ -515,42 +399,9 @@ func TestMoveBackRefuses(t *testing.T) {
 	}
 }
 
-// TestMoveBackKeepsAnotherProgram: --back never replaces a program that is
-// not the one of the move.
-func TestMoveBackKeepsAnotherProgram(t *testing.T) {
-	m := newMovedHost(t)
-	m.remove(oldBinary)
-	m.write(oldBinary, "nodkey 0.15.1\n", 0o755)
-	if _, err := m.move(MoveOptions{Back: true}, -1); err == nil || !strings.Contains(err.Error(), "is another program") {
-		t.Errorf("--back: %v", err)
-	}
-	m.runs(doctor.Unit)
-	if m.read(oldBinary) != "nodkey 0.15.1\n" {
-		t.Error("the program was replaced")
-	}
-}
-
-// TestMoveChangedBefore: a file changed between the first look and the
-// stop. The move stops; --back keeps the change.
-func TestMoveChangedBefore(t *testing.T) {
-	m := newMoveHost(t)
-	_, _ = m.move(MoveOptions{}, at(t, "mark move stop"))
-	changed := oldStockUnit(t) + "# changed\n"
-	m.write(oldUnitPath, changed, 0o644)
-	m.reload()
-	if _, err := m.move(MoveOptions{}, -1); err == nil || !strings.Contains(err.Error(), "changed after the move began") {
-		t.Fatalf("Move: %v", err)
-	}
-	m.mustMove(MoveOptions{Back: true})
-	m.runs(oldUnit)
-	if m.read(oldUnitPath) != changed {
-		t.Error("--back replaced the changed unit")
-	}
-}
-
 func TestMoveMarkFile(t *testing.T) {
 	for _, data := range []string{"", "{", `{"format":2,"kind":"broker","phase":"move"}`, `{"format":1,"kind":"broker","phase":"move","more":1}`,
-		`{"format":1,"kind":"other","phase":"move"}`, `{"format":1,"kind":"broker","phase":"other"}`} {
+		`{"format":1,"kind":"other","phase":"move"}`, `{"format":1,"kind":"broker","phase":"move","temp":"x"}`, `{"format":1,"kind":"broker","phase":"move","temp":".sealtap-move-/../x"}`, `{"format":1,"kind":"broker","phase":"other"}`} {
 		m := newMoveHost(t)
 		m.write(moveMark, data, 0o600)
 		m.chmod(moveDir, 0o700)
@@ -572,7 +423,7 @@ func TestMoveMarkFile(t *testing.T) {
 	}
 	// A step that this version does not know.
 	m := newMoveHost(t)
-	m.write(moveMark, `{"format":1,"kind":"broker","phase":"move","step":"later"}`, 0o600)
+	m.write(moveMark, `{"format":1,"kind":"broker","phase":"move","step":"later","temp":".sealtap-move-x"}`, 0o600)
 	for _, opts := range []MoveOptions{{}, {Back: true}} {
 		if _, err := m.move(opts, -1); err == nil || !strings.Contains(err.Error(), "a step that this sealtap does not know") {
 			t.Errorf("an unknown step: Move(%+v): %v", opts, err)
@@ -676,9 +527,6 @@ func TestUnitNames(t *testing.T) {
 	if got := newUnitText(oldStockUnit(t)); got != systemd.BrokerUnit {
 		t.Errorf("the unit of 0.15 does not become the example unit:\n%s", got)
 	}
-	if got := oldUnitText(systemd.BrokerUnit); got != oldStockUnit(t) {
-		t.Errorf("the example unit does not become the unit of 0.15:\n%s", got)
-	}
 	tests := []struct{ old, want string }{
 		{"LoadCredentialEncrypted=nodkey-x:/etc/nodkey/credentials/x.cred", "LoadCredentialEncrypted=nodkey-x:/etc/sealtap/credentials/x.cred"},
 		{"EnvironmentFile=-/etc/nodkey/proxy.env", "EnvironmentFile=-/etc/sealtap/proxy.env"},
@@ -689,7 +537,11 @@ func TestUnitNames(t *testing.T) {
 		{"  User = nodkey ", "  User = sealtap "},
 		{"User=nodkey-user", ""},
 		{"Group=nodkey", "Group=sealtap"},
-		{"SupplementaryGroups=nodkey", ""},
+		{"SupplementaryGroups=tss nodkey", "SupplementaryGroups=tss sealtap"},
+		{"EnvironmentFile=/etc/nodkey+proxy", ""},
+		{"ReadOnlyPaths=/etc/nodkey~ /etc/nodkey@x -/etc/nodkey/x +/etc/nodkey", "ReadOnlyPaths=/etc/nodkey~ /etc/nodkey@x -/etc/sealtap/x +/etc/sealtap"},
+		{"BindPaths=/etc/nodkey:/x:rbind /var/lib/nodkey:/etc/nodkey", "BindPaths=/etc/sealtap:/x:rbind /var/lib/sealtap:/etc/sealtap"},
+		{"ExecStartPre=-+/usr/local/bin/nodkey doctor", "ExecStartPre=-+/usr/local/bin/sealtap doctor"},
 		{"Environment=HTTPS_PROXY=http://nodkey.example.com:3128", ""},
 		{"Environment=SSL_CERT_FILE=/etc/nodkey/ca.pem", "Environment=SSL_CERT_FILE=/etc/sealtap/ca.pem"},
 		{"# nodkey reads /etc/nodkey", "# sealtap reads /etc/sealtap"},
@@ -702,12 +554,9 @@ func TestUnitNames(t *testing.T) {
 			want = tt.old
 		}
 		for _, end := range []string{"", "\n"} {
-			got := toSealtap.renameUnit(tt.old + end)
+			got := renameUnit(tt.old + end)
 			if got != want+end {
 				t.Errorf("%q becomes %q, want %q", tt.old+end, got, want+end)
-			}
-			if back := toNodkey.renameUnit(got); back != tt.old+end {
-				t.Errorf("%q does not come back: %q", tt.old+end, back)
 			}
 		}
 	}

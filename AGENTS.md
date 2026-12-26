@@ -149,11 +149,12 @@ Planned. Each v1 issue adds its part.
   the CI of GitHub.
 - `test/move/` - the container test of `sealtap setup move`, with the real
   systemd: `sh test/move/ci.sh [IMAGE]` moves a broker of nodkey 0.15.0,
-  built from its commit in this repository, kills the move at each step, runs
-  what the old Ansible role does, and goes back. IMAGE is another base image
-  than the Debian 13 of its Dockerfile. It passed on Debian 12 and 13 and on
-  Ubuntu 24.04 and 26.04 (2026-12-26). It needs Docker and Go, and removes
-  what it makes.
+  built from its commit in this repository, kills both ways at each point of
+  `ci.sh` (`killat.py` fails when it missed one), changes files as a person
+  would, runs what the old Ansible role does, and goes back. IMAGE is
+  another base image than the Debian 13 of its Dockerfile. It passed on
+  Debian 12 and 13 and on Ubuntu 24.04 and 26.04 (2026-12-26). It needs
+  Docker and Go, and removes what it makes.
 - `test/compat/configs/` - broker configs that the last release accepts
   (`ok-*`) or refuses (`bad-*`). The Release check loads them with the
   candidate (docs/releasing.md).

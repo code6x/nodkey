@@ -7,7 +7,7 @@ FROM $base
 RUN apt-get update \
  && apt-get install --yes --no-install-recommends \
       systemd systemd-sysv dbus passwd \
-      openssh-client openssl procps python3 \
+      openssh-client openssl procps python3 strace \
  && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /var/log/journal
 

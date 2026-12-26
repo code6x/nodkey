@@ -4982,6 +4982,35 @@ pre-approvals, as at each restart.
 broker runs, also after a restart of the machine, and nothing is lost.
 `sealtap doctor broker`, as root, says so too. Two brokers never run at once.
 
+**When it says that a file is new, or that it changed**, a person or a program
+changed the unit, a drop-in or another file since the move began. The move
+does not guess what you want, so it changes nothing, and a broker that runs
+goes on. The text has the command that puts the file back as the move knows it.
+Before you run it, copy your file to another place, such as
+`/root/local.conf`. After the move, write your change again.
+
+**When the new broker does not start**, the error names the journal. Fix what
+it says: the config, or the unit `sealtap.service` with its drop-ins. After a
+change of the unit, run `systemctl daemon-reload`. Then run
+`sealtap setup move` again. It takes your repair, and says that the files
+differ, as long as only root can change them and the sandbox is as before: you
+can take a drop-in away, or give a file in `EnvironmentFile=` another name, but
+not write `ProtectSystem=no`, and not name a plain file in `LoadCredential=`:
+encrypt it again ([section 3](#encrypted-credentials)).
+If you started the broker yourself, the move starts it once more, so that it
+runs with the files that the move has checked.
+
+The move waits 2 minutes for the broker. If it still runs then, and is only
+slow, the move says so, and waits until 10 minutes are over. After that, it
+stops and disables the broker, and no request is answered. Look in
+`journalctl -u sealtap -b` for what took so long. If it was only a busy
+machine, run the same command again: it starts the broker again, and waits
+again. `--back` does the same with the broker of nodkey.
+
+If you cannot repair it, run
+`sealtap setup move --back`. For this way, put the files of the unit back
+first, as its text says.
+
 A power cut can take the last lines of the journal. Then the move stops at the
 check of the audit log, because the last entry has no anchor. In this case,
 as root:
@@ -4992,6 +5021,11 @@ as root:
    `journalctl -u nodkey -u sealtap -o cat | grep "audit open"`.
 3. If the power cut is the reason, run the move with the head of that line:
    `sealtap setup move --accept-open SEQ:HASH`.
+
+If the move had started `sealtap.service` already, leave out step 1: the new
+broker runs, and only this check is left. `--accept-open` also works when a
+move goes on. The move remembers each head that you gave, so give only the new
+one. It refuses a head that no open line with a gap has, and changes nothing.
 
 After the move, check the host, and make one request from a client:
 
@@ -5006,12 +5040,12 @@ them.
 **After the move, run no old Ansible role and no old recipe on this host.**
 The role of 0.15.0 stops at the program, because `/usr/local/bin/nodkey` is a
 link now, and changes nothing. But if something puts `nodkey.service` back
-and starts it, that stops sealtap. On most systems, the old unit does not
-start either: the user `nodkey` is gone, or systemd refuses
-`/var/lib/nodkey`, which is a link now (exit code 238). Then every request is
-refused, and nothing is lost. On Ubuntu 24.04, the old unit can run, when
-there is a user `nodkey` again: then it is the only broker, but without your
-drop-ins, and the files in `/var/lib/sealtap` belong to that user until
+and starts it, that stops sealtap. The old unit does not start either: the
+file `/etc/systemd/system/nodkey.service.d/sealtap-move.conf`, which the move
+leaves there, keeps it off. Then every request is refused, and nothing is
+lost. Leave this file there. Without it, the old unit can run on Ubuntu 24.04,
+when there is a user `nodkey` again: then it is the only broker, but without
+your drop-ins, and the files in `/var/lib/sealtap` belong to that user until
 sealtap starts again.
 `sealtap doctor broker` says that the old unit is there again. Find out what
 put it back, and stop that. Then, as root:
@@ -5023,9 +5057,10 @@ systemctl mask nodkey.service
 systemctl start sealtap.service
 ```
 
-If there is a folder `/etc/systemd/system/nodkey.service.d` too, move it away
-in the same way. Never remove `/etc/sealtap` or `/var/lib/sealtap`: they have
-the live config, the keys and the audit log.
+If the folder `/etc/systemd/system/nodkey.service.d` has more files than
+`sealtap-move.conf`, move them away in the same way. Never remove
+`/etc/sealtap` or `/var/lib/sealtap`: they have the live config, the keys and
+the audit log.
 
 An old role can also make the user `nodkey` again, with another user ID.
 sealtap does not use it, but `--back` refuses to start as long as it is
@@ -5053,14 +5088,61 @@ sealtap setup move --back
 
 It puts every name and every old file back. On the broker host, it stops
 sealtap first, and starts the broker of nodkey at the end. The audit log
-goes on, with the entries that sealtap wrote. If you changed the unit or a
-drop-in after the move, the change stays, with the old names. When something
-stands in the way, the command says so before it stops sealtap.
+goes on, with the entries that sealtap wrote. When something stands in the
+way, the command says so before it stops sealtap.
 
-It refuses after an update to a newer sealtap than the one that made the
+It also refuses when systemd shows other settings for the unit than before the
+move. If no file changed, a package did it: a new version of libseccomp can
+change `SystemCallFilter=`. Install the version from before the move again,
+run `systemctl daemon-reexec`, and then `--back`. Or stay with sealtap, which
+works as before.
+
+If you changed the unit, a drop-in or their modes after the move, that stands
+in the way too: `--back` would lose the change. It names each such file.
+Copy the file to another place, and run the command that the text has, which
+puts the file of the move back. Do the same with a new drop-in: move it
+away. After `--back`, write your change into the unit of nodkey, with the old
+names. A change in `broker.toml` stays, and needs nothing, but `audit_log`
+must be the same file as before.
+
+It also refuses after an update to a newer sealtap than the one that made the
 move: nodkey may not know what that one wrote, and then all grants end.
 With 0.16.x, the grants stay. Only a grant for a secret of a `command`
 store that you approved after the move ends.
+
+**When the broker of nodkey does not start at the end**, read
+`journalctl -u nodkey -b`, repair its config or its unit, run
+`systemctl daemon-reload`, and then `sealtap setup move --back` again. If it
+does not take your repair, start the broker yourself, as root: all but this
+start is undone then.
+
+```sh
+systemctl enable --now nodkey.service
+```
+
+When it runs well, remove `/var/lib/sealtap-move`, and the way back is done.
+
+**On an agent machine**, the command restarts nothing. If `sealtap ssh-agent`
+runs with the unit of the Ansible role, run this after it, as the user of the
+agent:
+
+```sh
+systemctl --user stop sealtap-ssh-agent
+systemctl --user daemon-reload
+systemctl --user start nodkey-ssh-agent
+```
+
+With a unit of your own in the home directory, disable the new one and enable
+the old one, as the user of the agent:
+
+```sh
+systemctl --user disable --now sealtap-ssh-agent
+systemctl --user daemon-reload
+systemctl --user enable --now nodkey-ssh-agent
+```
+
+nodkey reads only `~/.config/nodkey`. If you renamed this folder to
+`~/.config/sealtap`, rename it back, with the paths in the files.
 
 When you are sure that you will not go back, you may remove
 `/var/lib/sealtap-move`, with the old program and the old unit in it. Leave

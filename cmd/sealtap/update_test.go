@@ -137,7 +137,7 @@ func markMove(t *testing.T, phase string) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	mark := `{"format":1,"kind":"broker","phase":"` + phase + `","step":"user","version":"0.16.0"}`
+	mark := `{"format":1,"kind":"broker","phase":"` + phase + `","step":"user","version":"0.16.0","temp":".sealtap-move-1"}`
 	if err := os.WriteFile(filepath.Join(dir, "state.json"), []byte(mark), 0o600); err != nil {
 		t.Fatal(err)
 	}

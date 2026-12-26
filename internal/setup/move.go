@@ -64,8 +64,6 @@ type MoveEnv struct {
 	Installed func(path string) (string, error)
 	// Sleep waits between two looks at a unit.
 	Sleep func(d time.Duration)
-	// Sync writes every change of the files to the disks, as sync does.
-	Sync func()
 }
 
 // Process is what the move needs to know about a process.
@@ -148,18 +146,29 @@ const (
 // the format of a file does nothing.
 const moveFormat = 1
 
+// tempName is the start of the name of a file of the move that is half
+// written.
+const tempName = ".sealtap-move-"
+
 // moveState is the content of the mark file. It holds no line of a unit: a
 // unit can hold a proxy with a password.
+//
+// Step says where every change is: the steps before it are done, and the
+// steps after it did not begin. Only what Step itself changes can be in
+// between. This is the same on both ways.
 type moveState struct {
 	Format  int    `json:"format"`
 	Kind    string `json:"kind"`
 	Phase   string `json:"phase"`
 	Step    string `json:"step,omitempty"`
-	Reached string `json:"reached,omitempty"` // the last step that began, also during --back
-	From    string `json:"from,omitempty"`    // the version of nodkey
-	Version string `json:"version"`           // the version of the sealtap that began
+	From    string `json:"from,omitempty"` // the version of nodkey
+	Version string `json:"version"`        // the version of the sealtap that began
+	// Temp is a random name for the files that are half written. Only a file
+	// with this name is one of the move.
+	Temp string `json:"temp"`
 
-	// The unit before the move.
+	// The unit before the move. Active is also true when a person started the
+	// broker in the middle of the move.
 	Enabled bool `json:"enabled,omitempty"`
 	Active  bool `json:"active,omitempty"`
 	// The user before the move.
@@ -170,32 +179,44 @@ type moveState struct {
 	AuditLog string `json:"audit_log,omitempty"`
 	// Accept are the heads of --accept-open.
 	Accept []string `json:"accept_open,omitempty"`
-	// Sandbox has the SHA-256 of each sandbox setting of the unit.
-	Sandbox map[string]string `json:"sandbox,omitempty"`
-	// Files are the files that the move replaces, by their old path.
-	Files []keptFile `json:"files,omitempty"`
-	// DropIns is the mode of the folder of the drop-ins, or 0.
-	DropIns fs.FileMode `json:"drop_ins,omitempty"`
-	// DropInPaths are the drop-ins that systemd must show for the new unit.
-	DropInPaths []string `json:"drop_in_paths,omitempty"`
-	// Restore, once --back has set it, are the unit and the drop-ins that it
-	// puts back: those of Files, or a file that was changed after the move,
-	// with the old names. New and NewSHA256 are the file that it read.
-	Restore []keptFile `json:"restore,omitempty"`
-	// UserWants is where the old link in userWantsDir leads to.
-	UserWants string `json:"user_wants,omitempty"`
+	// Settings has the SHA-256 of each setting of the unit that the move
+	// compares, as the systemd of the version Systemd shows it. DropIns has
+	// the SHA-256 of the drop-ins that it reads (see dropIns).
+	Settings map[string][]string `json:"settings,omitempty"`
+	Systemd  string              `json:"systemd,omitempty"`
+	DropIns  map[string]string   `json:"drop_ins,omitempty"`
+	// Changes are the files, the links and the folders of units that the move
+	// changes, in its order.
+	Changes []change `json:"changes,omitempty"`
+
+	texts map[string]string // the new files, by the name of their copy
 }
 
-// keptFile is a file that the move replaces.
-type keptFile struct {
-	Path   string      `json:"path"`   // the old path
-	Kept   string      `json:"kept"`   // the name of the copy in keptDir
-	Mode   fs.FileMode `json:"mode"`   // of the old file
-	GID    uint32      `json:"gid"`    // of the old file
-	SHA256 string      `json:"sha256"` // of the old file
-	New    string      `json:"new"`    // the path of the new file, or ""
-	// NewSHA256 is the SHA-256 of what the move writes to New.
-	NewSHA256 string `json:"new_sha256,omitempty"`
+// change is one name in the file system that a step changes: what is there
+// before the step, and after it.
+type change struct {
+	Step   string  `json:"step"`
+	Path   string  `json:"path"`
+	Before content `json:"before"`
+	After  content `json:"after"`
+}
+
+// The kinds of a content.
+const (
+	isNothing = ""
+	isFile    = "file"
+	isLink    = "link"
+	isFolder  = "folder"
+)
+
+// content is what is at a path. A file and a folder belong to root.
+type content struct {
+	Kind   string      `json:"kind,omitempty"`
+	Target string      `json:"target,omitempty"` // of a link
+	Mode   fs.FileMode `json:"mode,omitempty"`   // of a file or a folder
+	GID    uint32      `json:"gid,omitempty"`    // of a file
+	SHA256 string      `json:"sha256,omitempty"` // of a file
+	Kept   string      `json:"kept,omitempty"`   // the name of the copy of a file in keptDir
 }
 
 // The errors of readMove.
@@ -224,7 +245,8 @@ func (h *Host) readMove() (*moveState, error) {
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(st); err != nil || st.Format != moveFormat ||
 		!slices.Contains([]string{kindBroker, kindClient}, st.Kind) ||
-		!slices.Contains([]string{phaseMove, phaseMoved, phaseBack}, st.Phase) {
+		!slices.Contains([]string{phaseMove, phaseMoved, phaseBack}, st.Phase) ||
+		!strings.HasPrefix(st.Temp, tempName) || strings.Contains(st.Temp, "/") {
 		return nil, errMarkFormat
 	}
 	return st, nil
@@ -271,12 +293,9 @@ func (h *Host) MoveStep() *Step {
 	st, err := h.readMove()
 	switch {
 	case errors.Is(err, errNoMove):
-	case errors.Is(err, errMarkRead):
-		// The folder of a finished move is only for root too, so nothing is
-		// known here.
-		s.Detail, s.Fix, _ = strings.Cut(err.Error(), "; ")
-		return s
 	case err != nil:
+		// The folder of a finished move is only for root too, so without root
+		// nothing is known here.
 		s.Detail, s.Fix, _ = strings.Cut(err.Error(), "; ")
 		return s
 	case st.Phase == phaseMove:
@@ -285,7 +304,7 @@ func (h *Host) MoveStep() *Step {
 		return s
 	case st.Phase == phaseBack:
 		s.Detail = "the way back to nodkey stopped at the step " + st.Step + ", and must be finished first"
-		s.Fix = "as root: sealtap setup move --back to go on"
+		s.Fix = "as root: sealtap setup move --back to go on, or sealtap setup move to go to sealtap again"
 		return s
 	}
 	found := h.nodkeyTraces()
@@ -311,13 +330,31 @@ func (h *Host) hasMoved() bool {
 	return h.isLink(oldEtc, userName) || h.isLink(oldState, userName)
 }
 
+// guardPath is a drop-in of nodkey.service that stays with its mask. Something
+// can put the unit back, such as an old Ansible role. systemd 255 would then
+// start it on the live files of sealtap, for a new user nodkey, and give them
+// to this user: it follows the link /var/lib/nodkey, where other versions
+// refuse it. With the guard, no version starts it.
+const (
+	guardPath = oldUnitPath + ".d/sealtap-move.conf"
+	guardText = `# sealtap setup move made this file, and sealtap setup move --back removes it.
+# /var/lib/nodkey leads to the live files of sealtap. A unit of nodkey that
+# something puts back here must not start with them.
+[Unit]
+ConditionPathIsSymbolicLink=!/var/lib/nodkey
+`
+)
+
+// maskAgain is the fix for a unit of nodkey that is there after the move.
+const maskAgain = "as root: systemctl disable --now " + oldUnit + "; move " + oldUnitPath + " away, and each file in " + oldUnitPath +
+	".d but sealtap-move.conf; systemctl mask " + oldUnit
+
 // oldIsBackFix says what to do on a moved machine where found of nodkey is
 // there again.
 func (h *Host) oldIsBackFix(found []string) []string {
 	fix := []string{"find out what put it back, such as an old Ansible role or pullgate recipe, and stop that"}
 	if slices.Contains(found, oldUnitPath) {
-		fix = append(fix, "as root: systemctl disable --now "+oldUnit, "move "+oldUnitPath+" away, and "+oldUnitPath+".d if it is there",
-			"systemctl mask "+oldUnit)
+		fix = append(fix, maskAgain)
 	}
 	for _, p := range [][2]string{{oldEtc, etcDir}, {oldState, stateDir}} {
 		old, now := p[0], p[1]
@@ -355,66 +392,50 @@ Conflicts=nodkey.service
 After=nodkey.service
 `
 
-// unitNames says how the names in a unit change.
-type unitNames struct {
-	from, to string
-	paths    *regexp.Regexp // the paths with the name from
-}
-
-func newUnitNames(from, to string) unitNames {
-	return unitNames{from: from, to: to,
-		// What comes before and after must not go on with the path:
-		// /srv/etc/nodkey and /etc/nodkey2 are other folders. A "-" may come
-		// before a path, as in EnvironmentFile=-/etc/nodkey/proxy.env. %E is
-		// /etc and %S is /var/lib, in a system unit.
-		paths: regexp.MustCompile(`((?:^|[^A-Za-z0-9._/%])(?:/usr/local/bin|/etc|/var/lib|%E|%S)/)` + from + `($|[^A-Za-z0-9._%-])`)}
-}
-
-var (
-	toSealtap = newUnitNames(oldName, userName)
-	toNodkey  = newUnitNames(userName, oldName)
-)
+// oldPaths finds the paths of nodkey in a setting of a unit. The path is a
+// whole argument, or a part of one that ends there, as in
+// BindPaths=/etc/nodkey:/x: /srv/etc/nodkey, /etc/nodkey2 and
+// /etc/nodkey+proxy are other files. The marks of systemd.exec(5) and
+// systemd.service(5) can come before it, as in EnvironmentFile=-/etc/nodkey/x.
+// %E is /etc and %S is /var/lib, in a system unit.
+var oldPaths = regexp.MustCompile(`((?:^|[\s"'=:,])[-+!@:|]*(?:/usr/local/bin|/etc|/var/lib|%E|%S)/)` + oldName + `($|[/\s"':,])`)
 
 // unitLine is a line of a unit with a setting: the spaces, the key and
 // "=", and the value.
 var unitLine = regexp.MustCompile(`^(\s*([A-Za-z][A-Za-z0-9]*)\s*=\s*)(.*)$`)
 
 // rename changes the names in a line of a unit, and nothing else of it.
-func (n unitNames) rename(line string) string {
+func rename(line string) string {
 	if t := strings.TrimSpace(line); t != "" && (t[0] == '#' || t[0] == ';') {
-		return strings.ReplaceAll(line, n.from, n.to)
+		return strings.ReplaceAll(line, oldName, userName)
 	}
-	line = n.renamePaths(line)
+	line = renamePaths(line)
 	m := unitLine.FindStringSubmatch(line)
 	if m == nil {
 		return line
 	}
 	value := m[3]
 	switch m[2] {
-	case "User", "Group":
-		if strings.TrimSpace(value) == n.from {
-			value = strings.Replace(value, n.from, n.to, 1)
-		}
-	case "StateDirectory", "ConfigurationDirectory":
+	case "User", "Group", "SupplementaryGroups", "StateDirectory", "ConfigurationDirectory":
 		words := strings.Split(value, " ")
 		for i, w := range words {
-			// NAME, NAME/BELOW, and NAME:LINK of a newer systemd.
-			if rest, ok := strings.CutPrefix(w, n.from); ok && (rest == "" || rest[0] == '/' || rest[0] == ':') {
-				words[i] = n.to + rest
+			// NAME, and for a folder NAME/BELOW, and NAME:LINK of a newer systemd.
+			if rest, ok := strings.CutPrefix(w, oldName); ok && (rest == "" || rest[0] == '/' || rest[0] == ':') {
+				words[i] = userName + rest
 			}
 		}
 		value = strings.Join(words, " ")
 	case "Description", "Documentation":
-		value = strings.ReplaceAll(value, n.from, n.to)
+		value = strings.ReplaceAll(value, oldName, userName)
 	}
 	return m[1] + value
 }
 
-func (n unitNames) renamePaths(s string) string {
+func renamePaths(s string) string {
 	// Two paths can share the character between them, so one pass can miss
 	// the second one.
 	for {
-		out := n.paths.ReplaceAllString(s, "${1}"+n.to+"${2}")
+		out := oldPaths.ReplaceAllString(s, "${1}"+userName+"${2}")
 		if out == s {
 			return s
 		}
@@ -424,11 +445,11 @@ func (n unitNames) renamePaths(s string) string {
 
 // renameUnit returns the text of a unit, or of a drop-in, with the new
 // names. Every other byte stays.
-func (n unitNames) renameUnit(text string) string {
+func renameUnit(text string) string {
 	var b strings.Builder
 	for line := range strings.Lines(text) {
 		body := strings.TrimRight(line, "\r\n")
-		b.WriteString(n.rename(body) + line[len(body):])
+		b.WriteString(rename(body) + line[len(body):])
 	}
 	return b.String()
 }
@@ -436,7 +457,7 @@ func (n unitNames) renameUnit(text string) string {
 // newUnitText returns the text of nodkey.service as sealtap.service: with
 // the new names, and with the lines that keep the old broker away.
 func newUnitText(old string) string {
-	text := toSealtap.renameUnit(old)
+	text := renameUnit(old)
 	lines := slices.Collect(strings.Lines(text))
 	// The lines go to the end of the section [Unit], before the empty lines
 	// and the comments of the next section.
@@ -466,34 +487,20 @@ func newUnitText(old string) string {
 	return strings.Join(lines[:at], "") + oldUnitLines + strings.Join(lines[at:], "")
 }
 
-// oldUnitText returns the text of sealtap.service as nodkey.service.
-func oldUnitText(text string) string {
-	text = strings.Replace(text, oldUnitLines, "", 1)
-	var b strings.Builder
-	for line := range strings.Lines(text) {
-		// A unit cannot conflict with itself.
-		if t := strings.TrimSpace(line); t == "Conflicts="+oldUnit || t == "After="+oldUnit {
-			continue
-		}
-		b.WriteString(line)
-	}
-	return toNodkey.renameUnit(b.String())
-}
-
 // namesLeft returns the keys of the settings of a unit of nodkey in which
 // rename misses the bare name of the user or of a folder, or takes a line
 // that goes on for a setting of its own: such as StateDirectory= with a
 // value of two lines, a tab or quotes. The unit would get half of its names
 // changed.
 func namesLeft(text string) []string {
-	bare := []string{"User", "Group", "StateDirectory", "ConfigurationDirectory"}
+	bare := []string{"User", "Group", "SupplementaryGroups", "StateDirectory", "ConfigurationDirectory"}
 	var keys []string
 	add := func(key string) {
 		if !slices.Contains(keys, key) {
 			keys = append(keys, key)
 		}
 	}
-	for _, s := range unitSettings(toSealtap.renameUnit(text)) {
+	for _, s := range unitSettings(renameUnit(text)) {
 		_, key, _ := strings.Cut(s.key, "] ")
 		if !slices.Contains(bare, key) {
 			continue
@@ -508,7 +515,7 @@ func namesLeft(text string) []string {
 	goesOn := false
 	for line := range strings.Lines(text) {
 		line = strings.TrimRight(line, "\r\n")
-		if m := unitLine.FindStringSubmatch(line); goesOn && m != nil && toSealtap.rename(line) != toSealtap.renamePaths(line) {
+		if m := unitLine.FindStringSubmatch(line); goesOn && m != nil && rename(line) != renamePaths(line) {
 			add(m[2])
 		}
 		if t := strings.TrimSpace(line); t == "" || t[0] != '#' && t[0] != ';' {

@@ -2,508 +2,466 @@ package setup
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"sealtap.dev/sealtap/internal/doctor"
 )
 
 // What a move that goes on, and the way back, look at before they change
-// anything. Something can have changed the machine while the move stood
-// still, such as an old Ansible role. What stands in the way of any step
-// that is left must be found here: after the first step, no broker runs.
+// anything (DESIGN.md section 15). The mark says which changes are done.
+// Everything else must be exactly as the move found it or left it: the move
+// never merges, and never removes, what someone else changed. The one
+// exception is a unit that must start now, and did not: see mayStart.
 
-// nothingChanged reports whether a move stopped before it changed anything
-// but its own folder: at the step "keep", or when a power cut lost the
-// copies of that step and the old broker is still in its place.
-func (m *mover) nothingChanged() bool {
-	if m.st.Phase != phaseMove {
-		return false
-	}
-	if m.st.Step == "keep" {
-		return true
-	}
+// look returns the step from which the move, or the way back, goes on, and
+// what stands in its way.
+func (m *mover) look(back bool) (int, []Refusal) {
 	var r refusals
-	m.canUseCopies(&r, false)
-	if len(r) == 0 || !m.h.isPlain(oldBinary) {
-		return false
+	pos := stepNumber(m.st.Step)
+	if m.st.Phase == phaseMoved {
+		pos = stepsDone
 	}
-	return m.st.Kind == kindClient || m.h.isPlain(oldUnitPath) && m.h.isDir(oldEtc) && m.h.isDir(oldState)
-}
-
-// goOn returns the number of the step from which a stopped move goes on,
-// and what stands in its way. This is the step of the mark, or an earlier
-// one that is not done any more: a power cut can lose changes, and a person
-// or an old Ansible role can undo one.
-func (m *mover) goOn() (int, []Refusal) {
-	steps := stepsOf(m.st.Kind)
-	at := stepIndex(steps, m.st.Step)
-	var r refusals
-	if at < 0 {
-		r.unknownStep()
+	if pos < 0 {
+		r.add(moveMark+" names a step that this sealtap does not know", "use the sealtap that began the move, or a newer one")
 		return 0, r
 	}
-	// While the new broker runs, the steps before it are done.
-	if m.st.Kind == kindBroker && !m.h.runs(doctor.Unit) {
-		if i := slices.IndexFunc(steps[:at], func(s moveStepDef) bool { return s.done != nil && !s.done(m) }); i >= 0 {
-			at = i
+	m.began = pos
+	switch {
+	case back && m.nothingChanged():
+		return stepKeep, nil
+	case back && pos == stepsDone:
+		m.began = stepProgram
+	case back && pos == stepKeep:
+		m.began = stepStop // nodkey must run before the copies go
+	case pos == stepKeep:
+		r.add("the way back to nodkey is done but for its last step", "finish it first, as root: sealtap setup move --back")
+		return 0, r
+	case !back && pos == stepProgram:
+		m.began = stepStart // the new broker must run
+	}
+	if !back {
+		m.h.refuseBinary(&r)
+	}
+	m.refuseChanges(pos, back, &r)
+	if m.st.Kind == kindBroker {
+		m.refuseBroker(pos, back, &r)
+	}
+	return m.began, r
+}
+
+// refuseBroker looks at what the steps that are left need on a broker host.
+func (m *mover) refuseBroker(pos int, back bool, r *refusals) {
+	h := m.h
+	if !h.systemdRuns() {
+		r.add("systemd does not run on this machine", "run the move on the running broker host, not in an image of it")
+		return
+	}
+	left := func(step int) bool { return step == pos || back == (step < pos) }
+	h.refusePullgate(r)
+	h.refuseProcesses(m.st, r)
+	if left(stepUser) {
+		// In its own step, the move removes the locks that it left.
+		h.refuseAccounts(pos != stepUser, r)
+	}
+	m.refuseUser(pos, r)
+	inPlace := m.refuseFolders(pos, left(stepFolders), r)
+	s := newSide
+	if back {
+		s = oldSide
+		if left(stepMask) {
+			h.refuseShadows(oldUnit, r)
+		}
+		if left(stepUnit) && h.isPlain(unitPath) {
+			h.refuseDependencies(doctor.Unit, unitPath, r)
+		}
+	} else if left(stepUnit) {
+		h.refuseShadows(doctor.Unit, r)
+	}
+	if back && h.runs(doctor.Unit) || !back && pos == stepStop {
+		// Before a broker is stopped: what changes each unit of the machine, such
+		// as a new drop-in in service.d, shows in its unit already, and would
+		// stop the start of the other one.
+		now := oldSide
+		if back {
+			now = newSide
+		}
+		if len(m.changedUnit(now)) == 0 {
+			*r = append(*r, m.refuseSettings(now, false)...)
 		}
 	}
-	m.h.refuseBinary(&r)
-	m.canUseCopies(&r, false)
-	if m.st.Kind == kindBroker {
-		m.h.refuseAgain(m.st, &r)
-		if at <= stepIndex(steps, "unit") {
-			m.h.refuseShadows(&r)
+	switch {
+	case !inPlace:
+		// The config names files by the old path, which leads nowhere until
+		// the link is there. The start looks at it.
+	case back && m.began <= stepStop, !back && m.began >= stepStart:
+		_, no := m.mayStart(s)
+		*r = append(*r, no...)
+	default:
+		h.refuseConfig(m.st, s, r)
+	}
+	if back && inPlace {
+		h.refuseNewLog(m.st, r)
+	}
+	// A wrong head must not get into the mark file: each later run would have
+	// it too.
+	if !back && (m.heads || pos == stepStop && h.runs(oldUnit) || pos >= stepStart && h.runs(doctor.Unit)) {
+		log := m.st.AuditLog
+		if !inPlace {
+			log = strings.Replace(log, oldState+"/", stateDir+"/", 1)
+		}
+		if _, err := h.verifyAudit(log, m.accepted(), false); err != nil {
+			r.err(err, acceptFix)
+		}
+	}
+}
+
+// refuseChanges looks at every file, link and folder that a step changes:
+// each one is as the steps before pos left it, and as the steps after pos
+// found it. It looks at the copies that are needed too.
+func (m *mover) refuseChanges(pos int, back bool, r *refusals) {
+	h := m.h
+	looser := -1 // the step with the files that mayStart looks at
+	switch {
+	case back && pos <= stepStop:
+		looser = stepMask
+	case !back && pos >= stepStart:
+		looser = stepUnit
+	}
+	known := map[string]bool{m.st.Temp: true}
+	for _, c := range m.st.Changes {
+		known[c.Path] = true
+		step := stepNumber(c.Step)
+		if step == looser {
+			continue
+		}
+		before, after := h.is(c.Path, c.Before), h.is(c.Path, c.After)
+		to, done := c.After, after
+		if back {
+			to, done = c.Before, before
 		}
 		switch {
-		case at <= stepIndex(steps, "stop"): // canStopOld looks at it
-		case m.h.isPlain(oldUnitPath): // and the new broker runs
-			m.refuseOldUnit(&r)
-		default:
-			m.refuseUnknown(&r, oldUnitPath, func(keptFile) (path, sum string) { return "", "" })
+		case step == pos && !before && !after:
+			*r = append(*r, m.notAsLeft(c.Path, to))
+		case step < pos && !after && (!back || step != stepUnit || pos != stepStart || !before):
+			// After a start that failed, a person can have removed a file.
+			*r = append(*r, m.notAsLeft(c.Path, c.After))
+		case step > pos && !before:
+			*r = append(*r, m.notAsLeft(c.Path, c.Before))
+		}
+		if to.Kind == isFile && !done && !h.is(keptDir+"/"+to.Kept, to) {
+			*r = append(*r, badCopy(c.Path, to))
 		}
 	}
-	for _, s := range steps[at:] {
-		if s.canDo != nil {
-			s.canDo(m, &r)
-		}
-	}
-	return at, r
-}
-
-// goBack is goOn for the way back.
-func (m *mover) goBack() (int, []Refusal) {
-	steps := stepsOf(m.st.Kind)
-	at := stepIndex(steps, m.st.Step)
-	if m.st.Phase == phaseMoved {
-		at = len(steps) - 1
-	}
-	var r refusals
-	if at < 0 {
-		r.unknownStep()
-		return 0, r
-	}
-	// The steps after the last one that began have nothing to undo.
-	last := at
-	for i := stepIndex(steps, m.st.Reached); i > at; i-- {
-		if s := steps[i]; s.undone != nil && !s.undone(m) {
-			last = max(last, i)
-		}
-	}
-	if stop := stepIndex(steps, "stop"); m.st.Kind == kindBroker && last > stop && m.h.runs(oldUnit) {
-		// Something started the old broker. That is good when all but its own
-		// step was undone.
-		i := slices.IndexFunc(steps[stop+1:], func(s moveStepDef) bool { return s.undone != nil && !s.undone(m) })
-		if i < 0 {
-			last = stop
-		} else {
-			r.add(oldUnit+" runs, and the step "+steps[stop+1+i].name+" of the move is not undone yet: something started it, such as an old Ansible role",
-				"stop what started it; then as root: systemctl disable --now "+oldUnit+", and run this again")
-		}
-	}
-	at = last
-	if at == 0 {
-		return at, r // only the folder of the move is left
-	}
-	m.canUseCopies(&r, true)
-	if m.st.Kind == kindBroker {
-		m.h.refuseAgain(m.st, &r)
-		m.h.refuseBack(m.st, &r)
-	}
-	for i := at; i >= 0; i-- {
-		if s := steps[i]; s.canUndo != nil {
-			s.canUndo(m, &r)
-		}
-	}
-	return at, r
-}
-
-func (r *refusals) unknownStep() {
-	r.add(moveMark+" names a step that this sealtap does not know", "use the sealtap that began the move, or a newer one")
-}
-
-// canUseCopies checks the copies of the step "keep". The way back needs only
-// those of the files that are not there.
-func (m *mover) canUseCopies(r *refusals, back bool) {
-	files := m.st.Files
-	for _, f := range m.st.Restore { // the changed files that --back keeps
-		if !slices.ContainsFunc(files, func(k keptFile) bool { return k.Kept == f.Kept }) {
-			files = append(slices.Clip(files), f)
-		}
-	}
-	for _, f := range files {
-		if back && !m.isGone(f) {
+	for _, side := range []side{oldSide, newSide} {
+		dir := side.path() + ".d"
+		if side.step == looser || !h.isDir(dir) {
 			continue
 		}
-		if sum, err := m.h.hashFile(keptDir + "/" + f.Kept); err != nil || sum != f.SHA256 {
-			r.add("the copy "+keptDir+"/"+f.Kept+" of "+f.Path+" is not there, or it changed",
-				"put the file with the SHA-256 "+f.SHA256+" there as root, such as from a backup; it must be only for root")
+		names, err := h.dirNames(dir)
+		if err != nil {
+			r.err(err, "run this as root")
+		}
+		for _, name := range names {
+			if path := dir + "/" + name; !known[path] && !known[name] {
+				*r = append(*r, m.notAsLeft(path, content{}))
+			}
 		}
 	}
 }
 
-// The step "stop".
-
-func (m *mover) oldIsOff() bool {
-	links, err := m.h.wantedBy(oldUnit)
-	return err == nil && len(links) == 0 && m.h.isLink(oldUnitPath, "/dev/null") && !m.h.runs(oldUnit) &&
-		!slices.ContainsFunc(unitFiles(m.st.Files), func(f keptFile) bool { return f.Path != oldUnitPath && m.h.exists(f.Path) })
-}
-
-func (m *mover) canStopOld(r *refusals) {
-	if m.h.isLink(oldUnitPath, "/dev/null") {
-		// The drop-ins that are left are those of the copies, or new ones.
-		m.refuseUnknown(r, oldUnitPath, func(f keptFile) (path, sum string) { return f.Path, f.SHA256 })
-		return
+// notAsLeft says that path is not want, and how to put want there without
+// losing what is there now.
+func (m *mover) notAsLeft(path string, want content) Refusal {
+	what := path + " is new, or it changed: the move did not leave it so"
+	aside := ""
+	if m.h.exists(path) {
+		aside = "to keep what is there now, copy it to another place; then, as root: "
 	}
-	if err := m.oldUnitChanged(); err == nil {
-		return
+	reload := ""
+	if strings.HasPrefix(path, filepath.Dir(unitPath)) {
+		reload = "; systemctl daemon-reload"
 	}
-	if m.st.Reached == "stop" {
-		r.add("the unit of nodkey or a drop-in"+changedText, "as root: sealtap setup move --back, then sealtap setup move --check")
-		return
-	}
-	m.refuseOldUnit(r)
-}
-
-// refuseOldUnit is for a unit of nodkey that is there after the move put the
-// mask in its place.
-func (m *mover) refuseOldUnit(r *refusals) {
-	r.add("something put "+oldUnitPath+" there, or changed it, after the move masked it",
-		"find out what it was, such as an old Ansible role, and stop that; then as root: systemctl disable --now "+oldUnit+
-			", move "+oldUnitPath+" and "+oldUnitPath+".d away if they are there, and systemctl mask "+oldUnit)
-}
-
-func (m *mover) oldIsBack() bool {
-	files := m.st.Restore
-	if len(files) == 0 {
-		files = unitFiles(m.st.Files)
-	}
-	if slices.ContainsFunc(files, func(f keptFile) bool { return !m.h.isPlain(f.Path) }) {
-		return false
-	}
-	p, err := m.h.show(oldUnit, "UnitFileState")
-	return err == nil && (!m.st.Enabled || p.first("UnitFileState") == "enabled")
-}
-
-func (m *mover) canStartOld(r *refusals) {
-	if m.st.Reached == "stop" {
-		return // what is there now stays as it is
-	}
-	if m.h.exists(oldUnitPath) && !m.h.isLink(oldUnitPath, "/dev/null") {
-		restore := m.st.Restore
-		if len(restore) == 0 {
-			restore = unitFiles(m.st.Files)
+	switch {
+	case path == oldUnitPath && want.Kind == isLink:
+		return Refusal{what, "find out what put it there, such as an old Ansible role, and stop that; then " + maskAgain}
+	case want.Kind == isLink:
+		return Refusal{what, aside + "ln -sfnT " + want.Target + " " + path + reload}
+	case want.Kind == isFolder:
+		if m.h.exists(path) && !m.h.isDir(path) {
+			return Refusal{what, "it must be a folder: move it away as root, then: mkdir -m " + octal(want.Mode) + " " + path + reload}
 		}
-		i := slices.IndexFunc(restore, func(f keptFile) bool { return f.Path == oldUnitPath })
-		if sum, err := m.h.hashFile(oldUnitPath); i < 0 || err != nil || sum != restore[i].SHA256 {
-			m.refuseOldUnit(r)
-			return
+		return Refusal{what, fmt.Sprintf("as root: mkdir -p %s; chown root:%d %s; chmod %s %s", path, want.GID, path, octal(want.Mode), path) + reload}
+	case want.Kind == isFile:
+		if m.h.isDir(path) {
+			aside = "it must be a file: move the folder away; then, as root: "
+		} else if aside == "" {
+			aside = "as root: "
+		}
+		return Refusal{what, aside + "cp -p --remove-destination " + keptDir + "/" + want.Kept + " " + path + reload}
+	}
+	return Refusal{what, "look at it; keep what you need of it, and move it away as root" + strings.Replace(reload, "; ", ", then run ", 1)}
+}
+
+func badCopy(path string, c content) Refusal {
+	return Refusal{"the copy " + keptDir + "/" + c.Kept + " for " + path + " is not there, or it changed",
+		fmt.Sprintf("put the file with the SHA-256 %s there as root, such as from a backup, with mode %s and the group ID %d", c.SHA256, octal(c.Mode), c.GID)}
+}
+
+// octal is a mode as chmod takes it.
+func octal(mode fs.FileMode) string {
+	n := uint32(mode.Perm())
+	for bit, m := range map[uint32]fs.FileMode{0o4000: fs.ModeSetuid, 0o2000: fs.ModeSetgid, 0o1000: fs.ModeSticky} {
+		if mode&m != 0 {
+			n |= bit
 		}
 	}
-	m.refuseUnknown(r, oldUnitPath, func(f keptFile) (path, sum string) { return f.Path, f.SHA256 })
+	return fmt.Sprintf("%04o", n)
 }
 
-// refuseUnknown looks for drop-ins of a unit that are not those of the move.
-func (m *mover) refuseUnknown(r *refusals, unit string, is func(keptFile) (path, sum string)) {
-	names, err := m.h.dirNames(unit + ".d")
+// is reports whether path is exactly c.
+func (h *Host) is(path string, c content) bool {
+	fi, err := os.Lstat(h.Root + path)
 	if err != nil {
-		r.err(err, "it must be a folder of root")
-		return
+		return c.Kind == isNothing && (errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR))
 	}
-	for _, name := range names {
-		path := unit + ".d/" + name
-		sum, err := m.h.hashFile(path)
-		if err == nil && slices.ContainsFunc(append(slices.Clip(m.st.Restore), m.st.Files...), func(f keptFile) bool {
-			p, s := is(f)
-			return p == path && s == sum
-		}) {
-			continue
+	switch c.Kind {
+	case isLink:
+		return h.isLink(path, c.Target)
+	case isFolder:
+		return fi.IsDir() && h.sameOwner(fi, c)
+	case isFile:
+		if !fi.Mode().IsRegular() || !h.sameOwner(fi, c) {
+			return false
 		}
-		r.add(path+" is new, or it changed: the move did not leave it so", "look at it; keep what you need of it, and move it away as root")
+		sum, err := h.hashFile(path)
+		return err == nil && sum == c.SHA256
 	}
+	return false
 }
 
-// The step "folders".
+func (h *Host) sameOwner(fi fs.FileInfo, c content) bool {
+	return h.ownedBy(fi, h.RootUID) && fileGroup(fi) == c.GID && fi.Mode()&^fs.ModeType == c.Mode
+}
+
+// The folders.
 
 var movedFolders = [][2]string{{oldState, stateDir}, {oldEtc, etcDir}}
 
-func (m *mover) foldersMoved() bool {
-	return !slices.ContainsFunc(movedFolders, func(p [2]string) bool { return !m.h.isLink(p[0], userName) || !m.h.isDir(p[1]) })
+// foldersMixed says that the two folders of a rename are not as the move
+// leaves them.
+const foldersMixed = " are not as the move left them; look at both as root, and remove neither: one of them has the files of the broker"
+
+// findLive says how to go on then: which name the folder must have, and
+// where a link must be.
+func (h *Host) findLive(from, to string, pos int) string {
+	name, other, must, link := to, from, to+" must be the folder, and "+from+" a link to it", "; ln -s "+userName+" "+from
+	if pos < stepFolders {
+		name, other, must, link = from, to, from+" must be the folder, and nothing may be at "+to, ""
+	}
+	if h.isDir(other) && (!h.exists(name) || name == from && h.isLink(from, userName)) {
+		first := ""
+		if h.exists(name) {
+			first = "rm " + name + "; "
+		}
+		return "at this step, " + must + ". As root: " + first + "mv -T " + other + " " + name + link
+	}
+	return "find out which one has the files from before the move: its broker.toml is yours, and its audit.jsonl begins with the oldest entry. " +
+		"The other one can have a record too, so do not remove it: move it to another place as root. At this step, " + must
 }
 
-func (m *mover) foldersBack() bool {
-	return !slices.ContainsFunc(movedFolders, func(p [2]string) bool { return !m.h.isDir(p[0]) || m.h.exists(p[1]) })
-}
-
-// canMoveFolders is for both ways: each folder has the old or the new name.
-func (m *mover) canMoveFolders(r *refusals) {
+// refuseFolders checks that each folder has the name that it has at the step
+// pos, and, when it changes its name again, that a rename can move it. It
+// reports whether the old paths lead to them: the step "folders" can stop
+// between a rename and its link.
+func (m *mover) refuseFolders(pos int, left bool, r *refusals) (inPlace bool) {
+	h := m.h
+	inPlace = true
 	for _, p := range movedFolders {
 		from, to := p[0], p[1]
+		now := to
 		switch {
-		case m.h.isDir(from) && !m.h.exists(to), m.h.isDir(to) && (!m.h.exists(from) || m.h.isLink(from, userName)):
+		case h.isDir(from) && !h.exists(to) && pos <= stepFolders:
+			now = from
+		case h.isLink(from, userName) && h.isDir(to) && pos >= stepFolders:
+		case !h.exists(from) && h.isDir(to) && pos == stepFolders:
+			inPlace = false
+		case !h.isDir(from) && h.isDir(to) && pos > stepFolders:
+			inPlace = false
+			r.add(from+" is not the link to "+to+" that the move made",
+				"as root, move away what is there, if there is something; then: ln -s "+userName+" "+from)
+			continue
 		default:
-			r.add(from+" and "+to+notAsLeft, findLive)
+			inPlace = false
+			r.add(from+" and "+to+foldersMixed, h.findLive(from, to, pos))
+			continue
+		}
+		if left {
+			h.refuseFolder(r, now, m.st.UID)
 		}
 	}
+	return inPlace
 }
 
-// The step "user".
+// The user and the group.
 
-func (m *mover) userRenamed() bool { return m.isUser(userName, stateDir) }
-func (m *mover) userBack() bool    { return m.isUser(oldName, m.st.Home) }
-
-// isUser reports whether the user and the group name are those of the
-// broker.
-func (m *mover) isUser(name, home string) bool {
-	u, found, err := m.h.passwd(name)
-	gid, foundGroup, gerr := m.h.group(name)
-	return err == nil && gerr == nil && found && foundGroup && u.UID == m.st.UID && u.GID == m.st.GID && gid == m.st.GID && u.Home == home
+// account is what the files of the accounts have of a name.
+type account struct {
+	passwd, shadow, group, gshadow bool // an entry of its own
+	member                         bool // in the list of a group
+	user                           User // of passwd
+	gid                            uint32
 }
 
-func (m *mover) canRenameUser(r *refusals)     { m.refuseUser(r, oldName, userName, stateDir) }
-func (m *mover) canRenameUserBack(r *refusals) { m.refuseUser(r, userName, oldName, m.st.Home) }
+func (h *Host) account(name string) (account, error) {
+	var a account
+	for _, file := range []string{"passwd", "shadow", "group", "gshadow"} {
+		data, err := readCapped(h.Root + "/etc/" + file)
+		if errors.Is(err, fs.ErrNotExist) && strings.Contains(file, "shadow") {
+			continue // a system without it
+		}
+		if err != nil {
+			return a, errors.New("cannot read /etc/" + file + "; run this as root")
+		}
+		for line := range strings.Lines(string(data)) {
+			f := strings.Split(strings.TrimRight(line, "\n"), ":")
+			if strings.HasSuffix(file, "group") || file == "gshadow" {
+				for _, list := range f[min(len(f), map[string]int{"group": 3, "gshadow": 2}[file]):] {
+					a.member = a.member || slices.Contains(strings.Split(list, ","), name)
+				}
+			}
+			if f[0] != name {
+				continue
+			}
+			var bad error
+			switch file {
+			case "passwd":
+				if len(f) != 7 {
+					bad = errors.New("fields")
+					break
+				}
+				uid, err := strconv.ParseUint(f[2], 10, 32)
+				gid, gerr := strconv.ParseUint(f[3], 10, 32)
+				a.passwd, a.user, bad = true, User{UID: uint32(uid), GID: uint32(gid), Home: f[5]}, errors.Join(err, gerr)
+			case "shadow":
+				a.shadow = true
+			case "group":
+				if len(f) != 4 {
+					bad = errors.New("fields")
+					break
+				}
+				gid, err := strconv.ParseUint(f[2], 10, 32)
+				a.group, a.gid, bad = true, uint32(gid), err
+			case "gshadow":
+				a.gshadow = true
+			}
+			if bad != nil {
+				return a, errors.New("cannot read the line of " + name + " in /etc/" + file + "; check it as root")
+			}
+		}
+	}
+	return a, nil
+}
 
-// refuseUser finds what would stop changeUser: such as a new user nodkey
-// that an old Ansible role made, with another ID than the files have.
-func (m *mover) refuseUser(r *refusals, from, to, home string) {
+// isUser reports whether a is the user and the group of the broker, and no
+// file has anything of other, their second name.
+func (m *mover) isUser(a, other account, home string) bool {
+	return a.passwd && a.group && m.isOurs(a) && a.user.Home == home && other == account{}
+}
+
+// isOurs reports whether the entries that a has are those of the broker.
+func (m *mover) isOurs(a account) bool {
+	return (!a.passwd || a.user.UID == m.st.UID && a.user.GID == m.st.GID) && (!a.group || a.gid == m.st.GID)
+}
+
+// refuseUser checks the names of the user and of the group at the step pos.
+// In the step "user", some of the files can have the new name, and some the
+// old one.
+func (m *mover) refuseUser(pos int, r *refusals) {
+	old, err := m.h.account(oldName)
+	now, nerr := m.h.account(userName)
+	name, home := userName, stateDir
+	if pos < stepUser {
+		name, home = oldName, m.st.Home
+	}
+	switch {
+	case err != nil || nerr != nil:
+		r.err(errors.Join(err, nerr), "run this as root")
+	case pos <= stepUser && m.isUser(old, now, m.st.Home), pos >= stepUser && m.isUser(now, old, stateDir):
+	case pos == stepUser && m.isOurs(old) && m.isOurs(now) && old.passwd != now.passwd && old.group != now.group:
+	default:
+		*r = append(*r, m.wrongUser(name, home))
+	}
+}
+
+// wrongUser says what is wrong with the user or the group, which should have
+// this name: such as a new user nodkey that an old Ansible role made, with
+// another ID than the files have.
+func (m *mover) wrongUser(name, home string) Refusal {
+	const made = ": something made it after the move began, such as an old Ansible role"
 	uid, gid := strconv.FormatUint(uint64(m.st.UID), 10), strconv.FormatUint(uint64(m.st.GID), 10)
-	const same = "check /etc/passwd and /etc/group as root"
-	u, found, err := m.h.passwd(to)
-	was, wasFound, werr := m.h.passwd(from)
-	switch {
-	case err != nil || werr != nil:
-		r.add("cannot read /etc/passwd", "run this as root")
-	case found && u.UID != m.st.UID:
-		r.add("there is a user "+to+" with the user ID "+strconv.FormatUint(uint64(u.UID), 10)+", and the files of the broker belong to the user ID "+uid+
-			": something made it after the move began, such as an old Ansible role",
-			"stop what made it. Look at what it has, as root: ps -u "+to+", and find / -xdev -user "+to+". Files under "+stateDir+" and "+oldState+
-				" are those of the broker: leave them, its next start takes them back. Then: userdel "+to+
-				" (never with -r: its home directory leads to the live files), and groupdel "+to+" if this group is still there")
-		return
-	case found && (u.GID != m.st.GID || u.Home != home):
-		r.add("the user "+to+" does not have the group ID "+gid+" and the home directory "+home, same)
-	case !found && (!wasFound || was.UID != m.st.UID || was.GID != m.st.GID):
-		r.add("/etc/passwd has no user "+from+" or "+to+" with the user ID "+uid+" and the group ID "+gid, same)
+	for _, n := range []string{oldName, userName} {
+		a, err := m.h.account(n)
+		switch {
+		case err != nil:
+			return Refusal{err.Error(), "run this as root"}
+		case a.passwd && a.user.UID != m.st.UID:
+			return Refusal{"there is a user " + n + " with the user ID " + strconv.FormatUint(uint64(a.user.UID), 10) + ", and the files of the broker belong to the user ID " + uid + made,
+				"stop what made it. Look at what it has, as root: ps -u " + n + ", and find / -xdev -user " + n + ". Files under " + stateDir + " and " + oldState +
+					" are those of the broker: leave them, its next start takes them back. Then: userdel " + n +
+					" (never with -r: its home directory leads to the live files), and groupdel " + n + " if this group is still there"}
+		case a.group && a.gid != m.st.GID:
+			return Refusal{"there is a group " + n + " with the group ID " + strconv.FormatUint(uint64(a.gid), 10) + ", and the group of the broker has the ID " + gid + made,
+				"stop what made it. Look at what it has, as root: getent group " + n + ", and find / -xdev -group " + n + ". Then: groupdel " + n}
+		}
 	}
-	g, found, err := m.h.group(to)
-	wasID, wasFound, werr := m.h.group(from)
-	switch {
-	case err != nil || werr != nil:
-		r.add("cannot read /etc/group", "run this as root")
-	case found && g != m.st.GID:
-		r.add("there is a group "+to+" with the group ID "+strconv.FormatUint(uint64(g), 10)+", and the group of the broker has the ID "+gid+
-			": something made it after the move began, such as an old Ansible role",
-			"stop what made it. Look at what it has, as root: getent group "+to+", and find / -xdev -group "+to+". Then: groupdel "+to)
-	case !found && (!wasFound || wasID != m.st.GID):
-		r.add("/etc/group has no group "+from+" or "+to+" with the group ID "+gid, same)
-	}
+	return Refusal{"/etc/passwd, /etc/shadow, /etc/group and /etc/gshadow do not have the user and the group of the broker as the move left them: the name " + name +
+		", the user ID " + uid + ", the group ID " + gid + " and the home directory " + home + ", and nothing with the other name",
+		"as root, see grep -E \"nodkey|sealtap\" /etc/passwd /etc/group, and pwck -r and grpck -r; then correct it with vipw, vipw -s, vigr and vigr -s"}
 }
+
+// accountLocks are the locks of usermod and groupmod.
+var accountLocks = []string{"/etc/passwd.lock", "/etc/shadow.lock", "/etc/group.lock", "/etc/gshadow.lock"}
 
 // refuseAccounts looks at what usermod and groupmod need.
-func (h *Host) refuseAccounts(r *refusals) {
+func (h *Host) refuseAccounts(locks bool, r *refusals) {
 	for _, name := range []string{"usermod", "groupmod"} {
 		if _, err := h.Run(name, []string{"--help"}, nil); err != nil {
 			r.add("the program "+name+" is not there", "install the package with it, such as passwd or shadow-utils")
 		}
 	}
-	for _, name := range []string{"passwd", "group", "shadow", "gshadow"} {
-		if path := "/etc/" + name + ".lock"; h.exists(path) {
+	for _, path := range accountLocks {
+		if locks && h.exists(path) {
 			r.add("another program changes the accounts now, or was stopped while it did: "+path+" is there, and "+
 				"usermod would fail", "wait until it ends. As root, cat "+path+" shows its process ID; only if no such process runs, remove this one file")
 		}
 	}
 }
 
-// The step "unit".
-
-func (m *mover) unitWritten() bool {
-	return !slices.ContainsFunc(unitFiles(m.st.Files), func(f keptFile) bool { return !m.h.isPlain(f.New) })
-}
-
-func (m *mover) unitGone() bool { return !m.h.exists(unitPath) && !m.h.exists(unitPath+".d") }
-
-func (m *mover) canWriteUnit(r *refusals) {
-	for _, f := range unitFiles(m.st.Files) {
-		if f.New != unitPath {
-			continue // refuseUnknown looks at the drop-ins
-		}
-		if sum, err := m.h.hashFile(f.New); !errors.Is(err, fs.ErrNotExist) && (err != nil || sum != f.NewSHA256) {
-			r.add(f.New+" is there, and the move did not write it so", "look at it; keep what you need of it, and move it away as root")
-		}
-	}
-	m.refuseUnknown(r, unitPath, func(f keptFile) (path, sum string) { return f.New, f.NewSHA256 })
-}
-
-func (m *mover) canRemoveUnit(r *refusals) {
-	if len(m.st.Restore) == 0 && !m.unitWasComplete() {
-		m.canWriteUnit(r)
-		return
-	}
-	paths := []string{unitPath}
-	names, err := m.h.dirNames(unitPath + ".d")
+// freeAccounts removes the locks that a killed usermod or groupmod left.
+// Each program that uses these files takes the lock of /etc/.pwd.lock first
+// (lckpwdf(3)), and the kernel frees that one at its end. So while the move
+// has it, no other lock is of a program that runs.
+func (h *Host) freeAccounts() error {
+	const path = "/etc/.pwd.lock"
+	f, err := os.OpenFile(h.Root+path, os.O_WRONLY|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
-		r.err(err, "it must be a folder of root")
+		return errors.New("cannot open " + path + "; check it as root")
 	}
-	for _, name := range names {
-		paths = append(paths, unitPath+".d/"+name)
+	defer func() { _ = f.Close() }()
+	if err := syscall.FcntlFlock(f.Fd(), syscall.F_SETLK, &syscall.Flock_t{Type: syscall.F_WRLCK}); err != nil {
+		return errors.New("another program changes the accounts now: it has the lock " + path + "; wait until it ends; as root, fuser -v " + path + " shows it")
 	}
-	for _, path := range paths {
-		switch {
-		case !m.h.exists(path), path == unitPath && m.h.isLink(path, "/dev/null"):
-		case !m.h.isPlain(path):
-			r.add(path+" is not a plain file, so --back cannot keep it", "look at it, and move it away as root")
-		case len(m.st.Restore) > 0 && !m.isRestored(path):
-			r.add(path+" changed, or is new, since --back read the unit, and --back would lose it", "keep what you need of it, and move it away as root")
+	for _, path := range accountLocks {
+		if err := os.Remove(h.Root + path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return errors.New("cannot remove the old lock " + path + "; check it as root")
 		}
 	}
-}
-
-// refuseShadows looks for files that would change the unit of sealtap from
-// another folder, where the move does not write.
-func (h *Host) refuseShadows(r *refusals) {
-	for _, dir := range unitFolders {
-		for _, name := range []string{"", ".d", ".wants", ".requires", ".upholds"} {
-			path := dir + "/" + doctor.Unit + name
-			if dir == filepath.Dir(unitPath) && (name == "" || name == ".d") {
-				continue // others look at it
-			}
-			if h.exists(path) {
-				r.add(path+" is there already: it would change "+unitPath, "look at it; keep what you need of it, and move it away as root, then run systemctl daemon-reload")
-			}
-		}
-	}
-}
-
-// unitFolders are the folders where systemd looks for the units of the
-// system (systemd.unit(5)). /lib is a link to /usr/lib today.
-var unitFolders = []string{
-	"/etc/systemd/system.control", "/run/systemd/system.control", "/run/systemd/transient", "/run/systemd/generator.early",
-	"/etc/systemd/system", "/etc/systemd/system.attached", "/run/systemd/system", "/run/systemd/system.attached", "/run/systemd/generator",
-	"/usr/local/lib/systemd/system", "/usr/lib/systemd/system", "/run/systemd/generator.late",
-}
-
-// wantedBy returns the links in /etc/systemd/system with which other units
-// start unit, and those that are another name of it: from systemctl enable,
-// from systemctl add-wants, or by hand.
-func (h *Host) wantedBy(unit string) ([]string, error) {
-	var out []string
-	dir := filepath.Dir(unitPath)
-	names, err := h.dirNames(dir)
-	if err != nil {
-		return nil, err
-	}
-	for _, name := range names {
-		if target, err := os.Readlink(h.Root + dir + "/" + name); err == nil && name != unit && filepath.Base(target) == unit {
-			out = append(out, dir+"/"+name)
-		}
-		if ext := filepath.Ext(name); ext != ".wants" && ext != ".requires" && ext != ".upholds" {
-			continue
-		}
-		path := dir + "/" + name + "/" + unit
-		if fi, err := os.Lstat(h.Root + path); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
-			out = append(out, path)
-		}
-	}
-	return out, nil
-}
-
-// refuseDependencies looks for what the units of nodkey have in folders and
-// links and not in their files: the move would lose it.
-func (h *Host) refuseDependencies(r *refusals, unitText string) {
-	for _, dir := range unitFolders {
-		for _, key := range []string{"Wants", "Requires", "Upholds"} {
-			path := dir + "/" + oldUnit + "." + strings.ToLower(key)
-			if h.exists(path) {
-				r.add(path+" is there: "+oldUnit+" starts the units in it, and the move would lose this",
-					"as root, write them into a drop-in of "+oldUnit+", as "+key+"=UNIT under [Unit] (systemctl edit "+oldUnit+"), "+
-						"move this folder away, and run systemctl daemon-reload")
-			}
-		}
-	}
-	// What systemctl enable makes from [Install] comes again with the new
-	// unit.
-	installed := map[string]bool{}
-	for _, s := range unitSettings(unitText) {
-		if s.key == "[Install] Alias" {
-			for name := range strings.FieldsSeq(s.value) {
-				installed[name] = true
-			}
-		}
-		for key, ext := range map[string]string{"WantedBy": ".wants", "RequiredBy": ".requires", "UpheldBy": ".upholds"} {
-			if s.key == "[Install] "+key {
-				for name := range strings.FieldsSeq(s.value) {
-					installed[name+ext] = true
-				}
-			}
-		}
-	}
-	links, err := h.wantedBy(oldUnit)
-	if err != nil {
-		r.err(err, "run this as root")
-	}
-	for _, path := range links {
-		if name := filepath.Base(path); name != oldUnit {
-			if !installed[name] {
-				r.add(path+" is a link to "+oldUnit+", and "+oldUnitPath+" does not name it as Alias= under [Install]: the move would lose this name",
-					"as root, remove the link; after the move, make it again: ln -s "+unitPath+" "+path)
-			}
-			continue
-		}
-		if dir := filepath.Base(filepath.Dir(path)); !installed[dir] {
-			target := strings.TrimSuffix(dir, filepath.Ext(dir))
-			r.add(path+" is there, and "+oldUnitPath+" does not name "+target+" under [Install]: the move would lose this link",
-				"as root, remove the link; after the move, make it again for "+doctor.Unit+", such as with systemctl add-wants "+target+" "+doctor.Unit)
-		}
-	}
-}
-
-// The step "start".
-
-func (m *mover) newRuns() bool {
-	p, err := m.h.show(doctor.Unit, "UnitFileState", "ActiveState")
-	return err == nil && (!m.st.Enabled || p.first("UnitFileState") == "enabled") && (!m.st.Active || p.first("ActiveState") == "active")
-}
-
-func (m *mover) newIsOff() bool {
-	p, err := m.h.show(doctor.Unit, "UnitFileState", "ActiveState")
-	return err == nil && p.first("UnitFileState") != "enabled" && off(p.first("ActiveState"))
-}
-
-// The step "program".
-
-func (m *mover) canLinkProgram(r *refusals) {
-	if f, ok := m.file(oldBinary); ok && !m.h.isLink(oldBinary, filepath.Base(binaryPath)) {
-		if sum, err := m.h.hashFile(oldBinary); !errors.Is(err, fs.ErrNotExist) && (err != nil || sum != f.SHA256) {
-			r.add(oldBinary+" is another program than the one that the move keeps a copy of", "look at it, and move it away as root")
-		}
-	}
-	if f, ok := m.file(userUnitDir + "/" + oldUserUnit); ok {
-		m.refuseChanged(r, f.Path, f.SHA256)
-		m.refuseChanged(r, f.New, f.NewSHA256)
-		if old := userWantsDir + "/" + oldUserUnit; m.st.UserWants != "" && m.h.exists(old) && !m.h.isLink(old, m.st.UserWants) {
-			r.add(old+" is not the link that was there before the move", "look at it; keep what you need of it, and move it away as root")
-		}
-	}
-}
-
-func (m *mover) canPutProgramBack(r *refusals) { m.canLinkProgram(r) }
-
-func (m *mover) refuseChanged(r *refusals, path, sum string) {
-	if got, err := m.h.hashFile(path); !errors.Is(err, fs.ErrNotExist) && (err != nil || got != sum) {
-		r.add(path+" is new, or it changed: the move did not leave it so", "look at it; keep what you need of it, and move it away as root")
-	}
-}
-
-func (m *mover) programBack() bool {
-	if _, ok := m.file(oldBinary); ok && !m.h.isPlain(oldBinary) {
-		return false
-	}
-	f, ok := m.file(userUnitDir + "/" + oldUserUnit)
-	return !ok || m.h.isPlain(f.Path) && !m.h.exists(f.New)
+	return nil
 }

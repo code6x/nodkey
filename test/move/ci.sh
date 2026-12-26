@@ -7,12 +7,19 @@
 #   - --check, setup broker and doctor broker change nothing;
 #   - the move: the pin, the grant, the sandbox and the audit chain hold;
 #   - the old unit, started by hand, never runs next to the new broker;
+#   - files that someone edited: --back is refused while the broker runs, and
+#     the fix of the text works;
 #   - --back: the old broker runs with its data;
+#   - a broker that runs already, with a weaker sandbox than its files say: it
+#     starts again, both ways;
+#   - a new broker that does not start, and repairs of its unit;
 #   - what the Ansible role of nodkey 0.15.0 does, in the middle of the
-#     move: a new user nodkey stands in the way of --back, and --back says so
-#     while the new broker still runs;
-#   - a kill at each step, of the move and of --back, also with a restart
-#     of the machine after it; then the same command goes on.
+#     move;
+#   - a kill at each step, between the two renames of the folders and their
+#     links, and between the files that usermod and groupmod write, of the move
+#     and of --back, also with a restart of the machine after it. Then the
+#     same command goes on, or the other one. A kill that comes too late fails
+#     the test.
 #
 #   sh test/move/ci.sh [IMAGE]
 #
@@ -78,47 +85,76 @@ docker exec "$ct" sh -c 'chown -R root:root /opt /usr/local/bin && chmod 0755 /o
 
 host() { docker exec "$ct" sh /opt/host.sh "$@"; }
 
+reboot() {
+	docker restart "$ct" >/dev/null
+	wait_boot
+	host booted
+}
+
+move_points='mark:move:keep mark:move:stop mark:move:mask mark:move:audit mark:move:folders gone:/var/lib/nodkey gone:/etc/nodkey
+	mark:move:user half:/etc/passwd:/etc/shadow half:/etc/group:/etc/gshadow mark:move:unit mark:move:start mark:move:program'
+back_points='mark:back:program mark:back:start mark:back:unit mark:back:user half:/etc/passwd:/etc/shadow half:/etc/group:/etc/gshadow
+	mark:back:folders gone:/etc/nodkey gone:/var/lib/nodkey mark:back:audit mark:back:mask mark:back:stop mark:back:keep'
+
 host setup
 host check
 host move
 host moved
 host by-hand
+host edited
 host back
 
-for step in keep stop audit folders user unit start program; do
-	host kill move "$step" 0
-	case $step in
-	stop | folders | user | unit | start)
-		docker restart "$ct" >/dev/null
-		wait_boot
-		host booted
-		;;
-	esac
+# A kill at each point, one after the other, and the same command goes on.
+for point in $move_points; do
+	host kill move "$point" 0
+	case $point in *:stop | gone:/etc/* | half:/etc/passwd:* | *:unit | *:start) reboot ;; esac
 done
 host move
 host moved
-for step in program start unit user folders audit stop keep; do
-	host kill back "$step" 0.01
-	case $step in
-	program | unit | folders | stop)
-		docker restart "$ct" >/dev/null
-		wait_boot
-		host booted
-		;;
-	esac
+for point in $back_points; do
+	host kill back "$point" 0
+	case $point in *:program | *:unit | half:/etc/group:* | gone:/var/* | *:stop) reboot ;; esac
 done
 host back
+
+# A kill at each point, and then the other command.
+for point in $move_points; do
+	host kill move "$point" 0
+	host back quick
+done
 host grant
-host kill move start 0
+for point in $back_points; do
+	host move
+	host moved quick
+	host kill back "$point" 0
+	case $point in *:keep) host back quick ;; esac # it must be finished first
+done
+# While the broker stops, and while it starts.
+for delay in 0.1 0.3; do
+	host kill move mark:move:stop "$delay"
+	host back quick
+	host kill move mark:move:start "$delay"
+	host back quick
+done
+# shellcheck disable=SC2086 # a list of words
+host hit move $move_points
+# shellcheck disable=SC2086 # a list of words
+host hit back $back_points
+
+host kill move mark:move:start 0
+host weaker move
+host moved
+host kill back mark:back:stop 0
+host weaker back
+host kill move mark:move:start 0
 host role
 host moved
 host back
-for delay in 0.05 0.2 0.5 1; do
-	host kill move stop "$delay"
-done
-host move
+host kill move mark:move:start 0
+host broken
 host moved
-docker restart "$ct" >/dev/null
-wait_boot
+host back
+host move
+reboot
 host moved
 echo PASS

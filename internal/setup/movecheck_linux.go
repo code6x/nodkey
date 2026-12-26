@@ -47,6 +47,10 @@ func (h *Host) takeLocks(create bool) (locks []*os.File, refused []Refusal) {
 		}
 		if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 			_ = f.Close()
+			if !errors.Is(err, syscall.EWOULDBLOCK) {
+				refused = append(refused, Refusal{"cannot lock " + path + ": " + err.Error(), "check /run and the free memory as root"})
+				continue
+			}
 			refused = append(refused, Refusal{"a setup or an apply of the pullgate recipe runs: it has the lock " + path,
 				"wait until it ends, then run this again; as root, fuser -v " + path + " shows the program"})
 			continue
@@ -60,48 +64,48 @@ func (h *Host) takeLocks(create bool) (locks []*os.File, refused []Refusal) {
 // its way. It changes nothing.
 func (h *Host) MoveCheck(accept []audit.Anchor) (MoveReport, error) {
 	locks, busy := h.takeLocks(false)
-	defer func() {
-		for _, f := range locks {
-			_ = f.Close()
-		}
-	}()
+	defer func() { closeAll(locks) }()
 	st, err := h.readMove()
 	if err != nil && !errors.Is(err, errNoMove) {
 		return MoveReport{}, err
 	}
-	const again = "Nothing was changed. As root, sealtap setup move goes on, and sealtap setup move --back undoes it."
+	m := &mover{h: h, st: st}
 	switch {
 	case st == nil:
-	case st.Phase == phaseMoved:
-		if s := h.MoveStep(); s != nil {
-			return MoveReport{State: "This machine was moved from nodkey " + st.From + " to sealtap already.", Refusals: []Refusal{{s.Detail, s.Fix}},
-				Next: "Nothing was changed."}, nil
-		}
-		return MoveReport{State: "This machine was moved from nodkey " + st.From + " to sealtap already. " + goBackText,
-			Notes: h.moveNotes(st), Next: "There is nothing to do."}, nil
-	case st.Phase == phaseBack:
-		_, refused := (&mover{h: h, st: st}).goBack()
-		return MoveReport{State: "A way back to nodkey stopped at the step " + st.Step + ".", Refusals: append(busy, refused...),
-			Next: "Nothing was changed. As root, sealtap setup move --back goes on."}, nil
+	case m.nothingChanged():
+		st.accept(accept)
+		accept = m.accepted()
 	default:
-		m := &mover{h: h, st: st}
-		if m.nothingChanged() {
-			if len(accept) == 0 {
-				accept = m.accepted()
-			}
-			break
-		}
+		st.accept(accept)
+		m.heads = len(accept) > 0
 		// One of the two ways can be open when the other one is not.
-		_, refused := m.goOn()
-		_, back := m.goBack()
-		var notes []string
-		for _, x := range back {
+		_, forward := m.look(false)
+		_, back := m.look(true)
+		r := MoveReport{State: "The move from nodkey " + st.From + " stopped at the step " + st.Step + ".",
+			Next: "Nothing was changed. As root, sealtap setup move goes on, and sealtap setup move --back undoes it."}
+		refused, other, flag := forward, back, " --back"
+		switch st.Phase {
+		case phaseMoved:
+			r = MoveReport{State: "This machine was moved from nodkey " + st.From + " to sealtap already.", Next: "There is nothing to do."}
+			if refused = nil; h.MoveStep() != nil {
+				s := h.MoveStep()
+				refused, r.Next = []Refusal{{s.Detail, s.Fix}}, "Nothing was changed."
+			} else {
+				r.State += " " + goBackText
+				r.Notes = h.moveNotes(st)
+			}
+		case phaseBack:
+			r.State = "The way back to nodkey stopped at the step " + st.Step + "."
+			r.Next = "Nothing was changed. As root, sealtap setup move --back goes on, and sealtap setup move goes to sealtap."
+			refused, other, flag = back, forward, ""
+		}
+		r.Refusals = append(busy, refused...)
+		for _, x := range other {
 			if !slices.Contains(refused, x) {
-				notes = append(notes, "sealtap setup move --back does not start now: "+x.String())
+				r.Notes = append(r.Notes, "sealtap setup move"+flag+" does not start now: "+x.String())
 			}
 		}
-		return MoveReport{State: "The move from nodkey " + st.From + " stopped at the step " + st.Step + ".",
-			Refusals: append(busy, refused...), Notes: notes, Next: again}, nil
+		return r, nil
 	}
 	st, r := h.lookAtMove(accept)
 	r.Refusals = append(busy, r.Refusals...)
@@ -125,6 +129,9 @@ func (r *refusals) err(err error, fix string) {
 	r.add(strings.ReplaceAll(err.Error(), "\n", "; "), fix)
 }
 
+// first is the error of a step that found them.
+func (r refusals) first() error { return errors.New(r[0].String()) }
+
 var nodkeyVersion = regexp.MustCompile(`^nodkey ([0-9A-Za-z.+-]{1,64})\n?$`)
 
 // movableVersion matches the versions of nodkey whose broker can move. An
@@ -137,7 +144,8 @@ const updateNodkey = "as root, update nodkey first: nodkey update --version 0.15
 // lookAtMove looks at a machine whose move did not begin. It returns the
 // state for the mark file, or nil when there is nothing to move.
 func (h *Host) lookAtMove(accept []audit.Anchor) (*moveState, MoveReport) {
-	st := &moveState{Format: moveFormat, Kind: kindClient, Version: h.Version, Step: "keep"}
+	st := &moveState{Format: moveFormat, Kind: kindClient, Phase: phaseMove, Step: moveSteps()[stepKeep].name, Version: h.Version, Temp: newTemp(),
+		texts: map[string]string{}}
 	var r refusals
 	if found := h.nodkeyTraces(); len(found) > 0 {
 		st.Kind = kindBroker
@@ -153,10 +161,10 @@ func (h *Host) lookAtMove(accept []audit.Anchor) (*moveState, MoveReport) {
 		}
 	}
 	h.refuseBinary(&r)
-	h.lookAtProgram(st, &r)
 	h.lookAtUserUnit(st, &r)
+	h.lookAtProgram(st, &r)
 	if st.Kind == kindClient {
-		if len(st.Files) == 0 && len(r) == 0 {
+		if len(st.Changes) == 0 && len(r) == 0 {
 			state := "There is no nodkey on this machine: no " + oldBinary + ", and no broker of it."
 			if h.isLink(oldBinary, filepath.Base(binaryPath)) {
 				state = "This machine was moved from nodkey to sealtap already: " + oldBinary + " is a link to sealtap."
@@ -169,20 +177,26 @@ func (h *Host) lookAtMove(accept []audit.Anchor) (*moveState, MoveReport) {
 			Refusals: r, Notes: h.moveNotes(st)}
 	}
 	h.lookAtBroker(st, accept, &r)
+	// It gets no longer later, but for a few names.
+	if data, err := markOf(st); err != nil || len(data) > maxConfig/2 {
+		r.add("there are too many files in "+oldUnitPath+".d for the move", "as root, move those away that systemd does not read: all but NAME.conf")
+	}
 	return st, MoveReport{State: "This machine has a broker of nodkey " + st.From + ". The move to sealtap " + h.Version + " would:",
 		Plan: h.brokerPlan(st), Refusals: r, Notes: h.moveNotes(st)}
 }
 
 func (h *Host) fileList(st *moveState) string {
 	var paths []string
-	for _, f := range st.Files {
-		paths = append(paths, f.Path)
+	for _, c := range st.Changes {
+		if c.Before.Kind == isFile {
+			paths = append(paths, c.Path)
+		}
 	}
-	return strings.Join(paths, ", ")
+	return someOf(paths)
 }
 
 func (h *Host) userUnitPlan(st *moveState) string {
-	if !slices.ContainsFunc(st.Files, func(f keptFile) bool { return f.Path == userUnitDir+"/"+oldUserUnit }) {
+	if !slices.ContainsFunc(st.Changes, func(c change) bool { return c.Path == userUnitDir+"/"+oldUserUnit }) {
 		return ""
 	}
 	return ", and move " + userUnitDir + "/" + oldUserUnit + " to " + newUserUnit
@@ -221,24 +235,53 @@ func (h *Host) refuseBinary(r *refusals) {
 	}
 }
 
-// addFile adds a file that the move replaces to st.
-func (h *Host) addFile(st *moveState, r *refusals, path, newPath string) {
+// add adds a change to those of a step.
+func (st *moveState) add(step int, path string, before, after content) {
+	st.Changes = append(st.Changes, change{Step: moveSteps()[step].name, Path: path, Before: before, After: after})
+}
+
+// file looks at a file that the move replaces.
+func (h *Host) file(st *moveState, r *refusals, path string) (content, bool) {
 	fi, err := os.Lstat(h.Root + path)
 	if err != nil || !fi.Mode().IsRegular() {
 		r.add(path+" is not a plain file", "look at it; put a plain file of root there, or move it away")
-		return
+		return content{}, false
 	}
 	if state, detail := h.rootFile(path); state != Done {
 		r.add(detail, "only root may own this file and the folders on the way, and write to them; check them as root")
-		return
+		return content{}, false
 	}
+	h.refuseACL(r, path)
 	sum, err := h.hashFile(path)
 	if err != nil {
 		r.add("cannot read "+path, "run this as root")
-		return
+		return content{}, false
 	}
-	st.Files = append(st.Files, keptFile{Path: path, Kept: strconv.Itoa(len(st.Files)) + "-" + filepath.Base(path),
-		Mode: fi.Mode().Perm(), GID: fileGroup(fi), SHA256: sum, New: newPath})
+	return content{Kind: isFile, Mode: fi.Mode() &^ fs.ModeType, GID: fileGroup(fi), SHA256: sum, Kept: st.keptName("old", path)}, true
+}
+
+// refuseACL checks that a file or a folder that the move replaces has no
+// access control list: without it, the mode alone could let others in.
+func (h *Host) refuseACL(r *refusals, path string) {
+	for _, name := range aclNames {
+		if _, err := syscall.Getxattr(h.Root+path, name, nil); !errors.Is(err, syscall.ENODATA) && !errors.Is(err, syscall.ENOTSUP) {
+			r.add(path+" has an access control list, and the move does not know how to keep it",
+				"as root, see getfacl "+path+"; then setfacl -b "+path+", and give it the mode that it needs")
+			return
+		}
+	}
+}
+
+// newFile is a file that the move writes, with the mode and the group of old.
+func (st *moveState) newFile(path, text string, old content) content {
+	name := st.keptName("new", path)
+	st.texts[name] = text
+	return content{Kind: isFile, Mode: old.Mode, GID: old.GID, SHA256: sumOf([]byte(text)), Kept: name}
+}
+
+func (st *moveState) keptName(age, path string) string {
+	base := filepath.Base(path)
+	return strconv.Itoa(len(st.Changes)) + "-" + age + "-" + base[:min(len(base), 100)]
 }
 
 // lookAtProgram looks at the program of nodkey.
@@ -253,11 +296,11 @@ func (h *Host) lookAtProgram(st *moveState, r *refusals) {
 	case err == nil && fi.Mode()&fs.ModeSymlink != 0 && h.isLink(oldBinary, filepath.Base(binaryPath)) && st.Kind == kindClient:
 		return
 	}
-	before := len(*r)
-	h.addFile(st, r, oldBinary, "")
-	if len(*r) > before {
+	file, ok := h.file(st, r, oldBinary)
+	if !ok {
 		return
 	}
+	st.add(stepProgram, oldBinary, file, content{Kind: isLink, Target: filepath.Base(binaryPath)})
 	path, err := h.RootProgram(h.Root + oldBinary)
 	if err != nil {
 		r.err(err, "install nodkey again as root")
@@ -277,19 +320,29 @@ func (h *Host) lookAtProgram(st *moveState, r *refusals) {
 
 // lookAtUserUnit looks at the unit of the Ansible role for the ssh-agent.
 func (h *Host) lookAtUserUnit(st *moveState, r *refusals) {
-	path := userUnitDir + "/" + oldUserUnit
-	if !h.exists(path) {
+	from, to := userUnitDir+"/"+oldUserUnit, userUnitDir+"/"+newUserUnit
+	if !h.exists(from) {
 		return
 	}
-	h.addFile(st, r, path, userUnitDir+"/"+newUserUnit)
-	for _, p := range []string{userUnitDir + "/" + newUserUnit, userWantsDir + "/" + newUserUnit} {
+	file, ok := h.file(st, r, from)
+	data, err := readCapped(h.Root + from)
+	if !ok || err != nil {
+		if ok {
+			r.add("cannot read "+from, "check it as root")
+		}
+		return
+	}
+	for _, p := range []string{to, userWantsDir + "/" + newUserUnit} {
 		if h.exists(p) {
-			r.add(p+" is there already, next to "+path, "both would start an ssh-agent; as root, remove the one that is not used")
+			r.add(p+" is there already, next to "+from, "both would start an ssh-agent; as root, remove the one that is not used")
 		}
 	}
+	st.add(stepProgram, to, content{}, st.newFile(to, renameUnit(string(data)), file))
 	if target, err := os.Readlink(h.Root + userWantsDir + "/" + oldUserUnit); err == nil {
-		st.UserWants = target
+		st.add(stepProgram, userWantsDir+"/"+newUserUnit, content{}, content{Kind: isLink, Target: "../" + newUserUnit})
+		st.add(stepProgram, userWantsDir+"/"+oldUserUnit, content{Kind: isLink, Target: target}, content{})
 	}
+	st.add(stepProgram, from, file, content{})
 }
 
 // lookAtBroker looks at everything of a broker host.
@@ -298,13 +351,13 @@ func (h *Host) lookAtBroker(st *moveState, accept []audit.Anchor, r *refusals) {
 		r.add("systemd does not run on this machine", "run the move on the running broker host, not in an image of it")
 		return
 	}
-	h.refuseAccounts(r)
+	h.refuseAccounts(true, r)
 	h.lookAtOldUnit(st, r)
 	h.refuseTargets(r)
-	h.refuseShadows(r)
+	h.refuseShadows(doctor.Unit, r)
 	h.lookAtUser(st, r)
-	h.refuseFolder(r, oldEtc, h.RootUID, 0o022)
-	h.refuseFolder(r, oldState, st.UID, 0o077)
+	h.refuseFolder(r, oldEtc, st.UID)
+	h.refuseFolder(r, oldState, st.UID)
 	h.refusePullgate(r)
 	h.lookAtData(st, accept, r)
 	h.refuseProcesses(st, r)
@@ -347,36 +400,72 @@ func (h *Host) lookAtOldUnit(st *moveState, r *refusals) {
 	if !oldCommand(p["ExecStart"]) {
 		r.add(oldUnit+" does not run exactly "+oldBinary+" broker with "+oldConfig, own)
 	}
-	h.addFile(st, r, oldUnitPath, unitPath)
-	// Its text and that of its drop-ins, for refuseDependencies.
+	unit, _ := h.file(st, r, oldUnitPath)
 	text := h.refuseHalfRenamed(r, oldUnitPath)
-	defer func() { h.refuseDependencies(r, text) }()
+	st.add(stepMask, oldUnitPath, unit, content{Kind: isLink, Target: "/dev/null"})
+	h.refuseDependencies(oldUnit, oldUnitPath, r)
 	// Its drop-ins: only the folder next to it moves.
 	dropDir := oldUnitPath + ".d"
-	for path := range strings.FieldsSeq(p.first("DropInPaths")) {
+	paths := strings.Fields(p.first("DropInPaths"))
+	for _, path := range paths {
 		if filepath.Dir(path) != dropDir && strings.Contains(path, oldName) {
 			r.add("the drop-in "+path+" is not in "+dropDir, "move it there as root, then run systemctl daemon-reload")
 		}
 	}
-	fi, err := os.Lstat(h.Root + dropDir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return
-	}
-	if err != nil || !fi.IsDir() || !h.ownedBy(fi, h.RootUID) || fi.Mode().Perm()&0o022 != 0 {
+	folder := content{}
+	switch fi, err := os.Lstat(h.Root + dropDir); {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil || !fi.IsDir() || !h.ownedBy(fi, h.RootUID) || fi.Mode().Perm()&0o022 != 0:
 		r.add(dropDir+" is not a folder that only root can change", "check it as root")
 		return
+	default:
+		folder = content{Kind: isFolder, Mode: fi.Mode() &^ fs.ModeType, GID: fileGroup(fi)}
+		h.refuseACL(r, dropDir)
 	}
-	st.DropIns = fi.Mode().Perm()
 	names, err := h.dirNames(dropDir)
 	if err != nil {
 		r.err(err, "run this as root")
 	}
+	st.add(stepUnit, unitPath+".d", content{}, folder)
 	for _, name := range names {
-		h.addFile(st, r, dropDir+"/"+name, unitPath+".d/"+name)
-		if isUnitText(name) {
-			text += "\n" + h.refuseHalfRenamed(r, dropDir+"/"+name)
+		path, to := dropDir+"/"+name, unitPath+".d/"+name
+		file, ok := h.file(st, r, path)
+		if path == guardPath {
+			r.add(path+" is there already, and the move makes a file with this name", "look at it; keep what you need of it, and move it away as root")
 		}
+		if !ok {
+			continue
+		}
+		after := file // a file that systemd does not read, such as a copy of an editor, stays as it is
+		if isUnitText(name) {
+			after = st.newFile(to, renameUnit(h.refuseHalfRenamed(r, path)), file)
+		}
+		st.add(stepMask, path, file, content{})
+		st.add(stepUnit, to, content{}, after)
 	}
+	st.add(stepUnit, unitPath, content{}, st.newFile(unitPath, newUnitText(text), unit))
+	stays := folder
+	if stays.Kind == isNothing {
+		stays = content{Kind: isFolder, Mode: 0o755, GID: ownGroup()}
+	}
+	st.add(stepMask, dropDir, folder, stays)
+	st.add(stepMask, guardPath, content{}, st.newFile(guardPath, guardText, content{Mode: 0o644, GID: ownGroup()}))
+
+	st.Systemd, err = h.systemdVersion()
+	if err == nil {
+		st.Settings, err = h.settings(oldUnit)
+	}
+	if err == nil {
+		st.DropIns, err = h.dropIns(paths)
+	}
+	if err != nil {
+		r.err(err, "check systemd as root")
+	}
+}
+
+// isUnitText reports whether systemd reads the file.
+func isUnitText(path string) bool {
+	return strings.HasSuffix(path, ".conf") || strings.HasSuffix(path, ".service")
 }
 
 // refuseHalfRenamed checks that the move finds each name in a unit file, and
@@ -384,7 +473,7 @@ func (h *Host) lookAtOldUnit(st *moveState, r *refusals) {
 func (h *Host) refuseHalfRenamed(r *refusals, path string) string {
 	data, err := readCapped(h.Root + path)
 	if err != nil {
-		return "" // addFile says so
+		return "" // file says so
 	}
 	if keys := namesLeft(string(data)); len(keys) > 0 {
 		r.add(path+" has the name nodkey in "+strings.Join(keys, ", ")+" in a form that the move cannot change, such as a value that goes on in the next line",
@@ -411,11 +500,11 @@ func (h *Host) refuseTargets(r *refusals) {
 	// So no text says to remove something.
 	fix := "the move never replaces or merges it. No audit log of a sealtap broker is there, so a new Ansible role or a person can have made it before the move. " +
 		"Look at it: if it is not used, move it away as root (never /etc/nodkey or /var/lib/nodkey)"
-	account := fix + "; for a user or a group that nothing uses: userdel sealtap (without -r), groupdel sealtap"
+	users := fix + "; for a user or a group that nothing uses: userdel sealtap (without -r), groupdel sealtap"
 	if h.exists(stateDir+"/audit.jsonl") || h.runs(doctor.Unit) {
 		fix = "a broker of sealtap runs or ran here, next to the one of nodkey. Remove nothing. Find out which one your clients use: compare the pins that both " +
 			"write to the journal at their start, and the newest entries of both audit logs; then see docs/setup.md section 13"
-		account = fix
+		users = fix
 	}
 	for _, path := range []string{etcDir, stateDir, unitPath, unitPath + ".d"} {
 		if h.exists(path) {
@@ -425,32 +514,149 @@ func (h *Host) refuseTargets(r *refusals) {
 	if p, err := h.show(doctor.Unit, "LoadState"); err != nil || p.first("LoadState") != "not-found" && !h.exists(unitPath) {
 		r.add("systemd has a unit "+doctor.Unit+" already", fix)
 	}
-	if _, found, err := h.passwd(userName); err != nil || found {
-		r.add("there is a user "+userName+" already", account)
+	if a, err := h.account(userName); err != nil || a != (account{}) {
+		r.add("there is a user or a group "+userName+" already: see grep "+userName+" /etc/passwd /etc/shadow /etc/group /etc/gshadow, as root", users)
 	}
-	if _, found, err := h.group(userName); err != nil || found {
-		r.add("there is a group "+userName+" already", account)
+}
+
+// refuseShadows looks for files that would change a unit from another folder
+// than the one where the move writes it.
+func (h *Host) refuseShadows(unit string, r *refusals) {
+	for _, dir := range unitFolders {
+		for _, name := range []string{"", ".d", ".wants", ".requires", ".upholds"} {
+			path := dir + "/" + unit + name
+			if dir == filepath.Dir(unitPath) && (name == "" || name == ".d") {
+				continue // others look at it
+			}
+			if h.exists(path) {
+				r.add(path+" is there already: it would change "+unit, "look at it; keep what you need of it, and move it away as root, then run systemctl daemon-reload")
+			}
+		}
+	}
+}
+
+// unitFolders are the folders where systemd looks for the units of the
+// system (systemd.unit(5)). /lib is a link to /usr/lib today.
+var unitFolders = []string{
+	"/etc/systemd/system.control", "/run/systemd/system.control", "/run/systemd/transient", "/run/systemd/generator.early",
+	"/etc/systemd/system", "/etc/systemd/system.attached", "/run/systemd/system", "/run/systemd/system.attached", "/run/systemd/generator",
+	"/usr/local/lib/systemd/system", "/usr/lib/systemd/system", "/run/systemd/generator.late",
+}
+
+// wantedBy returns the links in /etc/systemd/system with which other units
+// start unit, and those that are another name of it: from systemctl enable,
+// from systemctl add-wants, or by hand.
+func (h *Host) wantedBy(unit string) ([]string, error) {
+	var out []string
+	dir := filepath.Dir(unitPath)
+	names, err := h.dirNames(dir)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range names {
+		if target, err := os.Readlink(h.Root + dir + "/" + name); err == nil && name != unit && filepath.Base(target) == unit {
+			out = append(out, dir+"/"+name)
+		}
+		if ext := filepath.Ext(name); ext != ".wants" && ext != ".requires" && ext != ".upholds" {
+			continue
+		}
+		path := dir + "/" + name + "/" + unit
+		if fi, err := os.Lstat(h.Root + path); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
+			out = append(out, path)
+		}
+	}
+	return out, nil
+}
+
+// refuseDependencies looks for what a unit has in folders and links and not
+// in its files: the move, or the way back, would lose it.
+func (h *Host) refuseDependencies(unit, unitFile string, r *refusals) {
+	next := doctor.Unit
+	if unit == next {
+		next = oldUnit
+	}
+	for _, dir := range unitFolders {
+		for _, key := range []string{"Wants", "Requires", "Upholds"} {
+			path := dir + "/" + unit + "." + strings.ToLower(key)
+			if h.exists(path) {
+				r.add(path+" is there: "+unit+" starts the units in it, and "+next+" would not",
+					"as root, move this folder away, and run systemctl daemon-reload; after this, write the units into a drop-in of "+next+", as "+key+
+						"=UNIT under [Unit] (systemctl edit "+next+")")
+			}
+		}
+	}
+	// What systemctl enable makes from [Install] comes again with the next
+	// unit.
+	text := ""
+	names, _ := h.dirNames(unitFile + ".d")
+	for _, name := range append([]string{""}, names...) {
+		if name != "" {
+			name = ".d/" + name
+		}
+		if data, err := readCapped(h.Root + unitFile + name); err == nil && isUnitText(unitFile+name) {
+			text += "\n" + string(data)
+		}
+	}
+	installed := map[string]bool{}
+	for _, s := range unitSettings(text) {
+		if s.key == "[Install] Alias" {
+			for name := range strings.FieldsSeq(s.value) {
+				installed[name] = true
+			}
+		}
+		for key, ext := range map[string]string{"WantedBy": ".wants", "RequiredBy": ".requires", "UpheldBy": ".upholds"} {
+			if s.key == "[Install] "+key {
+				for name := range strings.FieldsSeq(s.value) {
+					installed[name+ext] = true
+				}
+			}
+		}
+	}
+	links, err := h.wantedBy(unit)
+	if err != nil {
+		r.err(err, "run this as root")
+	}
+	for _, path := range links {
+		if name := filepath.Base(path); name != unit {
+			if !installed[name] {
+				r.add(path+" is a link to "+unit+", and "+unitFile+" does not name it as Alias= under [Install]: "+next+" would not get this name",
+					"as root, remove the link; after this, make it again: ln -s "+filepath.Dir(unitPath)+"/"+next+" "+path)
+			}
+			continue
+		}
+		if dir := filepath.Base(filepath.Dir(path)); !installed[dir] {
+			target := strings.TrimSuffix(dir, filepath.Ext(dir))
+			r.add(path+" is there, and "+unitFile+" does not name "+target+" under [Install]: "+next+" would not get this link",
+				"as root, remove the link; after this, make it again for "+next+", such as with systemctl add-wants "+target+" "+next)
+		}
 	}
 }
 
 // lookAtUser finds the user and the group that change their names.
 func (h *Host) lookAtUser(st *moveState, r *refusals) {
-	u, found, err := h.passwd(oldName)
-	gid, foundGroup, gerr := h.group(oldName)
-	if err != nil || gerr != nil || !found || !foundGroup {
+	a, err := h.account(oldName)
+	if err != nil || !a.passwd || !a.group {
 		r.add("the user or the group "+oldName+" is not in /etc/passwd and /etc/group, where usermod changes it",
 			"check getent passwd "+oldName+" and getent group "+oldName+"; a user of a directory service cannot move this way")
 		return
 	}
-	if u.UID == 0 || u.GID != gid {
+	if a.user.UID == 0 || a.user.GID != a.gid {
 		r.add("the user "+oldName+" is root, or its group is not the group "+oldName, "check /etc/passwd as root")
 		return
 	}
-	st.UID, st.GID, st.Home = u.UID, gid, u.Home
+	st.UID, st.GID, st.Home = a.user.UID, a.gid, a.user.Home
 }
 
-// refuseFolder checks a folder that the move renames, and the way to it.
-func (h *Host) refuseFolder(r *refusals, path string, owner uint32, others fs.FileMode) {
+// refuseFolder checks a folder that the move renames, and the way to it: that
+// of the config belongs to root, and that of the data to the broker's user.
+func (h *Host) refuseFolder(r *refusals, path string, uid uint32) {
+	owner, others, unit := h.RootUID, fs.FileMode(0o022), oldUnit
+	if path == oldState || path == stateDir {
+		owner, others = uid, 0o077
+	}
+	if path == etcDir || path == stateDir {
+		unit = doctor.Unit
+	}
 	for dir := filepath.Dir(path); dir != "/"; dir = filepath.Dir(dir) {
 		fi, err := os.Lstat(h.Root + dir)
 		if err != nil || !fi.IsDir() || !h.ownedBy(fi, h.RootUID) || fi.Mode().Perm()&0o022 != 0 {
@@ -479,9 +685,9 @@ func (h *Host) refuseFolder(r *refusals, path string, owner uint32, others fs.Fi
 	for line := range strings.Lines(string(data)) {
 		f := strings.Fields(line)
 		if len(f) > 4 && (f[4] == path || strings.HasPrefix(f[4], path+"/")) {
-			r.add("there is a mount at "+f[4], "a mount does not follow the new name of the folder, and its files are in use. As root: stop "+oldUnit+
+			r.add("there is a mount at "+f[4], "a mount does not follow the new name of the folder, and its files are in use. As root: stop "+unit+
 				", copy the files (cp -a) to a new folder on the file system of "+filepath.Dir(path)+", unmount "+f[4]+", take it out of /etc/fstab, "+
-				"put the new folder in its place, and start "+oldUnit+" again")
+				"put the new folder in its place, and start "+unit+" again")
 		}
 	}
 }
@@ -508,20 +714,9 @@ func (h *Host) ownedBy(fi fs.FileInfo, uid uint32) bool {
 
 // lookAtData checks the config and the audit log.
 func (h *Host) lookAtData(st *moveState, accept []audit.Anchor, r *refusals) {
-	cfg, err := h.Doctor.ReadConfig(h.Root + oldConfig)
-	if err != nil {
-		r.add("the config does not load in this sealtap, so the new broker would not start: "+err.Error(), "fix "+oldConfig+" as root, then restart "+oldUnit)
+	cfg := h.refuseConfig(st, newSide, r)
+	if cfg == nil {
 		return
-	}
-	if data, err := readCapped(h.Root + oldConfig); err != nil {
-		r.add("cannot read "+oldConfig, "run this as root")
-	} else if lines := linesWith(string(data), oldCredentials); len(lines) > 0 {
-		r.add("the config names the folder of the credentials of "+oldUnit+" in line "+strings.Join(lines, ", ")+", and the new unit has another one",
-			"write ${CREDENTIALS_DIRECTORY}/NAME there as root, then restart "+oldUnit)
-	}
-	creds := func(p string) bool { return strings.HasPrefix(p, h.Doctor.CredDir+"/") }
-	if err := h.Doctor.CheckFiles(cfg, st.UID, creds); err != nil {
-		r.add("a file of the config does not pass the checks of the broker, so the new broker would not start: "+err.Error(), "change the owner or the mode as the error says")
 	}
 	st.AuditLog = cfg.AuditLog
 	started, err := h.lastStarted(cfg.AuditLog)
@@ -536,14 +731,24 @@ func (h *Host) lookAtData(st *moveState, accept []audit.Anchor, r *refusals) {
 		}
 		r.add(what+", and the move needs a start of 0.15.x: its entries bring the grants back", updateNodkey)
 	}
-	for _, a := range accept {
-		st.Accept = append(st.Accept, a.String())
-	}
+	st.accept(accept)
 	if _, err := h.verifyAudit(cfg.AuditLog, accept, !st.Active); err != nil {
-		r.err(err, "find out why (docs/setup.md section 12); a gap that you know to be harmless, such as after a power cut, passes with --accept-open SEQ:HASH. "+
-			"SEQ:HASH is the head of that open line; to see it, as root: journalctl -u nodkey -u sealtap -o cat | grep \"audit open\"")
+		r.err(err, acceptFix)
 	}
 }
+
+// accept adds the heads of --accept-open to those of the earlier runs.
+func (st *moveState) accept(heads []audit.Anchor) {
+	for _, a := range heads {
+		if s := a.String(); !slices.Contains(st.Accept, s) {
+			st.Accept = append(st.Accept, s)
+		}
+	}
+}
+
+// acceptFix is the fix for an audit log that does not pass its check.
+const acceptFix = "find out why (docs/setup.md section 12); a gap that you know to be harmless, such as after a power cut, passes with --accept-open SEQ:HASH. " +
+	"SEQ:HASH is the head of that open line; to see it, as root: journalctl -u nodkey -u sealtap -o cat | grep \"audit open\""
 
 // verifyAudit checks the audit log with the journal of both units, as
 // sealtap audit verify does. The journal is read first, so a running broker
@@ -688,20 +893,6 @@ func (h *Host) refuseProcesses(st *moveState, r *refusals) {
 	}
 }
 
-// refuseAgain looks at what can have changed on a broker host since the move
-// stopped, or since it was done.
-func (h *Host) refuseAgain(st *moveState, r *refusals) {
-	if !h.systemdRuns() {
-		r.add("systemd does not run on this machine", "run the move on the running broker host, not in an image of it")
-	}
-	h.refuseAccounts(r)
-	h.refusePullgate(r)
-	h.refuseProcesses(st, r)
-	if _, err := h.Doctor.ReadConfig(h.Root + h.configNow()); err != nil {
-		r.add("the config does not load, so no broker would start: "+err.Error(), "fix "+h.configNow()+" as root")
-	}
-}
-
 // newPaths finds the new folders in the config, and oldCredentials the
 // folder where systemd puts the credentials of the old unit.
 var (
@@ -724,62 +915,16 @@ func linesWith(text string, re *regexp.Regexp) []string {
 	return lines
 }
 
-// refuseBack looks at what stands in the way of the way back.
-func (h *Host) refuseBack(st *moveState, r *refusals) {
-	data, err := readCapped(h.Root + h.configNow())
+// refuseNewLog checks that nodkey can read what sealtap wrote into the audit
+// log.
+func (h *Host) refuseNewLog(st *moveState, r *refusals) {
+	v, err := h.lastStarted(st.AuditLog)
 	if err != nil {
-		r.add("cannot read the config of the broker", "run this as root")
-		return
-	}
-	if lines := linesWith(string(data), newPaths); len(lines) > 0 {
-		r.add("the config names "+etcDir+" or "+stateDir+", in line "+strings.Join(lines, ", ")+", and nodkey would not find them",
-			"put the old paths into these lines: "+oldEtc+" and "+oldState+"; both work now")
-	}
-	if v, err := h.lastStarted(st.AuditLog); err == nil && !movableVersion.MatchString(v) && !strings.HasPrefix(v, "0.16.") && v != st.Version {
+		r.err(err, "without it, nodkey would begin with a new one, and have no grants; put it back as root, and see docs/setup.md section 12")
+	} else if !movableVersion.MatchString(v) && !strings.HasPrefix(v, "0.16.") && v != st.Version {
 		r.add("the audit log has entries of sealtap "+strconv.Quote(v)+", which nodkey 0.15.x may not know: then every grant ends",
 			"stay with sealtap; or first go back to the version of the move, as root: sealtap update --version "+st.Version+", then systemctl restart sealtap")
 	}
-}
-
-// passwd returns the user name of /etc/passwd.
-func (h *Host) passwd(name string) (User, bool, error) {
-	f, found, err := h.accountLine("/etc/passwd", name, 7)
-	if err != nil || !found {
-		return User{}, false, err
-	}
-	uid, err := strconv.ParseUint(f[2], 10, 32)
-	gid, gerr := strconv.ParseUint(f[3], 10, 32)
-	if err != nil || gerr != nil {
-		return User{}, false, errors.New("cannot read the user " + name + " in /etc/passwd")
-	}
-	return User{UID: uint32(uid), GID: uint32(gid), Home: f[5]}, true, nil
-}
-
-// group returns the ID of the group name of /etc/group.
-func (h *Host) group(name string) (uint32, bool, error) {
-	f, found, err := h.accountLine("/etc/group", name, 4)
-	if err != nil || !found {
-		return 0, false, err
-	}
-	gid, err := strconv.ParseUint(f[2], 10, 32)
-	if err != nil {
-		return 0, false, errors.New("cannot read the group " + name + " in /etc/group")
-	}
-	return uint32(gid), true, nil
-}
-
-// accountLine returns the fields of the line of name.
-func (h *Host) accountLine(path, name string, fields int) ([]string, bool, error) {
-	data, err := readCapped(h.Root + path)
-	if err != nil {
-		return nil, false, errors.New("cannot read " + path)
-	}
-	for line := range strings.Lines(string(data)) {
-		if f := strings.Split(strings.TrimRight(line, "\n"), ":"); f[0] == name && len(f) == fields {
-			return f, true, nil
-		}
-	}
-	return nil, false, nil
 }
 
 // maxNotes is the most paths or processes in one note.
@@ -799,20 +944,18 @@ func (h *Host) moveNotes(st *moveState) []string {
 	var notes []string
 	add := func(format string, args ...any) { notes = append(notes, fmt.Sprintf(format, args...)) }
 	if st.Kind == kindBroker {
-		for _, f := range unitFiles(st.Files) {
-			path := f.New
-			if !h.exists(path) {
-				path = f.Path
-			}
-			data, err := readCapped(h.Root + path)
-			if err != nil {
+		for _, c := range st.Changes {
+			if c.Step != moveSteps()[stepUnit].name || !isUnitText(c.Path) {
 				continue
 			}
-			text := string(data)
-			if path == f.Path && isUnitText(path) {
-				text = toSealtap.renameUnit(text)
+			path := oldUnitPath + strings.TrimPrefix(c.Path, unitPath)
+			text, before := st.texts[c.After.Kept]
+			if !before {
+				path = c.Path
+				data, _ := readCapped(h.Root + path)
+				text = string(data)
 			}
-			if keys := oldNamesLeft(text); len(keys) > 0 && isUnitText(path) {
+			if keys := oldNamesLeft(text); len(keys) > 0 {
 				add("the settings %s of %s have the old name in another way than the move knows, so it leaves them as they are; look at them", strings.Join(keys, ", "), path)
 			}
 		}
@@ -822,10 +965,10 @@ func (h *Host) moveNotes(st *moveState) []string {
 		if names := h.pullgateInstances(new(refusals)); len(names) > 0 {
 			add("the pullgate instances %s stay paused: they have the recipe of nodkey. Set them up again with the recipe of sealtap before you resume them (docs/setup.md section 13)", strings.Join(names, ", "))
 		}
-		if u, found, err := h.passwd(oldName); err == nil && found && st.Phase == phaseMoved && u.UID != st.UID {
+		if a, err := h.account(oldName); err == nil && a.passwd && st.Phase == phaseMoved && a.user.UID != st.UID {
 			add("there is a user nodkey again, with the user ID %d: something made it after the move, such as an old Ansible role. sealtap does not use it, and "+
 				"sealtap setup move --back would refuse to start. As root, look at what it has: find / -xdev -user nodkey. Then: userdel nodkey (never with -r: its "+
-				"home directory leads to the live files)", u.UID)
+				"home directory leads to the live files)", a.user.UID)
 		}
 		if fi, err := os.Lstat(h.Root + stateDir); err == nil && st.Phase == phaseMoved && !h.ownedBy(fi, st.UID) {
 			add("the files in %s do not belong to the user of the broker: something started the old unit for another user, such as a new user nodkey. "+

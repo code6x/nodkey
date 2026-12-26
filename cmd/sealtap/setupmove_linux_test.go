@@ -41,7 +41,6 @@ func moveEnv(t *testing.T) (env setupEnv, root string) {
 				return string(data), err
 			},
 			Sleep: func(time.Duration) {},
-			Sync:  func() {},
 		}}
 	return setupEnv{harden: func() error { return nil }, host: func() *setup.Host { return host }}, root
 }
@@ -128,7 +127,6 @@ func TestRealSetupHost(t *testing.T) { // not parallel: it sets the umask and th
 	}
 	same("Journal", env.Journal, auditJournal)
 	same("Sleep", env.Sleep, time.Sleep)
-	same("Sync", env.Sync, syncDisks)
 	if env.Processes == nil || env.Installed == nil {
 		t.Error("a part of MoveEnv is missing")
 	}
