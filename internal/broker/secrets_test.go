@@ -456,6 +456,40 @@ func TestSecretsDeniedVarLog(t *testing.T) {
 	}
 }
 
+// TestSecretsDeniedFileVars: the broker refuses the names of the deny list
+// for files, in any case, when the request says that the value goes into a
+// file: 403, without a message or a fetch, and the log names the entry. A
+// plain value in the same variable goes on as before.
+func TestSecretsDeniedFileVars(t *testing.T) {
+	e := newEnv(t, envOptions{})
+	e.approver.Auto(audit.AnswerApproveOnce)
+	c := e.httpClient("laptop")
+	names := append(api.FileDenyList(), "inputrc", "Makefiles")
+	plain := api.SecretsRequest{Command: []string{"make"}, Dir: "/"}
+	for i, name := range names {
+		plain.Secrets = append(plain.Secrets, api.SecretRef{Var: name, Name: "github-token"})
+		req := secretsRequest(name, "github-token")
+		req.Secrets[0].Kind = api.KindFile
+		// The answer is not printed: it would hold the value.
+		if res := e.post(t.Context(), c, api.PathSecrets, req); res.err != nil || res.status != http.StatusForbidden {
+			t.Fatalf("%s: status %d, %v; want 403", name, res.status, res.err)
+		}
+		mustEvents(t, e.audit.waitFor(t, 2*(i+1))[2*i:], "request denied:not_allowed")
+	}
+	if len(e.approver.Asked()) != 0 || e.main.fetched() != 0 {
+		t.Error("a refused request was shown or fetched")
+	}
+	if logs := e.logs.String(); !strings.Contains(logs, "deny_list="+names[0]) {
+		t.Errorf("the log does not say that %s is on the deny list:\n%s", names[0], logs)
+	}
+	got := secretsOf(t, e.post(t.Context(), c, api.PathSecrets, plain))
+	for _, name := range names {
+		if got[name] != e.values["github-token"] {
+			t.Errorf("%s did not get its plain value", name)
+		}
+	}
+}
+
 // TestSecretsVarsNotOnDenyList: names that hold secrets on purpose, and
 // names that only look like an entry of the deny list, still get their
 // values.
@@ -612,6 +646,40 @@ func TestStoreGetsTheField(t *testing.T) {
 	mustStatus(t, res, http.StatusOK)
 	if got := secretsOf(t, res); got["DB_PASSWORD"] != e.values["db-password"] {
 		t.Error("the value of the field was not handed out")
+	}
+}
+
+// TestStoreGetsTheToolRef: for a secret of a sops or a command store, the
+// store gets the key or the id of the section.
+func TestStoreGetsTheToolRef(t *testing.T) {
+	for typ, edit := range map[config.StoreType]func(*config.Secret){
+		config.StoreSOPS:    func(s *config.Secret) { s.FileKey = "db/password" },
+		config.StoreCommand: func(s *config.Secret) { s.CommandID = "db/password" },
+	} {
+		t.Run(string(typ), func(t *testing.T) {
+			e := newEnv(t, envOptions{config: func(c *config.Broker) {
+				s := c.Secrets["db-password"]
+				s.ID = ""
+				edit(&s)
+				c.Secrets["db-password"] = s
+				st := c.Stores["vault"]
+				st.Type = typ
+				c.Stores["vault"] = st
+			}})
+			e.vault.set(func(f *fakeStore) {
+				f.items["db/password"] = f.items[idDB]
+				delete(f.items, idDB)
+			})
+			p := e.start(e.httpClient("laptop"), api.PathSecrets, secretsRequest("DB_PASSWORD", "db-password"))
+			pr := e.waitAsked(1)[0].Prompt
+			if strings.Join(pr.Secrets, ",") != "db-password" {
+				t.Errorf("the message names %q, want the section", pr.Secrets)
+			}
+			e.tap(pr.RequestID, audit.AnswerApproveOnce)
+			if got := secretsOf(t, p.wait(t)); got["DB_PASSWORD"] != e.values["db-password"] {
+				t.Error("the value was not handed out")
+			}
+		})
 	}
 }
 

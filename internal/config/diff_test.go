@@ -431,6 +431,41 @@ func TestDiffNamesTheItem(t *testing.T) {
 			b.Secrets["token"] = Secret{Name: "token", Store: "inf", Project: id2, Environment: "prod", Path: "/",
 				SecretName: "TOKEN", Clients: []string{"laptop"}, Rule: Rule{Ask: AskAlways}}
 		}), `secret "token": new secret in store "inf", project …bbbb2222, environment "prod", path "/", name "TOKEN", ask`},
+		{"a new sops secret", empty, with(func(b *Broker) {
+			b.Secrets["token"] = Secret{Name: "token", Store: "main", FileKey: "db/password",
+				Clients: []string{"laptop"}, Rule: Rule{Ask: AskAlways}}
+		}), `secret "token": new secret in store "main", key "db/password", ask = "always"`},
+		{"a new command secret", empty, with(func(b *Broker) {
+			b.Secrets["token"] = Secret{Name: "token", Store: "main", CommandID: "infra/prod/db-password",
+				Clients: []string{"laptop"}, Rule: Rule{Ask: AskAlways}}
+		}), `secret "token": new secret in store "main", id "infra/prod/db-password", ask = "always"`},
+		{"a sops key", with(func(b *Broker) {
+			b.Secrets["token"] = Secret{Name: "token", Store: "main", FileKey: "a", Clients: []string{"laptop"}, Rule: Rule{Ask: AskAlways}}
+		}), with(func(b *Broker) {
+			b.Secrets["token"] = Secret{Name: "token", Store: "main", FileKey: "A", Clients: []string{"laptop"}, Rule: Rule{Ask: AskAlways}}
+		}), `secret "token": now another item: key changed from "a" to "A", key "A"`},
+		{"a command id", with(func(b *Broker) {
+			b.Secrets["token"] = Secret{Name: "token", Store: "main", CommandID: "a", Clients: []string{"laptop"}, Rule: Rule{Ask: AskAlways}}
+		}), with(func(b *Broker) {
+			b.Secrets["token"] = Secret{Name: "token", Store: "main", CommandID: "A", Clients: []string{"laptop"}, Rule: Rule{Ask: AskAlways}}
+		}), `secret "token": now another item: id changed from "a" to "A", id "A"`},
+		{"a / at the start of a command id", with(func(b *Broker) {
+			b.Secrets["token"] = Secret{Name: "token", Store: "main", CommandID: "a", Clients: []string{"laptop"}, Rule: Rule{Ask: AskAlways}}
+		}), with(func(b *Broker) {
+			b.Secrets["token"] = Secret{Name: "token", Store: "main", CommandID: "/a", Clients: []string{"laptop"}, Rule: Rule{Ask: AskAlways}}
+		}), `secret "token": now another item: id changed from "a" to "/a", id "/a"`},
+		{"a new command store", base(), with(func(b *Broker) {
+			b.Stores["tool"] = Store{Name: "tool", Type: StoreCommand, Program: "/usr/bin/tool", Args: []string{"show", IDArg},
+				TokenFile: "/x/token", TokenEnv: "TOOL_TOKEN"}
+		}), `store "tool": new store of type "command", program "/usr/bin/tool", args ["show" "{id}"], token_file "/x/token" in TOOL_TOKEN`},
+		{"a new sops store", base(), with(func(b *Broker) {
+			b.Stores["files"] = Store{Name: "files", Type: StoreSOPS, Program: "/usr/bin/sops", File: "/etc/s.yaml", AgeKeyFile: "/x/key"}
+		}), `store "files": new store of type "sops", file "/etc/s.yaml", age_key_file "/x/key", program "/usr/bin/sops"`},
+		{"the arguments of a command store", with(func(b *Broker) {
+			b.Stores["tool"] = Store{Name: "tool", Type: StoreCommand, Program: "/usr/bin/tool", Args: []string{"show", IDArg}}
+		}), with(func(b *Broker) {
+			b.Stores["tool"] = Store{Name: "tool", Type: StoreCommand, Program: "/usr/bin/tool", Args: []string{"print", IDArg}}
+		}), `store "tool": args changed from ["show" "{id}"] to ["print" "{id}"]`},
 		{"a secret's item", base(), with(func(b *Broker) { s := b.Secrets["token"]; s.ID = id2; b.Secrets["token"] = s }),
 			`secret "token": item changed from …aaaa1111 to …bbbb2222`},
 		{"a secret moved", base(), with(func(b *Broker) { s := b.Secrets["token"]; s.Store = "other"; b.Secrets["token"] = s }),

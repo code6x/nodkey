@@ -50,6 +50,10 @@ var (
 // process group.
 const fakeSleeper = "fake-sleeper"
 
+// fakeLateWriter is the name under which the test binary waits, then
+// writes a text to stdout: its two arguments.
+const fakeLateWriter = "fake-late-writer"
+
 // TestMain runs the fake programs, or else the tests.
 //
 // A fake ends with syscall.Exit, not os.Exit: with the race detector, a
@@ -63,8 +67,20 @@ func TestMain(m *testing.M) {
 		syscall.Exit(runFake("bws"))
 	case "bw":
 		syscall.Exit(runFake("bw"))
+	case "sops":
+		syscall.Exit(runFake("sops"))
+	case "command":
+		syscall.Exit(runFake("command"))
 	case fakeSleeper:
 		time.Sleep(time.Hour)
+		syscall.Exit(0)
+	case fakeLateWriter:
+		late, err := time.ParseDuration(os.Args[1])
+		if err != nil {
+			syscall.Exit(99)
+		}
+		time.Sleep(late)
+		_, _ = fakeStdout.WriteString(os.Args[2])
 		syscall.Exit(0)
 	}
 	os.Exit(m.Run())
@@ -96,6 +112,9 @@ type fakeStep struct {
 	// Leave starts a child that sleeps with the same stdout, writes both
 	// process IDs to fakePIDsFile, writes Stdout, and exits with Exit.
 	Leave bool `json:"leave"`
+	// Late starts a child with the same stdout and exits with Exit. The
+	// child writes Stdout after this time, and exits.
+	Late time.Duration `json:"late"`
 }
 
 // fakeBWState is the state of the fake bw: its account and its session.
@@ -152,10 +171,13 @@ func runFake(program string) int {
 	}
 	time.Sleep(sc.Pause)
 	var code int
-	if program == "bws" {
+	switch program {
+	case "bws":
 		code = fakeBWS(home, &sc)
-	} else {
+	case "bw":
 		code = fakeBW(home, &sc)
+	default:
+		code = fakeTool(home, program, &sc)
 	}
 	_ = os.Remove(running) //nolint:gosec // G703: the fake removes only its own file in the home directory that its test made.
 	return code
@@ -180,6 +202,30 @@ func fakeBWS(home string, sc *fakeScenario) int {
 	item, ok := answers[strings.ToLower(args[2])]
 	if !ok {
 		return fakeFail("Error: \n   0: Received error message from server: [404 Not Found]", 1)
+	}
+	_, _ = fakeStdout.WriteString(item)
+	return 0
+}
+
+// fakeTool acts as sops, or as the program of a command store: it writes
+// the item of its last argument. The step "run" replaces that.
+func fakeTool(home, program string, sc *fakeScenario) int {
+	args := os.Args[1:]
+	if step, ok := sc.Steps["run"]; ok {
+		return fakeOverride(home, step)
+	}
+	if len(args) == 0 {
+		return fakeFail("no arguments", 2)
+	}
+	if program == "sops" {
+		key, err := firstLine(os.Getenv("SOPS_AGE_KEY_FILE"))
+		if err != nil || key != sc.Token {
+			return fakeFail("Failed to get the data key required to decrypt the SOPS file.", 128)
+		}
+	}
+	item, ok := sc.Items[args[len(args)-1]]
+	if !ok {
+		return fakeFail("not found", 1)
 	}
 	_, _ = fakeStdout.WriteString(item)
 	return 0
@@ -282,6 +328,17 @@ func fakeBW(home string, sc *fakeScenario) int {
 
 // fakeOverride does what step says.
 func fakeOverride(home string, step fakeStep) int {
+	if step.Late > 0 {
+		exe, err := os.Executable()
+		if err != nil {
+			return 99
+		}
+		child := exec.Cmd{Path: exe, Args: []string{fakeLateWriter, step.Late.String(), step.Stdout}, Stdout: fakeStdout}
+		if err := child.Start(); err != nil {
+			return 99
+		}
+		return step.Exit
+	}
 	if step.Hang || step.Leave {
 		exe, err := os.Executable()
 		if err != nil {

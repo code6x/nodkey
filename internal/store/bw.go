@@ -14,8 +14,8 @@ import (
 
 // bwPath is the PATH of bw. A bw that npm installed is a script that
 // starts with "#!/usr/bin/env node", and env finds node through PATH. Only
-// directories that root manages on most systems are in it, and New checks
-// each of them, and the node in it (checkPathDirs).
+// directories that root manages on most systems are in it, and New and each
+// run check each of them, and the node in it (checkPathDirs).
 const bwPath = "/usr/local/bin:/usr/bin:/bin"
 
 // maxPasswordFileSize is the largest bw password file: 1 MiB, as for every
@@ -56,7 +56,8 @@ type bwStore struct {
 // in its home directory, and the master password file of a bw store, and
 // returns the store. It does not run bw; Start unlocks.
 func newBW(cfg config.Store, r runner, d deps) (*bwStore, error) {
-	if err := checkPathDirs(d.path, d.checkParentDirs, d.checkProgram); err != nil {
+	r.checkPath = func() error { return checkPathDirs(d.path, d.checkParentDirs, d.checkProgram) }
+	if err := r.checkPath(); err != nil {
 		return nil, fmt.Errorf("store %q: %w", cfg.Name, err) // the error names the directory
 	}
 	if err := checkNoBWData(cfg.Program, d.path); err != nil {

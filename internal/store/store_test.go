@@ -79,7 +79,7 @@ func TestNewRefusesBadConfig(t *testing.T) {
 			c.Type, c.PasswordFile = config.StoreBW, "/etc/nodkey/../nodkey/password"
 		}, "password_file: must be an absolute path without"},
 		"bw, no password file": {func(c *config.Store, _ *string) { c.Type = config.StoreBW }, "password_file: must be an absolute path"},
-		"unknown type":         {func(c *config.Store, _ *string) { c.Type = "sops" }, "unknown store type"},
+		"unknown type":         {func(c *config.Store, _ *string) { c.Type = "no-such-type" }, "unknown store type"},
 		"no type":              {func(c *config.Store, _ *string) { c.Type = "" }, "unknown store type"},
 		"name ..":              {func(c *config.Store, _ *string) { c.Name = ".." }, "cannot be the name of a directory"},
 		"name .":               {func(c *config.Store, _ *string) { c.Name = "." }, "cannot be the name of a directory"},

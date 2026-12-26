@@ -188,6 +188,85 @@ func TestDiffLoginsItemRuleRemoved(t *testing.T) {
 	}
 }
 
+// TestDiffPathsDiffer: two paths that differ never give the same line, also
+// after claim.Line, which every line passes. The owner decides on this
+// text which program runs, and which file is read.
+func TestDiffPathsDiffer(t *testing.T) {
+	paths := []string{"/a/get key", "/a/get  key", "/a/get   key", "/a/get\u00a0key", "/a/get\u200bkey", "/a/getkey",
+		"/a/get key\ufe0f", `/a/get\x20key`, `/a/get \x20key`, "/a/g\u0435t key", "/a/get key "}
+	set := func(f func(*Broker, string)) func(string) *Broker {
+		return func(p string) *Broker {
+			b := reloadBase()
+			f(b, p)
+			return b
+		}
+	}
+	store := func(st Store, f func(*Store, string)) func(string) *Broker {
+		return set(func(b *Broker, p string) {
+			f(&st, p)
+			b.Stores["x"] = st
+		})
+	}
+	sops := Store{Name: "x", Type: StoreSOPS, Program: "/p", File: "/f", AgeKeyFile: "/k"}
+	command := Store{Name: "x", Type: StoreCommand, Program: "/p", Args: []string{IDArg}, TokenFile: "/t", TokenEnv: "T"}
+	ascii := func(s string) string { // what is left when only ASCII is sure to be read
+		return strings.Map(func(r rune) rune {
+			if r > unicode.MaxASCII {
+				return '?'
+			}
+			return r
+		}, s)
+	}
+	line := func(old, next *Broker) string {
+		changes := Diff(old, next)
+		if len(changes) == 0 || !changes[0].Widens {
+			t.Fatalf("the diff:\n%s", diffText(changes))
+		}
+		return ascii(claim.Line(changes[0].Text, 2000))
+	}
+	for name, c := range map[string]struct {
+		with  func(string) *Broker
+		isNew bool // the lines of a new section show the path too
+	}{
+		"sops program":          {store(sops, func(s *Store, p string) { s.Program = p }), true},
+		"sops file":             {store(sops, func(s *Store, p string) { s.File = p }), true},
+		"sops age_key_file":     {store(sops, func(s *Store, p string) { s.AgeKeyFile = p }), true},
+		"command program":       {store(command, func(s *Store, p string) { s.Program = p }), true},
+		"command token_file":    {store(command, func(s *Store, p string) { s.TokenFile = p }), true},
+		"bws program":           {store(Store{Name: "x", Type: StoreBWS}, func(s *Store, p string) { s.Program = p }), false},
+		"bw password_file":      {store(Store{Name: "x", Type: StoreBW}, func(s *Store, p string) { s.PasswordFile = p }), false},
+		"tls_key":               {set(func(b *Broker, p string) { b.TLSKey = p }), false},
+		"audit_log":             {set(func(b *Broker, p string) { b.AuditLog = p }), false},
+		"known_hosts":           {set(func(b *Broker, p string) { b.KnownHostsFile = p }), false},
+		"[telegram] token_file": {set(func(b *Broker, p string) { b.Telegram.TokenFile = p }), false},
+		"[ntfy] token_file":     {set(func(b *Broker, p string) { b.Ntfy = &Ntfy{TokenFile: p} }), false},
+		"SSH key file": {set(func(b *Broker, p string) {
+			b.Keys["x"] = Key{Name: "x", File: p, Clients: []string{"laptop"}, Rule: Rule{Ask: AskAlways}}
+		}), true},
+	} {
+		seen := make(map[string]string)
+		for _, p := range paths {
+			if c.isNew {
+				got := line(reloadBase(), c.with(p))
+				if other, ok := seen[got]; ok {
+					t.Errorf("%s: a new section with %q or %q: the same line %s", name, p, other, got)
+				}
+				seen[got] = p
+			}
+			for _, n := range paths {
+				if p == n {
+					continue
+				}
+				got := line(c.with(p), c.with(n))
+				_, rest, _ := strings.Cut(got, " changed from ")
+				if a, b, ok := strings.Cut(rest, " to "); !ok || a == b {
+					t.Errorf("%s: %q to %q: %s", name, p, n, got)
+				}
+			}
+		}
+	}
+}
+
 // TestDiffFieldsDiffer: two fields of a 1Password item that differ never
 // give the same line, also after claim.Line, which every line passes
 // (issue #311).

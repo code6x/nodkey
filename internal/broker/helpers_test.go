@@ -317,6 +317,7 @@ type fakeStore struct {
 	err     error
 	panic   string // if set, Fetch panics with it
 	block   bool   // Fetch waits until its context ends
+	during  func() // if set, Fetch calls it before it answers
 	fetches int
 	given   [][]byte
 	started chan struct{} // gets a value when a Fetch starts
@@ -338,12 +339,15 @@ func (f *fakeStore) Start(context.Context) error { return nil }
 func (f *fakeStore) Fetch(ctx context.Context, id string) (store.Value, error) {
 	f.mu.Lock()
 	f.fetches++
-	p, err, block := f.panic, f.err, f.block
+	p, err, block, during := f.panic, f.err, f.block, f.during
 	value, ok := f.items[id]
 	f.mu.Unlock()
 	select {
 	case f.started <- struct{}{}:
 	default:
+	}
+	if during != nil {
+		during()
 	}
 	switch {
 	case p != "":
