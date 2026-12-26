@@ -76,6 +76,14 @@
           ansible.builtin.include_vars:
             file: "{{ sealtap_data_tmp.path }}/host.yml"
             name: sealtap_data
+
+        # The data file of a host that was moved from nodkey can still
+        # have the old names, which check-data took.
+        - name: Give the keys the names of today
+          ansible.builtin.set_fact:
+            sealtap_data: >-
+              {{ dict(sealtap_data.keys() | map('regex_replace', '^nodkey_', 'sealtap_') | zip(sealtap_data.values())) }}
+          when: sealtap_data.keys() | select('match', 'nodkey_') | list | length > 0
       always:
         - name: Remove the copy
           ansible.builtin.file:

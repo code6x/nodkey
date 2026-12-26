@@ -185,7 +185,7 @@ The data file is YAML: one map, with only these keys.
 
 | key | side | type | required |
 |---|---|---|---|
-| `sealtap_version` | both | text `X.Y.Z`, such as `"0.8.0"` | yes |
+| `sealtap_version` | both | text `X.Y.Z`, such as `"0.16.0"` | yes |
 | `sealtap_restart` | both | `true` or `false` | no |
 | `sealtap_broker_config` | broker | the path of a file in `/etc/sealtap/`, or `""` | no |
 | `sealtap_ssh_keys` | broker | a list of maps: `name` (required) and `type` (optional), as in [SSH keys](#ssh-keys) | no |
@@ -195,6 +195,9 @@ The data file is YAML: one map, with only these keys.
 | `sealtap_ssh_agent_user` | agent | the name of an account, not `root`, or `""` | no |
 | `sealtap_ssh_agent_linger` | agent | `true` or `false` | no |
 
+The names from the time of nodkey, such as `nodkey_version`, are the same
+keys: see [From the role of nodkey](#from-the-role-of-nodkey).
+
 `check-data` fails on another key, a key that is there twice, a wrong
 type, a version that is not `X.Y.Z`, and a version older than the
 installed sealtap. A text value may hold only the characters of a path
@@ -203,7 +206,7 @@ checks that the version is the version of the role. Check a file before
 you commit it:
 
 ```sh
-./check-data --side broker --installed 0.8.0 sealtap.yml
+./check-data --side broker --installed 0.16.0 sealtap.yml
 ```
 
 `--installed` names the installed version; `--installed none` means
@@ -214,7 +217,7 @@ Exit codes: 0 good, 1 not good, 64 wrong usage.
 An example for the broker host:
 
 ```yaml
-sealtap_version: "0.8.0"
+sealtap_version: "0.16.0"
 sealtap_broker_config: /etc/sealtap/broker.toml
 sealtap_restart: false
 sealtap_ssh_keys:

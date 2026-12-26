@@ -62,6 +62,9 @@ func TestCheckDataGood(t *testing.T) {
 		name, side, installed, text string
 	}{
 		{"broker, all keys", "broker", "0.7.0", "sealtap_version: \"0.8.0\"\nsealtap_restart: false\nsealtap_broker_config: /etc/sealtap/broker.toml\n"},
+		{"broker, the old names of nodkey", "broker", "0.16.0", "nodkey_version: \"0.16.0\"\nnodkey_restart: false\nnodkey_broker_config: /etc/nodkey/broker.toml\nnodkey_ssh_keys: [{name: deploy}]\nnodkey_ssh_key_with_key: host\nnodkey_credentials: [broker-tls-key]\nnodkey_memory_max: 2G\n"},
+		{"agent, the old names of nodkey", "agent", "none", "nodkey_version: \"0.16.0\"\nnodkey_ssh_agent_user: example-user\nnodkey_ssh_agent_linger: false\n"},
+		{"broker, old and new names", "broker", "0.16.0", "sealtap_version: \"0.16.0\"\nnodkey_restart: false\nsealtap_broker_config: /etc/nodkey/broker.toml\n"},
 		{"broker, the same version", "broker", "0.8.0", "sealtap_version: \"0.8.0\"\n"},
 		{"broker, no config", "broker", "none", "sealtap_version: 0.8.0\nsealtap_broker_config: \"\"\n"},
 		{"broker, SSH keys", "broker", "none", "sealtap_version: \"0.8.0\"\nsealtap_ssh_key_with_key: host\nsealtap_ssh_keys:\n  - name: deploy\n  - name: backup-2\n    type: ecdsa-p384\n  - {name: 0ops, type: ed25519}\n"},
@@ -101,6 +104,13 @@ func TestCheckDataBad(t *testing.T) {
 		{"unknown key", "broker", "none", "sealtap_version: \"0.8.0\"\nsealtap_install_sh_sha256: \"00\"\n", "the key sealtap_install_sh_sha256 is not a key of the broker side"},
 		{"a key of the other side", "broker", "none", "sealtap_version: \"0.8.0\"\nsealtap_ssh_agent_user: example-user\n", "the key sealtap_ssh_agent_user is not a key of the broker side"},
 		{"a broker key on the agent side", "agent", "none", "sealtap_version: \"0.8.0\"\nsealtap_broker_config: /etc/x\n", "the key sealtap_broker_config is not a key of the agent side"},
+		{"an unknown key with the old name", "broker", "none", "nodkey_version: \"0.16.0\"\nnodkey_install_sh_sha256: \"00\"\n", "the key nodkey_install_sh_sha256 is not a key of the broker side"},
+		{"a key of the role only", "broker", "none", "sealtap_version: \"0.16.0\"\nsealtap_move: true\n", "the key sealtap_move is not a key of the broker side"},
+		{"a key with both names", "broker", "none", "nodkey_version: \"0.16.0\"\nsealtap_version: \"0.16.0\"\n", "it has both sealtap_version and nodkey_version, which are one key; remove nodkey_version"},
+		{"an old name with a wrong value", "broker", "none", "nodkey_version: \"0.16.0\"\nnodkey_restart: \"no\"\n", "nodkey_restart must be true or false"},
+		{"an old name, older than installed", "broker", "0.16.0", "nodkey_version: \"0.15.1\"\n", "nodkey_version 0.15.1 is older than the installed sealtap 0.16.0"},
+		{"an SSH key and its credential, one with the old name", "broker", "none", "sealtap_version: \"0.16.0\"\nnodkey_credentials: [ssh-deploy]\nsealtap_ssh_keys: [{name: deploy}]\n", "sealtap_credentials has ssh-deploy, and sealtap_ssh_keys has deploy"},
+		{"an old path with ..", "broker", "none", "sealtap_version: \"0.16.0\"\nnodkey_broker_config: /etc/nodkey/../shadow\n", "must not have . or .. in it"},
 		{"wrong type of restart", "broker", "none", "sealtap_version: \"0.8.0\"\nsealtap_restart: \"no\"\n", "sealtap_restart must be true or false"},
 		{"wrong type of version", "broker", "none", "sealtap_version: 1.0\n", "sealtap_version must be a version X.Y.Z"},
 		{"version with a v", "broker", "none", "sealtap_version: \"v0.8.0\"\n", "sealtap_version must be a version X.Y.Z"},

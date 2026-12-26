@@ -76,6 +76,14 @@
           ansible.builtin.include_vars:
             file: "{{ sealtap_data_tmp.path }}/host.yml"
             name: sealtap_data
+
+        # The data file of a host that was moved from nodkey can still
+        # have the old names, which check-data took.
+        - name: Give the keys the names of today
+          ansible.builtin.set_fact:
+            sealtap_data: >-
+              {{ dict(sealtap_data.keys() | map('regex_replace', '^nodkey_', 'sealtap_') | zip(sealtap_data.values())) }}
+          when: sealtap_data.keys() | select('match', 'nodkey_') | list | length > 0
       always:
         - name: Remove the copy
           ansible.builtin.file:
@@ -93,7 +101,7 @@
         sealtap_side: broker
         sealtap_version: "{{ sealtap_data.sealtap_version }}"
         sealtap_restart: "{{ sealtap_data.sealtap_restart | default(true) }}"
-        sealtap_broker_config: "{{ sealtap_data.sealtap_broker_config | default('') }}"
+        sealtap_broker_config: "{{ sealtap_data.sealtap_broker_config | default('') | regex_replace('^/etc/nodkey/', '/etc/sealtap/') }}"
         sealtap_ssh_keys: "{{ sealtap_data.sealtap_ssh_keys | default([]) }}"
         sealtap_ssh_key_with_key: "{{ sealtap_data.sealtap_ssh_key_with_key | default('auto') }}"
         sealtap_credentials: "{{ sealtap_data.sealtap_credentials | default([]) }}"

@@ -10,6 +10,10 @@ with its type, and a sealtap_version that is not older than the installed
 sealtap, which --installed names ("none": no sealtap is installed). It
 never runs sealtap itself.
 
+A key may also have its old name, from the time when sealtap was nodkey:
+nodkey_restart is sealtap_restart. The playbooks and the pullgate recipe
+read the file in the same way.
+
 It prints no value of the file, and the name of a key only if it is a
 plain name.
 
@@ -62,6 +66,9 @@ SIDES = {
     "agent": dict(COMMON, sealtap_ssh_agent_user="user", sealtap_ssh_agent_linger="bool"),
 }
 REQUIRED = ("sealtap_version",)
+OLD_PREFIX = "nodkey_"
+# /etc/nodkey is a link to /etc/sealtap on a host that was moved.
+CONFIG_DIRS = ("/etc/sealtap/", "/etc/nodkey/")
 MAX_SIZE = 65536
 KEY_RE = re.compile(r"[a-z_][a-z0-9_]{0,63}")
 
@@ -133,6 +140,11 @@ def key_name(key, line=None):
     return "at line %d" % line if line else "with a name that is not plain"
 
 
+def new_name(key):
+    """The name of today of a key."""
+    return "sealtap_" + key[len(OLD_PREFIX):] if key.startswith(OLD_PREFIX) else key
+
+
 def as_tuple(version):
     return tuple(int(p) for p in version.split("."))
 
@@ -144,9 +156,9 @@ def check_value(key, kind, value):
             raise Bad("%s must be true or false; %s" % (key, fix))
     elif kind == "version":
         if not isinstance(value, str) or not VERSION_RE.fullmatch(value):
-            raise Bad('%s must be a version X.Y.Z in quotes, such as "0.8.0"; %s' % (key, fix))
+            raise Bad('%s must be a version X.Y.Z in quotes, such as "0.16.0"; %s' % (key, fix))
     elif kind == "path":
-        if not isinstance(value, str) or not (value == "" or (PATH_RE.fullmatch(value) and value.startswith("/etc/sealtap/"))):
+        if not isinstance(value, str) or not (value == "" or (PATH_RE.fullmatch(value) and value.startswith(CONFIG_DIRS))):
             raise Bad("%s must be the path of a file in /etc/sealtap/, or empty; %s" % (key, fix))
         if "/../" in value + "/" or "/./" in value + "/":
             raise Bad("%s must not have . or .. in it; %s" % (key, fix))
@@ -250,19 +262,25 @@ def check(side, installed, path):
         where = "line %d" % (mark.line + 1) if mark else "somewhere"
         raise Bad("it is not valid YAML (%s); fix that line" % where) from None
     if not isinstance(data, dict):
-        raise Bad('it must be a map of keys, such as sealtap_version: "0.8.0"; see README.md, "The data file"')
+        raise Bad('it must be a map of keys, such as sealtap_version: "0.16.0"; see README.md, "The data file"')
     schema = SIDES[side]
+    names = {}  # the name of today to the one in the file
     for key in data:
-        if key not in schema:
+        name = new_name(key)
+        if name in names:
+            raise Bad("it has both %s and %s, which are one key; remove %s" % (name, OLD_PREFIX + name[len("sealtap_"):], OLD_PREFIX + name[len("sealtap_"):]))
+        names[name] = key
+        if name not in schema:
             raise Bad(
                 'the key %s is not a key of the %s side; remove it (README.md, "The data file", lists the keys)'
                 % (key_name(key), side)
             )
     for key in REQUIRED:
-        if key not in data:
-            raise Bad('it has no %s; add it, such as sealtap_version: "0.8.0"' % key)
+        if key not in names:
+            raise Bad('it has no %s; add it, such as sealtap_version: "0.16.0"' % key)
     for key, value in data.items():
-        check_value(key, schema[key], value)
+        check_value(key, schema[new_name(key)], value)
+    data = {new_name(key): value for key, value in data.items()}
     if side == "broker":
         check_overlap(data)
     if installed == "none":
@@ -270,8 +288,8 @@ def check(side, installed, path):
     want = data["sealtap_version"]
     if installed is not None and as_tuple(want) < as_tuple(installed):
         raise Bad(
-            "sealtap_version %s is older than the installed sealtap %s; the playbooks never go back:"
-            " set sealtap_version to %s or newer" % (want, installed, installed)
+            "%s %s is older than the installed sealtap %s; the playbooks never go back:"
+            " set it to %s or newer" % (names["sealtap_version"], want, installed, installed)
         )
 
 

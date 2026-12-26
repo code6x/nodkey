@@ -3462,6 +3462,8 @@ sealtap_restart: true
 - A commit that changes `sealtap_version` may change no other key.
   Change the other keys in a later commit.
 - `sealtap_version` never goes back: an older version is refused.
+- The old names of the keys, such as `nodkey_version`, still work, but not
+  both names of one key in one file.
 - Only the keys of the broker side of the installed sealtap are allowed
   (`check-data`). A key that a newer release adds comes in a commit
   after the commit of that version.
