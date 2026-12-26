@@ -1356,7 +1356,8 @@ Not masked, for example:
   "👍 approved for 15 min by you at 14:02:41", "👍 approved by you at
   14:05:12, until 14:20:00" (an SSH grant), "👍 approved by you at
   14:05:12, for 1 use(s) until 2026-10-28 04:00:00 UTC" (a scheduled
-  grant), "⛔ denied by you at
+  grant), "👍 approved by you at 14:05:12; nodkey broker pair on the broker
+  host says if the client was added" (a pairing), "⛔ denied by you at
   14:02:41", "⌛ expired — denied", "⛔ cancelled by the client" or
   "⛔ denied: the broker stopped taking answers". The message of a
   scheduled grant is edited twice more (section 8): when the grant
@@ -2963,7 +2964,9 @@ nothing more:
   --all` does, and refuses every new request before it reads it, with
   `423`. That holds for "never ask" rules, for tokens of standing grants
   and for the list of keys too. An approval message that is being sent is
-  stopped, no new one goes out, and no request waits.
+  stopped, no new one goes out, and no request waits. An open pairing of a
+  new client ends, and no new one opens (section 10, "Pairing a new
+  client").
   A request from before the pause gets nothing when the pause comes before
   its answer starts, also when the pause has ended by then: a value that
   the broker fetched is dropped, and no grant starts. A login from before the pause gives no TOTP code after
@@ -3773,8 +3776,12 @@ connection stays open until the pairing ends.
   refused.
 - The broker refuses a name that the config has already, or that is not a
   valid client name.
+- While the broker is paused (section 8, "The pause"), it opens no pairing.
+  The command shows no code, and says how to end the pause. The broker
+  decides this, not the command. So a pause file that it could not read at
+  its start is a pause here too.
 - The pairing ends after 5 minutes, when the command ends (Ctrl-C), at a
-  reload, and at a stop. So nobody can use a code after that.
+  pause, at a reload, and at a stop. So nobody can use a code after that.
 - When the broker cannot make the socket, it logs a warning and runs on
   without pairing.
 
@@ -3812,8 +3819,9 @@ connection, never from a message.
    broker may answer, with Approve or Deny. It ends with the pairing. The
    audit log gets the request, with the name and the pin (`client_pin`), and
    the decision. When an entry cannot be written, the answer is no.
-4. After an Approve, the broker checks that the pairing is still open and
-   the config is still the same. Then it answers the client with `N` and
+4. After an Approve, the broker checks that the pairing is still open, that
+   the config is still the same, and last that no pause came. Then it
+   answers the client with `N` and
    `HMAC-SHA256(K, "nodkey pair v1 broker" || 0 || C || B || N)`. When that
    answer is out, it gives `C` to `nodkey broker pair`. After a Deny, an
    expiry or any error, both get a refusal, and nothing is written.
@@ -3831,6 +3839,38 @@ connection, never from a message.
    symbolic link, or when `/etc/pullgate-recipes/nodkey-broker` is there (the
    pullgate recipe writes the config from git): it prints the section for the
    owner to add. Use `--print` when another tool writes the config.
+
+**A pause during a pairing.** The last check of step 4 is the one point where
+a pairing is done. It comes when the entry of the decision is on disk, just
+before the answer to the client.
+
+- **A pause before it ends the pairing for both sides.** No side has a pin
+  yet, and no side gets one. This also holds after the tap on Approve, and when
+  `/resume` comes at once: the broker compares the number of pauses with the
+  one at the start of the pairing. A request that waits for the tap is
+  denied, and its `denied` entry has the cause `paused`. `/resume` brings no
+  pairing back: run `nodkey broker pair` again for a new code.
+- **A pause after it stops neither side.** The client gets the answer, and
+  `nodkey broker pair` adds the section and reloads the broker, also while it
+  is paused. The broker still refuses every request of the new client until
+  the pause ends, and after that the client is in no access block. If you do
+  not want it, remove its section.
+
+So a pause never leaves a pin on one side only. That can still happen
+without a pause: when the connection breaks while the answer is on its way,
+when `nodkey broker pair` or the broker is stopped at that moment, or when
+step 6 fails.
+Then one of the two commands shows an error, and the other says that it is
+paired.
+
+What the owner sees after a pause: `nodkey broker pair` says that the machine
+is paired, or that no machine was paired because of the pause, and how to
+end the pause. Go by that command: the message on the phone knows only the
+tap. So after an Approve it says "approved", also when a pause came just
+after it, and that `nodkey broker pair` says if the client was added.
+`nodkey pair` says only that the broker refused the pairing, or that no
+broker waits for one, as after any other end. Its machine is not a client,
+so it does not learn of the pause.
 
 The message on the phone:
 

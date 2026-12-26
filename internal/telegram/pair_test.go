@@ -34,7 +34,7 @@ func TestPairMessage(t *testing.T) {
 		t.Error("the message has a claimed part")
 	}
 	end := approval.Ending{Answer: audit.AnswerApproveOnce, At: time.Now()}
-	if s := resultLine(p, end); !strings.Contains(s, "adds the client now") || strings.Contains(s, "once") {
+	if s := resultLine(p, end); !strings.Contains(s, "says if the client was added") || strings.Contains(s, "once") {
 		t.Errorf("the result: %q", s)
 	}
 	for name, edit := range map[string]func(*approval.Prompt){

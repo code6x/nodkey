@@ -438,6 +438,7 @@ type env struct {
 	vault    *fakeStore // bw-like store "vault"
 	values   map[string]string
 	svc      *Service
+	srv      *transport.Server
 	logs     *syncBuffer // the broker's log, from NewLogger
 	srvLogs  *syncBuffer // the transport server's log
 	addr     string
@@ -617,6 +618,7 @@ func newEnv(t *testing.T, opts envOptions) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
+	e.srv = srv
 	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

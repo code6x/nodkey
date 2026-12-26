@@ -438,7 +438,7 @@ func resultLine(p approval.Prompt, e approval.Ending) string {
 			return "👍 approved at " + at + ", for " + strconv.Itoa(p.Uses) + " use(s) until " +
 				p.Until.Format(dateTimeFormat)
 		case audit.KindPair:
-			return "👍 approved at " + at + "; the broker host adds the client now"
+			return "👍 approved at " + at + "; nodkey broker pair on the broker host says if the client was added"
 		}
 		return "👍 approved once at " + at
 	case audit.AnswerApproveWindow:
