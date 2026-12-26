@@ -60,9 +60,14 @@ const (
 	tapRefused      = "This button does not count."
 	tapChanged      = "Someone else changed this message. This tap does not count."
 	// tapTooOld: Telegram no longer shows the message to the broker
-	// (message.tooOld). tapAskAgain goes after it for a request or a Renew.
-	tapTooOld        = "This message is too old. This tap does not count."
-	tapAskAgain      = " Ask again on the client, for a standing grant with nodkey preapprove."
+	// (message.tooOld). tapAskAgain goes after it for a request, and
+	// tapRenewLater for a Renew.
+	tapTooOld     = "This message is too old. This tap does not count."
+	tapAskAgain   = " Ask again on the client, for a standing grant with nodkey preapprove."
+	tapRenewLater = " A new warning comes 2 days before the end. If none came, make a new grant with nodkey preapprove."
+	// tapReplaced: a Renew on a warning that a newer one replaced. The
+	// grant may have ended since, so it does not say to tap there.
+	tapReplaced      = "The broker sent a newer warning. Renew on this message no longer counts."
 	tapChangedDenied = "Denied. Someone else changed this message."
 	// tapAlreadyCounted: a second tap, in a group chat, of the person
 	// whose tap counted on this message.
@@ -579,6 +584,12 @@ func (a *Approver) changed(ctx context.Context, q *callbackQuery, ans approval.A
 		a.report(ctx, q, audit.TapUnknownRequest)
 		return true, false
 	}
+	if ans.Action == audit.AnswerRenew && known && sent.replaced {
+		a.answerTap(ctx, q, tapReplaced)
+		a.report(ctx, q, audit.TapUnknownRequest)
+		a.ended(ctx, q.Message)
+		return true, false
+	}
 	tooOld := q.Message.tooOld() && ans.Action != audit.AnswerDeny
 	edited := q.Message.EditDate != 0 || tooOld
 	if known && sent.final == "" {
@@ -587,7 +598,11 @@ func (a *Approver) changed(ctx context.Context, q *callbackQuery, ans approval.A
 			edited = !sent.hadButton(q.Data)
 		}
 		if tooOld && !edited {
-			a.answerTap(ctx, q, tapTooOld+tapAskAgain)
+			next := tapAskAgain
+			if ans.Action == audit.AnswerRenew {
+				next = tapRenewLater
+			}
+			a.answerTap(ctx, q, tapTooOld+next)
 			a.report(ctx, q, audit.TapNoMessage)
 			return true, false
 		}

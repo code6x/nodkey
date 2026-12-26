@@ -192,7 +192,7 @@ func FuzzHandleUpdate(f *testing.F) {
 		if known {
 			a.remember(sent, kb, "the text")
 			if ended {
-				a.setFinal(sent, "final")
+				a.setFinal(sent, "final", false)
 			}
 		}
 		var reports []audit.ForeignTap

@@ -281,6 +281,11 @@ type Ending struct {
 	// ended. The message then has no button.
 	GrantEnd audit.EndCause
 	UsesLeft int
+	// Replaced is set when the message is a warning before the end of a
+	// standing grant, and a newer warning took its place. The grant goes
+	// on. The message then has no button. At is when the person approved
+	// the grant.
+	Replaced bool
 	// Approved is when the person approved the grant, if GrantEnd is set.
 	Approved time.Time
 	// By is the Telegram user ID of the approver who answered: who

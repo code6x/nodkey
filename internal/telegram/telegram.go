@@ -275,6 +275,10 @@ type sentMessage struct {
 	firstTaps map[int64]time.Time
 	// final is the HTML text that End gave the message, or "" before End.
 	final string
+	// replaced is true once End wrote that a newer warning took the place
+	// of this one (Ending.Replaced): its grant may be live, but no Renew on
+	// it counts.
+	replaced bool
 	// held is true once End gave the message its Revoke button: the
 	// request of the message is decided, and only a Revoke can count on
 	// it. heldID is the request ID in that button.
@@ -710,16 +714,16 @@ func (a *Approver) End(ctx context.Context, m approval.MessageID, p approval.Pro
 		}
 		return a.editAll(ctx, members, texts, kb)
 	}
-	if e.GrantEnd != "" {
-		// The end of a grant: a late tap must not write the approval text
-		// again after this edit (see ended).
+	if e.GrantEnd != "" || e.Replaced {
+		// The end of a grant, or of a warning: a late tap must not write
+		// another text after this edit (see ended).
 		a.editMu.Lock()
 		defer a.editMu.Unlock()
 	}
 	// First, so that a tap that comes now sees that the broker itself
 	// changes this message, and leaves the result as it is.
 	for i, x := range members {
-		a.setFinal(x, texts[i])
+		a.setFinal(x, texts[i], e.Replaced)
 	}
 	return a.editAll(ctx, members, texts, emptyKeyboard())
 }
@@ -1063,11 +1067,13 @@ func (a *Approver) hold(m approval.MessageID, id string) {
 	e.keyboard, e.final, e.held, e.heldID = revokeData(id), "", true, id
 }
 
-// setFinal notes the text that End gives the message m.
-func (a *Approver) setFinal(m approval.MessageID, html string) {
+// setFinal notes the text that End gives the message m, and whether a
+// newer warning took its place.
+func (a *Approver) setFinal(m approval.MessageID, html string, replaced bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.entryLocked(m).final = html
+	e := a.entryLocked(m)
+	e.final, e.replaced = html, replaced
 }
 
 // entryLocked returns the entry of m, and makes it if needed. When the

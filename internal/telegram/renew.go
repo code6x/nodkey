@@ -64,6 +64,12 @@ func warningText(w approval.Warning) (*text, error) {
 	} else {
 		t.write("\nRenew makes a new grant of the same length from now. The next use of the job's token gets a token of the new grant.")
 	}
+	if w.Last {
+		t.write("\nThis is the last warning before the end.")
+	} else {
+		t.write("\nThis button works for up to 2 days. If nobody renews the grant, a new warning with a new button " +
+			"comes 2 days before the end, and this one stops then.")
+	}
 	return t, nil
 }
 

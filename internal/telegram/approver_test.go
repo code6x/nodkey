@@ -272,7 +272,7 @@ func TestRememberIsBounded(t *testing.T) {
 	for i := 2; i <= maxRemembered+10; i++ {
 		m := messageID(approverID, int64(i))
 		e.a.remember(m, kb, "the text")
-		e.a.setFinal(m, "final")
+		e.a.setFinal(m, "final", false)
 	}
 	if sent, known := e.a.lookup(waiting); !known || !slices.Equal(sent.keyboard[0], kb[0]) || sent.final != "" {
 		t.Errorf("the message whose request waits: %+v, %v", sent, known)

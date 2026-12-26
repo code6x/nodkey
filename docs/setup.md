@@ -4136,7 +4136,7 @@ max_days = 90                       # from now to the end date; at most 366
 max_window = "8h"                   # one window; at most 8h
 max_uses = 1                        # uses in each window; at most 10
 max_grants = 3                      # standing grants of one client; at most 20
-warn_days = 7                       # the warning before the end; less than max_days
+warn_days = 7                       # the first warning before the end; less than max_days
 summary = "mon 09:00"               # the weekly list, in broker local time
 ```
 
@@ -4300,11 +4300,16 @@ Things to know:
 - `warn_days` (default 7) before the end, a warning with a **Renew**
   button comes, with sound. Renew makes a new grant of the same length,
   from now, with the same secrets and windows. The job keeps its token
-  file: its next use gets the token of the new grant. Tap **Renew** within
-  two days of the warning: after that Telegram no longer shows the message
-  to the broker, so the tap does not count. Then make a new grant with
-  `nodkey preapprove`. A grant can be renewed once, and a grant that is not
-  longer than `warn_days` gets no warning.
+  file: its next use gets the token of the new grant. The button works for
+  up to two days: after that Telegram no longer shows the message to the
+  broker, so a tap does not count. If nobody renewed the grant, a last
+  warning with a new button comes 2 days before the end. Only the button of
+  the newest warning counts. So with `warn_days = 7` you can renew on days
+  7 to 5 before the end, and on the last 2 days. With `warn_days` of 1 or
+  2, only one warning comes, and its button works until the end. After the end, make a new
+  grant with `nodkey preapprove`. A grant can be renewed once (the new grant
+  gets its own warnings), and a grant that is not longer than `warn_days`
+  gets no warning.
 - The message of the grant has a **Revoke** button: it ends the grant at
   once. `nodkey preapprove --cancel ID`, as the job user, ends it too. A
   **Deny** of another request does not end a standing grant.

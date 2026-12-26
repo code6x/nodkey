@@ -574,7 +574,7 @@ func TestButtonStays(t *testing.T) {
 		msg, data := b.ask(t)
 		const oldMsg = 9000 // from before a restart
 		const request = 9001
-		b.a.setFinal(messageID(approverID, request), "the result")
+		b.a.setFinal(messageID(approverID, request), "the result", false)
 		oldData := b.prefix + newAllKey()
 		oldKeyboard := b.keyboard(b.label, oldData)
 		var taps []tapSpec
@@ -773,7 +773,7 @@ func TestTapOnOldMessage(t *testing.T) {
 		a.sent[m].confirmTried = true
 	}
 	grant := func(a *Approver) { a.hold(m, id) }
-	ended := func(a *Approver) { a.setFinal(m, "the result") }
+	ended := func(a *Approver) { a.setFinal(m, "the result", false) }
 	unknown := func(*Approver) {}
 	tooOld := tapTooOld + tapAskAgain
 	for name, tc := range map[string]struct {
@@ -788,7 +788,7 @@ func TestTapOnOldMessage(t *testing.T) {
 		"Deny":                          {waits, dataDeny + id, tapCountedDeny, true, ""},
 		"Yes on a strong key":           {strong, dataConfirm + id, tooOld, false, audit.TapNoMessage},
 		"Deny on a strong key":          {strong, dataDeny + id, tapCountedDeny, true, ""},
-		"Renew":                         {warning, dataRenew + id, tooOld, false, audit.TapNoMessage},
+		"Renew":                         {warning, dataRenew + id, tapTooOld + tapRenewLater, false, audit.TapNoMessage},
 		"Revoke":                        {grant, dataRevoke + id, tapCountedRevoke, true, ""},
 		"late Approve on a grant":       {grant, dataOnce + id, tapEnded, false, audit.TapUnknownRequest},
 		"late Renew on a grant":         {grant, dataRenew + id, tapEnded, false, audit.TapUnknownRequest},

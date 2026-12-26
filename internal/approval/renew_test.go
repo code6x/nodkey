@@ -3,7 +3,8 @@ package approval_test
 // Tests of the warning before the end of a standing grant and of Renew
 // (DESIGN.md section 8). The fake clock starts at noon on 2026-10-14; the
 // window is 03:00-05:00 each day, the grant lasts 30 days, and warn_days
-// is 7, so the warning comes at noon on 2026-11-06.
+// is 7, so the first warning comes at noon on 2026-11-06, and the last one
+// at noon on 2026-11-11, 2 days before the end.
 
 import (
 	"errors"
@@ -88,7 +89,9 @@ func alarmOf(res *approval.Result) audit.AlarmCause {
 	return ""
 }
 
-func TestWarningOnceBeforeTheEnd(t *testing.T) {
+// TestWarningsBeforeTheEnd: one warning comes warn_days before the end and
+// one 2 days before it, and no more.
+func TestWarningsBeforeTheEnd(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		e, _, res, _, _ := renewEnv(t)
 		defer e.stop()
@@ -103,10 +106,21 @@ func TestWarningOnceBeforeTheEnd(t *testing.T) {
 			w.Windows[0] != "daily 03:00-05:00" || !w.End.Equal(noon.Add(30*day)) || w.ShortCode == "" {
 			t.Errorf("warning %+v", w)
 		}
-		e.pass(day)
-		e.pass(5 * day)
+		if w.Last {
+			t.Error("the first warning says that it is the last")
+		}
+		e.pass(5*day - 5*time.Minute) // 2 days and 4 minutes before the end
 		if n := len(e.fake.Warnings()); n != 1 {
-			t.Errorf("%d warnings, want one", n)
+			t.Fatalf("%d warnings before the last 2 days, want 1", n)
+		}
+		e.pass(5 * time.Minute)
+		all := e.fake.Warnings()
+		if len(all) != 2 || !all[1].Warning.Last || all[1].Warning.GrantID != res.GrantID || all[1].Message == all[0].Message {
+			t.Fatalf("warnings %+v, want a last one of the same grant", all)
+		}
+		e.pass(47 * time.Hour)
+		if n := len(e.fake.Warnings()); n != 2 {
+			t.Errorf("%d warnings, want 2", n)
 		}
 	})
 }
@@ -120,7 +134,7 @@ func TestWarningSendFailsNotRepeated(t *testing.T) {
 		e.fake.FailWarn(nil)
 		e.pass(day)
 		if n := len(e.fake.Warnings()); n != 0 {
-			t.Errorf("%d warnings: a grant gets one try", n)
+			t.Errorf("%d warnings: a warning gets one try", n)
 		}
 	})
 }
@@ -450,4 +464,195 @@ func TestRenewalWaitingPastItsWarningDoesNotSpin(t *testing.T) {
 			t.Errorf("%d warnings, want 1", n)
 		}
 	})
+}
+
+// endingOf returns the last update of the message m.
+func (e *env) endingOf(m approval.MessageID) approval.Ending {
+	var last approval.Ending
+	for _, u := range e.fake.Ended() {
+		if u.Message == m {
+			last = u.Ending
+		}
+	}
+	return last
+}
+
+// TestOnlyTheNewestRenewCounts: the warning 2 days before the end takes the
+// place of the first one. A Renew on the first one does nothing, and its
+// message loses the button; a Renew on the newest one makes the new grant.
+func TestOnlyTheNewestRenewCounts(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e, tok, old, rec, _ := renewEnv(t)
+		defer e.stop()
+		e.pass(23*day + time.Minute)
+		first := e.warning()
+		e.pass(5 * day)
+		all := e.fake.Warnings()
+		if len(all) != 2 {
+			t.Fatalf("%d warnings, want 2", len(all))
+		}
+		if got := e.endingOf(first.Message); !got.Replaced || got.Revoke || got.GrantEnd != "" {
+			t.Errorf("the first warning got %+v, want replaced", got)
+		}
+		if err := e.renewTap(first); !errors.Is(err, approval.ErrWrongMessage) {
+			t.Errorf("Renew on the first warning: %v, want ErrWrongMessage", err)
+		}
+		if n := len(rec.all()); n != 0 {
+			t.Fatalf("%d entries after a Renew on the first warning", n)
+		}
+		e.pass(47 * time.Hour) // one hour before the end
+		if err := e.renewTap(all[1]); err != nil {
+			t.Fatalf("Renew on the newest warning: %v", err)
+		}
+		if err := e.renewTap(first); !errors.Is(err, approval.ErrUnknownRequest) {
+			t.Errorf("Renew on the first warning after the renewal: %v", err)
+		}
+		synctest.Wait()
+		if evs := rec.all(); len(evs) != 1 || evs[0].RenewOf != old.GrantID || evs[0].MessageID != string(all[1].Message) {
+			t.Errorf("renew entries %+v", evs)
+		}
+		if got := e.endingOf(all[1].Message); !got.Revoke {
+			t.Errorf("the newest warning got %+v, want a Revoke button", got)
+		}
+		e.pass(16*time.Hour + 30*time.Minute) // 03:31 on 2026-11-14, past the old end
+		checkAllowed(t, e.use(tok))
+	})
+}
+
+// TestNoLastWarningAfterRenew: a grant that is renewed gets no more
+// warnings, and its renewal gets its own ones later.
+func TestNoLastWarningAfterRenew(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e, _, _, _, _ := renewEnv(t)
+		defer e.stop()
+		e.pass(23*day + time.Minute)
+		if err := e.renewTap(e.warning()); err != nil {
+			t.Fatal(err)
+		}
+		e.pass(6 * day)
+		if n := len(e.fake.Warnings()); n != 1 {
+			t.Errorf("%d warnings of a renewed grant, want 1", n)
+		}
+		e.pass(17 * day) // the first warning of the renewal: 23 days after the tap
+		if n := len(e.fake.Warnings()); n != 2 {
+			t.Errorf("%d warnings, want the first one of the renewal too", n)
+		}
+	})
+}
+
+// TestLastWarningIsTheOnlyOne: with a short warn_days, the first warning
+// is the last too.
+func TestLastWarningIsTheOnlyOne(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e, _, _, _, _ := renewEnv(t, func(c *config.Broker) { c.Standing.WarnDays = 2 })
+		defer e.stop()
+		e.pass(28*day + time.Minute)
+		if w := e.warning().Warning; !w.Last {
+			t.Error("the only warning does not say that it is the last")
+		}
+		e.pass(day)
+		if n := len(e.fake.Warnings()); n != 1 {
+			t.Errorf("%d warnings, want 1", n)
+		}
+	})
+}
+
+// TestFailedLastWarningKeepsTheFirst: when the last warning cannot be
+// sent, the button of the first one still counts for the core.
+func TestFailedLastWarningKeepsTheFirst(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e, _, _, rec, _ := renewEnv(t, func(c *config.Broker) { c.Standing.WarnDays = 3 })
+		defer e.stop()
+		e.pass(27*day + time.Minute)
+		w := e.warning()
+		e.fake.FailWarn(errors.New("telegram is down"))
+		e.pass(day)
+		if got := e.endingOf(w.Message); got.Replaced {
+			t.Error("the first warning lost its button, and no other came")
+		}
+		if err := e.renewTap(w); err != nil || len(rec.all()) != 1 {
+			t.Errorf("Renew: %v, %d entries", err, len(rec.all()))
+		}
+	})
+}
+
+// TestPauseEndsBothWarnings: after a pause no Renew counts, on any of the
+// two warnings, and the newest one loses its button.
+func TestPauseEndsBothWarnings(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e, _, _, rec, _ := renewEnv(t)
+		defer e.stop()
+		e.pass(23*day + time.Minute)
+		e.pass(5 * day)
+		all := e.fake.Warnings()
+		if len(all) != 2 {
+			t.Fatalf("%d warnings, want 2", len(all))
+		}
+		e.core.Pause(approverID)
+		synctest.Wait()
+		for i, w := range all {
+			if err := e.renewTap(w); !errors.Is(err, approval.ErrUnknownRequest) {
+				t.Errorf("Renew on warning %d after a pause: %v", i+1, err)
+			}
+		}
+		if got := e.endingOf(all[1].Message); got.GrantEnd != audit.EndRevoked {
+			t.Errorf("the newest warning got %+v, want revoked", got)
+		}
+		e.core.Resume()
+		if err := e.renewTap(all[1]); !errors.Is(err, approval.ErrUnknownRequest) || len(rec.all()) != 0 {
+			t.Errorf("Renew after Resume: %v, %d entries", err, len(rec.all()))
+		}
+	})
+}
+
+// TestRenewWhileTheNextWarningIsWritten: the last warning goes out while
+// the entry of a Renew on the first one is being written. The Renew counts,
+// and the new warning loses its button. When the entry cannot be written,
+// the new warning takes the place of the first one.
+func TestRenewWhileTheNextWarningIsWritten(t *testing.T) {
+	for name, fail := range map[string]error{"written": nil, "not written": errors.New("disk full")} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				e, _, _, _, _ := renewEnv(t)
+				defer e.stop()
+				e.pass(23*day + time.Minute)
+				first := e.warning()
+				e.core.OnRenewed(func(audit.Decision) error {
+					e.pass(5 * day)
+					return fail
+				})
+				err := e.renewTap(first)
+				synctest.Wait()
+				all := e.fake.Warnings()
+				if len(all) != 2 {
+					t.Fatalf("%d warnings, want 2", len(all))
+				}
+				if fail == nil {
+					if err != nil {
+						t.Fatalf("Renew: %v", err)
+					}
+					if got := e.endingOf(all[1].Message); got.GrantEnd != audit.EndRenewed {
+						t.Errorf("the new warning got %+v, want renewed", got)
+					}
+					if got := e.endingOf(first.Message); !got.Revoke {
+						t.Errorf("the tapped warning got %+v, want Revoke", got)
+					}
+					if err := e.renewTap(all[1]); !errors.Is(err, approval.ErrUnknownRequest) {
+						t.Errorf("Renew on the new warning: %v", err)
+					}
+					return
+				}
+				if !errors.Is(err, approval.ErrNotAllowed) || !e.endingOf(first.Message).Replaced {
+					t.Fatalf("Renew without its entry: %v", err)
+				}
+				e.core.OnRenewed(func(audit.Decision) error { return nil })
+				if err := e.renewTap(first); !errors.Is(err, approval.ErrWrongMessage) {
+					t.Errorf("Renew on the first warning: %v", err)
+				}
+				if err := e.renewTap(all[1]); err != nil {
+					t.Errorf("Renew on the new warning: %v", err)
+				}
+			})
+		})
+	}
 }
