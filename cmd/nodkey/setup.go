@@ -44,6 +44,10 @@ what is missing, then says what is still to do:
     Telegram user ID, from a code that you send to the bot; and the first
     /etc/nodkey/broker.toml, with what is still to add
   - the systemd unit of this version, with a line for each credential
+  - on a terminal, with nftables and no ufw or firewalld: firewall rules
+    that let only the agent machines reach the port of the broker, and the
+    unit nodkey-firewall.service, which loads them at boot. It shows the
+    rules and asks for a yes. It never changes other rules
 
 It never replaces a key, a credential, the config or a folder that is
 there. You can stop it at any time and run it again: it goes on with what

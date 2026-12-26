@@ -73,6 +73,7 @@ It goes step by step, and asks for what it needs. Have these ready:
 | `bws`, a pinned release, and its token | [section 5](#5-stores) |
 | the first config, and an empty `known_hosts` | [section 7](#7-the-config-file) |
 | the systemd unit of your version, with a line for each credential | [section 8](#8-the-systemd-unit) |
+| firewall rules for the port of the broker, with nftables: it asks for the address of each agent machine | [section 9](#a-firewall-for-the-broker-port) |
 
 These stay with you: the other stores, SSH keys (`nodkey setup key NAME`)
 and their hosts ([section 6](#6-ssh-keys-and-the-brokers-known_hosts)), a `[secret.NAME]`
@@ -2639,8 +2640,60 @@ sysctl kernel.core_pattern
 
 Only the agent machines should reach the broker port. Any other machine
 can at least make the broker do TLS handshakes
-([THREAT-MODEL.md T28](../THREAT-MODEL.md#6-threats-and-answers)). An
-example with nftables, with the agent machines `192.0.2.21` and
+([THREAT-MODEL.md T28](../THREAT-MODEL.md#6-threats-and-answers)).
+
+**With the setup** (new in 0.15.0). `nodkey setup broker`, as root on a
+terminal, offers the rules when the config is there and the machine has
+`nft` (the package `nftables`). It asks for the address of each agent
+machine, one by one, as the broker sees it. Then it shows the whole rules,
+and does nothing without a yes. After a yes:
+
+1. It checks the rules with `nft -c`, writes them to
+   `/etc/nodkey/firewall.nft`, and loads them.
+2. It makes the unit `nodkey-firewall.service`, which loads them at boot.
+   Your `/etc/nftables.conf` stays as it is. It often starts with `flush
+   ruleset`, which removes these rules too, so the unit loads them again
+   when the service `nftables` restarts or reloads.
+
+The rules can still go. Then load them again as root with `systemctl
+restart nodkey-firewall`:
+
+- after `systemctl stop nftables`, which removes all rules on Debian and
+  Ubuntu;
+- after `systemctl start nftables` while `nodkey-firewall` is active
+  already, for example the first start since the boot;
+- after `nft flush ruleset` or `nft -f /etc/nftables.conf` by hand.
+
+The rules are in a table of their own and only about the port of the
+broker, so your other rules and SSH go on working. They are for this port
+on every address of the machine: another program with the same port number
+on another address is behind them too. An agent machine that is
+not in the list cannot reach the broker any more. To add one, put its
+address into the file and load it: `nft -f /etc/nodkey/firewall.nft`. When
+you change the port of the broker, change it in both rules too. To remove
+the firewall, run `systemctl disable --now nodkey-firewall`, then
+`nft delete table inet nodkey`, and remove the file.
+
+The setup never replaces a file, a table or a unit that has something else.
+`nodkey setup broker --check` compares the loaded rules with the file, and
+says which addresses they let in.
+
+With **ufw** or **firewalld** active, the setup changes nothing. For each
+agent machine, run the command for that firewall, for example:
+
+```sh
+ufw allow proto tcp from 192.0.2.21 to any port 7743
+```
+
+```sh
+firewall-cmd --permanent --add-rich-rule='rule family="ipv4" source address="192.0.2.21" port port="7743" protocol="tcp" accept'
+firewall-cmd --reload
+```
+
+This helps only when that firewall refuses the port for all others: look
+that no other rule opens it.
+
+**By hand.** An example with the agent machines `192.0.2.21` and
 `192.0.2.22`. It only adds rules for port 7743, and leaves your other
 rules as they are. Save it as `/etc/nodkey/firewall.nft`:
 
@@ -2665,9 +2718,8 @@ table inet nodkey {
 Load it with `nft -f /etc/nodkey/firewall.nft`. To load it at boot,
 for example with the `nftables` service of Debian and Ubuntu, add the
 line `include "/etc/nodkey/firewall.nft"` at the end of
-`/etc/nftables.conf`. With ufw, allow the port for each agent machine
-only, for example
-`ufw allow proto tcp from 192.0.2.21 to any port 7743`.
+`/etc/nftables.conf`, after any `flush ruleset`. Or run `nodkey setup broker` once more: it finds the
+file, and offers its unit for the load at boot.
 
 ### The journal
 

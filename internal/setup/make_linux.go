@@ -104,7 +104,10 @@ func (h *Host) Make(opts Options, say func(string)) error {
 	if err := stop(); err != nil {
 		return err
 	}
-	return h.makeUnit(unit.State, say)
+	if err := h.makeUnit(unit.State, say); err != nil || !h.Interactive {
+		return err
+	}
+	return h.makeFirewall(say)
 }
 
 // lock makes sure that one setup runs at a time. The lock holds until it is
@@ -559,13 +562,6 @@ func (h *Host) reloadIfNeeded() error {
 		return h.reloadSystemd()
 	}
 	return nil
-}
-
-// systemdRuns reports whether systemd runs this machine, as sd_booted(3)
-// does. It does not while an image is built.
-func (h *Host) systemdRuns() bool {
-	fi, err := os.Lstat(h.Root + "/run/systemd/system")
-	return err == nil && fi.IsDir()
 }
 
 // reloadSystemd makes systemd read the unit again.
