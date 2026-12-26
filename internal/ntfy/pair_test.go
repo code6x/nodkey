@@ -3,6 +3,7 @@ package ntfy
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/code6x/nodkey/internal/approval"
 	"github.com/code6x/nodkey/internal/audit"
@@ -26,6 +27,11 @@ func TestPairMessage(t *testing.T) {
 	}
 	if labels, _ := buttonLabels(p); labels[0] != "Approve" {
 		t.Errorf("the buttons: %q", labels)
+	}
+	// The phone knows only the tap, not if the client was added.
+	end := approval.Ending{Answer: audit.AnswerApproveOnce, At: time.Now()}
+	if s := resultLine(p, end); !strings.Contains(s, "says if the client was added") || strings.Contains(s, "once") {
+		t.Errorf("the result: %q", s)
 	}
 	if checkPrompt(p, true) == nil {
 		t.Error("a notice of a pairing passes")

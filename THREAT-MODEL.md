@@ -2574,10 +2574,12 @@ agent, a client or an approval. Then it must hold.
   no request has a way to ask for it.
 - **No way around it.** The check is at the door, before the broker reads
   a request, and again just before each value, signature, grant, TOTP
-  code and list of logins goes out, after its audit entry is written. An
-  answer that starts before the pause still arrives. So an approval from a
-  moment before gives nothing after it, also when the pause has ended
-  since.
+  code, list of logins and answer of a pairing goes out, after its audit
+  entry is written. An answer that starts before the pause still arrives.
+  So an approval from a moment before gives nothing after it, also when the
+  pause has ended since. A pairing of a new client (T67) obeys it too: a
+  paused broker opens none, and a pause ends the open one, so that neither
+  side gets a pin.
 - **It survives a restart.** The mark is a file of the broker user next
   to the audit log, not an entry in the log: a broken or cut log does not
   end the pause. A file that cannot be read is a pause.
@@ -2771,7 +2773,8 @@ another key is wrong, and a person in the middle gets nothing. A right proof
 is not enough: the phone shows the name and the pin of the new key, and
 only a tap adds it. While no pairing is open, an unknown key does not get
 through the TLS handshake, as before. While one is open, it reaches one
-path only, with small limits.
+path only, with small limits. `/pause` (T60) ends an open pairing, and no new
+one opens until the pause ends.
 Risk that remains: someone who sees the code in time, such as an agent that
 reads the terminal, can use it first with their own key. The phone then
 shows the pin of that key. A person who taps without comparing it adds it.
@@ -2781,7 +2784,9 @@ machine. The real machine shows an error, because the code is used up, and
 says to tap Deny. If you approved a wrong pin: remove the section, and the
 name from every `clients` list (the broker refuses a config that names a
 client without a section, and goes on with the old one), then check that
-`nodkey broker reload` says that the config is loaded. An agent on the same
+`nodkey broker reload` says that the config is loaded. A pause that comes
+after the pairing is done does not remove the client: it gets nothing while
+the broker is paused, but its section stays. An agent on the same
 machine gains little: it can copy the key of the client anyway (T11).
 Someone who has the code and is on the network path can also answer the real
 machine: it then writes the pin of a false broker, which would see its

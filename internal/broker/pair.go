@@ -34,6 +34,9 @@ var (
 	ErrPairKnown   = errors.New("the config has a client with this name already; to give it a new key, change its pin in the config by hand (docs/setup.md section 13)")
 	ErrPairEnded   = errors.New("no machine was paired: the 5 minutes are over, or the broker stopped or loaded a new config; run the command again for a new code")
 	ErrPairRefused = errors.New("no machine was paired: the request was not approved on the phone, or it failed (journalctl -u nodkey says why); the code is used up")
+	ErrPairPaused  = errors.New("no machine was paired: an approver paused the broker, so it pairs nobody until the pause ends; once it is safe, " +
+		"the first approver sends /resume to the bot in Telegram, and taps Resume (with ntfy: DESIGN.md section 8, \"The pause\"); then run the " +
+		"command again for a new code")
 )
 
 // pairing is one open pairing.
@@ -46,6 +49,9 @@ type pairing struct {
 	code pair.Code
 	ctx  context.Context
 	end  time.Time
+	// pauses is how many pauses there were at the start. After one more, no
+	// side gets a pin (paused).
+	pauses uint64
 
 	mu   sync.Mutex
 	used bool // a right proof came: the code takes no other
@@ -59,8 +65,9 @@ type pairResult struct {
 
 // Pair opens a pairing for a new client name with code, calls opened, and
 // waits until a client was approved, or the pairing ended: after pair.Life,
-// when ctx ends, at a reload, or when the broker stops. It returns the pin
-// of the client after the client got its answer. It changes no config.
+// when ctx ends, at a pause, at a reload, or when the broker stops. A paused
+// broker opens none. It returns the pin of the client after the client got
+// its answer. It changes no config.
 func (s *Service) Pair(ctx context.Context, srv PairServer, name string, code pair.Code, opened func() error) (config.Pin, error) {
 	if !pairNamePattern.MatchString(name) {
 		return config.Pin{}, ErrPairName
@@ -77,11 +84,16 @@ func (s *Service) Pair(ctx context.Context, srv PairServer, name string, code pa
 	defer win.Close()
 	s.mu.Lock()
 	s.endPairing = cancel
+	// In one step, so that a pause is seen here, or closes pauseBegan.
+	paused, pauseBegan, pauses := s.pause.on, s.pause.began, s.pause.count.Load()
 	s.mu.Unlock()
+	if paused {
+		return config.Pin{}, ErrPairPaused
+	}
 	// After endPairing is set, so that a reload in between is seen.
 	v := s.view()
 	p.mu.Lock()
-	p.win, p.v = win, v
+	p.win, p.v, p.pauses = win, v, pauses
 	p.mu.Unlock()
 	if _, known := v.cfg.Clients[name]; known {
 		return config.Pin{}, ErrPairKnown
@@ -95,8 +107,10 @@ func (s *Service) Pair(ctx context.Context, srv PairServer, name string, code pa
 	case r := <-p.done:
 		return r.pin, r.err
 	case <-ctx.Done():
+	case <-pauseBegan:
 	}
-	// A request that runs sees the end of ctx too, and says how it ended.
+	// A request that runs sees the end of ctx or the pause too, and says how
+	// it ended.
 	p.mu.Lock()
 	used := p.used
 	p.used = true
@@ -105,8 +119,15 @@ func (s *Service) Pair(ctx context.Context, srv PairServer, name string, code pa
 		r := <-p.done
 		return r.pin, r.err
 	}
+	if p.paused() {
+		return config.Pin{}, ErrPairPaused
+	}
 	return config.Pin{}, ErrPairEnded
 }
+
+// paused reports whether a pause came since the start of the pairing, also
+// one that has ended.
+func (p *pairing) paused() bool { return p.s.pause.count.Load() != p.pauses }
 
 // serve answers one request with a proof.
 func (p *pairing) serve(w http.ResponseWriter, r *http.Request, peer transport.PairPeer) {
@@ -138,6 +159,10 @@ func (p *pairing) serve(w http.ResponseWriter, r *http.Request, peer transport.P
 	defer stop()
 	sub, ok := p.approved(ctx, peer.Pin)
 	if !ok {
+		if p.paused() {
+			res.err = ErrPairPaused
+		}
+		// Never why: this machine is not a client.
 		transport.WriteError(w, http.StatusForbidden)
 		// Now, before the end of the pairing closes the connection.
 		_ = http.NewResponseController(w).Flush()
@@ -159,15 +184,20 @@ func (p *pairing) serve(w http.ResponseWriter, r *http.Request, peer transport.P
 
 // approved asks the approver about the key pin, and writes the entries of
 // the answer. It reports true only for an approval that is on disk, while
-// the pairing is still open and the config is still the one of its start.
+// the pairing is still open, the config is still the one of its start, and
+// no pause came. Then the pairing is done: a later pause stops no side.
 func (p *pairing) approved(ctx context.Context, pin config.Pin) (audit.Subject, bool) {
 	s := p.s
 	adm := s.enter(p.name)
 	defer s.leave(p.name, adm)
 	if adm.status != 0 {
+		if adm.cause == audit.CausePaused { // the pause came after the right proof
+			rq := &request{s: s, client: p.name, kind: audit.KindPair}
+			rq.recordDenied(audit.Subject{ClientPin: pin.String()}, adm.cause, adm.code, false)
+		}
 		return audit.Subject{}, false
 	}
-	res := adm.core.Decide(ctx, &approval.Request{Client: p.name, Kind: audit.KindPair, ClientPin: pin, NotAfter: p.end})
+	res := adm.core.Decide(ctx, &approval.Request{Client: p.name, Kind: audit.KindPair, ClientPin: pin, NotAfter: p.end, Paused: p.paused})
 	if res.Err != nil {
 		s.log.Warn("broker: the approver failed; the pairing is denied", slog.String("request_id", res.RequestID),
 			slog.String("client", p.name), slog.String("error", errorText(res.Err)))
@@ -180,11 +210,19 @@ func (p *pairing) approved(ctx context.Context, pin config.Pin) (audit.Subject, 
 	if !res.Allowed {
 		return res.Subject, false
 	}
-	if s.coreStopped.Load() || s.broken.Load() || ctx.Err() != nil || s.view() != p.v {
-		_, _ = s.append(audit.Denied{Subject: res.Subject, Cause: audit.CauseCancelled})
-		return res.Subject, false
+	var cause audit.Cause
+	switch {
+	case s.coreStopped.Load() || s.broken.Load() || ctx.Err() != nil || s.view() != p.v:
+		cause = audit.CauseCancelled
+	case p.paused():
+		// Keep this check the last one. Before it, no side has a pin; after
+		// it, both get theirs, so a pause never leaves only one with it.
+		cause = audit.CausePaused
+	default:
+		return res.Subject, true
 	}
-	return res.Subject, true
+	_, _ = s.append(audit.Denied{Subject: res.Subject, Cause: cause})
+	return res.Subject, false
 }
 
 // stopPairing ends the open pairing, if any (Reload).

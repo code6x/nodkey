@@ -37,12 +37,13 @@ type pauseState struct {
 	state pause.State
 
 	// count counts the pauses since the start. A request that came before
-	// a pause gets nothing after it (request.paused), also when the pause
-	// has ended since. It changes under Service.mu.
+	// a pause gets nothing after it (request.paused, pairing.paused), also
+	// when the pause has ended since. It changes under Service.mu.
 	count atomic.Uint64
 
 	// began is closed while the broker is paused, so that a request that
-	// waits for a place to read its body ends at once. Under Service.mu.
+	// waits for a place to read its body ends at once, and an open pairing
+	// too. Under Service.mu.
 	began chan struct{}
 
 	// changed gets a value after each Pause and Resume.
