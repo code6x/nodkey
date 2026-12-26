@@ -2712,6 +2712,14 @@ installer checked. It never runs on an agent machine.
   encrypt` on stdin. The plain key is never in a file, an argument, the
   environment or the output. The setup refuses to make it while the
   machine has swap on a disk that is not encrypted.
+- `nodkey setup key` makes an SSH key of the broker in the same way (#339):
+  in memory, then only on the stdin of `systemd-creds encrypt`. With
+  `ssh-keygen`, the plain key was in a file in `/run` for a moment. To print
+  the public key it opens the credential, as `--check` does, and prints
+  nothing else of it. It never replaces a key, and never takes over a
+  credential that the unit gets in another way. A new key opens nothing by
+  itself: root still adds `[key.NAME]` with its rule, and the public key on
+  each host.
 - Tokens are typed only on the broker host, on its console or from a
   trusted computer (T32), with hidden input. A token goes from the terminal
   into memory, and from there only to `systemd-creds encrypt` on stdin

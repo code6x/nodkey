@@ -4940,6 +4940,7 @@ nodkey doctor [--config FILE] [--offline] [--json]
 nodkey doctor broker [--config FILE] [--json]
 nodkey setup broker [--replace-unit]
 nodkey setup broker --check
+nodkey setup key NAME
 nodkey version [--offline]
 nodkey --version [--offline]
 nodkey help [COMMAND]
@@ -5805,6 +5806,38 @@ The setup does not start the broker. At the end it prints the steps of
 The exit code is 0 when it did its part, also when steps are left for the
 person, 1 on an error, and 64 on wrong usage.
 
+`nodkey setup key NAME` makes a new SSH key of the broker, as root on the
+broker host, beside a setup that `nodkey setup broker` made (#339). It
+takes only a name that the config takes for `[key.NAME]`. In this order:
+
+1. It checks the two folders and the unit. It stops, and makes nothing,
+   when the unit is not there or has other settings, when the unit gives the
+   broker a credential `ssh-NAME` in another way, or when a drop-in sets the
+   credentials and does not load this one. That is the case when the
+   Ansible role made keys or credentials: its data file has the key names
+   (`nodkey_ssh_keys`), and the message says so. A role without any makes no
+   drop-in, so the command cannot see it; docs/setup.md section 6 says not
+   to use the command there.
+2. Without the credential, it makes an Ed25519 key in memory and stores it
+   as the TLS key above: only on the stdin of `systemd-creds encrypt`, not
+   with swap in clear, opened again before the file gets its name. The file
+   is `/etc/nodkey/credentials/ssh-NAME.cred`. It stops when the public key
+   is there without the credential, or when the config has `[key.NAME]`
+   with another file or another section with this credential. When the
+   config does not load, it cannot tell, and says so at the end.
+3. It writes `/etc/nodkey/ssh-NAME.pub`, made from the credential. A file
+   with another public key stops it.
+4. It adds the `LoadCredentialEncrypted=` line to the unit, and systemd reads
+   the unit again.
+5. It prints the public key, its fingerprint, the `[key.NAME]` section to
+   add, and the commands that check the config and restart the broker. It
+   does neither.
+
+It never replaces a key. A second run changes nothing and prints the public
+key again. The rules for a stop, for a second setup at the same time and for
+the exit codes are those of `nodkey setup broker`; a name that the config
+refuses is a usage error.
+
 `nodkey setup broker --check` says for each step of the setup of the
 broker host whether it is done, as root. It changes nothing. It needs no
 config, so it also works on a host where the setup only began. It turns
@@ -6480,9 +6513,10 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
     without a network, with only the capabilities `SETUID` and `SETGID`:
     a process of another user connects to the socket of
     `nodkey ssh-agent`, and the agent refuses it (`SO_PEERCRED`).
-  - `TestSetupBroker` runs `nodkey setup broker` as root in a container
-    of its own (`test/e2e/testdata/setup`) with the real `systemd-creds`;
-    systemd does not run there. It turns off the swap of the machine, so
+  - `TestSetupBroker` runs `nodkey setup broker` and `nodkey setup key` as
+    root in a container of its own (`test/e2e/testdata/setup`) with the real
+    `systemd-creds`; systemd does not run there. Then a broker loads the SSH
+    key that was made there, and `ssh` logs in to a container with it. It turns off the swap of the machine, so
     it runs only in the CI of GitHub.
   - Run it with `go test -race -tags e2e ./test/e2e/...`. It needs
     Docker, OpenSSH's `ssh` 8.9 or newer, and `git`. Once the image and

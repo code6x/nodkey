@@ -125,11 +125,22 @@ type client struct {
 // SSH agent of laptop. Everything ends when the test ends.
 func newEnv(t *testing.T) *env {
 	t.Helper()
+	key, _ := newSSHKey(t, "ed25519")
+	return newEnvWithKey(t, key)
+}
+
+// newEnvWithKey is newEnv with deployKey, a private key file, as the
+// broker's SSH key.
+func newEnvWithKey(t *testing.T, deployKey []byte) *env {
+	t.Helper()
+	signer, err := ssh.ParsePrivateKey(deployKey)
+	if err != nil {
+		t.Fatal("the broker's SSH key cannot be read") // the error can quote it
+	}
 	img := sshdImage(t)
 	e := &env{canary1: newCanary1(t), canary2: newCanary2(t), hostKeys: make(map[string]ssh.PublicKey)}
 	hide(e.canary1, e.canary2)
 	e.sshPath, e.gitPath = requireOpenSSH(t), requireProgram(t, "git")
-	var err error
 	if e.self, err = os.Executable(); err != nil {
 		t.Fatal(err)
 	}
@@ -146,10 +157,9 @@ func newEnv(t *testing.T) *env {
 	e.audit = &auditLog{path: e.auditPath}
 
 	// The keys: the broker's SSH key, and a host key for each target.
-	deployKey, deployPub := newSSHKey(t, "ed25519")
 	writeFile(t, filepath.Join(e.dir, "creds", "ssh-"+keyName), deployKey)
 	files := filepath.Join(e.dir, "container") // the files of entrypoint.sh
-	writeFile(t, filepath.Join(files, "authorized_keys"), ssh.MarshalAuthorizedKey(deployPub))
+	writeFile(t, filepath.Join(files, "authorized_keys"), ssh.MarshalAuthorizedKey(signer.PublicKey()))
 	var lines strings.Builder
 	for i, name := range allTargets() {
 		priv, pub := newSSHKey(t, hostKeyTypes[name])
@@ -245,7 +255,7 @@ func mkdirs(t *testing.T, dir string) {
 // writeFile writes data to path with mode 0600.
 func writeFile(t *testing.T, path string, data []byte) {
 	t.Helper()
-	if err := os.WriteFile(path, data, 0o600); err != nil {
+	if err := os.WriteFile(path, data, 0o600); err != nil { //nolint:gosec // G703: a path of the test.
 		t.Fatal(err)
 	}
 }

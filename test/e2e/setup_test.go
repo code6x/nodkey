@@ -10,8 +10,10 @@ import (
 	"testing"
 )
 
-// TestSetupBroker runs nodkey setup broker as root in a container with the
-// real systemd-creds (testdata/setup/test.sh). systemd does not run there.
+// TestSetupBroker runs nodkey setup broker and nodkey setup key as root in a
+// container with the real systemd-creds (testdata/setup/test.sh). systemd
+// does not run there. Then a broker logs in to an sshd in a container with
+// the SSH key that the setup made.
 // It runs only in the CI of GitHub: the setup refuses to handle a key while
 // the machine has swap on a disk, and the test turns that off first.
 func TestSetupBroker(t *testing.T) {
@@ -51,4 +53,17 @@ func TestSetupBroker(t *testing.T) {
 	if err != nil || !strings.HasSuffix(stdout, "PASS\n") {
 		t.Fatalf("%v\n%s%s", err, stdout, stderr)
 	}
+
+	// The key of nodkey setup key deploy, opened in the container as systemd
+	// opens it for the broker. A real broker loads it, and ssh logs in with it.
+	made := filepath.Join(t.TempDir(), "ssh-deploy")
+	if _, stderr, err := runDocker(dockerLimit, "cp", id+":/made/ssh-deploy", made); err != nil {
+		t.Fatalf("docker cp: %v\n%s", err, stderr)
+	}
+	key, err := os.ReadFile(made) //nolint:gosec // G304: a file of the test.
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := newEnvWithKey(t, key)
+	e.login(t, "deploy", "web-1", tapOnce)
 }

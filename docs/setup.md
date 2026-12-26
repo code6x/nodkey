@@ -74,8 +74,8 @@ It goes step by step, and asks for what it needs. Have these ready:
 | the first config, and an empty `known_hosts` | [section 7](#7-the-config-file) |
 | the systemd unit of your version, with a line for each credential | [section 8](#8-the-systemd-unit) |
 
-These stay with you: the other stores, SSH keys and their hosts
-([section 6](#6-ssh-keys-and-the-brokers-known_hosts)), a `[secret.NAME]`
+These stay with you: the other stores, SSH keys (`nodkey setup key NAME`)
+and their hosts ([section 6](#6-ssh-keys-and-the-brokers-known_hosts)), a `[secret.NAME]`
 section for each secret, the safety of the accounts and the host
 ([section 9](#9-account-and-host-safety)), and the start
 ([section 10](#10-start-the-broker)). At the end, the setup lists what is
@@ -1755,9 +1755,31 @@ install -o root -g root -m 0644 /dev/null /etc/nodkey/known_hosts
 Make a new key on the broker host for each purpose. Do not use a key
 that was ever on an agent machine: the agent may have a copy
 (THREAT-MODEL.md section 5, item 8). The broker refuses a key with a
-passphrase; the encrypted credential protects the key instead. It takes
-Ed25519, ECDSA (P-256, P-384 and P-521) and RSA keys with at least 2048
-bits.
+passphrase; the encrypted credential protects the key instead.
+
+After the guided setup (`nodkey setup broker`), run this as root on the
+broker host, with a name for the key (new in 0.15.0):
+
+```sh
+nodkey setup key deploy
+```
+
+It makes an Ed25519 key in memory and stores it only as the encrypted
+credential `/etc/nodkey/credentials/ssh-deploy.cred`. It writes the public
+key to `/etc/nodkey/ssh-deploy.pub` and adds the line to the unit. Then it
+prints the public key, its fingerprint, the `[key.deploy]` section for the
+config ([section 7](#7-the-config-file)) and the commands that check the
+config and restart the broker. It does not change the config, and does not
+restart the broker. A second run changes nothing and prints the public key
+again; it never replaces a key.
+
+It stops, and makes nothing, when a drop-in sets the credentials of the
+unit but not this one. With the Ansible role, do not use this command: add
+the name to `nodkey_ssh_keys` (below). The role writes the unit again on
+each run, so a line that this command added is gone after it.
+
+**By hand**, for example for another type of key. The broker takes Ed25519,
+ECDSA (P-256, P-384 and P-521) and RSA keys with at least 2048 bits.
 
 ```sh
 ssh-keygen -t ed25519 -N '' -C nodkey-deploy -f /run/nodkey-setup/ssh-deploy
@@ -1785,7 +1807,7 @@ never replaces or removes a key. It prints each new public key and its
 fingerprint. You still add `[key.NAME]` to the config
 ([section 7](#7-the-config-file)). How:
 [contrib/ansible/README.md, "SSH keys"](../contrib/ansible/README.md#ssh-keys).
-Without the role, the steps above stay the way.
+Without the role, use `nodkey setup key` or the steps above.
 
 Add the public key, `/etc/nodkey/ssh-deploy.pub`, to
 `~deploy/.ssh/authorized_keys` on each target host. Manage
