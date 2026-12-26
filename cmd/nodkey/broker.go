@@ -107,6 +107,7 @@ var errPanicked = errors.New("it panicked; the panic value is not logged")
 
 const brokerUsage = `Usage: nodkey broker [--config FILE]
        nodkey broker reload [--config FILE] [--timeout DURATION]
+       nodkey broker pair [--config FILE] [--print] NAME
        nodkey broker check [--config FILE] [--files DIR] [--credentials DIR]
        nodkey broker config-diff [--short] [--max-chars N] OLD NEW
        nodkey broker config-diff --reload OLD NEW
@@ -142,6 +143,9 @@ systemd must not start the broker again: only a person can fix them.
 func runBroker(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == "reload" {
 		return runBrokerReload(args[1:], stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "pair" {
+		return runBrokerPair(args[1:], stdout, stderr)
 	}
 	if len(args) > 0 && args[0] == "check" {
 		return runBrokerCheck(args[1:], stdout, stderr)
@@ -509,6 +513,7 @@ func (b *brokerParts) start(ctx context.Context, path string) error {
 	b.tellUnreached(ch)
 	b.startCheck(ch.inform, ch.loud)
 	b.serve(srv, ln)
+	b.startPairSocket(ctx, srv)
 	// The status file first: a script that waits for the ready line may run
 	// nodkey broker reload right after it (issue #261).
 	b.writeReloadStatus(reloadStatus{Result: reloadStarted, ConfigSHA256: cfg.Sum})

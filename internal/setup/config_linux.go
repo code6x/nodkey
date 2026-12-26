@@ -60,7 +60,8 @@ user_id = %d
 	if client == "" {
 		client = "laptop"
 		b.WriteString(`# Still to do: one section for each agent machine, with the pin that
-# nodkey keygen prints there.
+# nodkey keygen prints there. When the broker runs, nodkey broker pair NAME
+# adds it for you.
 #[client.laptop]
 #pin = "sha256:..."
 
@@ -200,7 +201,7 @@ var sharedNet = netip.MustParsePrefix("100.64.0.0/10")
 // askClient asks for the first agent machine. The name is "" when the
 // person has none yet.
 func (h *Host) askClient(say func(string)) (string, config.Pin, error) {
-	say("On the agent machine, nodkey keygen makes the key of the client and prints its pin (docs/setup.md section 11).")
+	say("On the agent machine, nodkey keygen makes the key of the client and prints its pin (docs/setup.md section 11). Or press Enter now, and use nodkey broker pair once the broker runs: it copies the pins for you.")
 	for range maxTries {
 		name, err := h.Line("Name of the first agent machine, such as laptop (Enter to add it later): ")
 		if err != nil {

@@ -3038,7 +3038,7 @@ The fields of each event, after `seq`, `time`, `event` and `prev`:
 | `log_recovered` | `torn_length` and `torn_sha256`: the length and the SHA-256 of the torn line |
 
 The request fields are `request_id`, `client`, `kind` (`secrets`,
-`ssh_login`, `ssh_grant`, `preapprove`, `standing` or `web_login`), `secrets`, `key`, `hosts`,
+`ssh_login`, `ssh_grant`, `preapprove`, `standing`, `web_login` or `pair`), `client_pin` (only for `pair`), `secrets`, `key`, `hosts`,
 `host_key` (a SHA256 fingerprint), `remote_user`, and the claimed
 `command` and `reason`. A secret of a project is `SECTION/KEY` in
 `secrets`, and `project_secrets` lists its `name` and `id` (section 14,
@@ -3625,6 +3625,136 @@ a field of its certificate, or a line break:
   48 KiB at which journald splits a line. It logs at most 20 requests in
   a minute that a check refused, SSH logins (section 6) and variables on
   the deny list (section 5), and counts the others.
+
+### Pairing a new client
+
+Issue #30 *(built: `internal/pair`, `internal/transport/pairing.go`,
+`internal/broker/pair.go`, `nodkey broker pair` and `nodkey pair`)*. Pairing gives each side the pin of the
+other, so that nobody copies a pin by hand. It changes nothing for the
+clients that the config has already.
+
+**What the person does.**
+
+1. On the broker host, as root: `nodkey broker pair laptop`. It prints a
+   code of 20 characters in four groups, such as
+   `7KQ2M-X4RTD-0HW9C-PB3VN`, and waits for at most 5 minutes.
+2. On the agent machine: `nodkey pair --broker 192.0.2.10:7743`. It asks for
+   the code on the terminal, without showing it, or reads it from stdin. It
+   never takes it as an argument. It makes the key of the client if there is none, and prints the
+   pin of that key.
+3. The phone shows "Pair a new client?", the name `laptop`, and the pin of
+   its key. The person compares the pin with the one on the agent machine,
+   and taps Approve.
+4. The broker host has a new `[client.laptop]` section with the pin, and the
+   agent machine has a new `client.toml` with the pin of the broker.
+
+A new client may ask for nothing: it is in no `clients` list and no access
+block, and the config check refuses a list that names a client before it
+exists. The owner adds it there, as before. A machine whose name is in the
+config already is refused: the owner changes its pin by hand (docs/setup.md
+section 13). A broker with no client at all starts, refuses every key, and can
+pair the first one.
+
+**The code** is 100 random bits from `crypto/rand`, in Crockford's base32
+(no I, L, O and U). The key of the HMAC is these 20 characters in capital
+letters, without the `-`; for a person who types it, O is 0, and I and L are
+1. It is longer than a code of 6 digits on purpose. A code
+that a computer can guess needs a password-authenticated key exchange, and
+neither the standard library nor `golang.org/x/crypto` has one. Nobody can
+guess 100 bits, also not offline, so an HMAC is enough. People paste it.
+
+**Opening the pairing.** `nodkey broker pair` runs as root on the broker
+host. It talks to the broker over a Unix socket, `pair.sock` in the private
+directory of the audit log (mode 0700). The broker takes only a peer whose
+user is root or its own user (`SO_PEERCRED`), as for a reload. So nothing on
+the network can open a pairing. The command sends the name and the code, and
+shows the code only after the broker says that the pairing is open. The
+connection stays open until the pairing ends.
+
+- The broker holds one pairing at a time, in memory only. A second one is
+  refused.
+- The broker refuses a name that the config has already, or that is not a
+  valid client name.
+- The pairing ends after 5 minutes, when the command ends (Ctrl-C), at a
+  reload, and at a stop. So nobody can use a code after that.
+- When the broker cannot make the socket, it logs a warning and runs on
+  without pairing.
+
+**While a pairing is open, and only then,** the TLS layer lets a client with
+an unknown key finish the handshake. It gives the connection no client name.
+`ClientName` and the check of each request (`verifiedClient`) are as before
+and refuse such a peer. It goes to a handler of its own, before that check.
+That handler makes the same checks (a finished full handshake, one
+certificate, the same pin), and takes one `POST /v1/pair` on the connection,
+with a body of at most 1 KiB. Every other request gets 403. At most 4 such
+peers have a place, and each has 5 seconds for the handshake and the request
+together. After the right proof, no other peer gets a place. When the pairing
+ends, the broker closes their connections.
+
+**The exchange.** `C` is the pin of the client's key and `B` is the pin of
+the broker's key, 32 bytes each. `N` is the name, and `K` the 100 bits of
+the code. Each side takes the pin of the other side from its own TLS
+connection, never from a message.
+
+1. The client connects once, and accepts any one certificate, for this one
+   connection only. It sends no secret on it. It sends, on that same
+   connection,
+   `HMAC-SHA256(K, "nodkey pair v1 client" || 0 || C || B)`, with `B` as the
+   client saw it.
+2. The broker calculates the same with `C` as the broker saw it and its own
+   `B`, and compares in constant time. When it is wrong, the answer is 403,
+   and the pairing stays open. When it is right, the code is used up: the
+   broker takes no other proof, whatever happens next. The check and the use
+   of the code are one step under one lock. A proof in the last 30 seconds
+   does not count: the person would have no time to answer.
+3. The broker asks the approver with a request of its own kind, `pair`. It is
+   the one kind whose client is not in the config: the name and the pin must
+   both be new. It has no item, so no grant, window, "never ask" rule or
+   pre-approval can allow it, and it leaves none. Any one approver of the
+   broker may answer, with Approve or Deny. It ends with the pairing. The
+   audit log gets the request, with the name and the pin (`client_pin`), and
+   the decision. When an entry cannot be written, the answer is no.
+4. After an Approve, the broker checks that the pairing is still open and
+   the config is still the same. Then it answers the client with `N` and
+   `HMAC-SHA256(K, "nodkey pair v1 broker" || 0 || C || B || N)`. When that
+   answer is out, it gives `C` to `nodkey broker pair`. After a Deny, an
+   expiry or any error, both get a refusal, and nothing is written.
+5. The client checks this HMAC in constant time. Before that, it shows
+   nothing that the other side sent. Only then it writes `client.toml` with
+   `B`. It never replaces a `client.toml`; one with the same broker, key and
+   pin, such as from a pairing that failed in step 6, is fine.
+6. `nodkey broker pair` adds the section to `broker.toml` and reloads the
+   broker. It refuses at its start when the broker does not use the config
+   that is in the file, so the reload loads nothing else that waits there.
+   It writes a new file with the owner and the mode of the old one, checks
+   that this one client is the only change, that the old file is still the
+   same, and renames it. When the broker refuses the reload, the old file
+   comes back, and the broker loads it again. It writes nothing with `--print`, when the config is a
+   symbolic link, or when `/etc/pullgate-recipes/nodkey-broker` is there (the
+   pullgate recipe writes the config from git): it prints the section for the
+   owner to add. Use `--print` when another tool writes the config.
+
+The message on the phone:
+
+```text
+🔗 Pair a new client · request k3f9
+✅ machine: laptop
+✅ pin of its key: sha256:Yf3c...
+Approve only if the agent machine shows exactly this pin. If nodkey pair failed there, tap Deny.
+```
+
+**What stops each attack.**
+
+| attack | what stops it |
+|---|---|
+| A wrong code | The HMAC is wrong: 403, no message on the phone, nothing written. The pairing goes on, so a typing mistake, or a stranger who sends wrong proofs, does not end it. |
+| A guessed code | 100 bits. With a million tries in a second for 5 minutes, the chance is below 1 in 10^21. An HMAC that someone recorded can be tried offline, but 2^100 tries are not possible, and the code is worth nothing after 5 minutes. |
+| A replay | The first right proof uses up the code. A proof holds `C`, so it is of use only on a connection with the private key of `C`. The code of the next pairing is a new one. |
+| A person in the middle | They must show their own key to each side, so the client's proof holds their pin in place of `B`, and the broker refuses it. They cannot make a proof or the answer of the broker without the code, so the client writes no pin. Someone who only passes the bytes on sees and changes nothing. |
+| A false broker | It cannot make the HMAC of step 4. It learns the client's public key and an HMAC, no more. |
+| Someone who saw the code | They can use it first, with their own key. The phone then shows the pin of their key, not the one on the agent machine, and the real client is refused and says to tap Deny. When they are on the network path too, they can also answer the real client, which then writes their pin; `nodkey pair` says to delete that config when the other command does not say that it is done. |
+| Many connections | A stranger can take the 4 places again and again, so the pairing fails. The clients of the config are not affected. |
+| A tap by habit | See THREAT-MODEL.md T67. |
 
 ## 11. Decision 2: loading keys after a restart
 
@@ -4521,6 +4651,8 @@ and `[standing]` need a restart.
 ```
 nodkey broker [--config FILE]
 nodkey broker reload [--config FILE] [--timeout DURATION]
+nodkey broker pair [--config FILE] [--print] NAME
+nodkey pair --broker HOST:PORT [--config FILE] [--key FILE]
 nodkey broker check [--config FILE] [--files DIR] [--credentials DIR]
 nodkey broker config-diff [--short] [--max-chars N] OLD NEW
 nodkey broker config-diff --reload OLD NEW
@@ -4657,6 +4789,10 @@ it started before.
 
 SIGHUP never stops it, also not during the start: once it is ready, a
 SIGHUP reloads the config (section 14, "Reload").
+
+`nodkey broker pair` and `nodkey pair` add a new client with a one-time code
+(section 10, "Pairing a new client"). Both exit 0 when the client is paired,
+1 when it is not, and 64 on wrong usage.
 
 `nodkey broker reload` asks a running broker to reload, and waits for the
 result. It runs as root or as the broker's user. It reads the config

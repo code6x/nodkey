@@ -315,6 +315,11 @@ func checkPromptBody(p approval.Prompt, notice bool) error {
 			!p.GrantEnds.IsZero() || p.Login == nil || p.Login.For != 0 {
 			return bad("the fields of a website login")
 		}
+	case audit.KindPair:
+		if notice || !pinPattern.MatchString(p.ClientPin) || len(p.Secrets) != 0 || p.Key != "" || len(p.Hosts) != 0 ||
+			p.HostKey != "" || p.RemoteUser != "" || !p.GrantEnds.IsZero() || !p.Once || p.WindowMinutes != 0 {
+			return bad("the fields of a pairing")
+		}
 	case audit.KindSecrets:
 		if len(p.Secrets) == 0 || !allSecrets(p.Secrets) || p.Key != "" || len(p.Hosts) != 0 || p.HostKey != "" ||
 			p.RemoteUser != "" || !p.GrantEnds.IsZero() {
@@ -443,6 +448,13 @@ func allNames(names []string) bool {
 	return true
 }
 
+// pairLine says what to compare before a tap on a pairing (THREAT-MODEL.md
+// T67).
+const pairLine = "Approve only if the agent machine shows exactly this pin. If nodkey pair failed there, tap Deny."
+
+// pinPattern is the pin of a TLS key (config.Pin).
+var pinPattern = regexp.MustCompile(`^sha256:[A-Za-z0-9+/]{43}$`)
+
 // title returns the first line of a message or a notice of p.
 func title(p approval.Prompt, notice bool) string {
 	icon, name := "🔑", "Secrets"
@@ -460,6 +472,8 @@ func title(p approval.Prompt, notice bool) string {
 		icon, name = "🗓", "Standing grant"
 	case audit.KindWebLogin:
 		icon, name = "🌐", "Website login"
+	case audit.KindPair:
+		icon, name = "🔗", "Pair a new client"
 	}
 	if notice {
 		icon = "🔔"
@@ -566,6 +580,9 @@ func body(p approval.Prompt, notice bool, cv claimedValues, c caps) *text {
 		verified("needs", strconv.Itoa(p.Need)+" approvals, "+who+"; one Deny denies")
 	}
 	switch p.Kind {
+	case audit.KindPair:
+		verifiedCode("pin of its key", p.ClientPin)
+		t.write("\n" + pairLine)
 	case audit.KindSecrets:
 		verified("secrets", strings.Join(p.Secrets, ", "))
 	case audit.KindSSHLogin:
@@ -770,7 +787,7 @@ func keyboard(p approval.Prompt) inlineKeyboard {
 	var row []inlineButton
 	if p.Once {
 		label := "Approve once"
-		if p.Kind.IsPreapprove() {
+		if p.Kind.IsPreapprove() || p.Kind == audit.KindPair {
 			label = "Approve"
 		}
 		row = append(row, inlineButton{Text: label, CallbackData: dataOnce + p.RequestID})
@@ -908,6 +925,9 @@ func resultLineBy(p approval.Prompt, e approval.Ending, by, endedBy string) stri
 		if p.Kind == audit.KindPreapprove {
 			return "👍 approved by " + by + " at " + at + ", for " + strconv.Itoa(p.Uses) + " use(s) until " +
 				p.Until.Format(dateTimeFormat)
+		}
+		if p.Kind == audit.KindPair {
+			return "👍 approved by " + by + " at " + at + "; the broker host adds the client now"
 		}
 		return "👍 approved once by " + by + " at " + at
 	case audit.AnswerApproveWindow:

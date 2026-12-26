@@ -63,6 +63,11 @@ type Request struct {
 	// KindPreapprove request for one login (Uses 1, no times).
 	Login *LoginScope
 
+	// ClientPin is the pin of the key of a KindPair request: Client is then
+	// the name of a client that the config does not have yet. NotAfter is
+	// when the pairing ends.
+	ClientPin config.Pin
+
 	// Claim is the claimed text, made safe by the caller (see Claim).
 	Claim Claim
 

@@ -117,6 +117,11 @@ func checkPrompt(p approval.Prompt, notice bool) error {
 			p.HostKey != "" || p.RemoteUser != "" || !p.GrantEnds.IsZero() {
 			return bad("the fields of a website login")
 		}
+	case audit.KindPair:
+		if notice || p.ClientPin == "" || len(p.Secrets) != 0 || p.Key != "" || len(p.Hosts) != 0 || p.HostKey != "" ||
+			p.RemoteUser != "" || !p.GrantEnds.IsZero() || !p.Once || p.WindowMinutes != 0 {
+			return bad("the fields of a pairing")
+		}
 	case audit.KindSecrets:
 		if len(p.Secrets) == 0 {
 			return bad("no secrets")
@@ -206,6 +211,8 @@ func title(p approval.Prompt, notice bool) string {
 		icon, name = "🗓", "Standing grant"
 	case audit.KindWebLogin:
 		icon, name = "🌐", "Website login"
+	case audit.KindPair:
+		icon, name = "🔗", "Pair a new client"
 	}
 	if notice {
 		icon = "🔔"
@@ -274,6 +281,9 @@ func body(p approval.Prompt, notice bool, c caps) string {
 		verified("remote user", p.RemoteUser)
 	}
 	switch p.Kind {
+	case audit.KindPair:
+		verified("pin of its key", p.ClientPin)
+		line("Approve only if the agent machine shows exactly this pin. If nodkey pair failed there, tap Deny.")
 	case audit.KindWebLogin:
 		verified("login", p.Login.Name)
 		verified("username", p.Login.Username)
@@ -368,7 +378,7 @@ func buttonLabels(p approval.Prompt) ([]string, []audit.Answer) {
 	var actions []audit.Answer
 	if p.Once {
 		label := "Approve once"
-		if p.Kind.IsPreapprove() {
+		if p.Kind.IsPreapprove() || p.Kind == audit.KindPair {
 			label = "Approve"
 		}
 		labels, actions = append(labels, label), append(actions, audit.AnswerApproveOnce)
@@ -427,6 +437,8 @@ func resultLine(p approval.Prompt, e approval.Ending) string {
 			}
 			return "👍 approved at " + at + ", for " + strconv.Itoa(p.Uses) + " use(s) until " +
 				p.Until.Format(dateTimeFormat)
+		case audit.KindPair:
+			return "👍 approved at " + at + "; the broker host adds the client now"
 		}
 		return "👍 approved once at " + at
 	case audit.AnswerApproveWindow:

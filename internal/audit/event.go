@@ -48,6 +48,9 @@ const (
 	// KindWebLogin is a website login: a username and a password from a
 	// Bitwarden collection (DESIGN.md section 21).
 	KindWebLogin Kind = "web_login"
+	// KindPair is a new client that asks to be paired (DESIGN.md section
+	// 10, "Pairing a new client"). Its client is not in the config yet.
+	KindPair Kind = "pair"
 )
 
 // Answer is the button the approver pressed.
@@ -247,6 +250,8 @@ type Subject struct {
 	// (DESIGN.md section 8, "Strong keys"): the message had a warning, and
 	// each approver tapped twice.
 	Strong []string `json:"strong,omitempty"`
+	// ClientPin is the pin of the key of a KindPair request.
+	ClientPin string `json:"client_pin,omitempty"`
 }
 
 // IsPreapprove reports whether k is a request for a grant that nodkey
@@ -683,6 +688,8 @@ var (
 	// remoteUserPattern is the rule for remote user names in DESIGN.md
 	// section 6.
 	remoteUserPattern = regexp.MustCompile(`^[A-Za-z0-9._][A-Za-z0-9._-]{0,31}$`)
+	// pinPattern is the pin of a TLS key (config.Pin).
+	pinPattern = regexp.MustCompile(`^sha256:[A-Za-z0-9+/]{43}$`)
 	// hostKeyPattern is an OpenSSH SHA256 fingerprint.
 	hostKeyPattern = regexp.MustCompile(`^SHA256:[A-Za-z0-9+/]{43}$`)
 )
@@ -749,8 +756,16 @@ func (s *Subject) validate(needRequest bool) error {
 		if s.HostKey != "" || (len(s.Secrets) > 0 && (s.Key != "" || len(s.Hosts) > 0 || s.RemoteUser != "")) {
 			return errors.New("a standing request names secrets or one key, not both, and has no single host key")
 		}
+	case KindPair:
+		if !pinPattern.MatchString(s.ClientPin) || len(s.Secrets) > 0 || s.Key != "" || len(s.Hosts) > 0 ||
+			s.HostKey != "" || s.RemoteUser != "" || s.GrantID != "" {
+			return errors.New("a pairing has the pin of the client, and no secrets, key, host, remote user or grant")
+		}
 	default:
 		return errors.New("kind is not known")
+	}
+	if s.Kind != KindPair && s.ClientPin != "" {
+		return errors.New("only a pairing has the pin of the client")
 	}
 	if !s.Kind.IsPreapprove() && (s.Uses != 0 || s.NotBefore != "" || s.NotAfter != "") {
 		return errors.New("only a preapprove request has uses and a time span")

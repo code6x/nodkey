@@ -254,6 +254,9 @@ type Service struct {
 	// logins holds the lists and the TOTP tickets of website logins.
 	logins loginState
 
+	// endPairing ends the open pairing (pair.go), under mu.
+	endPairing context.CancelFunc
+
 	coreStopped atomic.Bool // the approval core's Run returned
 	broken      atomic.Bool // an audit write failed
 

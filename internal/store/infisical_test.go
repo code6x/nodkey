@@ -371,20 +371,33 @@ func TestInfisicalFreshTokenRefused(t *testing.T) {
 	}
 }
 
-// infDenyCases are the cases where an infisical store must deny.
-func infDenyCases(c canaries) []struct {
+// infDenyCase is a case where an infisical store must deny.
+type infDenyCase struct {
 	name  string
 	setup func(f *fakeInf)
 	ref   string
 	want  error
-} {
+}
+
+// start starts the store of the case. Only a time-out case has a short time
+// limit: with one for all, a busy machine gives ErrTimeout in place of want.
+func (tt infDenyCase) start(t *testing.T, c canaries) *infTest {
+	t.Helper()
+	timeout := 20 * time.Second
+	if errors.Is(tt.want, ErrTimeout) {
+		timeout = 300 * time.Millisecond
+	}
+	e := newInfTest(t, c, infCloud, timeout)
+	if tt.setup != nil {
+		e.fake.set(tt.setup)
+	}
+	return e
+}
+
+// infDenyCases are the cases where an infisical store must deny.
+func infDenyCases(c canaries) []infDenyCase {
 	big := strings.Repeat("v", maxInfAnswer)
-	return []struct {
-		name  string
-		setup func(f *fakeInf)
-		ref   string
-		want  error
-	}{
+	return []infDenyCase{
 		{"wrong project", nil, InfisicalRef("00000000-0000-0000-0000-000000000009", "prod", "/", "GITHUB_TOKEN"), ErrInfDenied},
 		{"missing secret", nil, InfisicalRef(infProject, "prod", "/", "NO_SUCH"), ErrInfNotFound},
 		{"wrong environment", nil, InfisicalRef(infProject, "dev", "/", "GITHUB_TOKEN"), ErrInfNotFound},
@@ -515,10 +528,7 @@ func TestInfisicalDenies(t *testing.T) {
 	for _, tt := range infDenyCases(c) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			e := newInfTest(t, c, infCloud, 300*time.Millisecond)
-			if tt.setup != nil {
-				e.fake.set(tt.setup)
-			}
+			e := tt.start(t, c)
 			v, err := e.store.Fetch(t.Context(), tt.ref)
 			if !errors.Is(err, tt.want) {
 				t.Fatalf("err = %v, want %v", err, tt.want)
@@ -588,10 +598,7 @@ func TestInfisicalCanaries(t *testing.T) { //nolint:paralleltest // it reads std
 	}
 	checkInfCanaries(t, c, e.store, err, Value{})
 	for _, tt := range infDenyCases(c) {
-		e := newInfTest(t, c, infCloud, 300*time.Millisecond)
-		if tt.setup != nil {
-			e.fake.set(tt.setup)
-		}
+		e := tt.start(t, c)
 		if err := e.store.Start(t.Context()); err != nil {
 			checkInfCanaries(t, c, e.store, err, Value{})
 		}
