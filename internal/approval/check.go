@@ -71,6 +71,9 @@ func (c *Core) check(r *Request, p *pending) bool {
 	case audit.KindStanding:
 		ok = c.checkStanding(r, p) && ok
 	}
+	if ok && p.strong() && (p.kind.IsPreapprove() || p.kind == audit.KindSSHGrant) {
+		return false // nothing ahead of time; the config refuses it too
+	}
 	return ok
 }
 

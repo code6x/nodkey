@@ -200,7 +200,7 @@ func TestDenyOnChangedMessage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t)
 			m := messageID(approverID, 70)
-			e.a.remember(m, kb)
+			e.a.remember(m, kb, "the text")
 			core := &stubCore{err: tc.err}
 			e.run(t, core.answer)
 			s := goodTap(70, tc.data)

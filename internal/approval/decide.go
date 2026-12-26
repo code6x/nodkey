@@ -25,6 +25,8 @@ const (
 	stateAsking               // has a place; its message is about to be sent, or being sent
 	stateWaiting              // its message waits for an answer, in Core.waiting
 	stateDone                 // decided; result is set
+	stateMerged               // an SSH login that waits for its merged request (merge.go)
+	stateMerging              // a merged request, whose list may still grow
 )
 
 // errLeft is the error of a request that Decide left early, because the
@@ -35,6 +37,9 @@ var errLeft = errors.New("approval: the request ended in a panic")
 type item struct {
 	ref  ref
 	rule config.Rule
+	// through is the project secret that was asked for, when ref is the
+	// [secret.*] entry whose rule it has. The project can make it strong.
+	through ref
 	// access is the [access.*] block of the row that gave rule, or "" for
 	// a section in the old form.
 	access string
@@ -94,6 +99,13 @@ type pending struct {
 	// parts are the parts of the request, by approvers (parts.go): one
 	// message each. Decide makes them after the checks.
 	parts []*part
+
+	// merged is set for a merged request, and in for a login in one
+	// (merge.go). gone are the short codes of the logins in the message
+	// that an approval came too late for.
+	merged *merging
+	in     *pending
+	gone   string
 
 	// Under Core.mu:
 	stale   func() bool // Request.Paused
@@ -169,6 +181,7 @@ func (p *pending) basePrompt(now moment) Prompt {
 		HostKey:       p.subject.HostKey,
 		RemoteUser:    p.subject.RemoteUser,
 		Access:        p.access,
+		Strong:        p.warnings(),
 		Claim:         p.claim,
 		Expires:       now.wall.Add(left),
 		TimeLeft:      left,
@@ -177,6 +190,9 @@ func (p *pending) basePrompt(now moment) Prompt {
 	}
 	if p.kind == audit.KindSSHGrant {
 		pr.GrantEnds = p.grantEnds.wall
+	}
+	if p.merged != nil {
+		p.showMerged(&pr)
 	}
 	if p.login != nil {
 		l := *p.login
@@ -262,6 +278,9 @@ func (c *Core) Decide(ctx context.Context, r *Request) *Result {
 	if r.OnWait != nil {
 		r.OnWait(p.code)
 	}
+	if p.in != nil {
+		return c.waitMerged(ctx, p)
+	}
 	if res := c.waitQueue(ctx, p); res != nil {
 		return res
 	}
@@ -298,6 +317,7 @@ func (c *Core) leave(p *pending) {
 		cs := c.client(p.client)
 		cs.releaseN(p.places())
 		c.dispatch(cs, c.now())
+	case stateMerged, stateMerging:
 	default:
 		return
 	}
@@ -306,7 +326,8 @@ func (c *Core) leave(p *pending) {
 
 // begin decides what happens to p next. It returns the result if p is
 // decided at once. Otherwise p has a place for its message (stateAsking),
-// or it waits in the queue (stateQueued).
+// it waits in the queue (stateQueued), or it shares a message with other
+// logins (stateMerged).
 func (c *Core) begin(p *pending) *Result {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -361,7 +382,9 @@ func (c *Core) begin(p *pending) *Result {
 		res.vias = vias
 		return res
 	}
-	if g := c.findScheduled(p, now); g != nil {
+	// A strong key always asks, also when a grant of the [secret.*] entry of
+	// a secret in a strong project would cover it.
+	if g := c.findScheduled(p, now); g != nil && !p.strong() {
 		// Each use of a scheduled grant sends a notice, as a use of a
 		// "never ask" rule does, and counts toward the same limit. A use
 		// that the limit stops is not taken.
@@ -384,6 +407,17 @@ func (c *Core) begin(p *pending) *Result {
 		// Nothing covers it, and the client asked for no tap: no message.
 		return c.denied(p, audit.CauseNoTap)
 	}
+	if !c.stopped && !cs.isPaused(p.items, now) && p.mayMerge() && c.merge(p) {
+		return nil
+	}
+	return c.place(p, now)
+}
+
+// place gives p, which needs a tap, a place for its message (stateAsking)
+// or one in the queue (stateQueued). It returns the result if p is denied
+// instead. Core.mu must be held.
+func (c *Core) place(p *pending, now moment) *Result {
+	cs := c.client(p.client)
 	if c.stopped {
 		return c.failed(p, ErrStopped)
 	}
@@ -583,6 +617,14 @@ func (c *Core) beforeAsk(ctx context.Context, p *pending) ([]Prompt, *Result) {
 		// A reload changed its approvers before its messages went out.
 		res = c.denied(p, audit.CauseConfigChanged)
 	default:
+		if p.merged != nil {
+			p.trimMerged()
+			if len(p.merged.members) == 0 {
+				// Every client hung up, a moment before it ended p.
+				res = c.denied(p, audit.CauseCancelled)
+				break
+			}
+		}
 		prompts := make([]Prompt, len(p.parts))
 		for i := range p.parts {
 			prompts[i] = p.partPrompt(now, i)
@@ -602,6 +644,9 @@ func (c *Core) beforeAsk(ctx context.Context, p *pending) ([]Prompt, *Result) {
 func (c *Core) afterAsk(ctx context.Context, p *pending, prompts []Prompt, shown []Shown, errs []error) *Result {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if p.merged != nil {
+		close(p.merged.sent)
+	}
 	var err error
 	for i, pt := range p.parts {
 		if errs[i] != nil {
@@ -759,13 +804,19 @@ func (c *Core) answer(a Answer) error {
 		return ErrExpired
 	}
 	tap := partTap{userID: a.UserID, answer: a.Action, at: now}
+	asked := a // with the button that was tapped
 	switch a.Action {
 	case audit.AnswerApproveOnce:
 		if !pt.once {
 			return ErrNotAllowed
 		}
+	case AnswerConfirm:
+		if !pt.once || !p.strong() {
+			return ErrNotAllowed
+		}
+		a.Action, tap.answer = audit.AnswerApproveOnce, audit.AnswerApproveOnce
 	case audit.AnswerApproveWindow:
-		if pt.windowMinutes < 1 {
+		if pt.windowMinutes < 1 || p.strong() {
 			return ErrNotAllowed
 		}
 		tap.windowMinutes = pt.windowMinutes
@@ -790,6 +841,9 @@ func (c *Core) answer(a Answer) error {
 				d.All = pt.approvedBy()
 			}
 			return p.partError(i, d)
+		}
+		if p.strong() && !pt.confirmed(asked, now) {
+			return ErrConfirm
 		}
 		c.decisions++
 		tap.seq = c.decisions
@@ -889,7 +943,8 @@ func (c *Core) shownIn(chat, id int64) int64 {
 func (c *Core) end(ctx context.Context, p *pending, pt *part, res *Result) {
 	prompt := pt.prompt
 	by := func(id int64) int64 { return c.shownOn(pt, id) }
-	e := Ending{Answer: res.Answer, WindowMinutes: res.WindowMinutes, Cause: res.Cause, At: res.at, By: by(res.UserID)}
+	e := Ending{Answer: res.Answer, WindowMinutes: res.WindowMinutes, Cause: res.Cause, At: res.at, By: by(res.UserID),
+		Gone: p.gone}
 	if len(p.parts) > 1 {
 		parts := slices.Clone(res.parts)
 		for j := range parts {
@@ -1030,6 +1085,13 @@ func (c *Core) newResult(p *pending) *Result {
 	var counted [][]partTap
 	var needs []int
 	var chats []int64
+	var firsts [][]firstTap
+	if p.strong() {
+		s.Strong = p.strongNames()
+		for _, pt := range p.parts {
+			firsts = append(firsts, slices.Clone(pt.first))
+		}
+	}
 	for _, pt := range p.parts {
 		var taps []partTap
 		if pt.need > 1 {
@@ -1057,6 +1119,7 @@ func (c *Core) newResult(p *pending) *Result {
 		parts:       p.partInfos(),
 		partSecrets: p.allPartSecrets(),
 		counted:     counted,
+		firstTaps:   firsts,
 		needs:       needs,
 		chats:       chats,
 		core:        c,
@@ -1097,5 +1160,8 @@ func (c *Core) ended(ctx context.Context, p *pending) *Result {
 func (c *Core) finish(p *pending, res *Result) *Result {
 	p.state = stateDone
 	p.result = res
+	if p.merged != nil {
+		c.finishMembers(p, res)
+	}
 	return res
 }

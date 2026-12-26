@@ -181,6 +181,12 @@ func (c *Core) UseStanding(r StandingRequest) *Result {
 	case cur == nil:
 		return deny(old, audit.AlarmOldToken, true)
 	}
+	if p.strong() {
+		// Such as SECTION/KEY of a strong project, whose [secret.*] entry
+		// has a grant: no use, and the grant and its token stay. A token
+		// that left its machine gave its alarm above.
+		return c.denied(p, audit.CauseNotAllowed)
+	}
 	g := cur
 	if g.next != nil {
 		// g was renewed: its token now belongs to the renewal, which this

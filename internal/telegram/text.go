@@ -124,7 +124,7 @@ func isBase64URL(c byte) bool {
 	return 'A' <= c && c <= 'Z' || 'a' <= c && c <= 'z' || '0' <= c && c <= '9' || c == '-' || c == '_'
 }
 
-// parseData reads button data strictly: "o:", "w:", "d:", "r:" or "n:", and a
+// parseData reads button data strictly: "o:", "w:", "y:", "d:", "r:" or "n:", and a
 // request ID. Anything else is not valid.
 func parseData(data string) (audit.Answer, string, bool) {
 	if len(data) != dataLen {
@@ -136,6 +136,8 @@ func parseData(data string) (audit.Answer, string, bool) {
 		action = audit.AnswerApproveOnce
 	case dataWindow:
 		action = audit.AnswerApproveWindow
+	case dataConfirm:
+		action = approval.AnswerConfirm
 	case dataDeny:
 		action = audit.AnswerDeny
 	case dataRevoke:
@@ -282,6 +284,9 @@ func checkPromptBody(p approval.Prompt, notice bool) error {
 	if p.Kind != audit.KindStanding && len(p.Windows) != 0 {
 		return bad("windows outside a standing grant")
 	}
+	if p.Kind != audit.KindSSHLogin && len(p.Merged) != 0 {
+		return bad("more than one login outside an SSH login")
+	}
 	if p.Access != "" && (!namePattern.MatchString(p.Access) || (p.Key == "" && p.Login == nil)) {
 		return bad("the access block")
 	}
@@ -293,6 +298,9 @@ func checkPromptBody(p approval.Prompt, notice bool) error {
 		return bad("a standing use outside a secrets or SSH login request")
 	}
 	if err := checkLoginPrompt(p, notice); err != nil {
+		return err
+	}
+	if err := checkStrong(p, notice); err != nil {
 		return err
 	}
 	if err := checkParts(p, notice); err != nil {
@@ -313,6 +321,9 @@ func checkPromptBody(p approval.Prompt, notice bool) error {
 			return bad("the fields of a secrets request")
 		}
 	case audit.KindSSHLogin:
+		if len(p.Merged) != 0 {
+			return checkMerged(p, notice)
+		}
 		if len(p.Secrets) != 0 || !namePattern.MatchString(p.Key) || len(p.Hosts) != 1 || !allNames(p.Hosts) ||
 			!hostKeyPattern.MatchString(p.HostKey) || !remoteUserPattern.MatchString(p.RemoteUser) || !p.GrantEnds.IsZero() {
 			return bad("the fields of an SSH login")
@@ -438,6 +449,9 @@ func title(p approval.Prompt, notice bool) string {
 	switch p.Kind {
 	case audit.KindSSHLogin:
 		icon, name = "🔐", "SSH login"
+		if n := len(p.Merged); n > 0 {
+			name = strconv.Itoa(n) + " SSH logins"
+		}
 	case audit.KindSSHGrant:
 		icon, name = "🔐", "SSH grant"
 	case audit.KindPreapprove:
@@ -495,7 +509,7 @@ func claimedOf(p approval.Prompt) claimedValues {
 // to c.
 func body(p approval.Prompt, notice bool, cv claimedValues, c caps) *text {
 	t := &text{}
-	t.write(title(p, notice))
+	t.write(strongLines(p) + title(p, notice))
 	if notice {
 		if p.Kind == audit.KindPreapprove {
 			t.write("\nnot used: grant " + p.GrantID + " ended with " + strconv.Itoa(p.UsesLeft) + " of " +
@@ -556,6 +570,10 @@ func body(p approval.Prompt, notice bool, cv claimedValues, c caps) *text {
 		verified("secrets", strings.Join(p.Secrets, ", "))
 	case audit.KindSSHLogin:
 		verified("key", p.Key)
+		if len(p.Merged) > 0 {
+			writeMerged(t, p.Merged)
+			return t
+		}
 		verified("host", p.Hosts[0]+" (host key "+shortHostKey(p.HostKey)+")")
 		verified("remote user", p.RemoteUser)
 	case audit.KindSSHGrant:
@@ -746,6 +764,9 @@ func fitBody(p approval.Prompt, notice bool, limit int) (*text, error) {
 // "Approve N min" if p allows it ("Approve" for an SSH grant, whose grants
 // end at a fixed time), and always "Deny".
 func keyboard(p approval.Prompt) inlineKeyboard {
+	if len(p.Merged) > 0 {
+		return mergedKeyboard(p)
+	}
 	var row []inlineButton
 	if p.Once {
 		label := "Approve once"
@@ -843,7 +864,7 @@ func endingText(p approval.Prompt, e approval.Ending) *text {
 // endingTextBy is endingText with who answered (by) and who revoked
 // (endedBy): "you", or the name of another approver.
 func endingTextBy(p approval.Prompt, e approval.Ending, by, endedBy, extra string) *text {
-	result := "\n" + resultLineBy(p, e, by, endedBy) + extra
+	result := "\n" + resultLineBy(p, e, by, endedBy) + goneLine(e) + extra
 	t := &text{}
 	if checkPromptBody(p, false) == nil {
 		fitted, err := fitBody(p, false, min(bodyLimit(p), maxTextUnits-utf16Len(result)))

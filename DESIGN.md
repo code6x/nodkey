@@ -1192,7 +1192,9 @@ Not masked, for example:
   core checks the user, the message, the request, the time and the
   button again. A tap that fails a check changes nothing: the request
   still waits, or it had already ended.
-- The broker never edits a message while its request waits. With the bot
+- The broker never edits a message while its request waits, except once:
+  after the first tap on a request for a strong key it changes the
+  buttons (section 8, "Strong keys"). With the bot
   token, someone else can: for example, they can make the message show a
   harmless secret name and keep the buttons, or swap the labels of the
   buttons. So an Approve never counts when Telegram says that its message
@@ -1696,7 +1698,8 @@ not to private chats.
   "👍 approved once by Cem at 12:00:00", never "by you": everyone in the
   group reads it. It loses its buttons. A late tap is a normal late
   tap; the second tap of the person who decided gets the popup "Your tap
-  already counted." The message is never edited while the request waits.
+  already counted." The message is never edited while the request waits,
+  except for the second tap of a strong key (section 8, "Strong keys").
 - **The message names whose taps count:** the line `✅ approvers: Bea or
   Cem; only their taps count` (or "any approver"). In a request in parts,
   the line of a part in a group says so: `✅ part 2: github-token (access
@@ -1788,8 +1791,8 @@ approvers** of the block.
   grant longer than an earlier one chose. A Deny of the same secret by
   another request after the first tap stops the grant, as for a request
   in parts.
-- **The messages.** A message is never edited while its request waits
-  (section 7). So the buttons stay on every message of the part until
+- **The messages.** A tap that counts does not edit the message while its
+  request waits (section 7). So the buttons stay on every message of the part until
   the request ends, and the message says from the start what is needed:
   `✅ needs: 2 approvals, each by another of Ana, Bea, Cem; one Deny
   denies`. A tap that counts gets the popup "Approved 1 of 2. Waits for
@@ -1831,6 +1834,73 @@ approvers** of the block.
   `[telegram] user_ids` or `approvers` leave fewer approvers than N is
   refused, as any config error is. `nodkey broker config-diff` marks a
   lower N with ⚠: one account can then do more.
+
+### Merged SSH logins
+
+*(Built: `internal/approval/merge.go`, `internal/telegram/merged.go`.)*
+A program that logs in to five hosts at once sends five messages. With
+`merge_ssh_logins = true` in `[telegram]`, such logins share one message.
+The default is `false`: then nothing waits, and each request has its own
+message.
+
+```
+🔐 2 SSH logins · request k3f9
+✅ machine: laptop
+✅ key: deploy
+
+1. request m2x2
+✅ host: web-1 (host key SHA256:abcd…)
+✅ remote user: deploy
+— claimed by the agent —
+command: uptime
+
+2. request m2x3
+✅ host: web-2 (host key SHA256:efgh…)
+✅ remote user: deploy
+— claimed by the agent —
+command: uptime
+
+expires 12:01:30 (89 s)
+[ Approve all 2 once ] [ Approve all 2 for 15 min ] [ Deny all 2 ]
+```
+
+- **What may share a message:** SSH logins of one client with one key
+  that need a tap, and that arrive within 1 second of the first of them.
+  At most 5; the list is closed as soon as it has 5. Never a login with a
+  strong key (section 8, "Strong keys"), and never a request of another
+  kind.
+- **The list is closed before the message goes out.** From then on nothing
+  joins it, also while it waits in the queue. A later login makes a new
+  message. The broker never edits the list. A login whose client hung up
+  before the message is made is not in it.
+- **Nothing is cut.** A login whose claimed command or reason is longer
+  than 150 UTF-16 units has a message of its own. So the longest list fits
+  in one Telegram message with all its lines.
+- **One tap is for the lines on the phone, no more.** The message has an ID
+  of its own in its buttons (section 7, "How an answer is bound to one
+  request"), and the buttons say how many logins they are for. Each login
+  is still a request of its own: its host key, user and data were checked
+  before it joined, it gets its own signature, and "Approve all N for 15
+  min" makes one grant for each host key and user in the list, as N
+  messages would. Deny denies all of them, and has the effects of a Deny
+  of one (section 8).
+- **A login that has ended gets nothing.** When a client hangs up while the
+  message waits, a later approval does not count for its login, and the
+  message then says `not approved, it had ended before: request m2x3`.
+  When every client hung up, the message says that it was cancelled.
+- **Limits.** The message counts as one in the limits of section 8. So a
+  client can ask for up to 5 times as many logins in a minute as without
+  the key, each of them on the phone.
+- **A pause** (section 8, "The pause") denies every login of the list, also
+  while the list is still open.
+- **Audit.** Each login has its own `request` entry, with the text of the
+  whole message, and its own `decision` and `signed` entries. The buttons
+  carry an ID of the message, which is not in these entries; the
+  `message_id` of the `decision` entries links the logins of one message.
+- A login alone in its list has a message as without the key, 1 second
+  later.
+- **Telegram only.** A message of ntfy has less room, so a full list does
+  not fit there. `[ntfy]` has no such key.
 
 ### ntfy details
 
@@ -2071,7 +2141,8 @@ access = ["laptop", "desktop-nightly"]
 - At most 5 messages waiting for an answer, and at most 6 new messages in
   any 60 seconds. A message counts as waiting from just before it is sent
   until its request ends. A message that could not be sent still counts
-  toward the 6.
+  toward the 6. A message for more than one SSH login (section 7, "Merged
+  SSH logins") counts as one.
 - Other requests wait in a queue of up to 10, without a message, until
   both limits allow a new message. The oldest request leaves first. A
   request leaves the queue only if at least 30 seconds of its time are
@@ -2112,6 +2183,104 @@ access = ["laptop", "desktop-nightly"]
   the 6 of its client, so a client cannot try again and again within the
   minute. A notice about the version of a client (section 7) counts
   toward neither of these limits.
+
+### Strong keys
+
+Some keys can do more harm than others: a token that can change access for
+a whole account, or a key that opens every host. The request for such a
+key looks like any other one, so a person in a hurry may approve it by
+habit. The key `strong` marks it, with a text that says what the key can
+do:
+
+```toml
+[secret.cloud-admin]
+store = "main"
+id = "00000000-0000-0000-0000-000000000000"
+clients = ["laptop"]
+ask = "always"
+strong = "Can change access for the whole account"
+```
+
+- **Where.** `strong` goes where `ask` goes: `[secret.*]`, `[key.*]`,
+  `[project.*]`, `[logins.*]`, `[[logins.*.items]]` and `[access.*]`. It
+  may also stand in a section with `access = [...]`: the text of the
+  section then replaces the text of its blocks. When only one block of a
+  section has `strong`, the other blocks of that section get its text too:
+  the key is as strong for each client. The text has 1 to 100
+  characters, on one line.
+- **The warning.** The message starts with the text, before its title:
+  `🔴 STRONG KEY: Can change access for the whole account`. The text comes
+  only from the broker's config. A client cannot set, change or hide it:
+  its words are below, after "claimed by the agent", each on a line that
+  starts with a name such as `reason:`, with no line breaks and cut to
+  their limits. An agent can write the same emoji and words there, but
+  never above or before the warning.
+- **Two taps.** The first tap on **Approve once** releases nothing. It
+  changes the buttons to **Yes, I expect this** and **Deny**, and the
+  phone says "This tap approves nothing yet." Only a tap on **Yes, I expect
+  this**, by the same person, approves. It counts only when it reaches the
+  broker 1 second or more after the answer to the first tap, and after the
+  new buttons. So a fast double
+  tap is one decision, also when the new buttons come late. The timeout of the
+  request covers both taps: with no second tap, the request is denied.
+- **Nothing ahead of time.** `strong` needs `ask = "always"`, and refuses
+  `preapprove` and `standing`: the config does not load with both. So a
+  strong key has no window, no scheduled grant and no standing grant, and
+  the broker refuses `nodkey ssh-grant` for it.
+- **Several secrets in one request.** One strong secret makes the whole
+  request strong: all of it needs two taps, no part of it gets a window,
+  and the warning names the strong ones:
+  `🔴 STRONG KEY (cloud-admin): ...`. Two texts give two lines. A secret of
+  a project has the same text there as in the line `secrets:`, with the end
+  of its ID. A request with so many long texts that they do not fit in one
+  message is denied: ask for fewer secrets at once.
+- **More than one approver.** Each approver who must approve taps twice,
+  in each part of the request (section 7, "Approvers of a block", "N of M
+  approvals"). Each has their own first tap. In a private chat the buttons
+  change only for the person who tapped. In a group chat they change for
+  all: a tap on **Yes, I expect this** by another approver is then that
+  person's first tap, and the phone says so.
+- **The same secret by another name.** A second `[secret.*]` section with
+  the same item, also with another `field` of it, gets the warning too.
+  So does the rule of that item in a `[logins.*]` section. When such a rule
+  does not go with `strong`, the config does not load, and the error names
+  both. The broker does not ask the store at start which secrets are in a
+  project or a collection, so it learns two cases only at the request:
+  - A login that a `[logins.*]` section finds in its collection, and that
+    is a strong `[secret.*]` too, is asked as a strong key: `ask =
+    "always"`, two taps, no grant.
+  - So is `SECTION/KEY` of a strong project, when that secret has a
+    `[secret.*]` section of its own with a looser rule. A grant of that
+    `[secret.*]` section gives nothing to a request through the project.
+
+  **One case remains:** such a `[secret.*]` section, asked for by its own
+  name, does not get the warning of the `[project.*]` or `[logins.*]`
+  section that contains its item, and its rule and grants stay as they
+  are. Set `strong` on both. An item that the config lists in
+  `[[logins.*.items]]` is known at the start, so it does get it.
+- **The edit.** To change the buttons, the broker edits the message once
+  (`editMessageReplyMarkup`). It keeps what Telegram answers: the text
+  with its formatting (a spoiler can hide a warning), the buttons and the
+  `edit_date`. A later Approve counts only when the message in the tap has
+  the same text and formatting, the same buttons and the same
+  `edit_date`. Anything else is a change by someone else (section 7, "How
+  an answer is bound to one request"). When the edit fails, the message
+  keeps its buttons, and the next tap on Approve tries again.
+- **ntfy** has no second tap: a config with `[ntfy]` and `strong` does
+  not load.
+- **Audit.** Each entry about the request names the strong keys in
+  `strong`. The first tap of each person has a `first_tap` entry (section
+  9), also when the request is then denied or expires. The second tap is
+  the `decision` or the `approval` entry.
+- **Reload.** `strong` is part of the rule. A reload that adds, changes
+  or removes it denies the requests that wait (cause `config_changed`),
+  and ends the grants of a secret or key whose rule it changes. For a
+  logins row, such a reload is refused: it needs a restart. So does a
+  change of `strong` on a `[secret.*]` of a `bw` store, when the config has
+  `[logins.*]` sections: these can hold the same item. `nodkey broker
+  config-diff` shows the old and the new text, and marks a changed or
+  removed one with `⚠`, also for a login that was strong only through such
+  a `[secret.*]` section.
 
 ### The grant core
 
@@ -2771,7 +2940,7 @@ THREAT-MODEL.md.
   written and without its newline, in hex. The first entry has 64 zeros.
 - A line is at most 64 KiB. The broker refuses a longer entry, so the
   request is denied.
-- Events: `broker_started`, `config_reloaded`, `request`, `approval`, `decision`, `grant_used`,
+- Events: `broker_started`, `config_reloaded`, `request`, `first_tap`, `approval`, `decision`, `grant_used`,
   `grant_started`, `grant_ended`, `grant_alarm`, `secret_sent`, `signed`, `denied`, `foreign_tap`, `error`,
   `log_recovered`, `grants_reset`, `requests_paused`, `requests_resumed`,
   `broker_stopped`. Each event about a request holds the
@@ -2856,6 +3025,7 @@ The fields of each event, after `seq`, `time`, `event` and `prev`:
 | `config_reloaded` | `config_sha256`: the SHA-256 of the new config file, in hex; `grants_ended`: how many grants the reload ended, of every kind (section 14, "Reload") |
 | `request` | the request fields; `message`: the exact text the approver saw, if a message was sent |
 | `decision` | the request fields; `user_id`: the Telegram user that answered, or 0 with ntfy; `message_id`: the message of the request (for a request in parts, only in the entry of part 1). A rebuilt grant uses it for its Revoke button (section 8, "Revoke on the phone"). It is text, as the approver names the message (for Telegram the chat and the message number, `CHAT:NUMBER`), not the number of `foreign_tap`; `channel`: only with ntfy, `ntfy:` and the answer topic, such as `ntfy:nodkey-answers`; `answer`: `approve_once`, `approve_window`, `deny` or `renew`; `window_minutes` for `approve_window`; `chat_id`: only for an answer in a group chat of a block (section 7, "A group chat for a block"), the ID of that supergroup; `token_hash`: for an approved standing request (`approve_once`), the hash of its first token (in the entry of each part, for a request in parts); a `renew` has none, because the new grant keeps the token of the grant in `renew_of`; `scope_sha256`: on the `approve_once` of a `preapprove` or `standing` request and on a `renew`, the digest of what the names of the grant mean (section 8, "Grants after a restart"); not for a login pre-approval; for `renew`, the fields of the new standing grant (a new `request_id` and `grant_id`, `not_before` the time of the tap) and `renew_of`, the ID of the grant it renews. For a request in parts (section 7, "Approvers of a block"): one entry for each part that was approved, and one for the Deny that decided it, each with `part` (from 1) and `parts` (the number of parts), and the secrets and `access` of its part only; the approvals of the parts are written also when the request then expired or ended in another way. For an approval of a request or a part that needs more than one approval (section 7, "N of M approvals"): `required_approvals`, the N, and `approved_by`, the user ID of every approver who approved, in order; `user_id` is the last of them, and `answer` and `window_minutes` are what all of them give |
+| `first_tap` | Telegram only. The first of the two taps of one approver on a request for a strong key (section 8, "Strong keys"). It approves nothing: the second tap is the `decision` or the `approval` entry. The request fields, with `strong`: the names of the strong secrets, the key or the logins section (every entry about the whole request has it; a `decision` or `approval` entry of one part has only the strong names of that part, or none), `user_id`, `chat_id` for a group chat, `tapped_at`: when the tap came (UTC), and `part` and `parts` for a request in parts. The entries come after the `request` entry, once the request has ended, also when it was denied or expired |
 | `approval` | Telegram only. One approval that counted on a request, or a part of one, that needs taps by more than one approver (section 7, "N of M approvals"), or one Renew tap of a standing grant that needs them: the request fields (for a Renew, those of the grant), `user_id`, `chat_id` for a group chat, `answer` (`approve_once`, `approve_window` or `renew`), `window_minutes`, `renew_of` for a Renew, `approval`: the number of this approval, from 1, `required_approvals`: N, and `part` and `parts` for a request in parts. The entries of a request come after its `request` entry and before its `decision`, also when it then expired or was denied. A Renew tap counts only once its entry is on disk |
 | `grant_used` | the request fields; `via`: `grant`, `never_rule`, `scheduled` or `standing` (then `grant_id` is in the request fields); for `standing` also `new_token_hash` |
 | `grant_started` | the request fields of the `preapprove` or `standing` request, with its `grant_id`: its grant started. Not for a login pre-approval |
@@ -2863,7 +3033,7 @@ The fields of each event, after `seq`, `time`, `event` and `prev`:
 | `grant_alarm` | the request fields; `grant_id` (none for an unknown token); `cause`: `old_token`, `over_uses`, `outside_window`, `unknown_token` or `missed_window` |
 | `secret_sent`, `signed` | the request fields; `grant_id` for a use of a scheduled or standing grant of `nodkey preapprove` |
 | `denied` | the request fields; `cause`: `approver`, `expired`, `cancelled`, `not_allowed`, `limit`, `error`, `no_tap` (a website login with the no-tap header that nothing covered, section 21.10), or `config_changed` (a reload changed the approvers of a row of the request while it waited, section 14 "Reload"), or `paused` (section 8, "The pause") |
-| `foreign_tap` | Telegram only. `user_id`, `chat_id`, `message_id`, `data`: the button data, at most 64 bytes, and `cause`: why it did not count (section 7). Causes `bot` and `forwarded_message`: a tap from a bot, or on a forwarded message (section 7, "A group chat for a block"). For a tap that the core refused on one part of a request (cause `not_approver`: an approver of the broker but not of the part's rows; or `not_allowed`: a second Approve on a part that is approved): `client`, `access` (the blocks of the part, joined with `,`) and `part` (from 1, or none for a request in one part). An entry with cause `edited_message` can belong to a Deny that counted: its `data` is `d:` and the request ID, and that request has a `decision` entry with `deny` |
+| `foreign_tap` | Telegram only. `user_id`, `chat_id`, `message_id`, `data`: the button data, at most 64 bytes, and `cause`: why it did not count (section 7). Causes `bot` and `forwarded_message`: a tap from a bot, or on a forwarded message (section 7, "A group chat for a block"). For a tap that the core refused on one part of a request (cause `not_approver`: an approver of the broker but not of the part's rows; or `not_allowed`: a second Approve on a part that is approved): `client`, `access` (the blocks of the part, joined with `,`) and `part` (from 1, or none for a request in one part). An entry with cause `edited_message` can belong to a Deny that counted: its `data` is `d:` and the request ID, and that request has a `decision` entry with `deny`. With `merge_ssh_logins`, that ID belongs to the message, not to one login: find the logins by `message_id` |
 | `error` | the request fields, if the failure is about one request; `code`: `store_failed`, `sign_failed`, `approver_failed` or `poll_conflict`; `user_id` with `approver_failed` when the message of the request did not reach one approver of `user_ids`, while it reached another (section 7, "More than one approver") |
 | `log_recovered` | `torn_length` and `torn_sha256`: the length and the SHA-256 of the torn line |
 
@@ -2888,7 +3058,8 @@ stop in order. A crash, a kill or a power cut leaves no
 `broker_stopped`. A start that fails writes neither.
 
 For each request, the broker writes its entries in this order. First
-`request`. Then the `approval` entries of a request that needs more
+`request`. Then the `first_tap` entries of a request for a strong key,
+and the `approval` entries of a request that needs more
 than one approval, if any. Then one of these: `decision` (and `denied` with cause
 `approver` after a Deny); `grant_used`; or `denied` (with an `error` entry
 before it when the cause is `error`). After an approval, `secret_sent` or
@@ -3752,6 +3923,8 @@ user_id = 123456789                 # the approver
 notice_chat_id = 123456789          # optional; default: the approver's chat; required with user_ids of two or more
 timeout = "120s"                    # secrets
 ssh_timeout = "90s"                 # SSH signatures
+# merge_ssh_logins = true           # optional; default false: logins with one key that arrive together
+                                    # share one message (section 7, "Merged SSH logins")
 
 # Or, in place of [telegram] (never both):
 # [ntfy]
@@ -3826,6 +3999,12 @@ ask = "window"
 window = "15m"
 preapprove = true                   # optional; default false: `nodkey preapprove` may ask for it
 standing = true                     # optional; default false: standing grants (only `always`, `window`)
+
+[access.laptop-admin]
+clients = ["laptop"]
+ask = "always"                      # needed with strong
+strong = "Can change access for the whole account" # optional, [telegram] only: the first line of each request;
+                                    # each approver taps twice (section 8, "Strong keys")
 
 [access.laptop-otp]
 clients = ["laptop"]
@@ -4611,8 +4790,8 @@ added, removed or changed, and for each (client, logins item) row. One
 change of a block can change many rows; each gets its line. A new row,
 a looser `ask`, a longer `window`, `preapprove` or `standing` turned on,
 wider `hours`, a higher or no `max_per_day`, `notify` turned off, other
-`approvers`, a new or other request chat, and a lower
-`required_approvals` are marked with `⚠`. A row that goes to `never` gets its own line, such as
+`approvers`, a new or other request chat, a lower
+`required_approvals`, and a `strong` that changed or went are marked with `⚠`. A row that goes to `never` gets its own line, such as
 `⚠ secret "crm-read": client "desktop" gets it with NO tap (access
 "desktop-nightly")`, followed for a new row by `notify`, `max_per_day`
 and `hours`; a row that changes to `never` also gets the line of the

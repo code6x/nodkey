@@ -21,18 +21,18 @@ func (c *Core) Pause(user int64) (requests, grants int) {
 	// goes to a request in a queue.
 	for _, cs := range c.clients {
 		for _, q := range cs.queue {
+			requests += q.count()
 			c.finish(q, c.denied(q, audit.CausePaused))
 			close(q.ready)
-			requests++
 		}
 		cs.queue = nil
 	}
 	for id, p := range c.waiting {
 		delete(c.waiting, id)
 		c.client(p.client).releaseN(p.places())
+		requests += p.count()
 		c.finish(p, c.denied(p, audit.CausePaused))
 		close(p.done)
-		requests++
 	}
 	for _, p := range c.ids {
 		// Being checked, or its messages are being sent: Decide looks at
@@ -41,8 +41,16 @@ func (c *Core) Pause(user int64) (requests, grants int) {
 		if p.stopAsk != nil {
 			p.stopAsk() // no message goes out from now on
 		}
-		if p.state == stateAsking {
-			requests++
+		switch p.state {
+		case stateAsking:
+			requests += p.count()
+		case stateMerging:
+			// Its list is still open: nothing may join it any more, and its
+			// logins do not wait for the end of MergeWait.
+			c.closeMerge(p)
+			requests += p.count()
+			c.finish(p, c.denied(p, audit.CausePaused))
+			p.merged.cancel()
 		}
 	}
 	for _, g := range c.grants {

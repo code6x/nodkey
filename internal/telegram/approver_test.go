@@ -268,10 +268,10 @@ func TestRememberIsBounded(t *testing.T) {
 	e := newEnv(t)
 	kb := keyboard(secretsPrompt()).InlineKeyboard
 	waiting := messageID(approverID, 1)
-	e.a.remember(waiting, kb) // the oldest, and its request still waits
+	e.a.remember(waiting, kb, "the text") // the oldest, and its request still waits
 	for i := 2; i <= maxRemembered+10; i++ {
 		m := messageID(approverID, int64(i))
-		e.a.remember(m, kb)
+		e.a.remember(m, kb, "the text")
 		e.a.setFinal(m, "final")
 	}
 	if sent, known := e.a.lookup(waiting); !known || !slices.Equal(sent.keyboard[0], kb[0]) || sent.final != "" {
@@ -289,7 +289,7 @@ func TestRememberIsBounded(t *testing.T) {
 	// When no request has ended, the oldest message goes.
 	e = newEnv(t)
 	for i := 1; i <= maxRemembered+1; i++ {
-		e.a.remember(messageID(approverID, int64(i)), kb)
+		e.a.remember(messageID(approverID, int64(i)), kb, "the text")
 	}
 	if _, known := e.a.lookup(messageID(approverID, 1)); known || len(e.a.sent) != maxRemembered {
 		t.Errorf("the oldest message is still known, or %d are kept", len(e.a.sent))

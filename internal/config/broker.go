@@ -92,6 +92,9 @@ type Telegram struct {
 	List       *ApproverList
 	Timeout    time.Duration // how long a request for secrets waits; default 120s
 	SSHTimeout time.Duration // how long an SSH request waits; default 90s
+	// MergeSSHLogins lets SSH logins of one client with one key that arrive
+	// together share one message; default false.
+	MergeSSHLogins bool
 }
 
 // ApproverList is the approvers of [telegram] user_ids, and their names.
@@ -106,6 +109,10 @@ type ApproverList struct {
 	// chooses that.
 	Names map[int64]string
 }
+
+// MaxMergedLogins is the most SSH logins in one message
+// (merge_ssh_logins).
+const MaxMergedLogins = 5
 
 // MaxApprovers is the most user IDs in [telegram] user_ids.
 const MaxApprovers = 10
@@ -364,6 +371,7 @@ type (
 		NoticeChatID *int64    `toml:"notice_chat_id"`
 		Timeout      *string   `toml:"timeout"`
 		SSHTimeout   *string   `toml:"ssh_timeout"`
+		MergeSSH     bool      `toml:"merge_ssh_logins"`
 	}
 	ntfySection struct {
 		Server       string  `toml:"server"`
@@ -585,6 +593,9 @@ func newBroker(f *brokerFile, filesDir string) (*Broker, error) {
 	if err := b.addKeys(f.Key); err != nil {
 		return nil, err
 	}
+	if err := b.spreadStrong(); err != nil {
+		return nil, err
+	}
 	return b, nil
 }
 
@@ -678,6 +689,7 @@ func parseTelegram(s *telegramSection) (Telegram, error) {
 	if t.Timeout, t.SSHTimeout, err = parseTimeouts(sec, s.Timeout, s.SSHTimeout); err != nil {
 		return Telegram{}, err
 	}
+	t.MergeSSHLogins = s.MergeSSH
 	return t, nil
 }
 

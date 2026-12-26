@@ -263,7 +263,7 @@ func TestDenyOnChangedMessageIsAlwaysReported(t *testing.T) {
 	e := newEnv(t)
 	e.a.now = (&fakeNow{t: noon}).now // both taps come in one minute
 	p := secretsPrompt()
-	e.a.remember(messageID(approverID, 70), keyboard(p).InlineKeyboard)
+	e.a.remember(messageID(approverID, 70), keyboard(p).InlineKeyboard, "the text")
 	core := &stubCore{}
 	e.run(t, core.answer)
 	s := goodTap(70, dataDeny+p.RequestID)

@@ -161,3 +161,31 @@ func TestPauseStopsSending(t *testing.T) {
 		}
 	})
 }
+
+// TestPauseStopsSendingMerged: the same for a message of merged SSH logins.
+// The pause counts and denies each of them.
+func TestPauseStopsSendingMerged(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cfg, hosts := testConfig(t)
+		mergeOn(cfg)
+		clock, a := approvaltest.NewClock(noon), blockingAsk{approvaltest.NewApprover(approverID)}
+		core, err := approval.New(cfg, a, approval.Options{Clock: clock})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := &env{t: t, core: core, clock: clock, fake: a.Approver, hosts: hosts}
+		ctx, cancel := context.WithCancel(context.Background())
+		ran := make(chan error, 1)
+		go func() { ran <- core.Run(ctx) }()
+		defer func() { cancel(); <-ran }()
+		one, two := e.decide(login(hosts.web1, "")), e.decide(login(hosts.web2, ""))
+		synctest.Wait()
+		clock.Advance(approval.MergeWait)
+		mustWait(t, one)
+		if n, _ := core.Pause(approverID); n != 2 {
+			t.Errorf("Pause denied %d requests, want 2", n)
+		}
+		checkDenied(t, mustResult(t, one), audit.CausePaused)
+		checkDenied(t, mustResult(t, two), audit.CausePaused)
+	})
+}

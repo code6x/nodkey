@@ -248,6 +248,8 @@ func eventName(ev audit.Event) string {
 		return "request"
 	case audit.Decision:
 		return "decision:" + string(e.Answer)
+	case audit.FirstTap:
+		return "first_tap"
 	case audit.GrantUsed:
 		return "grant_used:" + string(e.Via)
 	case audit.GrantStarted:

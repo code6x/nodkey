@@ -204,7 +204,8 @@ another message ID, so its buttons do not count. (A forwarded copy has
 no buttons at all: the manual test of issue #17 showed this on
 2026-10-15.) An Approve on a message that was edited, or
 whose buttons are not the ones the broker sent, never counts, because
-the broker never edits a message while its request waits (T6). A Deny
+the broker never edits a message while its request waits (T6), except
+for the second tap on a strong key, and it knows that edit (T61). A Deny
 there still counts: a Deny is safe whatever the message shows. A second
 tap does not change the result that a message shows, and after a
 restart, the broker only removes the buttons of an old message and keeps
@@ -310,8 +311,9 @@ the polling, so a slow disk does not stop the answers; it drops more
 than 64 waiting entries, and logs how many. An attacker can also edit a message that
 waits for an answer, to show other names, or swap the labels of its
 buttons, so that the person approves without knowing it. The broker
-never edits a waiting message, so it refuses every Approve on an edited
-message or on one with other buttons, writes it with cause
+edits a waiting message only for the second tap on a strong key (T61), so
+it refuses every Approve on a message with any other edit
+or with other buttons, writes it with cause
 `edited_message`, and sends an alert, at most one in 10 minutes. A Deny
 on such a message still counts, if it is the Deny button that the broker
 sent there: a Deny is safe whatever the message shows, so the pause and
@@ -2599,6 +2601,54 @@ keeps, and an open SSH session goes on: change the secret, and end the
 session on its host. A config with another `audit_log`, and a nodkey from
 before the pause, do not see the file.
 
+**T61. The person approves a very strong key by habit.**
+A request for a token that can change a whole account looks like the
+request for a small one. The owner marks such a key with `strong` in the
+broker's config (DESIGN.md section 8, "Strong keys").
+What it stops:
+- **A tap by habit, by mistake, or a double tap.** The first line of the
+  message says what the key can do. One tap releases nothing: the person
+  must tap another button, at least 1 second after it came. With no second tap the
+  request is denied.
+- **A client that plays the warning down.** The text comes only from the
+  config. The words of the client come after it, below "claimed by the
+  agent", with no line breaks and cut to their limits, so they cannot
+  push it away or stand before it.
+- **Access without a tap.** A strong key has no window, no scheduled and no
+  standing grant. A config that sets both does not load.
+- **A way around, by another name.** Another section of the config for the
+  same item gets the warning too, or the config does not load. What the
+  broker learns only at the request, a login in a collection or a secret
+  of a strong project that has its own section, is asked as a strong key,
+  and no grant covers it.
+- **An edit between the taps.** With the bot token, someone could change
+  the text or the labels while the person reads. The broker compares each
+  later tap with what Telegram answered to its own edit: the text
+  with its formatting, the buttons and the `edit_date`. An Approve on anything else does not count,
+  and the alert of T6 goes out.
+What it does not stop:
+- A person who does not read taps twice. The warning helps only when few
+  keys have it.
+- The agent can still write a false reason, also with the same emoji. It
+  stands below the warning, after `reason:`.
+- After the second tap, the command has the value, as with any secret
+  (section 5).
+- An approver's stolen Telegram account can tap twice as well. Use
+  `required_approvals` against that.
+- A key that the owner did not mark. Also, a `[secret.*]` section whose
+  item is in a strong `[project.*]` or `[logins.*]` collection, and is not
+  listed in `[[logins.*.items]]`, gets no
+  warning when a client asks for it by its own name, and its own window
+  or grants still work: the broker does not know that they are the same
+  until it asks the store. Mark both.
+- In a group chat, the buttons for the second tap are there for everyone
+  once one person has tapped. Telegram does not say when a tap was made. So
+  when it brings the second tap of a fast double tap more than a second
+  late, that tap can count.
+- An edit that puts back the exact text and buttons in the same second as
+  the edit of the broker has the same `edit_date`. The person then saw a
+  false text only for less than a second.
+
 **T62. The setup command shows, loses or changes a secret.**
 `nodkey setup broker` (DESIGN.md section 15) runs as root on the broker
 host. It trusts root, the system programs (`systemd-creds`, `systemctl`,
@@ -2684,6 +2734,28 @@ script starts, the value is in the environment of a process of the agent's
 user, who can read it there (`/proc/PID/environ`), also after the script
 removed it from its own variables. A value that must never be on an agent
 machine must be encrypted on a trusted computer.
+
+**T64. One tap approves an SSH login that the person did not see.**
+With `merge_ssh_logins` one message can have up to 5 logins (DESIGN.md
+section 7, "Merged SSH logins"). A hostile agent would like to add a login
+to a list that the person reads already, or to hide one in it.
+What stops it:
+- The list is closed before the message is made, and never changes. A later
+  login is in another message.
+- Each login is shown whole: its host, its host key, its user and its claimed
+  text. A long claimed text has a message of its own, so it never pushes
+  another login out. A list that does not fit is denied, not cut.
+- The claimed texts are one clean line each, below "claimed by the agent"
+  (T3), so they cannot look like another login.
+- The buttons say how many logins a tap is for. An approval on a message
+  that someone else changed does not count (T6).
+- A login with a strong key (T61) is never in a list.
+Risk that remains: a list needs more reading than one login. A person who
+looks only at the first line can approve a host in the last one. An agent
+decides what arrives together, so it can put a login that it wants to hide
+between harmless ones. So the key is off by default. Keep it off where one
+key opens hosts of a very different weight, or give those hosts a key of
+their own.
 
 ## 7. Assumptions
 

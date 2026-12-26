@@ -50,6 +50,8 @@ type part struct {
 	prompt     Prompt
 	// approvals are the approvals that counted on the part, in order.
 	approvals []partTap
+	// first are the first taps on a request for a strong key (strong.go).
+	first []firstTap
 }
 
 // partTap is one approval that counted on a part.
@@ -165,6 +167,9 @@ func (p *pending) makeParts() {
 				its = append(its, p.items[i])
 			}
 			pt.windowMinutes = windowMinutes(its)
+		}
+		if p.strong() {
+			pt.windowMinutes = 0 // no part of the request gets a grant
 		}
 	}
 }

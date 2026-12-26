@@ -203,11 +203,14 @@ type Result struct {
 	// needs are the approvals each part needs, and chats the request
 	// chat of each part (0 for private chats).
 	counted [][]partTap
-	needs   []int
-	chats   []int64
-	started bool // StartGrants ran; under core.mu
-	live    bool // a grant started; under core.mu
-	stopped bool // the scheduled grant did not start: the core had stopped; under core.mu
+	// firstTaps are the first taps on each part of a request for a strong
+	// key (strong.go), else nil.
+	firstTaps [][]firstTap
+	needs     []int
+	chats     []int64
+	started   bool // StartGrants ran; under core.mu
+	live      bool // a grant started; under core.mu
+	stopped   bool // the scheduled grant did not start: the core had stopped; under core.mu
 }
 
 // Events returns the audit entries of the request, in order (DESIGN.md
@@ -252,6 +255,7 @@ func (r *Result) mainEvents() []audit.Event {
 		// The message went out to another approver: the request goes on.
 		events = append(events, audit.Failure{Subject: r.Subject, Code: audit.CodeApproverFailed, UserID: id})
 	}
+	events = append(events, r.firstTapEvents()...)
 	// Each approval that counted on a part that needs more than one, also
 	// when the request ended in another way (issue #266).
 	events = append(events, r.approvalEvents()...)
@@ -416,6 +420,10 @@ func onlySecrets(s audit.Subject, names []string) audit.Subject {
 	s.ProjectSecrets = slices.DeleteFunc(slices.Clone(s.ProjectSecrets), func(ps audit.ProjectSecret) bool {
 		return !slices.Contains(names, ps.Name)
 	})
+	s.Strong = slices.DeleteFunc(slices.Clone(s.Strong), func(n string) bool { return !slices.Contains(names, n) })
+	if len(s.Strong) == 0 {
+		s.Strong = nil
+	}
 	if len(s.ProjectSecrets) == 0 {
 		s.ProjectSecrets = nil
 	}

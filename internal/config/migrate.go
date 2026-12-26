@@ -166,7 +166,7 @@ func (m *migrator) oldForm(kind, name, item string) ([]string, Rule, error) {
 // move replaces the clients and the rule keys of sec by access = [NAME],
 // with the block of the same clients and rule, made once.
 func (m *migrator) move(sec map[string]any, clients []string, rule Rule) {
-	for _, k := range []string{"clients", "ask", "window", "preapprove", "standing", "notify", "max_per_day", "hours"} {
+	for _, k := range []string{"clients", "ask", "window", "preapprove", "standing", "strong", "notify", "max_per_day", "hours"} {
 		delete(sec, k)
 	}
 	sorted := slices.Sorted(slices.Values(clients))
@@ -210,6 +210,9 @@ func ruleTable(r Rule) map[string]any {
 	}
 	if r.Standing {
 		t["standing"] = true
+	}
+	if r.Strong != "" {
+		t["strong"] = r.Strong
 	}
 	if r.Ask != AskNever {
 		return t

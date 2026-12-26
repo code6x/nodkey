@@ -538,14 +538,27 @@ type (
 		IsBot bool `json:"is_bot"`
 	}
 
+	// entity is one formatted part of a text.
+	entity struct {
+		Type     string `json:"type"`
+		Offset   int64  `json:"offset"`
+		Length   int64  `json:"length"`
+		URL      string `json:"url"`
+		Language string `json:"language"`
+	}
+
 	message struct {
 		MessageID int64 `json:"message_id"`
 		Chat      chat  `json:"chat"`
 		// From and Text are read only for the commands /grants and /id.
 		From user   `json:"from"`
 		Text string `json:"text"`
+		// Entities are the formatting of the text: a spoiler, for example,
+		// hides a part of it (shown).
+		Entities []entity `json:"entities"`
 		// EditDate is set when the message was edited. The broker edits a
-		// message only after its request ended.
+		// message only after its request ended, and for the second tap of a
+		// strong key (strong.go).
 		EditDate int64 `json:"edit_date"`
 		// ReplyMarkup holds the buttons of the message as Telegram has
 		// them.
@@ -606,4 +619,17 @@ func decodeUpdate(raw json.RawMessage) (update, bool) {
 	}
 	u.UpdateID = *id.UpdateID
 	return u, true
+}
+
+// shown returns what the person sees of the text of m: the text and its
+// formatting, to compare two messages. It is "" for a message with no text.
+func (m *message) shown() string {
+	if m.Text == "" || len(m.Entities) == 0 {
+		return m.Text
+	}
+	data, err := json.Marshal(m.Entities)
+	if err != nil {
+		return "" // never: only texts and numbers
+	}
+	return m.Text + "\x00" + string(data)
 }

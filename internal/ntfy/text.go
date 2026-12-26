@@ -95,6 +95,8 @@ func checkPrompt(p approval.Prompt, notice bool) error {
 		return bad("a name")
 	case p.Key != "" && !namePattern.MatchString(p.Key):
 		return bad("the key")
+	case len(p.Strong) != 0:
+		return bad("a strong key needs a second tap, which ntfy does not have")
 	case p.Access != "" && (!namePattern.MatchString(p.Access) || (p.Key == "" && p.Login == nil)):
 		return bad("the access block")
 	case p.RemoteUser != "" && !remoteUserPattern.MatchString(p.RemoteUser):

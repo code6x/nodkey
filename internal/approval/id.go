@@ -64,6 +64,11 @@ func newCode(random io.Reader) (string, error) {
 func (c *Core) register(p *pending) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.registerLocked(p)
+}
+
+// registerLocked is register with Core.mu held.
+func (c *Core) registerLocked(p *pending) error {
 	for range idTries {
 		id, err := newID(c.random)
 		if err != nil {

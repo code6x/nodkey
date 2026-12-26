@@ -224,6 +224,13 @@ func (d *differ) channel(old, next *Broker) {
 		d.add("broker", "", true, "[telegram] notice_chat_id: the notices go to %d, not %d", n.NoticeChatID, o.NoticeChatID)
 	}
 	timeouts("[telegram]", o.Timeout, o.SSHTimeout, n.Timeout, n.SSHTimeout)
+	switch {
+	case !o.MergeSSHLogins && n.MergeSSHLogins:
+		d.add("broker", "", true, "[telegram] merge_ssh_logins: turned on: one tap can approve up to %d SSH logins with one key",
+			MaxMergedLogins)
+	case o.MergeSSHLogins && !n.MergeSSHLogins:
+		d.add("broker", "", false, "[telegram] merge_ssh_logins: turned off: each SSH login has its own message")
+	}
 }
 
 // approvers compares the approvers of [telegram]. With one approver in
@@ -584,12 +591,13 @@ func (d *differ) logins(old, next *Broker) {
 				conflict("an item of the old one that another [logins.*] has too can get the rule of that one now, "+
 					"unless this section still has it or a rule for it; an item of the new one that another has too is denied"))
 		}
+		d.strongLogins(name, what, o, n)
 		items := sortedUnion(o.Items, n.Items)
 		if len(o.Access) > 0 || len(n.Access) > 0 || o.anyItemAccess() || n.anyItemAccess() {
 			d.rows("logins", name, what, "ask for a login", o.Rows(), n.Rows())
 			for _, id := range items {
 				// An item without its own rule has the rows of the section.
-				orows, nrows := o.Rows(), n.Rows()
+				orows, nrows := strongRows(o.Rows(), o.StrongItems[id]), strongRows(n.Rows(), n.StrongItems[id])
 				if it, ok := o.Items[id]; ok {
 					orows = it.Rows()
 				}
@@ -625,7 +633,7 @@ func (d *differ) logins(old, next *Broker) {
 				}
 			case !inN:
 				d.add("logins", name, true, "%s: its own rule is removed; the collection's rule applies now: %s, for %s%s",
-					iw, ruleText(n.Rule), clientsText(n.Clients),
+					iw, ruleText(n.Rule.asStrong(n.StrongItems[id])), clientsText(n.Clients),
 					conflict("when only another [logins.*] has the item in its collection, the rule of that one applies"))
 			default:
 				d.clientList("logins", name, iw, "ask for it", oi.Clients, ni.Clients, ni.Rule)
@@ -736,6 +744,12 @@ func (d *differ) rows(group, name, what, verb string, old, next map[string]Row) 
 				taps := "1 tap"
 				if n.Need() > 1 {
 					taps = strconv.Itoa(n.Need()) + " taps"
+				}
+				if n.Rule.Strong != "" {
+					taps = "2 taps"
+					if n.Need() > 1 {
+						taps += " by each of " + strconv.Itoa(n.Need())
+					}
 				}
 				who = fmt.Sprintf(", by %s, %s", approverText(d.newTG, n.Approvers), taps)
 			}
@@ -928,6 +942,9 @@ func ruleText(r Rule) string {
 	if r.Standing {
 		s += ", standing = true"
 	}
+	if r.Strong != "" {
+		s += ", strong = " + q(r.Strong)
+	}
 	if r.Ask == AskNever {
 		s += neverText(r)
 	}
@@ -989,6 +1006,15 @@ func (d *differ) rule(group, name, what string, o, n Rule) {
 	}
 	if o.Standing != n.Standing {
 		d.add(group, name, n.Standing, "%s: standing changed from %t to %t", what, o.Standing, n.Standing)
+	}
+	switch {
+	case o.Strong == n.Strong:
+	case o.Strong == "":
+		d.add(group, name, false, "%s: is now a strong key: warning %s, and each approver taps twice for each request", what, q(n.Strong))
+	case n.Strong == "":
+		d.add(group, name, true, "%s: is NO LONGER a strong key (warning was %s): no warning, no second tap", what, q(o.Strong))
+	default:
+		d.add(group, name, true, "%s: the warning of the strong key changed from %s to %s", what, q(o.Strong), q(n.Strong))
 	}
 	// notify, max_per_day and hours apply only to a "never" rule. When
 	// only one side is "never", the ask line above says it.
@@ -1160,7 +1186,8 @@ var compared = map[reflect.Type][]string{
 	// by rows. A block that no section lists gives no access.
 	reflect.TypeFor[Broker](): {"Path", "Sum", "Listen", "TLSKey", "AuditLog", "KnownHostsFile", "KnownHosts",
 		"Access"},
-	reflect.TypeFor[Telegram]():         {"TokenFile", "UserID", "NoticeChatID", "Timeout", "SSHTimeout"},
+	reflect.TypeFor[Telegram](): {"TokenFile", "UserID", "NoticeChatID", "Timeout", "SSHTimeout",
+		"MergeSSHLogins"},
 	reflect.TypeFor[ApproverList]():     {"UserIDs", "Names"},
 	reflect.TypeFor[Ntfy]():             {"Server", "RequestTopic", "AnswerTopic", "TokenFile", "Timeout", "SSHTimeout"},
 	reflect.TypeFor[Updates]():          {"Check"},
@@ -1172,11 +1199,13 @@ var compared = map[reflect.Type][]string{
 		"ClientSecretFile"},
 	reflect.TypeFor[Secret](): {"Name", "Store", "ID", "Field", "TOTP", "Project", "Environment", "Path", "SecretName",
 		"Clients", "Access", "Rule"},
-	reflect.TypeFor[Key]():           {"Name", "File", "Clients", "Hosts", "Access", "Rule"},
-	reflect.TypeFor[Logins]():        {"Name", "Store", "Collection", "Clients", "Access", "Rule"},
+	reflect.TypeFor[Key](): {"Name", "File", "Clients", "Hosts", "Access", "Rule"},
+	// StrongItems follows from strong on other sections, compared there.
+	reflect.TypeFor[Logins]():        {"Name", "Store", "Collection", "Clients", "Access", "Rule", "StrongItems"},
 	reflect.TypeFor[LoginItemRule](): {"ID", "Clients", "Access", "Rule"},
 	reflect.TypeFor[Project]():       {"Name", "Store", "Project", "Clients", "Access", "Rule"},
-	reflect.TypeFor[Rule]():          {"Ask", "Window", "Preapprove", "Standing", "Notify", "MaxPerDay", "Hours"},
+	reflect.TypeFor[Rule](): {"Ask", "Window", "Preapprove", "Standing", "Notify", "MaxPerDay", "Hours",
+		"Strong"},
 }
 
 // zeroCompared zeros the fields in compared, in v and in each struct,
@@ -1228,4 +1257,36 @@ func common[V any](a, b map[string]V) (map[string]V, map[string]V) {
 		}
 	}
 	return x, y
+}
+
+// strongRows returns the rows with the warning text (strongRow).
+func strongRows(rows map[string]Row, text string) map[string]Row {
+	for c, r := range rows {
+		rows[c] = strongRow(r, text)
+	}
+	return rows
+}
+
+// strongLogins compares the logins that are strong only because another
+// section with their item is: a change there changes them, with no line of
+// their own section. An item that has its own rule now has its line already.
+func (d *differ) strongLogins(name, what string, o, n Logins) {
+	for _, id := range sortedUnion(o.StrongItems, n.StrongItems) {
+		_, own := n.Items[id]
+		was, is := o.StrongItems[id], n.StrongItems[id]
+		if was == is || own || strongText(n.Rule, n.Access) != "" {
+			continue
+		}
+		login := what + ": login " + idText(id) + ", if its collection has it,"
+		switch {
+		case was == "":
+			d.add("logins", name, false, "%s is now a strong key, as another section with this item is: warning %s, "+
+				"and each approver taps twice for each request", login, q(is))
+		case is == "":
+			d.add("logins", name, true, "%s is NO LONGER a strong key (warning was %s): it has the rule of these logins again",
+				login, q(was))
+		default:
+			d.add("logins", name, true, "%s has another warning of a strong key: changed from %s to %s", login, q(was), q(is))
+		}
+	}
 }

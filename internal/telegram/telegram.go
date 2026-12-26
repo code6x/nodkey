@@ -186,6 +186,9 @@ type Approver struct {
 	now        func() time.Time // the clock of the limits; read with mu held; tests replace it
 
 	running atomic.Bool // Run runs
+	// received is when the newest updates came. Only the goroutine of Run
+	// uses it.
+	received time.Time
 
 	// editMu orders the edit that adds a Revoke button (End) and the edit
 	// that shows a result again after a late tap (ended), so that the
@@ -247,6 +250,25 @@ type sentMessage struct {
 	// counts only while the message has exactly these buttons. A Deny
 	// counts if it is the Deny among them.
 	keyboard [][]inlineButton
+	// text is the text of the message with its formatting (message.shown),
+	// as Telegram showed it when it was sent. confirm is true once the message has the buttons for the second
+	// tap on a strong key (strong.go): keyboard is then those buttons,
+	// before the ones that Ask sent, and editDate the edit_date of that
+	// edit. confirmTried is true from the first try of the edit.
+	text                  string
+	before                [][]inlineButton
+	confirm, confirmTried bool
+	editDate              int64
+	// confirmAt is when that edit was done: the second tap counts only
+	// ConfirmDelay later. spoiled is true once the answer to the edit
+	// showed that someone else had changed the text: no Approve on the
+	// message counts any more.
+	confirmAt time.Time
+	spoiled   bool
+	// firstTaps holds, by user, when the first tap of a strong key was
+	// handled, with its popup and the new buttons. In a group chat the
+	// buttons can be there before.
+	firstTaps map[int64]time.Time
 	// final is the HTML text that End gave the message, or "" before End.
 	final string
 	// held is true once End gave the message its Revoke button: the
@@ -537,7 +559,7 @@ func (a *Approver) sendTo(ctx context.Context, user int64, html string, kb inlin
 		return "", errors.New("telegram: sendMessage: the answer names another chat, or no message")
 	}
 	m := messageID(sent.Chat.ID, sent.MessageID)
-	a.remember(m, kb.InlineKeyboard)
+	a.remember(m, kb.InlineKeyboard, sent.shown())
 	return m, nil
 }
 
@@ -567,7 +589,7 @@ func (a *Approver) sendToGroup(ctx context.Context, chat int64, html string, kb 
 	m := messageID(sent.Chat.ID, sent.MessageID)
 	a.mu.Lock()
 	e := a.entryLocked(m)
-	e.keyboard, e.chat = kb.InlineKeyboard, chat
+	e.keyboard, e.chat, e.text = kb.InlineKeyboard, chat, sent.shown()
 	a.mu.Unlock()
 	a.join([]approval.MessageID{m})
 	return m, nil
@@ -975,12 +997,12 @@ func (a *Approver) editWith(ctx context.Context, chatID, msgID int64, html strin
 
 // remember notes the message m that Ask sent with these buttons. Its
 // chat is the approver that it went to.
-func (a *Approver) remember(m approval.MessageID, keyboard [][]inlineButton) {
+func (a *Approver) remember(m approval.MessageID, keyboard [][]inlineButton, text string) {
 	user, _, _ := parseMessageID(m)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	e := a.entryLocked(m)
-	e.keyboard, e.user = keyboard, user
+	e.keyboard, e.user, e.text = keyboard, user, text
 }
 
 // join notes that members, the messages that went out for one request,

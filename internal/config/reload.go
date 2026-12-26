@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 
@@ -56,6 +57,11 @@ func (b *Broker) ReloadFixed(next *Broker) error {
 		// section holds a copy of its blocks, so a change of a block that
 		// a [logins.*] section or item lists is a change of it too.
 		{"[logins.*]", b.Logins, next.Logins},
+	}
+	for i := range parts {
+		if parts[i].name == "[logins.*]" && !maps.Equal(b.strongLogins(), next.strongLogins()) {
+			parts[i].name = `[logins.*], by the key strong of a section whose item a login can be`
+		}
 	}
 	parts = append(parts, part{"the config", x, y}) // a part that is not named above
 	for _, p := range parts {
