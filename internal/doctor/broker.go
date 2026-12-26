@@ -41,6 +41,11 @@ type BrokerEnv struct {
 	// Service returns the state of the unit, such as "active", and the
 	// error lines of its last start in the journal.
 	Service func() (state string, errors []string, err error)
+	// Paused reads the pause file of the audit log at auditLog: whether an
+	// approver paused the broker, and since when, as " since TIME" or "".
+	// When it is nil, there is no check of the pause: a caller that does not
+	// ask gets no answer that the broker is not paused.
+	Paused func(auditLog string) (since string, paused bool)
 }
 
 // BrokerChecks returns the checks of nodkey doctor broker.
@@ -48,7 +53,7 @@ func BrokerChecks(env BrokerEnv) []Check {
 	var cfg *config.Broker
 	var uid uint32
 	var user string
-	return []Check{
+	checks := []Check{
 		{Name: "config", Run: func() (string, *Problem) {
 			var err error
 			if cfg, err = env.ReadConfig(env.ConfigPath); err != nil {
@@ -102,6 +107,25 @@ func BrokerChecks(env BrokerEnv) []Check {
 		{Name: "core_pattern", Run: func() (string, *Problem) { return checkCorePattern(env) }},
 		{Name: "service", Run: func() (string, *Problem) { return checkService(env) }},
 	}
+	if env.Paused == nil {
+		return checks
+	}
+	return append(checks, Check{Name: "pause", Needs: []string{"config"}, Run: func() (string, *Problem) {
+		since, paused := env.Paused(cfg.AuditLog)
+		if !paused {
+			return "not paused: there is no pause file", nil
+		}
+		fix := "once it is safe, the first approver sends /resume to the bot in Telegram, and taps Resume"
+		if cfg.Ntfy != nil {
+			fix = "ntfy has no command for it: put [telegram] back into the config, restart the broker, then send /resume to the bot"
+		}
+		return "", &Problem{
+			What: "the broker is paused" + since,
+			Why:  "an approver sent /pause: the broker refuses every request until the first approver resumes",
+			Fix:  fix,
+			Docs: "DESIGN.md section 8, \"The pause\"",
+		}
+	}})
 }
 
 // credLine is a LoadCredentialEncrypted= line: NAME, or NAME:PATH.
@@ -209,7 +233,7 @@ func CredFile(stat func(string) (fs.FileInfo, error), name, file string) string 
 func CredNames(cfg *config.Broker, credDir string) []string {
 	paths := []string{cfg.TLSKey, cfg.AuditLog, cfg.KnownHostsFile, cfg.ApproverTokenFile()}
 	for _, s := range cfg.Stores {
-		paths = append(paths, s.TokenFile, s.PasswordFile, s.ClientSecretFile, s.Program)
+		paths = append(paths, s.TokenFile, s.PasswordFile, s.ClientSecretFile, s.Program, s.File, s.AgeKeyFile)
 	}
 	for _, k := range cfg.Keys {
 		paths = append(paths, k.File)

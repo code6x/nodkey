@@ -8,7 +8,7 @@ command that the agent runs, not to the agent.
 
 The keys and the access to the secret stores live on a trusted machine. The
 agent never holds them. A secret value goes only into the environment of
-one approved command, and nodkey never puts it into the agent's chat. The
+one approved command, or into a private file in memory for it, and nodkey never puts it into the agent's chat. The
 agent writes that command, so a bad command can still print or send the
 value, and the agent can read it from the command's environment while it
 runs ([THREAT-MODEL.md section 5](THREAT-MODEL.md#5-what-nodkey-does-not-promise)).
@@ -32,7 +32,7 @@ what it protects against, and what it does not.
 | request | One ask: a set of secrets for one command, one SSH signature, or one SSH pre-approval. |
 | grant | A short permission. It comes from an "Approve N min" tap. |
 | rule | The setting per secret or key: always ask, ask with a time window, or never ask. |
-| store | Where secret values live: Bitwarden Secrets Manager (`bws`), the Bitwarden Password Manager (`bw`) a vault of 1Password (`1password`) or a project of Infisical (`infisical`). |
+| store | Where secret values live: Bitwarden Secrets Manager (`bws`), the Bitwarden Password Manager (`bw`) a vault of 1Password (`1password`), a project of Infisical (`infisical`), a file encrypted with sops (`sops`) or a program of the owner's choice (`command`). |
 | verified | Shown in a message and checked by the broker. The agent cannot fake it. |
 | claimed | Shown in a message but sent by the client. The agent can write anything there. |
 
@@ -44,7 +44,8 @@ what it protects against, and what it does not.
 2. An SSH private key never leaves the broker. The broker signs; the client
    only forwards.
 3. nodkey never prints a secret value. A value goes only into the
-   environment of the one command that asked for it.
+   environment of the one command that asked for it, or, with
+   `--secret-file`, into a private file in memory for that command.
 4. Each message shows what the broker checked (verified) apart from what the
    agent says (claimed).
 5. Plain `ssh`, `git` and Ansible work through `nodkey ssh-agent` with no
@@ -121,18 +122,18 @@ cannot use them: no flag, config key or variable turns them on
 
 Inside the broker, the approver and the stores sit behind small Go
 interfaces. There are two approvers, Telegram and ntfy (section 7), and
-four stores (`bws`, `bw`, `1password`, `infisical`). A broker uses one approver: its
+six stores (`bws`, `bw`, `1password`, `infisical`, `sops`, `command`). A broker uses one approver: its
 config has `[telegram]` or `[ntfy]` (section 14). With `[telegram]`, that
 one approver can send each request to up to 10 people (section 7, "More
-than one approver"). Others, such as `sops`,
-can be added later without changing the rest.
+than one approver"). Others can be added later without changing the rest.
 
 Dependencies are kept small on purpose: the Go standard library,
 `golang.org/x/crypto` (`ssh`, `ssh/agent`) and one TOML parser. The
 Telegram client is our own small HTTP code. We do not link the Bitwarden
 SDK; its license is not a standard open-source license. The ntfy client is
 our own small HTTP code too. We run the `bws`
-and `bw` programs instead.
+and `bw` programs instead. We do not link sops either: the broker runs the
+`sops` program (issue #26).
 
 The `1password` store is the one exception, and it is the owner's choice
 (issue #126). The broker links the official 1Password Go SDK,
@@ -268,7 +269,9 @@ nodkey run --secret GH_TOKEN=github-token \
    in the order of the request and with the same names, each 1 byte to
    64 KiB and without a NUL byte. Otherwise the command does not run, and
    the client exits with 69. Then the client adds `GH_TOKEN=<value>` to
-   its own environment, in place of a variable of the same name, and runs
+   its own environment, in place of a variable of the same name (for a
+   `--secret-file`, the path of the file with the value; see "Secrets as
+   files" below), and runs
    the command: the path of step 1, with the arguments as the agent gave
    them. The command's exit code is the exit code of `nodkey run`. How it
    runs the command depends on the options and on the output:
@@ -325,8 +328,9 @@ nodkey run --secret GH_TOKEN=github-token \
      the command replaces nodkey in the same process. Its process ID is
      the one that `nodkey run` had, and its parent is the caller of
      `nodkey run`. It gets every file descriptor of nodkey that is not
-     close-on-exec: stdin, stdout, stderr and each descriptor that
-     nodkey inherited. Every signal goes to the command; its exit code
+     close-on-exec: stdin, stdout, stderr, each descriptor that
+     nodkey inherited, and the file of each `--secret-file` ("Secrets as
+     files" below). Every signal goes to the command; its exit code
      or its signal is the end of the run.
    - **Masked (the default when stdout or stderr is not a terminal, or
      `--mask`):** the command is a child of nodkey. Its parent is a
@@ -336,7 +340,8 @@ nodkey run --secret GH_TOKEN=github-token \
      or its environment (root can). The command gets
      nodkey's stdin; its stdout and stderr are two pipes to nodkey. It is
      in the same process group and session as nodkey. nodkey makes no
-     other file descriptor for it, but it does not close inherited ones:
+     other file descriptor for it, except the file of each
+     `--secret-file`, but it does not close inherited ones:
      Go closes only close-on-exec descriptors, so a descriptor that the
      caller passed to `nodkey run` (such as fd 3) reaches the command
      too. nodkey passes `SIGTERM` and `SIGHUP` on; it catches `SIGINT`
@@ -400,6 +405,14 @@ it, such as Terraform (`TF_VAR_db_password`, `TF_TOKEN_app_example_com`).
 Each entry was checked on 2026-10-15 on Ubuntu 24.04, with a made-up value,
 unless the table says otherwise. A test checks that this table and the
 list in the code (`api.DeniedVar`) are the same.
+
+With `--secret-file`, the value of the variable is a path, and the secret
+is the content of the file. So the broker refuses some more names, only for
+`--secret-file`: their program runs the file, or prints parts of it when it
+cannot read it. The table says "Only for `--secret-file`" for them. They
+were checked on 2026-12-26 with a made-up file, on Ubuntu 24.04 or in a
+Debian container. **Check each new name with a file too**, not only with a
+value: a program that does nothing with a value can run or print a file.
 
 | name | what programs do with the value |
 |---|---|
@@ -477,6 +490,16 @@ list in the code (`api.DeniedVar`) are the same.
 | `RUSTFLAGS` | cargo passes them to rustc, which prints a flag that it does not know. Not checked. |
 | `RUSTUP_TOOLCHAIN` | rustup prints a toolchain that is not installed. Not checked. |
 | `CARGO_TARGET_DIR` | cargo makes a directory named after the value. Not checked. |
+| `INPUTRC` | Only for `--secret-file`: an interactive bash, Python and other programs with readline read it as key bindings, and print a line that is not valid. |
+| `LESSKEYIN`, `LESSKEYIN_SYSTEM` | Only for `--secret-file`: less reads it as key bindings, and prints an action that it does not know. |
+| `MAKEFILES` | Only for `--secret-file`: make runs it as a makefile, with `$(shell ...)`, and prints a target in it that it cannot make. |
+| `CONFIG_SITE` | Only for `--secret-file`: a `configure` script of autoconf runs it as a shell script, and the shell prints a command that it cannot find. |
+| `CMAKE_TOOLCHAIN_FILE` | Only for `--secret-file`: cmake runs it, and prints a word that is not valid there. |
+| `GOWORK` | Only for `--secret-file`: the go command prints the first word of a line that it does not know. |
+| `BUNDLE_GEMFILE`, `IRBRC` | Only for `--secret-file`: bundler and irb run it as Ruby code, and print the lines that fail. |
+| `PSQLRC` | Only for `--secret-file`: psql runs it, also shell commands (`\!`), and prints a line that fails. |
+| `MAGIC` | Only for `--secret-file`: file prints each line that is not a rule. |
+| `RIPGREP_CONFIG_PATH` | Only for `--secret-file`: rg reads each line as an option or an argument, and prints one that it cannot use. |
 
 Not on the list, on purpose:
 
@@ -496,6 +519,12 @@ Not on the list, on purpose:
   `LDAP_PASSWORD`, `DOCKER_PASSWORD`, `CARGO_REGISTRY_TOKEN`, and
   Terraform's `TF_TOKEN_` and `TF_VAR_` names. So there is no `DOCKER_*`
   or `TF_*` prefix.
+- Names of files that hold a secret on purpose, such as `KUBECONFIG`,
+  `NETRC`, `GOOGLE_APPLICATION_CREDENTIALS`, `PIP_CONFIG_FILE` and
+  `OPENSSL_CONF` (it can hold a PIN). They pass with `--secret-file` too.
+  But pip prints a line of its config file that is not valid, and
+  `openssl req` and Node.js print a part of such a line of `OPENSSL_CONF`.
+  Use these names only for a file that is valid for the program.
 
 The prefixes also refuse some names that hold a secret on purpose:
 `GIT_CONFIG_VALUE_0` (for example an `http.extraHeader` for git),
@@ -509,7 +538,8 @@ The list has limits:
 - It covers the dynamic loader and the C library, the shells, git, ssh,
   sudo, make, gh, docker, terraform, npm, the runtimes and build tools of
   Go, Java, Node.js, Python, Perl, Ruby and Rust, and names that many
-  programs use. It cannot hold every name of every program. Many other
+  programs use; for a file, also less, autoconf, cmake, psql, file and rg.
+  It cannot hold every name of every program. Many other
   programs print a setting that is not valid, such as `UNZIP` for unzip
   or `COLUMNS` for `ls -C`, and some run a command from a name of their
   own. The person should deny a secret in a name that is not made for a
@@ -519,6 +549,71 @@ The list has limits:
   list stops mistakes, and simple tricks with the name that the person
   sees. It does not stop a hostile agent (THREAT-MODEL.md section 5,
   item 1).
+
+### Secrets as files
+
+Issue #32. Some tools want a file and not a variable, for example a
+kubeconfig:
+
+```sh
+nodkey run --secret-file KUBECONFIG=kubeconfig -- kubectl get pods
+```
+
+`--secret-file VAR=NAME` is a `--secret` with one difference: the command
+gets the value in a private file in memory, and `VAR` has the path of the
+file. The value is not in the environment.
+
+- **The file** is a `memfd` (`memfd_create`, Linux 3.17), and the path is
+  `/proc/self/fd/N`. The file has no name in any directory, so there is
+  nothing to remove later. It holds exactly the bytes of the value, with
+  the mode `0400`. The rules of a value hold here too: at most 64 KiB, and
+  no NUL byte, so a binary file does not work. nodkey seals it before the command starts
+  (`F_SEAL_WRITE` and the others), so nobody can change it. On Linux 6.3
+  and newer it can never be made executable.
+- **Who gets it:** the command, and every program that it starts, until a
+  program closes its inherited file descriptors. The open file goes on
+  where a variable stops, with an empty environment (`env -i`), and also
+  to a program that runs as another user (`setpriv --reuid`).
+- **Who else can open it:** another process of the same user, through
+  `/proc/PID/fd` of the command, as it can read `/proc/PID/environ`. It
+  cannot open it through nodkey, which is not dumpable (section 16).
+  Another user cannot open the path (mode `0400`), but this protects only
+  the path: a program of another user that got the open file can read it.
+  So the file is a bit less private than a variable (THREAT-MODEL.md T65).
+- **When it is gone:** the kernel frees it when the last process that holds
+  it ends. That is the end of the command and of the programs that it
+  started and left behind. A crash or `kill -9` of the command or of nodkey
+  changes nothing here: no file is left on any path. When `kill -9` ends a
+  nodkey that masks, the command goes on (step 7), and so does its file.
+  As all memory, the file can go to swap; use encrypted swap or none.
+- **`N` is 100 or higher.** Shell scripts use low numbers for their own
+  files.
+- **A program that closes its inherited file descriptors** cannot open the
+  path, or cannot pass it on: it gets "No such file or directory". `ssh`
+  does that at its start (for SSH keys, use `nodkey ssh-agent`), and `sudo`,
+  and Python's `subprocess` for its children, unless it gets
+  `close_fds=False`, and Java's `ProcessBuilder`. A program that a daemon
+  starts, such as a container, does not have the file descriptor either.
+- **No way back to the disk.** nodkey makes the files, still empty, before
+  it sends the request, and checks that the path works. It makes them only
+  after it marked itself as not dumpable, so no other process of the user
+  can open one before it is filled. When it cannot (no
+  `memfd_create`, no `/proc`, no free file descriptor, a file size limit
+  (`ulimit -f`) under 64 KiB, or another system
+  than Linux on amd64 or arm64), it stops with exit 69, and nobody is
+  asked. When it cannot write the value after the approval, such as with
+  no free memory, the command does not run (69 too).
+- **The mask** replaces the whole content of the file, also without its
+  line breaks at the end. A tool that prints a part of the file, such as the
+  token in a kubeconfig, shows that part. For such a tool, make the part
+  a secret of its own too.
+- **The request** has `"kind": "file"` (`api.KindFile`) for the variable.
+  The rules, the grants, the checks of the name of the variable and the
+  audit entries are those of a `--secret`; only the deny list has more
+  names for a file. The message shows
+  `as: KUBECONFIG (file)`, in the claimed part: it is what the client says
+  that it does. An older broker refuses the field (400), and nodkey then
+  says that the broker may need an update. A `--totp` is never a file.
 
 ### TOTP codes
 
@@ -840,6 +935,14 @@ away, so it skips the check of a changed message. With more than one
 approver, only the first of `user_ids` gets the button: it ends the grants
 of every block, and another approver may Revoke only those of their own
 blocks. The others get the list without the button.
+
+The answer to `/resume` (section 8, "The pause") has one **▶️ Resume**
+button. Its data is `u:` and a random value of 16 bytes. It has the same
+checks as Revoke all: from the first approver, in the private chat, on
+the newest answer to `/resume`, with that value, once. A `/pause` ends the
+button of an earlier answer, so an old button never ends a new pause. A
+tap on an answer that someone else changed (an edit date, or other
+buttons) does not resume, uses up the button, and gives an alert.
 
 A notice of a "never ask" use (section 12) has no buttons and no expiry.
 A notice of a use of a scheduled grant is the same, with the second line
@@ -1253,7 +1356,8 @@ Not masked, for example:
   "👍 approved for 15 min by you at 14:02:41", "👍 approved by you at
   14:05:12, until 14:20:00" (an SSH grant), "👍 approved by you at
   14:05:12, for 1 use(s) until 2026-10-28 04:00:00 UTC" (a scheduled
-  grant), "⛔ denied by you at
+  grant), "👍 approved by you at 14:05:12; nodkey broker pair on the broker
+  host says if the client was added" (a pairing), "⛔ denied by you at
   14:02:41", "⌛ expired — denied", "⛔ cancelled by the client" or
   "⛔ denied: the broker stopped taking answers". The message of a
   scheduled grant is edited twice more (section 8): when the grant
@@ -1314,10 +1418,13 @@ Not masked, for example:
   A non-empty reply that leaves the offset unchanged gets the same
   growing wait as a network error.
 - The broker asks only for `callback_query` and `message` updates. A
-  `message` is read only for two commands. Each is the text alone, such as
+  `message` is read only for four commands. Each is the text alone, such as
   `/grants`, or `/grants@` and a name, with no space inside, in the
   private chat with the person who sent it, and the answer goes to that
-  chat. `/grants` (section 8) counts only from an approver, with at most
+  chat. `/pause` and `/resume` (section 8, "The pause") count only from
+  an approver. A person who needs `/pause` is in a hurry, so it counts in
+  any case and with any text after it, and no limit drops it; only its
+  answers, with those to `/resume`, are at most 10 in any 60 seconds. `/grants` (section 8) counts only from an approver, with at most
   3 answers to each approver in any 60 seconds. `/id` counts from any
   person, not from a bot: the answer is that person's own Telegram user
   ID and nothing about the bot. All people together get at most 3 answers
@@ -1880,6 +1987,8 @@ expires 12:01:30 (89 s)
 - **Limits.** The message counts as one in the limits of section 8. So a
   client can ask for up to 5 times as many logins in a minute as without
   the key, each of them on the phone.
+- **A pause** (section 8, "The pause") denies every login of the list, also
+  while the list is still open.
 - **Audit.** Each login has its own `request` entry, with the text of the
   whole message, and its own `decision` and `signed` entries. The buttons
   carry an ID of the message, which is not in these entries; the
@@ -1990,6 +2099,10 @@ nothing. What differs:
   standing grant (section 8) are Telegram only. So a config with
   `[ntfy]` and `[standing]` does not load: without the alarm, nobody
   would see a misused grant.
+- **No pause on ntfy.** ntfy has no `/pause` and no `/resume` (section 8,
+  "The pause"): use `nodkey revoke --all`, or stop the broker. A broker
+  that was paused with Telegram stays paused when its config changes to
+  ntfy. To end the pause, put `[telegram]` back.
 
 ## 8. Rules and grants
 
@@ -2759,7 +2872,10 @@ long grants.
     a grant when an item, the key in a key file, a host key or a TLS pin
     changed. The digest does not say where the credential of the store,
     the program or the key file is: the owner may move them. It holds no
-    secret value.
+    secret value. For a `sops` store, the item is the `file` and the `key`.
+    For a `command` store, the digest also has the name of the store and
+    its `program`, `args`, `token_file` and `token_env`, because its `id`
+    alone does not say which secret it is.
   - A reload has its own checks. It is stricter: any change of the row,
     and another path of the key file, ends the grant. In two cases it is
     not: a new host key that is added to a host of the grant, and a host
@@ -2832,6 +2948,78 @@ can use the grant first. The real job then finds an old token and fails,
 and the alarm comes. Run the job as its own system user (see
 `docs/setup.md`). See T36 in THREAT-MODEL.md.
 
+### The pause
+
+*(Built: `internal/broker/pause.go`, `internal/pause`.)* The pause is the
+kill switch on the phone (Telegram only). An approver who sees something
+wrong sends **`/pause`** to the bot, and gets the broker host to hand out
+nothing more:
+
+- **At once.** `/pause` needs no second step. Every approver of
+  `user_ids` may send it, in their private chat with the bot: it only
+  takes rights away. It ends every grant, also those of other approvers'
+  blocks.
+- **Everything stops.** The broker denies each request that waits for a
+  tap or for a place (cause `paused`), ends every grant as `nodkey revoke
+  --all` does, and refuses every new request before it reads it, with
+  `423`. That holds for "never ask" rules, for tokens of standing grants
+  and for the list of keys too. An approval message that is being sent is
+  stopped, no new one goes out, and no request waits. An open pairing of a
+  new client ends, and no new one opens (section 10, "Pairing a new
+  client").
+  A request from before the pause gets nothing when the pause comes before
+  its answer starts, also when the pause has ended by then: a value that
+  the broker fetched is dropped, and no grant starts. A login from before the pause gives no TOTP code after
+  it.
+- **It stays.** The pause is a small file next to the audit log, with
+  `.paused` after its name (`audit.jsonl.paused`): the time and the user
+  ID. While it is there, the broker is paused, also after a restart, a
+  crash or an update. A file that the broker cannot read is a pause too.
+  When the broker cannot tell at its start whether the file is there, it is
+  paused, and the next `/pause` writes the file. A config where a file of
+  the broker, such as a key, has the name of the pause file or that name
+  with `.new` does not load.
+  At a start while paused the broker opens no grant from the log, and
+  sends an alert that it is still paused.
+- **Only the first approver ends it**, in two steps: `/resume`, then a tap
+  on the **▶️ Resume** button of the answer (section 7). No request and no
+  grant from before comes back. "Never ask" rules work again.
+- **Everyone is told.** Each approver gets an alert at the pause and at
+  its end, with the time, and the name of who did it when there is more
+  than one approver. The alert says how many requests and grants ended. `/grants`, `nodkey doctor
+  broker`, `reload-status.json` (`paused`, `paused_since`) and `nodkey
+  doctor` on a client show the pause. A client says `denied: an approver
+  paused the broker, which ended this request`, with how the pause ends,
+  and exits with 77.
+- **The log.** `requests_paused` and then `grants_reset` with cause
+  `revoked`; at the end `requests_resumed`. The entry comes before the
+  first request is taken. A refused request for a secret, a login or a
+  grant gets a `denied` entry with cause `paused`, at most 20 of them in a
+  minute for each client, as a request over a limit (section 9). A
+  `denied` entry with this cause can follow a `secret_sent`, `signed` or
+  `grant_started` entry of the same request: the pause came while that entry was written,
+  and nothing was sent.
+- **When something fails, it is paused.** The first step is in memory, so
+  a full disk does not stop a pause. The file comes next, before the
+  entries, so a crash between them does not lose the pause: then the log
+  has no `requests_paused` entry, and the file still says who paused.
+  While the audit log cannot be written, the answer to a request is `503`
+  and not `423`. When the file cannot be written, the
+  alert says that a restart would end the pause, and what to do; `nodkey
+  doctor broker` reads only the file, so it does not show such a pause. When the
+  entry of the end or the removal of the file fails, the broker stays
+  paused and the phone says so.
+
+What it does not do: a value that a client already has stays there, and
+an SSH login that is open stays open. It needs Telegram: without a
+connection, `/pause` arrives late, so stop the broker on its host. The
+file belongs to the audit log: a config with another `audit_log` starts
+without the pause. A nodkey from before the pause does not know the file,
+so do not go back to an older version while paused. After a pause that has
+ended, an older version cannot read its entries: it opens no grant from
+before, and gives an alarm. See T60 in
+THREAT-MODEL.md.
+
 ## 9. Audit log
 
 - One file, JSON Lines: one entry per line. The broker opens it once, at
@@ -2855,7 +3043,8 @@ and the alarm comes. Run the job as its own system user (see
   request is denied.
 - Events: `broker_started`, `config_reloaded`, `request`, `first_tap`, `approval`, `decision`, `grant_used`,
   `grant_started`, `grant_ended`, `grant_alarm`, `secret_sent`, `signed`, `denied`, `foreign_tap`, `error`,
-  `log_recovered`, `grants_reset`, `broker_stopped`. Each event about a request holds the
+  `log_recovered`, `grants_reset`, `requests_paused`, `requests_resumed`,
+  `broker_stopped`. Each event about a request holds the
   request ID, the client, the names, the verified host if any, and the
   claimed command and reason (masked as in section 7).
 - The `request` entry holds the exact message text the approver saw. The
@@ -2933,6 +3122,7 @@ The fields of each event, after `seq`, `time`, `event` and `prev`:
 | `broker_started` | `version` |
 | `broker_stopped` | none |
 | `grants_reset` | `cause`: why the broker refused to rebuild grants (`chain`, `head`, `clock`, `format`, or `broken`: a write to the log failed in the run before), or `revoked`: the person ended every grant (section 8, "Emergency stop"). Entries before it never make a grant again |
+| `requests_paused`, `requests_resumed` | `user_id`: the approver who paused the broker, or ended the pause (section 8, "The pause") |
 | `config_reloaded` | `config_sha256`: the SHA-256 of the new config file, in hex; `grants_ended`: how many grants the reload ended, of every kind (section 14, "Reload") |
 | `request` | the request fields; `message`: the exact text the approver saw, if a message was sent |
 | `decision` | the request fields; `user_id`: the Telegram user that answered, or 0 with ntfy; `message_id`: the message of the request (for a request in parts, only in the entry of part 1). A rebuilt grant uses it for its Revoke button (section 8, "Revoke on the phone"). It is text, as the approver names the message (for Telegram the chat and the message number, `CHAT:NUMBER`), not the number of `foreign_tap`; `channel`: only with ntfy, `ntfy:` and the answer topic, such as `ntfy:nodkey-answers`; `answer`: `approve_once`, `approve_window`, `deny` or `renew`; `window_minutes` for `approve_window`; `chat_id`: only for an answer in a group chat of a block (section 7, "A group chat for a block"), the ID of that supergroup; `token_hash`: for an approved standing request (`approve_once`), the hash of its first token (in the entry of each part, for a request in parts); a `renew` has none, because the new grant keeps the token of the grant in `renew_of`; `scope_sha256`: on the `approve_once` of a `preapprove` or `standing` request and on a `renew`, the digest of what the names of the grant mean (section 8, "Grants after a restart"); not for a login pre-approval; for `renew`, the fields of the new standing grant (a new `request_id` and `grant_id`, `not_before` the time of the tap) and `renew_of`, the ID of the grant it renews. For a request in parts (section 7, "Approvers of a block"): one entry for each part that was approved, and one for the Deny that decided it, each with `part` (from 1) and `parts` (the number of parts), and the secrets and `access` of its part only; the approvals of the parts are written also when the request then expired or ended in another way. For an approval of a request or a part that needs more than one approval (section 7, "N of M approvals"): `required_approvals`, the N, and `approved_by`, the user ID of every approver who approved, in order; `user_id` is the last of them, and `answer` and `window_minutes` are what all of them give |
@@ -2943,7 +3133,7 @@ The fields of each event, after `seq`, `time`, `event` and `prev`:
 | `grant_ended` | the request fields of the `preapprove` request that made the grant, with its `grant_id`; `cause`: `used_up`, `ended`, `cancelled`, `denied`, `revoked`, `stopped`, `alarm`, `renewed` or `config_changed`; `uses_left`; for `revoked` on Telegram, `user_id`: the approver who tapped Revoke, and `chat_id` when the tap was in a group chat of a block (section 7, "A group chat for a block") |
 | `grant_alarm` | the request fields; `grant_id` (none for an unknown token); `cause`: `old_token`, `over_uses`, `outside_window`, `unknown_token` or `missed_window` |
 | `secret_sent`, `signed` | the request fields; `grant_id` for a use of a scheduled or standing grant of `nodkey preapprove` |
-| `denied` | the request fields; `cause`: `approver`, `expired`, `cancelled`, `not_allowed`, `limit`, `error`, `no_tap` (a website login with the no-tap header that nothing covered, section 21.10), or `config_changed` (a reload changed the approvers of a row of the request while it waited, section 14 "Reload") |
+| `denied` | the request fields; `cause`: `approver`, `expired`, `cancelled`, `not_allowed`, `limit`, `error`, `no_tap` (a website login with the no-tap header that nothing covered, section 21.10), or `config_changed` (a reload changed the approvers of a row of the request while it waited, section 14 "Reload"), or `paused` (section 8, "The pause") |
 | `foreign_tap` | Telegram only. `user_id`, `chat_id`, `message_id`, `data`: the button data, at most 64 bytes, and `cause`: why it did not count (section 7). Causes `bot` and `forwarded_message`: a tap from a bot, or on a forwarded message (section 7, "A group chat for a block"). For a tap that the core refused on one part of a request (cause `not_approver`: an approver of the broker but not of the part's rows; or `not_allowed`: a second Approve on a part that is approved): `client`, `access` (the blocks of the part, joined with `,`) and `part` (from 1, or none for a request in one part). An entry with cause `edited_message` can belong to a Deny that counted: its `data` is `d:` and the request ID, and that request has a `decision` entry with `deny`. With `merge_ssh_logins`, that ID belongs to the message, not to one login: find the logins by `message_id` |
 | `error` | the request fields, if the failure is about one request; `code`: `store_failed`, `sign_failed`, `approver_failed` or `poll_conflict`; `user_id` with `approver_failed` when the message of the request did not reach one approver of `user_ids`, while it reached another (section 7, "More than one approver") |
 | `log_recovered` | `torn_length` and `torn_sha256`: the length and the SHA-256 of the torn line |
@@ -3026,8 +3216,8 @@ when it came inside the core, such as in the approver. A list of keys
 (`/v1/keys`) is not a request for a secret or a signature, so it has no
 entry.
 
-A client can send requests that a limit denies, or that come after the
-approver stopped, as fast as it wants: they cost it nothing. So the broker
+A client can send requests that a limit or a pause denies, or that come
+after the approver stopped, as fast as it wants: they cost it nothing. So the broker
 writes the entries of at most 20 such requests of one client in a minute,
 and only counts the others; the count goes to its log. Every other
 request has its entries.
@@ -3410,6 +3600,8 @@ a path, a query, `OPTIONS *` or `PRI *` gets 404. The types are in
     limits of notices of "never ask" uses (sections 7 and 8), more than
     32 requests of this client in progress, or a wait of more than
     10 seconds for a place to read the body.
+  - `423`: an approver paused the broker (section 8, "The pause"). The
+    answer comes at once, before the broker reads the request.
   - `503`: the broker could not finish: the approver, a store, the
     signature or the audit log failed, or the broker is starting or
     stopping. A request that is still in progress when the broker stops
@@ -3584,8 +3776,12 @@ connection stays open until the pairing ends.
   refused.
 - The broker refuses a name that the config has already, or that is not a
   valid client name.
+- While the broker is paused (section 8, "The pause"), it opens no pairing.
+  The command shows no code, and says how to end the pause. The broker
+  decides this, not the command. So a pause file that it could not read at
+  its start is a pause here too.
 - The pairing ends after 5 minutes, when the command ends (Ctrl-C), at a
-  reload, and at a stop. So nobody can use a code after that.
+  pause, at a reload, and at a stop. So nobody can use a code after that.
 - When the broker cannot make the socket, it logs a warning and runs on
   without pairing.
 
@@ -3623,8 +3819,9 @@ connection, never from a message.
    broker may answer, with Approve or Deny. It ends with the pairing. The
    audit log gets the request, with the name and the pin (`client_pin`), and
    the decision. When an entry cannot be written, the answer is no.
-4. After an Approve, the broker checks that the pairing is still open and
-   the config is still the same. Then it answers the client with `N` and
+4. After an Approve, the broker checks that the pairing is still open, that
+   the config is still the same, and last that no pause came. Then it
+   answers the client with `N` and
    `HMAC-SHA256(K, "nodkey pair v1 broker" || 0 || C || B || N)`. When that
    answer is out, it gives `C` to `nodkey broker pair`. After a Deny, an
    expiry or any error, both get a refusal, and nothing is written.
@@ -3642,6 +3839,38 @@ connection, never from a message.
    symbolic link, or when `/etc/pullgate-recipes/nodkey-broker` is there (the
    pullgate recipe writes the config from git): it prints the section for the
    owner to add. Use `--print` when another tool writes the config.
+
+**A pause during a pairing.** The last check of step 4 is the one point where
+a pairing is done. It comes when the entry of the decision is on disk, just
+before the answer to the client.
+
+- **A pause before it ends the pairing for both sides.** No side has a pin
+  yet, and no side gets one. This also holds after the tap on Approve, and when
+  `/resume` comes at once: the broker compares the number of pauses with the
+  one at the start of the pairing. A request that waits for the tap is
+  denied, and its `denied` entry has the cause `paused`. `/resume` brings no
+  pairing back: run `nodkey broker pair` again for a new code.
+- **A pause after it stops neither side.** The client gets the answer, and
+  `nodkey broker pair` adds the section and reloads the broker, also while it
+  is paused. The broker still refuses every request of the new client until
+  the pause ends, and after that the client is in no access block. If you do
+  not want it, remove its section.
+
+So a pause never leaves a pin on one side only. That can still happen
+without a pause: when the connection breaks while the answer is on its way,
+when `nodkey broker pair` or the broker is stopped at that moment, or when
+step 6 fails.
+Then one of the two commands shows an error, and the other says that it is
+paired.
+
+What the owner sees after a pause: `nodkey broker pair` says that the machine
+is paired, or that no machine was paired because of the pause, and how to
+end the pause. Go by that command: the message on the phone knows only the
+tap. So after an Approve it says "approved", also when a pause came just
+after it, and that `nodkey broker pair` says if the client was added.
+`nodkey pair` says only that the broker refused the pairing, or that no
+broker waits for one, as after any other end. Its machine is not a client,
+so it does not learn of the pause.
 
 The message on the phone:
 
@@ -4203,6 +4432,32 @@ More rules:
   default, because a default `/` could quietly pick a secret of the same
   name in another folder. `id` is an error there, and `project`,
   `environment`, `path` and `name` are errors in any other store.
+- A `sops` store has `type`, `program`, `file` and `age_key_file`, all
+  required. A secret in it has `key`, and no `id`: 1 to 16 names with `/`
+  between them, each 1 to 64 letters, digits, `_`, `.`, `@`, `:`, `+` and
+  `-`, and at most 256 characters in all. `db/password` is the value of `password` in `db`. `key` is an error
+  in any other store.
+- `file` must not be a credential: a path in `${CREDENTIALS_DIRECTORY}` or
+  in `/run/credentials`, in any spelling or through a link, is refused
+  (section 16, "The sops and command stores"). `age_key_file` is one.
+- Each path of a `sops` or a `command` store has at most 500 characters as
+  `config-diff` shows it, with the two quotes, so that one line can show a
+  new store in full.
+- A `command` store has `type` and `program`, and three optional keys.
+  `args` has 1 to 16 arguments, each 1 to 256 printable ASCII characters
+  with no two spaces in a row, and at most 600 characters in all with the
+  quotes, so that one line of `config-diff` can show the old and the new
+  list. Exactly one of them is `{id}`; `--item={id}` is an error. Never put a
+  secret into `args`: every user of the host can read the arguments of a
+  process, and `config-diff` shows them. `token_file` and `token_env` go
+  together: the program gets the token in that variable. `token_env` is
+  capital letters, digits and `_`, and not `HOME`, `PATH`, `ENV`,
+  `BASH_ENV`, `SHELLOPTS` or `LD_*`. A secret in it has `id`: 1 to 256
+  letters, digits and `/ _ . @ : + = , -`, and the first is a letter, a
+  digit, `/`, `_` or `.`. So it is never an option of the program, and never
+  starts with `@`, which tells a program such as `curl` to read a file. It
+  must not end with `/`, and no part between two `/` may be empty, `.` or
+  `..`, so one path has one spelling. A `/` at the start is allowed.
 - The config has exactly one approval channel: `[telegram]` or `[ntfy]`.
   Both at once is an error.
 - `[telegram]` has `user_id` or `user_ids`, never both. `user_ids` has 1
@@ -4241,7 +4496,9 @@ More rules:
   `[updates]`, it is `true`: a release of the broker asks GitHub for a
   newer release (section 15). With `false`, the broker never asks.
 - Two secrets with `ask = "never"` must not have the same `id`, also not
-  through two `[store.*]` sections. Otherwise two clients could get one
+  through two `[store.*]` sections. For a `sops` store, the `file` and the
+  `key` count together, and for a `command` store the `program` and the
+  `id`, without a `/` at its start. Otherwise two clients could get one
   item without a tap.
 - In `known_hosts`, the key type must match the key, and certificates are
   not allowed.
@@ -4282,10 +4539,13 @@ any problem:
   be symbolic links.
 - A store's `program` gets a token from the broker, so it must be owned by
   the broker user or root, and group and others must not be able to write
-  to it. It may be a symbolic link.
+  to it. It may be a symbolic link. The broker checks it, and the
+  directories on the way, again before each run.
 - The `bws` token file is read once, at start; the broker keeps the token
-  in memory. So are the token file of a `1password` store and the client
-  secret file of an `infisical` store. The `bw` password file is checked at start and again before
+  in memory. So are the token file of a `1password` store, the client
+  secret file of an `infisical` store and the token file of a `command`
+  store. The age key file and the encrypted file of a `sops` store are
+  checked at start and again before each run; sops reads them itself. The `bw` password file is checked at start and again before
   each unlock, also that it holds 1 byte to 1 MiB; bw reads it itself
   (section 11).
 - For a `bw` store, each directory in bw's `PATH` (section 16) must pass
@@ -4295,7 +4555,8 @@ any problem:
   directories must pass the same checks as a store's `program`, also
   after its links, and so must every directory on the way to it: a bw
   script starts it, and it reads the master password and gets the session
-  key. A `node` link whose target is missing is refused too. There must be
+  key. A `node` link whose target is missing is refused too. The broker
+  checks all this again before each run of `bw`. There must be
   no `bw-data` next to the store's `program`, next to the file that it
   links to, or next to `node` in one of those directories, also not after
   its links: bw would keep its state there, not in its home directory.
@@ -4526,11 +4787,12 @@ the grants that the new config takes away.
    the Revoke button.
 6. A request that the broker checked with the old config and that waits
    for a tap is still decided. But its approval starts no grant (an
-   `nodkey ssh-grant` gets a deny), and before the broker fetches a value
+   `nodkey ssh-grant` gets a deny), and before the broker fetches each value
    or signs, and again before it sends the answer, it checks the request
-   again. The pin of the client's key must be the pin of the client in the
-   config of now. The client, each secret, or the key, its public key and
-   the host must be the same (rule 5) from the config of the start of the
+   again. So a reload during the fetch of the first value stops the store
+   program of the second. The pin of the client's key must be the pin of
+   the client in the config of now. The client, each secret, or the key,
+   its public key and the host must be the same (rule 5) from the config of the start of the
    request, and from the config that the core decided with, to the config
    of now. If not, the request is denied (cause `not_allowed`, `403`),
    after its `decision` entry, and a fetched value is cleared. But a
@@ -4571,7 +4833,7 @@ nodkey broker age-keygen --with-key KEY [--identity FILE]
 nodkey broker age-recipient [--identity FILE]
 nodkey broker age-check FILE...
 nodkey broker age-to-cred --name NAME --with-key KEY [--identity FILE] FILE OUT
-nodkey run [--secret VAR=NAME]... [--totp VAR=NAME] [--grant-token FILE] [--reason TEXT] [--mask | --no-mask] [--config FILE] -- COMMAND [ARGS...]
+nodkey run [--secret VAR=NAME]... [--secret-file VAR=NAME]... [--totp VAR=NAME] [--grant-token FILE] [--reason TEXT] [--mask | --no-mask] [--config FILE] -- COMMAND [ARGS...]
 nodkey ssh-agent [--socket PATH] [--grant-token FILE] [--config FILE]
 nodkey ssh-grant --key NAME --user USER --host NAME... --for DURATION [--reason TEXT] [--config FILE]
 nodkey preapprove (--secret NAME... | --key NAME --user USER --host NAME...) --until TIME --uses N [--from TIME] [--reason TEXT]
@@ -4747,8 +5009,8 @@ doctor broker` uses the same two parts. It reads no credential:
 - With `--files DIR`, `known_hosts` is read from DIR, by the base name of
   its path in the config, and not from that path. So a new config is
   checked with its own new `known_hosts`, also in CI. The files of the
-  broker host (`tls_key`, the token and key files, the store programs and
-  the audit log) are then not checked; the output says so. Without
+  broker host (`tls_key`, the token and key files, the store programs, the
+  encrypted file of a `sops` store and the audit log) are then not checked; the output says so. Without
   `--config`, the config is `DIR/broker.toml`.
 
 So it does not find what only the content of a credential shows, such as
@@ -4874,8 +5136,9 @@ character that IDs do not have is quoted in full. The field of a
 one space of many. So a space after a space is shown as `\x20`, and a
 field with a character that shows and is not ASCII is followed by its
 form with only ASCII, such as `"é" ("\u00e9")`: two different fields never give
-the same text (`fieldText`, issue #311). All these lines are marked, so
-`--short` puts them first.
+the same text (`fieldText`, issue #311). Each path in a line, such as the
+`program` or a file of a store, is shown in the same way. All these lines
+are marked, so `--short` puts them first.
 
 `--short` fits one Telegram message: at most `--max-chars` characters,
 counted in UTF-16 code units as Telegram counts them (default 3500, from 200 to 100000). It puts the lines that widen first,
@@ -4959,7 +5222,7 @@ calls no Telegram.
 | 126 | the command was found but cannot be run |
 | 127 | the command was not found |
 
-`nodkey run` exits with 77 when the broker answers `403` or `429`. It
+`nodkey run` exits with 77 when the broker answers `403`, `423` or `429`. It
 exits with 69 when it cannot reach the broker, and for every other answer
 that is not `200`, such as `503` or a redirect (section 10). It never
 tries again. More cases:
@@ -4967,8 +5230,9 @@ tries again. More cases:
 - 69: the client config or the TLS key cannot be read or is not valid
   (a client config that is missing points to `docs/setup.md`, section 11),
   as then the broker cannot be reached; nodkey cannot mark itself as not
-  dumpable (section 16); the broker sends no answer within the deadline
-  of 15 minutes (section 5); a `200` whose body is not a valid answer, or
+  dumpable (section 16); nodkey cannot make or write the file in memory of
+  a `--secret-file` (section 5, "Secrets as files"); the broker sends no
+  answer within the deadline of 15 minutes (section 5); a `200` whose body is not a valid answer, or
   whose answer does not fit the request, such as a missing value, an
   empty one, or one with a NUL byte (section 5, step 7): the person
   approved, and the broker is at fault; more than 4 informational
@@ -5026,8 +5290,8 @@ print one warning about the version of the broker (section 10).
 | 69 | the broker cannot be reached |
 | 77 | denied, expired or not allowed |
 
-It reads the broker's answers as `nodkey run` does: 77 for `403` and
-`429` (a `403` with no prompt before it says `denied by a rule`, section
+It reads the broker's answers as `nodkey run` does: 77 for `403`, `423`
+and `429` (a `403` with no prompt before it says `denied by a rule`, section
 13), and 69 for every other answer that is not `200`, and when the
 config, the TLS key or the deadline fails. It also exits with 69 for a
 `200` that is not a valid answer, or whose `minutes` is not 1 to the
@@ -5256,8 +5520,9 @@ Unix socket until `SIGINT` or `SIGTERM` (section 6). It holds no SSH key.
   that waits for the person (`nodkey: waiting for approval (request
   k3f9)`), and one line about each request that it refused or that
   failed, such as `nodkey: no signature (request k3f9): denied`, with the
-  same texts as `nodkey run`: `denied` for `403`, and `denied by a limit
-  of the broker` for `429`. It also prints a warning about the version of
+  same texts as `nodkey run`: `denied` for `403`, `denied by a limit
+  of the broker` for `429`, and that an approver paused the broker for
+  `423`. It also prints a warning about the version of
   the broker, once for each version that the broker sends (section 10).
   A line holds only fixed text, numbers, release versions, the short
   code, the broker's address, the socket's path and errors of the
@@ -5292,7 +5557,8 @@ secret value. It runs these checks, in this order:
    path, and what chose it: `(chosen by --config)` or `(chosen by
    NODKEY_CONFIG)`. For the default file, it is only the path, as before.
 3. `broker`: the call to the broker, which is the key list of `nodkey
-   ssh-agent`. It needs no tap on the phone.
+   ssh-agent`. It needs no tap on the phone. While the broker is paused
+   (section 8, "The pause") it fails and says so.
 4. `broker version`: the version of the broker, from that call.
 5. `ssh`: `ssh -V` runs, and the version is OpenSSH 8.9 or newer.
 6. `ssh agent`: `SSH_AUTH_SOCK` is set and names a socket.
@@ -5326,6 +5592,8 @@ Its checks, in this order:
 8. `service`: whether the service runs. If not, it shows the last error
    lines of the service in the journal since the boot: at most 5 lines of
    at most 300 bytes, with each byte that is not printable shown as `?`.
+9. `pause`: no approver paused the broker (section 8, "The pause"). While
+   it is paused, the check fails, with the time and how to end the pause.
 
 It runs `systemctl` and `journalctl` from `/usr/bin:/bin:/usr/sbin:/sbin`,
 never from the `PATH` of root's shell. In the text form, each control or
@@ -5333,7 +5601,7 @@ format character of a detail or of what is wrong is shown as `?`.
 
 A check is skipped when a check that it needs failed: on a client, `broker`
 needs `config`, and `broker version` needs `broker`; on the broker host,
-`unit` needs `config`, and `files` needs `unit`. The other checks need
+`unit` and `pause` need `config`, and `files` needs `unit`. The other checks need
 nothing.
 
 Each line of the text form is `ok   NAME: detail`, `skip NAME: needs
@@ -5434,13 +5702,17 @@ cannot do:
 
 What is there but different (a user, a folder, a credential that does not
 open) is never changed: the setup stops and says how to fix it. One setup
-runs at a time (a lock in `/run`). A new file is written under another
-name, synced, and gets its name at the end, so after a stop at any moment
-it is there complete or not at all; the next run removes what is left and
-goes on. A second run changes nothing. The setup does not start the
-broker. At the end it prints the steps of `--check` that are left, and the
-commands of the start and of a last test. The
-exit code is 0 when it did its part, also when steps are left for the
+runs at a time (a lock in `/run`). A second one waits for it for 5
+seconds, and is then refused. The wait is for a setup that was killed: it
+has the lock until its last write is on the disk. The `useradd` that it
+started goes on, and has the lock until it and each program that it
+started have ended. A setup that ends by itself frees the lock at once. A
+new file is written under another name, synced, and gets its name at the
+end, so after a stop at any moment it is there complete or not at all; the
+next run removes what is left and goes on. A second run changes nothing.
+The setup does not start the broker. At the end it prints the steps of
+`--check` that are left, and the commands of the start and of a last test.
+The exit code is 0 when it did its part, also when steps are left for the
 person, 1 on an error, and 64 on wrong usage.
 
 `nodkey setup broker --check` says for each step of the setup of the
@@ -5696,16 +5968,21 @@ programs. So is the one for [The infisical store](#the-infisical-store).
 
 ### Store programs
 
-The broker runs `bws` and `bw` like this (`internal/store`):
+The broker runs `bws` and `bw` like this (`internal/store`). The same
+rules hold for the programs of a `sops` and a `command` store; what is
+different is in [The sops and command stores](#the-sops-and-command-stores):
 
 - By the absolute path from the config, with no shell. stdin is
   `/dev/null`, and the working directory is the store's home directory.
+  Right before each run, the program must pass the checks of the start
+  (section 14), also after a reload that was refused. Only root or the
+  broker's user can swap it between this check and the run.
 - With only these environment variables: `HOME` (the store's own home
   directory), and `BWS_ACCESS_TOKEN` for `bws`, or `PATH` and
   `BW_SESSION` for `bw`. `PATH` is `/usr/local/bin:/usr/bin:/bin`, so that
   a bw from npm, a script that starts with `#!/usr/bin/env node`, finds
   `node`. The broker checks these directories and the `node` in them at
-  start (section 14). bws
+  start and before each run (section 14). bws
   gets no `PATH`: it starts no other program. Nothing comes from the
   broker's own environment. So a variable such as `NODE_OPTIONS`, `LD_PRELOAD` or
   `BW_CLEANEXIT` (which makes bw exit with 0 after an error) cannot change
@@ -5716,6 +5993,7 @@ The broker runs `bws` and `bw` like this (`internal/store`):
   password file, never a token, a password or a session key. The broker
   checks again that the ID is a UUID, so it never starts with `-`.
 - In a process group of its own. Each run has a time limit of 30 seconds.
+  The output counts too: a value that comes after the limit is refused.
   When the time is up, when the request ends (for example, the client
   hangs up), or when the program writes more than 1 MiB to stdout or
   64 KiB to stderr, the broker kills the whole process group, and the run
@@ -5800,6 +6078,125 @@ bws 2.1.0 and bw 2026.9.1 on 2026-10-14
   still be handed out. `--force` downloads the whole vault each time. That
   is more traffic, but the account holds only the items that nodkey may
   hand out (section 11).
+
+### The sops and command stores
+
+Issue #26. Both run a program with the rules above: its absolute path, no
+shell, stdin `/dev/null`, its own home directory and process group, 30
+seconds, 1 MiB of stdout and 64 KiB of stderr, at most 4 runs at a time for
+one store, and never a word of its output in an error or a log. The program
+gets no `PATH`, as `bws`. The error of a failed run ends with `; to check
+the setup, see section 5 of docs/setup.md`: a hint to run the program by
+hand would print the secret.
+
+```toml
+[store.files]                        # one file that sops encrypted to an age key
+type = "sops"
+program = "/usr/local/bin/sops"
+file = "/etc/nodkey/secrets.enc.yaml"
+age_key_file = "${CREDENTIALS_DIRECTORY}/sops-age-key"
+
+[store.tool]                         # any program that prints one secret
+type = "command"
+program = "/usr/local/bin/get-secret"
+args = ["show", "{id}"]              # optional; default ["{id}"]; {id} is the id of the secret
+token_file = "${CREDENTIALS_DIRECTORY}/tool-token" # optional, with token_env
+token_env = "TOOL_TOKEN"             # the variable in which the program gets the token
+
+[secret.db-password]
+store = "files"
+key = "db/password"                 # the place of the value in the file
+access = ["laptop"]
+
+[secret.tool-secret]
+store = "tool"
+id = "infra/db"                     # what the program gets in place of {id}
+access = ["laptop"]
+```
+
+**sops** (`internal/store/sops.go`). For each fetch the broker runs
+`sops decrypt --output-type json FILE`, with `HOME` and
+`SOPS_AGE_KEY_FILE=PATH`. We checked this with sops 3.13.3 on 2026-12-26;
+`sops decrypt` needs sops 3.9 or newer.
+
+- The answer is one strict JSON object, as for `bws`, with every value of
+  the file. The broker reads only the text at `key`, skips the others and
+  clears the whole answer. It does not use `--extract KEY`: sops then prints
+  a part of the file, or a number, in a form that nodkey cannot tell from a
+  text.
+- **Only UTF-8 text.** In JSON, sops writes U+FFFD in place of a byte that
+  is not UTF-8, so nodkey could not see that a value changed. So a value
+  with U+FFFD in it is refused. Store binary data as base64 text.
+- The value must be a text. A number, `true`, a list or a whole part of
+  the file is refused: write a number in quotes. sops picks the format from
+  the end of the name of the file (`.yaml`, `.json`, `.env`, `.ini`). For
+  another file, the whole content is the key `data`.
+- sops checks the MAC of the file, so a file that was changed without the
+  key is refused.
+- The broker checks both files at start and before each run: the key file
+  as a token file, and the encrypted file as `known_hosts` (anyone may read
+  it, but only root or the broker's user may change it).
+- Only age is supported. sops can also ask a key service that the file
+  names, but it gets no login for one here, and gpg is not found with no
+  `PATH`.
+
+**command** (`internal/store/command.go`). For each fetch the broker runs
+`program` with `args`, and the `id` of the secret in place of `{id}`. The
+environment is `HOME`, and the token in `token_env` if there is one.
+
+- The value is stdout, without one line break at the end (`\n` or
+  `\r\n`). An empty value and one with a NUL byte are refused, and so is
+  any exit code that is not 0.
+- The broker cannot check that the answer is the secret of that `id`, as it
+  does for `bws`: the program decides. The owner picks a program that fails
+  when it does not find the secret.
+- The `id` can change with the config, also from a config repo (section 18).
+  So the program must take it only as the name of a secret. With a program
+  such as `cat`, an `id` can name every file that the broker can read, and
+  with `curl --form`, `x=@FILE` sends a file.
+- With no `PATH`, a script must call other programs by their absolute path.
+  The broker checks the file of `program`, not the interpreter of a script
+  or the programs that it calls.
+
+The names work as for `bws`: a request, a message, the audit log and
+`doctor` use the name of the `[secret.*]` section. `config-diff` shows the
+program, the arguments, the file and the key or `id` in full. They are
+names, not secrets. A grant that is opened again after a restart (section
+8) needs the same `file` and `key`, or for a `command` store the same store
+section, `program`, `args`, `token_file`, `token_env` and `id`: the `id` alone
+does not say which account it is in.
+
+Two sections that reach one value share the checks of "never" and `strong`
+rules: the same `file` and `key`, or the same `program` and `id`. An `id`
+counts there without a `/` at its start and in lower case: many programs
+take `/prod/db`, `Prod/DB` and `prod/db` as one name. The program, a grant and
+`config-diff` have the `id` as it is in the config.
+
+nodkey cannot know more. Two files or two programs can hold one secret, and
+one program can have two names for it, such as a name and a UUID. Then the
+owner must mark both: `strong` on each of the sections, and `ask = "never"`
+on at most one of them. And the token of a `command` store can choose the
+account, so that one `id` is two secrets. When this token comes from a config
+repo, a commit can put a copy of one token in place of another one (section
+18): set `credential_signers`, or keep the token out of the repo
+(THREAT-MODEL.md T56).
+
+Two `sops` files can also become one after the owner wrote the config, with a
+link or with a copy:
+
+- **A link.** The broker refuses two `sops` stores with two paths of one
+  file at the start and at a reload. A link that comes later is found at the
+  next start or reload.
+- **A copy of a credential.** The broker never sees a copy. A commit of a
+  config repo can make one of two credentials (section 18): it puts
+  `credentials/a.age` in place of `credentials/b.age`, without decrypting it,
+  and the question says only that `b` changed. So `file` must not be a
+  credential. The file is encrypted, so it needs none.
+- **A copy of a file elsewhere.** The recipes of section 18 write no such
+  file, so no commit can. Only root or the broker's user can, and what they
+  let write there, such as a tool that copies the file from a git repo: then
+  who can change that repo can. Before each run, the directories on the way
+  to the file must pass the checks of section 14.
 
 ### The 1password store
 
@@ -6997,7 +7394,8 @@ the fetch happens at the pre-approval, which has no short limit:
 ### 21.8 Audit events
 
 *(Built.)* New events: `login_list` (client, collection section, page
-origin, the number of items; or the `cause` of a refused list), `login_totp` (client, section, item ID,
+origin, the number of items; or the `cause` of a refused list, such as
+`paused`), `login_totp` (client, section, item ID,
 page origin, the decision and why), the request events of section 9 with
 the kind `web_login` and the subject fields `logins`, `item` and
 `origin`, and the `preapprove` events of section 9 with these subject

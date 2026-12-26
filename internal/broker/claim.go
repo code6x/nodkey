@@ -46,6 +46,9 @@ func varsText(refs []api.SecretRef) string {
 	vars := make([]string, len(refs))
 	for i, r := range refs {
 		vars[i] = r.Var
+		if r.Kind == api.KindFile {
+			vars[i] += " (file)"
+		}
 	}
 	return freeText(strings.Join(vars, ", "), maxVarsRunes)
 }

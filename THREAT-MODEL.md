@@ -64,7 +64,7 @@ access to another machine and asks a person before each use.
    broker refuses a list where two names share one key.
 5. **No value in the agent's output by accident.** nodkey has no command
    that prints a secret. Values go only into the environment of the one
-   command.
+   command, or into a private file in memory for it (T65).
 6. **A record.** Every request and decision is in a hash-chained log, and
    nothing is approved unless its record is on disk first. A grant from an
    "Approve N min" tap starts only after its decision is on disk.
@@ -74,9 +74,10 @@ access to another machine and asks a person before each use.
 Read this part carefully. These are real limits.
 
 1. **After approval, the secret is on the agent machine.** It is in the
-   environment of the command. The command runs as the agent's user, so a
-   hostile agent can read it from that process while it runs (for example
-   from `/proc/PID/environ`); it needs no root. It can also ask for it with
+   environment of the command, or in a file in its memory (T65). The
+   command runs as the agent's user, so a hostile agent can read it from
+   that process while it runs (for example from `/proc/PID/environ`); it
+   needs no root. It can also ask for it with
    a command that prints it. The message shows the command, but the
    command is claimed and a script can hide what it does. nodkey limits
    *when* and *which* secret; it does not stop a hostile agent from
@@ -222,14 +223,15 @@ approver, each request goes to each approver's private chat, not to a
 group: a group can get new members, and every member reads every
 request. Only a block with `request_chat_id` sends its part of a request
 to a group; see T58.
-The bot also reads text messages, for two commands only (DESIGN.md
+The bot also reads text messages, for four commands only (DESIGN.md
 sections 7 and 8). It answers the text `/grants` (or `/grants@`
 and a name) from an approver, in the private chat with that
 approver, at most 3 times in any 60 seconds for each approver, and only
 in that chat. The
 answer lists the standing grants that approver may act on: the machine, the secrets, the windows,
 the last use and the end. It never has a token or a hash.
-The other command is `/id`, and anyone may send it in their private chat
+`/pause` and `/resume` are for approvers only, in the private chat; T60
+has their rules. The last command is `/id`, and anyone may send it in their private chat
 with the bot. The answer is that person's own Telegram user ID: it says
 nothing about nodkey, the approvers or the grants. A stranger learns
 only that a program answers, and all people together get at most 3
@@ -238,10 +240,12 @@ tap waits for them. Someone who sends `/id` again and again can keep a
 new approver from an answer as long as they do that, no more. An ID gives
 no right: only the owner puts it in the config. The person must give it to the owner in person or on a
 call: a message with an ID can be from somebody else.
-Any other text, and `/grants` from another user or chat, is ignored
+Any other text, and `/grants`, `/pause` or `/resume` from another user or
+chat, is ignored
 without an answer, so nobody else learns of the grants, and nobody can
-make the bot send many messages. A command can approve, renew or end
-nothing.
+make the bot send many messages. A command can approve or renew
+nothing, and only `/pause` ends something. `/resume` alone changes
+nothing: it needs a tap on its button.
 Risk that remains: see T7. Someone who can use the approver's account
 can read the list. With more than one approver and no `approvers` on
 the `[access.*]` blocks, **any listed approver can approve any request**
@@ -476,7 +480,8 @@ Risk that remains: real; outside nodkey.
 **T14. The agent keeps a secret after approval.** See section 5, item 1.
 With `--no-mask` (and by default on a terminal), `nodkey run` itself
 keeps no value: it replaces itself with the command (`execve`), so the
-value is only in the environment of the command. When it masks the
+value is only in the environment of the command, or in its file in memory
+(`--secret-file`, T65). When it masks the
 output (the default), it holds the values while the command runs, to
 mask them, and stays not dumpable. Before it asks, it marks itself not
 dumpable, so it writes no core dump while it holds the values, also when
@@ -649,6 +654,8 @@ Risk that remains:
   file.
 
 **T18. The store programs leak a token.**
+(A `command` store gets its token in one variable, as `bws`. A `sops`
+store gets only the path of its age key. See T66.)
 (The `infisical` store is like the `1password` store: no program, no
 environment. The client secret is read from its file once, kept in the
 broker's memory, and sent only to the login of Infisical. The access
@@ -900,6 +907,11 @@ before each unlock. The directories in bw's `PATH` pass the same checks,
 and the `node` in them passes the checks of a store's program, also after
 its links, so nobody else can put or change the `node` that a bw script
 starts.
+The broker checks a store's program, the directories in bw's `PATH`, the
+`node` in them, and the way to each of them, again before each run. So when
+root replaces a program or that `node` while the broker runs, with a mode
+that lets a group change it, the requests of this store are denied, and the
+program gets no token.
 Risk that remains: root and the broker user can still change everything
 (T16); for example, they can swap the bw password file between the check
 and bw's read. The libraries that a store program loads are not checked.
@@ -1625,7 +1637,7 @@ What nodkey does:
   gets `403` at its next request and is closed; a new handshake checks
   the new pins.
 - A request that waits for a tap during a reload starts no grant. Before
-  a value is fetched or a login signed, and again before the answer, the
+  each value is fetched or a login signed, and again before the answer, the
   broker checks the request against the config of now: the pin of the
   client's key, and each secret or key, from the config of the start of
   the request and from the config that the core decided with.
@@ -1678,8 +1690,9 @@ characters, and a change of only the ID is a line with `⚠` (issue #196).
 The owner checks the ID against the item they made. The field of a
 1Password item is shown so that two different fields never give the same
 text: each extra space is marked, and a letter that is not plain ASCII
-also shows its code (issue #311). Two ASCII letters, such as `l` and `I`,
-can still look alike in the font of a phone.
+also shows its code (issue #311). So is each path, such as the program of a
+store. Two ASCII letters, such as `l` and `I`, can
+still look alike in the font of a phone.
 It is no control of the broker: it only helps a person to decide.
 
 **T43. A website login goes to a page that the client claims.**
@@ -2336,6 +2349,27 @@ What nodkey does:
   the question says first. The name must be one that the unit already
   loads from `/etc/nodkey/credentials/NAME.cred`, so a commit cannot add
   a credential, write another file, or replace the identity.
+- **A copy of another credential.** A `NAME.age` is encrypted to the host,
+  not for its name. So with no signers (below), a commit can put a copy of
+  `a.age` in place of `b.age` without knowing the value, and the question
+  says only that `b` changed. This must not hide from the rules of `a`, such
+  as `strong`, that `b` gives the same:
+  - The token of a `bws`, `bw`, `1password` or `infisical` store: it hides
+    nothing. An item counts by its ID or its place in the service, not by
+    the token.
+  - **The token of a `command` store: it can hide this**, when the token
+    chooses the account, such as one token for prod and one for dev, with the
+    same `id` in both. A copy of the prod token in place of the dev token
+    then gives the prod secret under the rule of the dev secret, and nodkey
+    cannot know it. Use the signers option (below), or keep such a token out
+    of the repo.
+  - An SSH key: two `[key.*]` sections with one public key are refused at the
+    start. That holds only while both sections are in the config: a commit
+    that also removes the section of `a` can use its key under the rule of
+    `b`, for the hosts of `b`. The question shows the removed section and the
+    changed credential. The signers option stops this too.
+  - The encrypted file of a `sops` store counts by its path, so it must not
+    be a credential (T66).
 - **The signers option.** With `credential_signers` in the host
   settings of root (never in the repo), each `NAME.age` needs a
   `NAME.age.sig` from `ssh-keygen -Y sign` by one of these keys, in the
@@ -2538,7 +2572,8 @@ would be open again.
   newest answer to `/grants`, with the random value of that answer, and
   only once. A forged or copied press is refused and reported. The worst
   a stolen bot token can do with it is end every grant, which is safe:
-  each later request needs a tap again.
+  each later request needs a tap again, unless a "never ask" rule
+  allows it.
 - **Gaps while stopped.** A standing grant raises the missed-window alarm
   for a window that ended while the broker was stopped, with no use. A
   scheduled grant whose end passed with uses left gets the "not used"
@@ -2556,6 +2591,48 @@ head file together so that they agree, or put both back from a backup. Root
 is the root of trust (section 5). `nodkey audit verify --anchors` against
 the journal still shows such a change. Low, with a copy of the journal on
 another machine.
+
+**T60. The pause is ended by someone else, gets lost, or is used to stop
+the work.**
+`/pause` in Telegram stops the broker from giving anything (DESIGN.md
+section 8, "The pause"). It is for the moment when the owner doubts an
+agent, a client or an approval. Then it must hold.
+- **Taking away is easy, giving back is not.** Every approver may pause
+  with one message. Only the first approver of `user_ids` ends the pause,
+  with `/resume` and a tap on a button that has a random value, counts once
+  and dies at the next `/pause`. A command in a message can be a link that
+  one tap sends, so `/resume` alone does nothing. A client can do neither:
+  no request has a way to ask for it.
+- **No way around it.** The check is at the door, before the broker reads
+  a request, and again just before each value, signature, grant, TOTP
+  code, list of logins and answer of a pairing goes out, after its audit
+  entry is written. An answer that starts before the pause still arrives.
+  So an approval from a moment before gives nothing after it, also when the
+  pause has ended since. A pairing of a new client (T67) obeys it too: a
+  paused broker opens none, and a pause ends the open one, so that neither
+  side gets a pin.
+- **It survives a restart.** The mark is a file of the broker user next
+  to the audit log, not an entry in the log: a broken or cut log does not
+  end the pause. A file that cannot be read is a pause.
+- **It is recorded.** The start and the end each have an entry with the
+  user ID, and an alert to every approver. So nobody ends a pause without
+  the others seeing it. When the log cannot be written, the broker is
+  paused all the same, and the alert says that the entry is missing. After
+  a crash in the middle of a `/pause`, only the pause file has the user
+  ID.
+Risk that remains: someone who uses an approver's Telegram account can
+pause, and stop all work until the first approver resumes: that is safe,
+and the alert and the log say who began the pause. Someone who uses the **first** approver's
+account can also resume, as they can approve (T7). A stolen bot token
+gives neither (T6): Telegram says who sent a message, and the thief cannot
+send as the approver. When the thief changes the message with the Resume
+button, so that it says something else, the tap does not count. When the thief reads the messages first, a `/pause`
+may not reach the broker: no alert `PAUSED` comes then, so stop the
+broker on its host. Root or the broker user can remove the file; root is
+the root of trust (section 5). What a client got before the pause it
+keeps, and an open SSH session goes on: change the secret, and end the
+session on its host. A config with another `audit_log`, and a nodkey from
+before the pause, do not see the file.
 
 **T61. The person approves a very strong key by habit.**
 A request for a token that can change a whole account looks like the
@@ -2713,6 +2790,43 @@ between harmless ones. So the key is off by default. Keep it off where one
 key opens hosts of a very different weight, or give those hosts a key of
 their own.
 
+**T65. A secret in a file is read by another program, or stays on the
+machine.**
+`nodkey run --secret-file` gives the command a file with the value
+(DESIGN.md section 5, "Secrets as files"). A usual temporary file would be
+open to each process of the user, would survive a crash, and could reach a
+backup.
+What nodkey does:
+- **The file is in memory and has no name** (`memfd`). No process finds it
+  in a directory. It is sealed, so no process can change what the command
+  reads. nodkey makes it only after it marked itself as not dumpable, so no
+  other process can open it early and wait for the value.
+- **Nothing is left** after a crash or `kill -9`: the kernel frees the file
+  when the last process that holds it ends.
+- **It never falls back to the disk.** A system without such a file gets an
+  error before anyone is asked.
+- **The message says it**: `as: KUBECONFIG (file)`. It is claimed, as the
+  command line is: a client can say one and do the other. The value and the
+  client are the same in both cases.
+What nodkey does not do:
+- Keep the open file in the command. Every program that the command starts
+  gets it, also with an empty environment (`env -i`), where a variable does
+  not go, or as another user (`setpriv --reuid`), until a program closes its
+  inherited file descriptors. The mode `0400` protects only the path against
+  another user, not the open file.
+- Hide the file from the agent. The agent runs as the same user, so it can
+  open `/proc/PID/fd/N` of the command while it runs, as it can read its
+  environment (section 5, item 1). The command can copy the file.
+- Mask a part of the file. A tool that prints one line of it shows that
+  line to the agent.
+- Keep the file out of swap, as for all memory of the command.
+- Know every program that runs its file, or prints parts of it when it is
+  not valid. The broker refuses such names for a file, such as `INPUTRC` and
+  `MAKEFILES` (DESIGN.md section 5), but only the ones that it knows.
+Risk that remains: as for a secret in a variable, and also a program that
+the command starts with a clean environment, or as another user, can read
+the file. Use `--secret` when the tool can read a variable.
+
 **T67. Someone else gets paired as a client, or a client trusts a false
 broker.**
 Pairing (DESIGN.md section 10, "Pairing a new client") gives each side the
@@ -2727,7 +2841,8 @@ another key is wrong, and a person in the middle gets nothing. A right proof
 is not enough: the phone shows the name and the pin of the new key, and
 only a tap adds it. While no pairing is open, an unknown key does not get
 through the TLS handshake, as before. While one is open, it reaches one
-path only, with small limits.
+path only, with small limits. `/pause` (T60) ends an open pairing, and no new
+one opens until the pause ends.
 Risk that remains: someone who sees the code in time, such as an agent that
 reads the terminal, can use it first with their own key. The phone then
 shows the pin of that key. A person who taps without comparing it adds it.
@@ -2737,7 +2852,9 @@ machine. The real machine shows an error, because the code is used up, and
 says to tap Deny. If you approved a wrong pin: remove the section, and the
 name from every `clients` list (the broker refuses a config that names a
 client without a section, and goes on with the old one), then check that
-`nodkey broker reload` says that the config is loaded. An agent on the same
+`nodkey broker reload` says that the config is loaded. A pause that comes
+after the pairing is done does not remove the client: it gets nothing while
+the broker is paused, but its section stays. An agent on the same
 machine gains little: it can copy the key of the client anyway (T11).
 Someone who has the code and is on the network path can also answer the real
 machine: it then writes the pin of a false broker, which would see its
@@ -2746,6 +2863,62 @@ config when `nodkey broker pair` does not say that it is done, or when you
 did not tap Approve.
 A stranger on the network can keep the places for new keys full, so that no
 pairing works. Pair again later, or copy the pins by hand.
+
+**T66. The program of a `sops` or `command` store hands out another value,
+or runs something else.**
+A `command` store runs a program of the owner's choice as the broker's user
+(DESIGN.md section 16, "The sops and command stores"). It can read all that
+the broker can read.
+What stops it:
+- **Only the config names it.** The path, the arguments and the `id` come
+  from the broker config, never from a client. A client sends the name of
+  the `[secret.*]` section. There is no shell, and an `id` never starts with
+  `-`, so it cannot be an option, or with `@`, so `curl` and programs like it
+  do not read a file of that name.
+- **The file is checked** as `bws` is, at the start and before each run:
+  only root or the broker's user may change it or a directory on the way.
+  `config-diff` marks each new store,
+  and each change of its program, its arguments or its files, and shows them
+  in full, so the person who approves a change of the config sees what will
+  run.
+- **The rules of `bws` hold for a run**: a clean environment, a time limit,
+  a limit of the output, and no output in an error or a log.
+- **sops answers are strict.** The broker takes one text at one key, and
+  sops refuses a file whose MAC is wrong. The file itself must be safe from
+  other users too: anyone who has the public key can encrypt a new file.
+What nodkey does not do:
+- Check that a `command` program gives the value that belongs to the `id`,
+  or what else it does with the `id`. A commit of a config repo (T52) may
+  change an `id`, not the store: the question has a `⚠` line with the whole
+  `id`. With a program that reads the file of that name, such as `cat`, this
+  `id` can be a credential of the broker. So use a program that takes only
+  the name of a secret, and tap Skip on an `id` that you do not know.
+- See that two items are the same secret, when a value is in two files, or
+  when two programs (or two paths of one program) give it. A program can also
+  have other names for one secret, such as a name and a UUID, which nodkey
+  cannot know. Then a `strong` or "never" rule of one says nothing about the
+  other. So the owner must mark both: `strong` on each of them, and
+  `ask = "never"` on at most one. nodkey stops only the other spellings of
+  one `id`: `infra//db`, `infra/./db`, `infra/x/../db` and `infra/db/` are
+  refused, and `/infra/db` and `Infra/DB` count as `infra/db`.
+- Know which account the token of a `command` store opens. With the config
+  from git and no `credential_signers`, a commit can put a copy of one token
+  in place of another one (T56).
+- See that one of two `sops` files became a copy of the other, or a link to
+  it after the start. A link is refused at the next start or reload; a copy
+  never is. Who can make one: root, the broker's user, and who can change a
+  source that the owner lets write the file, such as a git repo that a tool
+  of their own copies it from. A commit of the config repo cannot: the
+  recipes (T52, T53) write no such file, and the config refuses a credential
+  as the `file`. Else a commit could put a copy of one credential in place of
+  another one (T56), and a `strong` secret would come out under the looser
+  rule of the other file.
+- Check the interpreter of a script, or the programs that it calls.
+- Show a change of the encrypted file in `config-diff`. A new value in the
+  store never shows there, as for `bws`.
+Risk that remains: the program is trusted as `bws` is. Each `sops` fetch
+brings every value of the file into the memory of the broker for a moment,
+as `bws secret list` does (T51). Put only secrets for nodkey into the file.
 
 ## 7. Assumptions
 

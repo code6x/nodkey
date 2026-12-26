@@ -101,6 +101,29 @@ func TestClientNewerRelease(t *testing.T) {
 	}
 }
 
+// TestClientPaused: a paused broker is a FAIL that says so, and not that
+// the pin or the network is wrong.
+func TestClientPaused(t *testing.T) {
+	env := goodClient(t)
+	env.Load = func(string) (Prober, error) { return fakeProber{err: pausedErr{}}, nil }
+	r := Run(ClientChecks(t.Context(), env))
+	for _, c := range r.Checks {
+		if c.Status != Fail {
+			continue
+		}
+		if !strings.Contains(c.What, "it is paused") || !strings.Contains(c.Fix, "/resume") {
+			t.Errorf("check %+v", c)
+		}
+		return
+	}
+	t.Error("no check failed")
+}
+
+type pausedErr struct{}
+
+func (pausedErr) Error() string { return "paused" }
+func (pausedErr) Paused() bool  { return true }
+
 // TestClientFails makes each check of the client fail, and checks that
 // each FAIL is complete: what, why, the fix and the docs section.
 func TestClientFails(t *testing.T) {

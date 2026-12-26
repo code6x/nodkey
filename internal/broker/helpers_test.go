@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"net/textproto"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -239,6 +240,10 @@ func eventName(ev audit.Event) string {
 	switch e := ev.(type) {
 	case audit.GrantsReset:
 		return "grants_reset"
+	case audit.RequestsPaused:
+		return "requests_paused"
+	case audit.RequestsResumed:
+		return "requests_resumed"
 	case audit.Request:
 		return "request"
 	case audit.Decision:
@@ -312,6 +317,7 @@ type fakeStore struct {
 	err     error
 	panic   string // if set, Fetch panics with it
 	block   bool   // Fetch waits until its context ends
+	during  func() // if set, Fetch calls it before it answers
 	fetches int
 	given   [][]byte
 	started chan struct{} // gets a value when a Fetch starts
@@ -333,12 +339,15 @@ func (f *fakeStore) Start(context.Context) error { return nil }
 func (f *fakeStore) Fetch(ctx context.Context, id string) (store.Value, error) {
 	f.mu.Lock()
 	f.fetches++
-	p, err, block := f.panic, f.err, f.block
+	p, err, block, during := f.panic, f.err, f.block, f.during
 	value, ok := f.items[id]
 	f.mu.Unlock()
 	select {
 	case f.started <- struct{}{}:
 	default:
+	}
+	if during != nil {
+		during()
 	}
 	switch {
 	case p != "":
@@ -429,6 +438,7 @@ type env struct {
 	vault    *fakeStore // bw-like store "vault"
 	values   map[string]string
 	svc      *Service
+	srv      *transport.Server
 	logs     *syncBuffer // the broker's log, from NewLogger
 	srvLogs  *syncBuffer // the transport server's log
 	addr     string
@@ -448,6 +458,8 @@ type envOptions struct {
 	config func(*config.Broker)
 	// noRun leaves Run out.
 	noRun bool
+	// pauseFile is Parts.PauseFile; "" for a new one in a test folder.
+	pauseFile string
 	// wrap, if set, wraps the Service before it goes to the server.
 	wrap func(http.Handler) http.Handler
 	// version is the broker's version (Parts.Version); "" for none.
@@ -474,6 +486,9 @@ type envOptions struct {
 //   - hosts web-1, web-2 and db-1 in known_hosts.
 func newEnv(t *testing.T, opts envOptions) *env {
 	t.Helper()
+	if opts.pauseFile == "" {
+		opts.pauseFile = filepath.Join(t.TempDir(), "audit.jsonl.paused")
+	}
 	e := &env{
 		t:        t,
 		clock:    approvaltest.NewClock(noon),
@@ -588,6 +603,8 @@ func newEnv(t *testing.T, opts envOptions) *env {
 		Keys:    keys,
 		Logger:  NewLogger(e.logs),
 		Version: opts.version,
+
+		PauseFile: opts.pauseFile,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -601,6 +618,7 @@ func newEnv(t *testing.T, opts envOptions) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
+	e.srv = srv
 	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

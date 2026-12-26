@@ -125,7 +125,8 @@ You need:
   requests.
 - **A store for the secret values**: Bitwarden Secrets Manager (`bws`),
   a separate account of the Bitwarden Password Manager (`bw`), a vault
-  of 1Password (`1password`), or a project of Infisical (`infisical`). If
+  of 1Password (`1password`), a project of Infisical (`infisical`), a file
+  encrypted with sops (`sops`), or a program of your own (`command`). If
   you use nodkey only for SSH logins, you need no store.
 
 The broker host is the root of trust. Root on it, or a copy of its
@@ -777,6 +778,115 @@ ask = "always"
 - `required_approvals` does not work with ntfy: ntfy cannot tell who
   tapped.
 
+### Pause the broker: /pause and /resume
+
+New in 0.15.0. `/pause` is the emergency stop on your phone. Use it when
+you doubt an agent, an agent machine or an approval. Send it to the bot,
+in your private chat with it. It works at once, with no second step. An
+older broker does not answer it.
+
+If someone else may use the Telegram account of the first approver,
+`/pause` is not enough: that person can also send `/resume`. Then
+[stop the broker on its host](#if-no-paused-alert-comes), and end the
+other sessions in Telegram under **Settings → Devices**.
+
+| command | who may use it | what it does |
+|---|---|---|
+| `/pause` | every approver (`user_id` or `user_ids`) | pauses the broker for everyone |
+| `/resume` | only the first approver of `user_ids` (or `user_id`) | answers with a **▶️ Resume** button; only a tap on it ends the pause |
+
+While the broker is paused:
+
+- It refuses every new request, also one that a "never ask" rule or the
+  token of a standing grant would allow.
+- It denies the requests that wait for a tap.
+- It pairs no new client: `nodkey broker pair` refuses, and an open pairing
+  ends.
+- On the agent machine, the client says that an approver paused the
+  broker, and exits with 77.
+
+`/pause` also ends every grant: of "Approve N min", of `nodkey
+ssh-grant`, the login pre-approvals, and the scheduled and standing
+grants. They do **not** come back after `/resume`: ask for them again.
+"Never ask" rules work again after `/resume`.
+
+`/pause` does not take back what a client already has. A secret value
+that a command got stays with it: if you think it leaked, change it at
+its service. An open SSH connection goes on, and can start new sessions
+without a tap. End it on the host, and check `authorized_keys` there: the
+agent may have added a key of its own.
+
+**The pause stays** after a restart, a crash or an update of the broker.
+The broker keeps it in a file next to the audit log, such as
+`/var/lib/nodkey/audit.jsonl.paused`. So do not change `audit_log`, and do
+not install an older nodkey, while the broker is paused: the pause would
+be lost.
+
+**Is the broker paused?**
+
+- Each approver gets an alert `PAUSED` at the pause, and `RESUMED` at its
+  end. After a start of a paused broker, the alert says `STILL PAUSED`.
+- `/grants` says that the broker is paused.
+- To be sure, run `sudo nodkey doctor broker` on the broker host. It reads
+  the file of the pause, so it does not show a pause that could not be
+  saved. `nodkey setup broker --check` does **not** show the pause.
+- `nodkey doctor` on an agent machine shows it too, but do not trust it on
+  a machine that you doubt.
+
+Read the alert: it says when something did not work, such as a pause that
+could not be saved on the disk.
+
+#### If no PAUSED alert comes
+
+The command may not have reached the broker. With ntfy, there is no
+`/pause` at all. Then stop the broker. Do this on the broker host, as
+root, in this order:
+
+1. Run `nodkey revoke --all`. It needs the running broker, so it comes
+   before the stop. If it fails, go on with step 2.
+2. With the pullgate recipe, run `pullgate status nodkey-broker --pause`:
+   an **Apply** starts a stopped broker.
+3. Run `systemctl disable --now nodkey`. After a plain `systemctl stop`,
+   the broker starts again at the next boot.
+
+**This is a stop, not a pause.** After the next start, "never ask" rules
+answer again. If step 1 failed, scheduled and standing grants open again
+too. So before that start, remove the client that you doubt from the
+config ([section 13](#a-new-key-for-a-client-or-a-client-that-must-go)).
+
+More: [DESIGN.md section 8, "The pause"](../DESIGN.md#the-pause).
+
+### One message for many SSH logins
+
+New in 0.15.0. Some programs log in to many hosts at once with one key,
+such as a deploy to five hosts. Each login then sends its own message,
+and you tap five times. To get one message for them:
+
+```toml
+[telegram]
+token_file = "${CREDENTIALS_DIRECTORY}/telegram-token"
+user_id = 123456789
+merge_ssh_logins = true             # default false
+```
+
+**One tap then approves all the lines of the message.** The buttons say
+how many, such as **Approve all 5 once** and **Deny all 5**. "Approve all
+5 for 15 min" gives a grant for each host and remote user in the list.
+So read every line before you tap.
+
+- Only logins of one client with one key, that need a tap and arrive
+  within 1 second, share a message. At most 5 share one.
+- A login with a long command or reason, or with a
+  [strong key](#strong-keys), has its own message.
+- A single login gets its message 1 second later than without the key.
+- A client can then ask for up to 5 times as many logins in a minute.
+- It does not work with ntfy. A change of this key needs a restart of the
+  broker.
+
+If you know the hosts before the job starts, you can also use
+[`nodkey ssh-grant`](#many-hosts-at-once-nodkey-ssh-grant). More:
+[DESIGN.md section 7, "Merged SSH logins"](../DESIGN.md#merged-ssh-logins).
+
 ### ntfy in place of the Telegram bot
 
 The broker can send its requests through an [ntfy](https://ntfy.sh)
@@ -890,7 +1000,10 @@ a token or the master password from the broker, so it must be the real
 program, and nobody else may change it. A `1password` store runs no
 program: see [1password](#1password-a-vault-only-for-nodkey). Nor does an
 `infisical` store: see
-[infisical](#infisical-a-project-only-for-nodkey).
+[infisical](#infisical-a-project-only-for-nodkey). A `sops` store reads an
+encrypted file with `sops`, and a `command` store runs a program that you
+choose: see [sops](#sops-an-encrypted-file) and
+[command](#command-your-own-program).
 
 ### Where bws and bw come from
 
@@ -903,15 +1016,15 @@ program: see [1password](#1password-a-vault-only-for-nodkey). Nor does an
   below. Check each download.
 - Install them owned by root, with mode `0755`, in a directory that only
   root can write to, such as `/usr/local/bin`. The broker checks this at
-  start: the program and every directory on the way to it must be owned
-  by root (or by `nodkey`), and group and others must not be able to
-  write to them.
+  start, and again before each run: the program and every directory on the
+  way to it must be owned by root (or by `nodkey`), and group and others
+  must not be able to write to them.
 - A `bw` from npm is a Node.js script. The broker runs `bw` with
   `PATH=/usr/local/bin:/usr/bin:/bin`, and the script starts the `node`
   that it finds there. That `node` must be owned by root, below
   directories that only root can write to, also after its links. The
-  broker checks this at start. A `node` from nvm in a home directory is
-  not found there.
+  broker checks this at start, and again before each run. A `node` from
+  nvm in a home directory is not found there.
 - There must be no directory named `bw-data` next to `bw`, next to the
   file that `bw` links to, or next to that `node`. With it, bw keeps its
   login and its copy of the vault there, not in the home directory of
@@ -1316,6 +1429,118 @@ yet (decided 2026-11-28, issue #127). So these points are not proven:
 Before you rely on it, run check 17 of
 [docs/manual-telegram-test.md](manual-telegram-test.md) with a throwaway
 project, and write the results in a new issue.
+
+### sops: an encrypted file
+
+A `sops` store reads secrets from one file that
+[sops](https://github.com/getsops/sops) encrypted to an age key. Use sops
+3.9 or newer from its official release, checked and installed as
+[bws](#where-bws-and-bw-come-from): owned by root, mode `0755`.
+
+1. Make an age key only for this file, on the broker host, as root. The
+   command prints the public key, and the private key goes only into the
+   credential:
+
+   ```sh
+   age-keygen | systemd-creds encrypt --with-key="$WITH_KEY" --name=sops-age-key - /etc/nodkey/credentials/sops-age-key.cred
+   ```
+
+   Keep a second age key of your own, away from this host, and encrypt the
+   file to both. Without it, a lost broker host means a lost file.
+2. Encrypt the file to the public keys, on a trusted computer
+   ([section 1](#where-you-do-the-setup)):
+
+   ```sh
+   sops encrypt --age "$BROKER_PUBLIC_KEY,$MY_PUBLIC_KEY" secrets.yaml > secrets.enc.yaml
+   ```
+
+3. Copy only `secrets.enc.yaml` to `/etc/nodkey/` on the broker host, owned
+   by root with mode `0644`. Do not make it a credential of the unit: the
+   broker refuses a `file` in `${CREDENTIALS_DIRECTORY}`. It is encrypted, so
+   anyone may read it.
+4. Add
+   `LoadCredentialEncrypted=sops-age-key:/etc/nodkey/credentials/sops-age-key.cred`
+   to the unit ([section 8](#8-the-systemd-unit)), and the store to the
+   config ([section 7](#7-the-config-file)):
+
+   ```toml
+   [store.files]
+   type = "sops"
+   program = "/usr/local/bin/sops"
+   file = "/etc/nodkey/secrets.enc.yaml"
+   age_key_file = "${CREDENTIALS_DIRECTORY}/sops-age-key"
+
+   [secret.db-password]
+   store = "files"
+   key = "db/password"     # password: in db:
+   access = ["laptop"]
+   ```
+
+Things to know:
+
+- `key` must name one text. Write a number in quotes in the file
+  (`port: "5432"`). A name with a space or a `/` in it does not work.
+- The broker reads the file again for each request. A new file needs no
+  reload. `config-diff` does not show a change of the file. So when a tool of
+  yours copies the file from a git repo, read each change of it first: who
+  can change that repo can also put a copy of one file in place of another
+  one, and then its secrets follow the rules of the other one.
+- Only UTF-8 text works. Store binary data as base64 text.
+- Only age keys work, not PGP or a cloud key service.
+- Each fetch opens the whole file in the memory of the broker. Put only
+  secrets for nodkey into it.
+
+### command: your own program
+
+A `command` store runs a program that prints one secret to stdout, for
+example the CLI of another password manager, or a small script. The program
+runs as the broker's user and can read what the broker can read. So use
+only a program that you trust as much as nodkey.
+
+```toml
+[store.tool]
+type = "command"
+program = "/usr/local/bin/get-secret"
+args = ["show", "{id}"]                            # {id} is the id below
+token_file = "${CREDENTIALS_DIRECTORY}/tool-token" # optional, with token_env
+token_env = "TOOL_TOKEN"
+
+[secret.tool-secret]
+store = "tool"
+id = "infra/db"
+access = ["laptop"]
+```
+
+The rules for the program:
+
+- It is owned by root, and only root can change it (mode `0755`).
+- It prints only the secret, and exits with 0. nodkey cuts one line break
+  at the end. When it does not find the secret, it must exit with another
+  code: nodkey cannot check that the answer is the right secret.
+- It gets only `HOME`, its own directory (`/var/lib/nodkey/stores/tool`
+  here), and the token in `token_env`. There is no `PATH`: in a script, call
+  each program by its absolute path. There is no shell and no terminal, so
+  it cannot ask for a password.
+- It takes the `id` only as the name of a secret. Do not use a program
+  that reads the file of that name, such as `cat`: a change of the `id` in
+  the config could then hand out any file that the broker can read.
+- An `id` cannot start with `-` or `@` or end with `/`, and no part between
+  two `/` can be empty, `.` or `..`. So an address such as `op://vault/item`
+  is no `id`: use `vault/item`, and let a small script put `op://` before it.
+- When the program knows one secret by two names, such as a name and a UUID,
+  nodkey cannot see that they are the same. If you use both, set `strong` on
+  both, and `ask = "never"` on at most one of them.
+- When the token chooses the account, such as one token for prod and one for
+  dev, and you keep the tokens in a config repo, set
+  [`credential_signers`](#credentials-from-the-config-repo). Else a commit
+  can put a copy of the prod token in place of the dev token, and the prod
+  secret comes out under the rule of the dev secret.
+- It has 30 seconds and 1 MiB of output.
+- Never put a secret into `args`: other users of the host can see the
+  arguments of a program. Use `token_file`, a credential as for bws.
+
+When a request fails, the journal has the exit code, never the output:
+`store "tool": the program of the store: the program failed (exit code 1)`.
 
 ### bw: a separate Bitwarden account
 
@@ -1758,7 +1983,8 @@ ntfy, use `[ntfy]` in its place
 seconds to 10 minutes, 120 seconds by default. `ssh_timeout` is the same
 for an SSH login: 15 to 110 seconds, 90 seconds by default. sshd drops a
 login that takes longer than its `LoginGraceTime` (120 seconds by
-default).
+default). `merge_ssh_logins` is in
+[section 4](#one-message-for-many-ssh-logins).
 
 **New in 0.3.0.** `[preapprove]`, `[standing]`, `preapprove`, `standing`
 and the command `nodkey preapprove` are new in 0.3.0. nodkey 0.2.0
@@ -1797,16 +2023,21 @@ its TLS key. Make that key on the agent machine first
 each message as `machine:`.
 
 **`[store.NAME]`.** `type` is `bws` with a `token_file`, `bw` with a
-`password_file`, `1password` with a `vault` and a `token_file`, or
-`infisical` with a `server`, a `client_id` and a `client_secret_file`.
+`password_file`, `1password` with a `vault` and a `token_file`, `infisical` with a `server`, a `client_id` and a `client_secret_file`,
+`sops` with a `file` and an `age_key_file`
+([sops](#sops-an-encrypted-file)), or `command` with `args`, a `token_file`
+and a `token_env`, all optional ([command](#command-your-own-program)).
 `program` is the absolute path of the program; a `1password` or
-`infisical` store has none.
+`infisical` store has none. Each path of a `sops` or `command` store has at
+most 498 characters (500 with the quotes of `config-diff`), and fewer when it
+has other characters than plain ASCII.
 
 **`[secret.NAME]`.** The name is what the client asks for, and what the
 message shows. `store` names a store section, and `id` is the UUID of
 the item in that store (for `1password`, the 26-character ID of the
 item, and `field` may name the field; for `infisical`, no `id`, but
-`project`, `environment`, `path` and `name`). `access` lists the
+`project`, `environment`, `path` and `name`; for `sops`, no `id`, but
+`key`; for `command`, `id` is what the program gets). `access` lists the
 `[access.*]` blocks that may ask for it.
 
 **`[key.NAME]`.** `file` is the credential with the SSH key. `access`
@@ -1904,6 +2135,49 @@ The file holds no secret, but it lists your secret names, hosts and item
 IDs. To hide it from other users, use group `nodkey` and mode `0640`
 instead.
 
+### Strong keys
+
+New in 0.15.0. `strong` marks a secret or key that can do very much harm.
+Use it only for the few keys that can change a whole account or open
+every host, such as an admin token of a cloud account. If many keys are
+strong, you stop reading the warning.
+
+This block and secret go into a config like the one above:
+
+```toml
+[access.laptop-strong]
+clients = ["laptop"]
+ask = "always"
+
+[secret.cloud-admin]
+store = "main"
+id = "33333333-3333-3333-3333-333333333333"
+access = ["laptop-strong"]
+strong = "Can change access for the whole account"
+```
+
+The message of such a request starts with `🔴 STRONG KEY:` and your text
+(1 to 100 characters, one line). Each approver must tap twice: **Approve
+once**, then **Yes, I expect this**. The first tap releases nothing.
+
+- `strong` goes where `ask` goes: `[secret.*]`, `[key.*]`, `[project.*]`,
+  `[logins.*]`, `[[logins.*.items]]` or `[access.*]`.
+- Every rule that gives this secret or key must have `ask = "always"`,
+  without `preapprove` and `standing`. So there is no "Approve N min", no
+  scheduled or standing grant, and no `nodkey ssh-grant`.
+- One strong secret makes the whole request strong.
+- It needs `[telegram]`: a config with `[ntfy]` and `strong` does not
+  load.
+
+**Set it on both.** A `[project.*]` or `[logins.*]` section can contain
+an item that also has its own `[secret.*]` section. If the project or the
+logins section is strong, put `strong` on that `[secret.*]` too. Without
+it, a request for the `[secret.*]` name has no warning, and its rule and
+grants stay as they are. The broker does not read the content of a
+project or a collection at start, so it cannot warn you about this.
+
+More: [DESIGN.md section 8, "Strong keys"](../DESIGN.md#strong-keys).
+
 ### Check a config before you use it
 
 `nodkey broker check` checks a config without a start. It makes the
@@ -1929,8 +2203,8 @@ To check a new config before you copy it to `/etc/nodkey/`, such as in
 CI, put `broker.toml` and `known_hosts` in one directory and use
 `--files`. It reads `known_hosts` from that directory, by the base name
 of its path in the config, and not from `/etc/nodkey/`. It does not check the files of the broker host then:
-the TLS key, the token and key files, the store programs and the audit
-log. In CI, run it as the user of the job:
+the TLS key, the token and key files, the store programs, the encrypted
+file of a `sops` store and the audit log. In CI, run it as the user of the job:
 
 ```sh
 nodkey broker check --files ./broker-config
@@ -2449,24 +2723,32 @@ systemctl restart nodkey
 ### End every grant at once
 
 When you doubt an agent machine or the broker host, end every grant of
-every client at once. Run this as root on the broker host:
+every client at once. To also stop every new request, send
+[`/pause`](#pause-the-broker-pause-and-resume) to the bot. If someone else
+may control the broker host, neither is enough: take the host off the
+network, and change its tokens, keys and secrets. To only end the grants,
+run this as root on the broker host:
 
 ```sh
 nodkey revoke --all
 ```
 
 It asks the broker to end every grant (with `SIGUSR1`), and waits for
-the result. Each grant gets a `grant_ended` entry with the cause
-`revoked`, and you get one alert. After it, each request needs your tap
-again. With Telegram, the **Revoke all** button under the answer to
-`/grants` does the same from your phone. If the audit log cannot be
-written, such as on a full disk, the command exits 1 and the alert says
-that a restart may open grants again. Then check the disk, restart the
-broker, and run the command again. With more than one approver, only
-the first of `user_ids` gets this button. A broker older than this
-command refuses: update it first
-([section 13](#a-new-version-of-nodkey)). Until then, `systemctl stop
-nodkey` ends every grant of the old broker.
+the result. Each scheduled grant, standing grant and login pre-approval
+gets a `grant_ended` entry with the cause `revoked`, and you get one
+alert. After it, each new request needs your
+tap again, **unless a "never ask" rule allows it**: such a rule still
+answers without a tap. `/pause` stops those too; with ntfy, [stop the
+broker](#if-no-paused-alert-comes). A request that already
+waits for a tap stays: tap **Deny** on it. With Telegram, the
+**Revoke all** button under the answer to `/grants` does the same from
+your phone. If the audit log cannot be written, such as on a full disk,
+the command exits 1 and the alert says that a restart may open grants
+again. Then check the disk, restart the broker, and run the command
+again. With more than one approver, only the first of `user_ids` gets
+this button. A broker older than this command refuses: update it first
+([section 13](#a-new-version-of-nodkey)). Until then,
+`systemctl stop nodkey` ends every grant of the old broker.
 
 ### Change the config without a restart
 
@@ -3317,7 +3599,8 @@ nodkey-host`.
 There are two ways: pair the machine with a code, or copy the pins by
 hand. Both give the same config.
 
-**With a code.** The broker must run. On the broker host, as root:
+**With a code.** The broker must run, and it must not be
+[paused](#pause-the-broker-pause-and-resume). On the broker host, as root:
 
 ```sh
 nodkey broker pair laptop
@@ -3413,7 +3696,8 @@ lines with ✅: they come from the broker. The lines below
 The command prints how many characters the secret has, never the value.
 
 nodkey never prints a value. The value goes only into the environment of
-the one command. For real work, the agent runs, for example:
+the one command (or into a private file for it, see "A tool that wants a
+file" below). For real work, the agent runs, for example:
 
 ```sh
 nodkey run --secret GH_TOKEN=github-token --reason "publish the release the user asked for" \
@@ -3490,7 +3774,8 @@ name `nodkey`. Use this only where the parent check is a convenience,
 not a security boundary.
 
 A masked command gets nodkey's stdin, and its stdout and stderr are
-pipes to nodkey. nodkey opens no other file descriptor for it, but it
+pipes to nodkey. nodkey opens no other file descriptor for it, except the
+file of each `--secret-file` (see "A tool that wants a file" below), but it
 does not close the ones that it got: a descriptor that you pass to
 `nodkey run`, such as fd 3, reaches the command too.
 
@@ -3609,6 +3894,56 @@ check that fails before a message, such as a host that is not in
 `known_hosts`, prints `denied by a rule of the broker; no prompt was
 sent`. Plain `denied` comes after the `waiting for approval` line: the
 person denied it, or nobody answered in time.
+
+### A tool that wants a file: nodkey run --secret-file
+
+Some tools read a secret only from a file, for example a kubeconfig. Put
+the whole text file into the store as one secret, at most 64 KiB, and use
+`--secret-file` in place of `--secret`:
+
+```sh
+nodkey run --secret-file KUBECONFIG=kubeconfig -- kubectl get pods
+```
+
+`KUBECONFIG` then holds the path of a private file, such as
+`/proc/self/fd/100`. The message shows `as: KUBECONFIG (file)`. When a tool
+takes the path as an option, use a shell:
+
+```sh
+nodkey run --secret-file KEY=signing-key -- sh -c 'cosign sign --key "$KEY" IMAGE'
+```
+
+Things to know:
+
+- **The file is only in memory.** It has no name in any directory, and it
+  is gone when the command and the programs that it started have ended.
+  After a crash or `kill -9` of the command, nothing is left. If `kill -9`
+  ends only nodkey, the command can go on, and it keeps its file until it
+  ends. The memory can go to swap: use encrypted swap or none.
+- **Only text.** A value with a NUL byte is refused, so a binary file, such
+  as a Java keystore, does not work.
+- **It is read-only.** A tool that wants to change its file, such as
+  `kubectl config set-context`, gets an error.
+- **Every program that the command starts gets the open file**, also with an
+  empty environment (`env -i`), where a variable does not go, or as another
+  user (`setpriv --reuid`). Only the path is closed to another user, not the
+  open file. If the tool can read a variable, use `--secret`.
+- **Some programs close inherited files**, and then they or the programs that
+  they start say "No such file or directory": `ssh` (use `nodkey ssh-agent`
+  for SSH keys), `sudo`, Python's `subprocess` without `close_fds=False`, and
+  Java's `ProcessBuilder`. A container does not see the file either.
+- **Some variables are refused** (exit 64), such as `INPUTRC` or `MAKEFILES`:
+  their program runs the file, or prints parts of it. The list is in
+  [DESIGN.md section 5](../DESIGN.md#variable-names-that-the-broker-refuses).
+- **The mask covers only the whole content.** If the tool may print a part
+  of the file, such as a token, the agent sees that part.
+- **`cannot make a private file in memory` (exit 69)** means that this system
+  has no such file. nodkey never writes a secret to the disk in its place.
+  `--secret-file` needs Linux on amd64 or arm64, with `/proc`, a limit
+  of open files (`ulimit -n`) over 132, and a file size limit (`ulimit -f`)
+  of 64 KiB or more. Nobody was asked.
+- The broker must know `--secret-file` too: update the broker first
+  (section 2).
 
 ### A 2FA code for a CLI tool: nodkey run --totp
 

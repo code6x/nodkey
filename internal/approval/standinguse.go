@@ -59,6 +59,8 @@ type StandingRequest struct {
 	// Token is the hash of the token that the client sent, or nil when
 	// the header was not a valid token.
 	Token *[32]byte
+	// Paused is as in Request.
+	Paused func() bool
 }
 
 // standingUse is what a Result of UseStanding keeps.
@@ -111,6 +113,9 @@ func (c *Core) UseStanding(r StandingRequest) *Result {
 	defer c.mu.Unlock()
 	if c.stopped {
 		return c.failed(p, ErrStopped)
+	}
+	if c.paused || p.halted || (r.Paused != nil && r.Paused()) {
+		return c.denied(p, audit.CausePaused)
 	}
 	now := c.now()
 	c.sweepGrants(now)

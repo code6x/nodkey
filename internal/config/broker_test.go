@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -141,7 +142,7 @@ func TestLoadBrokerValid(t *testing.T) {
 	}
 	check := func(what string, got, want any) {
 		t.Helper()
-		if got != want {
+		if !reflect.DeepEqual(got, want) { // a Store has a slice
 			t.Errorf("%s = %v, want %v", what, got, want)
 		}
 	}
@@ -529,7 +530,7 @@ func TestLoadBrokerErrors(t *testing.T) {
 		{name: "store type missing", edits: []edit{{"type = \"bws\"\n", ""}},
 			want: "[store.main] type: is missing"},
 		{name: "store type unknown", edits: []edit{{`type = "bws"`, `type = "vault"`}},
-			want: `[store.main] type: must be "bws", "bw", "1password" or "infisical"`},
+			want: `[store.main] type: must be "bws", "bw", "1password", "infisical", "sops" or "command"`},
 		{name: "store program missing", edits: []edit{{"program = \"{{dir}}/bin/bws\"\n", ""}},
 			want: "[store.main] program: is missing"},
 		{name: "store program relative", edits: []edit{{`program = "{{dir}}/bin/bws"`, `program = "bws"`}},
@@ -1610,4 +1611,34 @@ func TestCheckFilesAs(t *testing.T) {
 	checkError(t, b.CheckFilesAs(self+1, nil), "is owned by user ID", "")
 	// A skipped file is not checked, but a store's program still is.
 	checkError(t, b.CheckFilesAs(self+1, inCreds), "program", "")
+}
+
+// TestPauseFileIsNoOtherFile: /pause writes and /resume removes the files
+// next to the audit log, so a key with such a name does not load.
+func TestPauseFileIsNoOtherFile(t *testing.T) {
+	for _, name := range []string{"audit.jsonl.paused", "audit.jsonl.paused.new"} {
+		e := newBrokerEnv(t)
+		path := e.write(t, edit{"{{dir}}/audit.jsonl", "{{dir}}/audit.jsonl"})
+		b, err := LoadBroker(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Link(b.TLSKey, filepath.Join(filepath.Dir(b.AuditLog), name)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadBroker(path); err == nil || !strings.Contains(err.Error(), "tls_key: is the file ") ||
+			!strings.Contains(err.Error(), name) {
+			t.Errorf("%s: error %v", name, err)
+		}
+		// The pause file itself is no problem.
+		if err := os.Remove(filepath.Join(filepath.Dir(b.AuditLog), name)); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(filepath.Dir(b.AuditLog), name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadBroker(path); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
 }

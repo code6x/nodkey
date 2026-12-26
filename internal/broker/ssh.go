@@ -29,6 +29,10 @@ func (rq *request) listKeys(r *http.Request) {
 		rq.answered = true
 		return
 	}
+	if rq.paused() { // while the body was read
+		rq.answer(statusFor(audit.CausePaused))
+		return
+	}
 	rq.answerJSON(rq.v.keysOf[rq.client])
 }
 
@@ -201,6 +205,10 @@ func (rq *request) grant(ctx context.Context, r *http.Request) {
 		return
 	}
 	rq.ended = true
+	if rq.paused() {
+		rq.denyPaused() // the pause ended the grants, or none started
+		return
+	}
 	if !res.GrantStarted() {
 		// The end came, or a Deny or a RevokeAll came after the tap: the
 		// tap made no grant.

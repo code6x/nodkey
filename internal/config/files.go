@@ -136,6 +136,9 @@ func checkPrivateFileAs(path string, self uint32) (fs.FileInfo, error) {
 	if err := f.Close(); err != nil {
 		return nil, err // a *fs.PathError names the path
 	}
+	if fi.Size() > maxFileSize {
+		return nil, fmt.Errorf("%s: is larger than 1 MiB; it must hold only the key, the token or the password", path)
+	}
 	return fi, nil
 }
 
@@ -234,6 +237,35 @@ func ReadConfigFile(path string) ([]byte, error) {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	return readAndClose(f, path)
+}
+
+// CheckConfigFile makes the checks of ReadConfigFile, but for the size,
+// without reading the file. It is for a file that a store's program reads:
+// the encrypted file of a sops store. The limit there is the one of the
+// program's output.
+func CheckConfigFile(path string) error {
+	self, err := currentUser()
+	if err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	return checkConfigFileAs(path, self)
+}
+
+// checkConfigFileAs is CheckConfigFile for the user ID self.
+func checkConfigFileAs(path string, self uint32) error {
+	name, lfi, err := walkPath(path, self, lastFollow)
+	if err != nil {
+		return err
+	}
+	f, err := openRegular(name, lfi, path)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	if err := checkOpenConfigFile(f, self); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	return nil
 }
 
 // checkOpenConfigFile makes the checks of ReadConfigFile on the open file

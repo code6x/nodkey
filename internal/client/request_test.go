@@ -49,7 +49,14 @@ func TestRunUsage(t *testing.T) {
 		{"two slashes", []string{"--secret", "GH_TOKEN=a/b/c", "--", "gh"}, "the secret name must be NAME or PROJECT/KEY"},
 		{"a variable twice", []string{"--secret", "GH_TOKEN=a", "--secret", "GH_TOKEN=b", "--", "gh"},
 			"the variable GH_TOKEN is given twice"},
-		{"too many", append(thirtyThree, "--", "gh"), "at most 32 --secret and --totp options"},
+		{"too many", append(thirtyThree, "--", "gh"), "at most 32 --secret, --secret-file and --totp options"},
+		{"secret-file no =", []string{"--secret-file", "KUBECONFIG", "--", "kubectl"}, "--secret-file needs VAR=NAME"},
+		{"secret-file denied var", []string{"--secret-file", "PATH=x", "--", "kubectl"},
+			"--secret-file PATH=...: nodkey refuses the variable PATH"},
+		{"secret-file bad name", []string{"--secret-file", "A=b c", "--", "kubectl"},
+			"--secret-file A=...: the secret name must be NAME or PROJECT/KEY"},
+		{"secret-file and secret one var", []string{"--secret", "A=x", "--secret-file", "A=y", "--", "kubectl"},
+			"--secret-file: the variable A is given twice"},
 		{"totp no =", []string{"--totp", "NPM_OTP", "--", "npm"}, "--totp needs VAR=NAME"},
 		{"two totps", []string{"--totp", "A=x", "--totp", "B=y", "--", "npm"}, "--totp is given twice"},
 		{"totp project name", []string{"--totp", "A=p/k", "--", "npm"}, "--totp A=...: the secret name must be NAME"},
@@ -145,6 +152,31 @@ func TestRunDeniedVars(t *testing.T) {
 	}
 }
 
+// TestRunDeniedFileVars: nodkey run refuses the names of the deny list for
+// files with --secret-file, in any case, before it asks anyone. --secret
+// takes them, as before.
+func TestRunDeniedFileVars(t *testing.T) {
+	t.Parallel()
+	fb := newFakeBroker(t, func(http.ResponseWriter, *http.Request) {
+		t.Error("a request reached the broker")
+	})
+	for _, name := range append(api.FileDenyList(), "inputrc", "Makefiles") {
+		fx := &fakeExec{}
+		code, stderr := runIn(t.Context(), testRunner(fb.b, nil, fx), "--secret-file", name+"=npm-token", "--", self(t))
+		want := "nodkey run: --secret-file " + name + "=...: nodkey refuses the variable " + name +
+			`, because programs show or run its value; see "nodkey run --help" (exit 64)` + "\n"
+		if code != exitUsage || stderr != want || len(fx.ran()) != 0 {
+			t.Errorf("%s: exit code %d, stderr %q; want 64 and %q", name, code, safe(stderr), want)
+		}
+		if _, err := parseArgs([]string{"--secret", name + "=npm-token", "--", "gh"}); err != nil {
+			t.Errorf("--secret %s: %v", name, err)
+		}
+	}
+	if n := fb.requests.Load(); n != 0 {
+		t.Errorf("%d requests reached the broker, want none", n)
+	}
+}
+
 // TestParseArgs: the forms of the options, as the flag package reads
 // them. Everything after "--" is the command, also its own options.
 func TestParseArgs(t *testing.T) {
@@ -194,16 +226,45 @@ func TestTOTPHint(t *testing.T) {
 	code := []api.SecretRef{{Var: "A", Name: "a", Kind: api.KindTOTP}}
 	plain := []api.SecretRef{{Var: "A", Name: "a"}}
 	bad := statusError(http.StatusBadRequest)
-	if got := totpHint(bad, code).Error(); !strings.Contains(got, "400") || !strings.Contains(got, "update it") {
+	if got := kindHint(bad, code).Error(); !strings.Contains(got, "400") || !strings.Contains(got, "update it") {
 		t.Errorf("400 with --totp: %q", got)
 	}
 	for _, tc := range []struct {
 		err  error
 		refs []api.SecretRef
 	}{{bad, plain}, {statusError(http.StatusForbidden), code}, {errors.New("x"), code}} {
-		if got := totpHint(tc.err, tc.refs); got.Error() != tc.err.Error() {
+		if got := kindHint(tc.err, tc.refs); got.Error() != tc.err.Error() {
 			t.Errorf("%v: changed to %v", tc.err, got)
 		}
+	}
+}
+
+// TestSecretFileHint: a 400 answer to a request with --secret-file says
+// that the broker may be too old.
+func TestSecretFileHint(t *testing.T) {
+	t.Parallel()
+	refs := []api.SecretRef{{Var: "A", Name: "a", Kind: api.KindFile}}
+	got := kindHint(statusError(http.StatusBadRequest), refs).Error()
+	if !strings.Contains(got, "--secret-file needs a broker that knows it") || !strings.Contains(got, "update it") {
+		t.Errorf("400 with --secret-file: %q", got)
+	}
+}
+
+// TestParseArgsSecretFile: --secret-file is sent with the kind "file", and
+// may repeat, also with a project secret.
+func TestParseArgsSecretFile(t *testing.T) {
+	t.Parallel()
+	o, err := parseArgs([]string{"--secret-file", "A=a", "--secret-file=B=ci/KUBE", "--", "kubectl"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []api.SecretRef{{Var: "A", Name: "a", Kind: api.KindFile}, {Var: "B", Name: "ci/KUBE", Kind: api.KindFile}}
+	if !slices.Equal(o.secrets, want) {
+		t.Fatalf("secrets = %+v, want %+v", o.secrets, want)
+	}
+	body, err := encodeRequest(newRequest(o.secrets, []string{"kubectl"}, "/", ""))
+	if err != nil || !strings.Contains(string(body), `{"var":"A","name":"a","kind":"file"}`) {
+		t.Errorf("the request is %s, %v", body, err)
 	}
 }
 
@@ -332,7 +393,7 @@ func TestCommandEnv(t *testing.T) {
 	ans := &api.SecretsAnswer{Secrets: []api.SecretValue{
 		{Var: "NPM_TOKEN", Value: []byte(one)}, {Var: "GH_TOKEN", Value: []byte(two)},
 	}}
-	got, err := commandEnv(env, secrets, ans)
+	got, err := commandEnv(env, secrets, ans, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -343,11 +404,11 @@ func TestCommandEnv(t *testing.T) {
 	// A value at the limits passes; one byte more does not.
 	big := strings.Repeat("v", api.MaxValue)
 	ans = &api.SecretsAnswer{Secrets: []api.SecretValue{{Var: "GH_TOKEN", Value: []byte(big)}}}
-	if _, err := commandEnv(nil, secrets[1:], ans); err != nil {
+	if _, err := commandEnv(nil, secrets[1:], ans, nil); err != nil {
 		t.Errorf("a value of %d bytes: %v", api.MaxValue, err)
 	}
 	ans.Secrets[0].Value = []byte(big + "v")
-	if _, err := commandEnv(nil, secrets[1:], ans); err == nil {
+	if _, err := commandEnv(nil, secrets[1:], ans, nil); err == nil {
 		t.Errorf("commandEnv took a value of %d bytes", api.MaxValue+1)
 	}
 }

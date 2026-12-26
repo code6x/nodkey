@@ -927,7 +927,7 @@ func resultLineBy(p approval.Prompt, e approval.Ending, by, endedBy string) stri
 				p.Until.Format(dateTimeFormat)
 		}
 		if p.Kind == audit.KindPair {
-			return "👍 approved by " + by + " at " + at + "; the broker host adds the client now"
+			return "👍 approved by " + by + " at " + at + "; nodkey broker pair on the broker host says if the client was added"
 		}
 		return "👍 approved once by " + by + " at " + at
 	case audit.AnswerApproveWindow:
@@ -951,6 +951,8 @@ func resultLineBy(p approval.Prompt, e approval.Ending, by, endedBy string) stri
 		return "⛔ cancelled by the client"
 	case audit.CauseError:
 		return "⛔ denied: the broker stopped taking answers"
+	case audit.CausePaused:
+		return "⏸ denied: an approver paused the broker"
 	}
 	return "⛔ denied"
 }

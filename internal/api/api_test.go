@@ -563,9 +563,51 @@ func TestDenyListIsClean(t *testing.T) {
 	}
 }
 
+// TestDeniedFileVar: a name on the deny list for files is refused for
+// KindFile, in any case, and only for it. The whole deny list is for files
+// too. Names of files that hold secrets on purpose pass.
+func TestDeniedFileVar(t *testing.T) {
+	denied := func(name, kind string) bool {
+		_, d := SecretRef{Var: name, Kind: kind}.DeniedVar()
+		return d
+	}
+	names := FileDenyList()
+	for _, must := range []string{"INPUTRC", "LESSKEYIN", "MAKEFILES"} {
+		if !slices.Contains(names, must) {
+			t.Errorf("%s is not on the list", must)
+		}
+	}
+	seen := make(map[string]bool)
+	for _, name := range names {
+		if !ValidVar(name) || name != strings.ToUpper(name) || seen[name] {
+			t.Errorf("the entry %q is not a valid name in upper case, or is there twice", name)
+		}
+		seen[name] = true
+		for _, v := range []string{name, strings.ToLower(name)} {
+			if !denied(v, KindFile) || denied(v, "") || denied(v, KindTOTP) {
+				t.Errorf("%s: want it refused for a file, and only for a file", v)
+			}
+		}
+	}
+	if !denied("PATH", KindFile) || !denied("ld_preload", KindFile) || !denied("PATH", "") {
+		t.Error("a name of the deny list passes")
+	}
+	for _, ok := range []string{"KUBECONFIG", "NETRC", "GOOGLE_APPLICATION_CREDENTIALS", "AWS_SHARED_CREDENTIALS_FILE",
+		"PIP_CONFIG_FILE", "PGPASSFILE", "TLS_KEY", "MAKEFILE", "XINPUTRC"} {
+		if denied(ok, KindFile) {
+			t.Errorf("%s is refused for a file", ok)
+		}
+	}
+	names[0] = "KUBECONFIG"
+	if denied("KUBECONFIG", KindFile) {
+		t.Error("FileDenyList shares its names with the list")
+	}
+}
+
 // TestDenyListAsInDesign: the table of DESIGN.md section 5 lists exactly
 // the names and the prefixes of the deny list, in its first column. A
-// prefix is written as LD_*.
+// prefix is written as LD_*. The second column says which names are refused
+// only for a file.
 func TestDenyListAsInDesign(t *testing.T) {
 	doc, err := os.ReadFile(filepath.Join("..", "..", "DESIGN.md"))
 	if err != nil {
@@ -576,16 +618,20 @@ func TestDenyListAsInDesign(t *testing.T) {
 		t.Fatal("DESIGN.md section 5 has no list of the variable names that the broker refuses")
 	}
 	section, _, _ = strings.Cut(section, "\n#")
-	var inDoc []string
+	var inDoc, forFiles []string
 	for line := range strings.Lines(section) {
 		cell, ok := strings.CutPrefix(line, "| ")
 		if !ok {
 			continue
 		}
-		cell, _, _ = strings.Cut(cell, " |")
+		cell, reason, _ := strings.Cut(cell, " |")
+		list := &inDoc
+		if strings.HasPrefix(reason, " Only for `--secret-file`: ") {
+			list = &forFiles
+		}
 		for i, part := range strings.Split(cell, "`") {
 			if i%2 == 1 {
-				inDoc = append(inDoc, part)
+				*list = append(*list, part)
 			}
 		}
 	}
@@ -597,6 +643,12 @@ func TestDenyListAsInDesign(t *testing.T) {
 	slices.Sort(inDoc)
 	if !slices.Equal(inDoc, names) {
 		t.Errorf("DESIGN.md lists %q;\nthe deny list has %q", inDoc, names)
+	}
+	files := FileDenyList()
+	slices.Sort(files)
+	slices.Sort(forFiles)
+	if !slices.Equal(forFiles, files) {
+		t.Errorf("DESIGN.md lists for files %q;\nthe deny list has %q", forFiles, files)
 	}
 }
 
@@ -946,7 +998,7 @@ func TestKeyWindow(t *testing.T) {
 	}
 }
 
-// TestSecretRefKind: "kind" is optional. "totp" is the only kind; any
+// TestSecretRefKind: "kind" is optional. "totp" and "file" are the kinds; any
 // other value, a null, a number and two kinds are refused. A SecretRef
 // with no kind is written with no "kind" field, as before.
 func TestSecretRefKind(t *testing.T) {
@@ -954,8 +1006,12 @@ func TestSecretRefKind(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"var":"A","name":"a","kind":"totp"}`), &r); err != nil || r.Kind != KindTOTP {
 		t.Errorf("kind totp: %+v, %v", r, err)
 	}
+	if err := json.Unmarshal([]byte(`{"var":"A","name":"a","kind":"file"}`), &r); err != nil || r.Kind != KindFile {
+		t.Errorf("kind file: %+v, %v", r, err)
+	}
 	for _, bad := range []string{
 		`{"var":"A","name":"a","kind":"TOTP"}`,
+		`{"var":"A","name":"a","kind":"File"}`,
 		`{"var":"A","name":"a","kind":""}`,
 		`{"var":"A","name":"a","kind":"password"}`,
 		`{"var":"A","name":"a","kind":null}`,

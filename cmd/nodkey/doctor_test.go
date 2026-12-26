@@ -99,6 +99,7 @@ func fakeBrokerDoctorEnv(path string) doctor.BrokerEnv {
 		ReadFile:       func(string) ([]byte, error) { return nil, no },
 		SystemdVersion: func() (string, error) { return "", no },
 		Service:        func() (string, []string, error) { return "", nil, no },
+		Paused:         func(string) (string, bool) { return "", false },
 	}
 }
 

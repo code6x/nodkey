@@ -124,7 +124,7 @@ func (rq *request) secrets(ctx context.Context, r *http.Request) {
 
 // checkSecrets checks the variables and the secret names of req: 1 to
 // api.MaxSecrets variables, each with a valid name that is not on the
-// deny list (api.DeniedVar), none twice, and each secret in the config and
+// deny list (SecretRef.DeniedVar), none twice, and each secret in the config and
 // allowed for client. The kind of each variable must match the config: a
 // secret with totp = true only as api.KindTOTP, and api.KindTOTP only for
 // such a secret, at most once in a request (DESIGN.md section 5, "TOTP
@@ -138,7 +138,7 @@ func (s *Service) checkSecrets(client string, req *api.SecretsRequest) (names, p
 	cfg := s.view().cfg
 	codes := 0
 	for _, ref := range req.Secrets {
-		_, denied := api.DeniedVar(ref.Var)
+		_, denied := ref.DeniedVar()
 		if !api.ValidVar(ref.Var) || denied || vars[ref.Var] {
 			ok = false
 		}
@@ -176,7 +176,7 @@ func (s *Service) checkSecrets(client string, req *api.SecretsRequest) (names, p
 // about refused SSH logins.
 func (rq *request) logDeniedVar(refs []api.SecretRef) {
 	for _, ref := range refs {
-		prefix, denied := api.DeniedVar(ref.Var)
+		prefix, denied := ref.DeniedVar()
 		if !denied {
 			continue
 		}
@@ -203,14 +203,17 @@ func (rq *request) fetch(ctx context.Context, rc receipt, names []string) (map[s
 		rq.fail(audit.CodeStoreFailed)
 		return nil, false
 	}
-	if !rq.stillAllowed(rq.decided, names, "", nil) {
-		return nil, false
-	}
 	rq.failCode = audit.CodeStoreFailed
 	values := make(map[string]store.Value, len(names))
 	for _, name := range names {
 		if _, done := values[name]; done {
 			continue
+		}
+		// Before each value: a reload during the fetch of the value before
+		// may have taken the access away, and then the next store must not
+		// run its program.
+		if !rq.stillAllowed(rq.decided, names, "", nil) {
+			return nil, false
 		}
 		// A handler stops before a fetch when its context has ended.
 		if ctx.Err() != nil {
@@ -272,6 +275,10 @@ func (rq *request) fetcher(name string) (string, func(context.Context) (store.Va
 	case sec.SecretName != "":
 		// An infisical store: the project, environment, path and name.
 		ref = store.InfisicalRef(sec.Project, sec.Environment, sec.Path, sec.SecretName)
+	case sec.FileKey != "":
+		ref = sec.FileKey // a sops store: the place in its file
+	case sec.CommandID != "":
+		ref = sec.CommandID // a command store
 	}
 	return sec.Store, func(ctx context.Context) (store.Value, error) { return rq.s.stores[sec.Store].Fetch(ctx, ref) }
 }
@@ -292,6 +299,7 @@ func (rq *request) decideStanding(ctx context.Context, sr approval.StandingReque
 	}
 	rq.failCode = audit.CodeApproverFailed
 	sr.Token = hash
+	sr.Paused = rq.paused
 	res := rq.core.UseStanding(sr)
 	res, rc, ok := rq.settle(res)
 	if !ok {
