@@ -65,6 +65,7 @@ type fakeHost struct {
 	firewalld string          // the state of firewalld.service
 	enabled   map[string]bool // the enabled units
 	active    map[string]bool // the active units
+	failed    bool            // the unit of the firewall failed
 	nftConf   string          // the file that nftables.service loads
 }
 
@@ -198,6 +199,9 @@ func (f *fakeHost) run(name string, args []string, in []byte) ([]byte, error) {
 			return nil, errors.New("no such unit")
 		}
 		f.enabled[unit], f.active[unit] = true, slices.Contains(args, "--now")
+		if unit == firewallUnitName {
+			f.failed = false
+		}
 		return nil, nil
 	case "systemctl show":
 		if args[1] == "--property=ExecStart" {
@@ -206,6 +210,9 @@ func (f *fakeHost) run(name string, args []string, in []byte) ([]byte, error) {
 		if args[1] == "--property=ActiveState" {
 			if args[len(args)-1] == "firewalld.service" {
 				return []byte(f.firewalld + "\n"), nil
+			}
+			if args[len(args)-1] == firewallUnitName && f.failed {
+				return []byte("failed\n"), nil
 			}
 			if f.active[args[len(args)-1]] {
 				return []byte("active\n"), nil
@@ -249,6 +256,9 @@ func (f *fakeHost) runNft(args []string, in []byte) ([]byte, error) {
 		}
 	default:
 		return nil, errors.New("another command")
+	}
+	if args[0] == "-c" && !strings.Contains(string(in), "table inet nodkey") {
+		return nil, nil // a file of the person
 	}
 	_, rest, ok := strings.Cut(string(in), "\ntable inet nodkey\ndelete table inet nodkey\n")
 	if !ok {

@@ -2,7 +2,8 @@
 # The test of nodkey setup broker inside the container of TestSetupBroker,
 # as root, with the real systemd-creds. /usr/local/bin/nodkey is the build
 # under test. The container of TestSetupFirewall starts it with "listen", and
-# runs it again there with "firewall".
+# runs it again there with "firewall". In the container of TestFirewallAtBoot,
+# where systemd runs, units start it with "listen" and "slow".
 set -eu
 fail() {
 	echo "FAIL: $*" >&2
@@ -19,6 +20,15 @@ if [ "${1:-}" = listen ]; then
 	exec perl -MIO::Socket::INET -e '
 		my $s = IO::Socket::INET->new(LocalPort => 7743, Listen => 5, ReuseAddr => 1) or die "listen: $!";
 		while (1) { my $c = $s->accept or next; print $c "hello\n"; close $c; }'
+fi
+
+# slow: a command of the unit of the firewall before nft. It looks at the
+# sandbox of the unit, and then holds the rules back.
+if [ "${1:-}" = slow ]; then
+	grep -q '^CapBnd:.*0000000000001000$' /proc/self/status || fail "the unit has not only CAP_NET_ADMIN"
+	if touch /etc/nodkey/written 2>/dev/null; then fail "the unit can write to /etc"; fi
+	sleep 3
+	exit
 fi
 
 # firewall: the setup asks for the agent machine on a terminal, and loads the
@@ -64,6 +74,11 @@ if [ "${1:-}" = firewall ]; then
 	[ -L /etc/systemd/system/sysinit.target.wants/nodkey-firewall.service ] || fail "the unit does not start at boot"
 	nodkey setup broker --check >/tmp/out || true
 	grep -q '^done       firewall: the loaded rules let in only 192.0.2.21 to port 7743' /tmp/out || fail "the check: $(grep firewall /tmp/out)"
+	# With systemd, TestFirewallAtBoot goes on, with real restarts.
+	if [ -d /run/systemd/system ]; then
+		echo PASS
+		exit
+	fi
 
 	# A second run asks nothing about the firewall and changes nothing.
 	before=$(state)

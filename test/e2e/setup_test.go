@@ -46,30 +46,12 @@ func TestSetupBroker(t *testing.T) {
 func TestSetupFirewall(t *testing.T) {
 	requireSetupMachine(t)
 	image := setupImage(t)
-	network := "nodkey-e2e-setup-" + runID
-	mustDocker(t, dockerLimit, "network", "create", "--label", runLabel, "--subnet", "192.0.2.0/24", network)
-	t.Cleanup(func() {
-		if _, stderr, err := runDocker(dockerLimit, "network", "rm", network); err != nil {
-			t.Errorf("cannot remove the network: %v\n%s", err, stderr)
-		}
-	})
+	network := setupNetwork(t)
 	id := createSetup(t, image, []string{"listen"}, "--network", network, "--ip", "192.0.2.10", "--cap-add", "NET_ADMIN")
 	mustDocker(t, dockerLimit, "start", id)
-
-	// reach reports whether the machine with the address gets the hello.
 	reach := func(address string) bool {
 		t.Helper()
-		out := mustDocker(t, dockerLimit, "run", "--rm", "--label", runLabel, "--network", network, "--ip", address,
-			"--entrypoint", "timeout", image, "20", "bash", "-c",
-			`for i in 1 2 3; do if timeout 3 bash -c 'exec 3<>/dev/tcp/192.0.2.10/7743 && head -n 1 <&3' 2>/dev/null; then exit; fi; sleep 1; done; echo closed`)
-		switch strings.TrimSpace(out) {
-		case "hello":
-			return true
-		case "closed":
-			return false
-		}
-		t.Fatalf("%s got %q", address, out)
-		return false
+		return reaches(t, image, network, address)
 	}
 	const agent, other = "192.0.2.21", "192.0.2.22"
 	if !reach(agent) || !reach(other) {
@@ -86,12 +68,43 @@ func TestSetupFirewall(t *testing.T) {
 	}
 }
 
+// setupNetwork makes the network of a broker, 192.0.2.10, and of the machines
+// that try its port.
+func setupNetwork(t *testing.T) (name string) {
+	t.Helper()
+	name = "nodkey-e2e-setup-" + runID
+	mustDocker(t, dockerLimit, "network", "create", "--label", runLabel, "--subnet", "192.0.2.0/24", name)
+	t.Cleanup(func() {
+		if _, stderr, err := runDocker(dockerLimit, "network", "rm", name); err != nil {
+			t.Errorf("cannot remove the network: %v\n%s", err, stderr)
+		}
+	})
+	return name
+}
+
+// reaches reports whether a machine with the address gets the hello of
+// test.sh listen on 192.0.2.10.
+func reaches(t *testing.T, image, network, address string) bool {
+	t.Helper()
+	out := mustDocker(t, dockerLimit, "run", "--rm", "--label", runLabel, "--network", network, "--ip", address,
+		"--entrypoint", "timeout", image, "20", "bash", "-c",
+		`for i in 1 2 3; do if timeout 3 bash -c 'exec 3<>/dev/tcp/192.0.2.10/7743 && head -n 1 <&3' 2>/dev/null; then exit; fi; sleep 1; done; echo closed`)
+	switch out {
+	case "hello":
+		return true
+	case "closed":
+		return false
+	}
+	t.Fatalf("%s got %q", address, out)
+	return false
+}
+
 // requireSetupMachine skips the test but in the CI of GitHub, and turns off
 // the swap of that machine: the setup refuses to handle a key with swap.
 func requireSetupMachine(t *testing.T) {
 	t.Helper()
-	if os.Getenv("GITHUB_ACTIONS") != "true" {
-		t.Skip("runs only in the CI of GitHub: it turns off the swap of the machine")
+	if os.Getenv("GITHUB_ACTIONS") != "true" || os.Getenv("RUNNER_ENVIRONMENT") != "github-hosted" {
+		t.Skip("runs only in the CI of GitHub, on a machine of GitHub: it turns off the swap of the machine")
 	}
 	requireDocker(t)
 	if out, err := exec.CommandContext(t.Context(), "sudo", "-n", "swapoff", "-a").CombinedOutput(); err != nil {

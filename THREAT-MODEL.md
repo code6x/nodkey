@@ -2770,7 +2770,9 @@ Risk that remains: the firewall is a second wall, after the pinned keys. When
 its unit fails at boot, when someone runs `nft flush ruleset`, or when
 `nftables.service` flushes the rules as it stops, or as it starts while the
 unit of the setup is active already, the port is open to the network again,
-and only `--check` says so. An address can be
+and only `nodkey setup broker` and its `--check` say so. It is also open
+for a moment at each restart or reload of `nftables.service` that flushes
+the rules, until the unit loads them again: about a second in our test. An address can be
 faked by a machine in the same network; it still needs a pinned key.
 `--check` opens every credential, where `nodkey doctor
 broker` opens none (T37). Root can do that in any case. The output holds
