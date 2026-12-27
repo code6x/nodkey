@@ -103,7 +103,7 @@ func TestConsoleSignals(t *testing.T) {
 	if os.Getenv("NODKEY_TEST_SIGNALS") == "" {
 		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 		defer cancel()
-		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestConsoleSignals$", "-test.v") //nolint:gosec // G204: the test itself.
+		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestConsoleSignals$", "-test.v", "-test.timeout=20s") //nolint:gosec // G204: the test itself.
 		cmd.Env = append(os.Environ(), "NODKEY_TEST_SIGNALS=1")
 		if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "--- PASS: TestConsoleSignals") {
 			t.Fatalf("%v\n%s", err, out)

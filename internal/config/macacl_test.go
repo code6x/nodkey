@@ -15,7 +15,7 @@ func macAnswer(kinds ...uint32) []byte {
 	u32 := func(n uint32) { b = order.AppendUint32(b, n) }
 	length := uint32(macFilesecHeader + len(kinds)*macEntrySize) //nolint:gosec // G115: a test has few entries.
 	u32(macAttrHeader + length)
-	u32(macSecurityAttr)
+	u32(macReturned | macSecurityAttr)
 	b = append(b, make([]byte, 16)...)
 	u32(8)
 	u32(length)
@@ -39,7 +39,8 @@ func TestCheckMacACL(t *testing.T) {
 		binary.NativeEndian.PutUint32(b[at:], n)
 		return b
 	}
-	none := append(set(make([]byte, macAttrHeader), 0, macAttrHeader), make([]byte, 100)...)
+	none := append(set(macAnswer()[:macAttrHeader], 0, macAttrHeader), make([]byte, 100)...)
+	set(set(none, 4, macReturned), macRefOffset+4, 0)
 	noACL := set(macAnswer(), macAttrHeader+36, macNoACL)
 	const form, gives = "in a form nodkey does not know", "gives someone access"
 	many := make([]uint32, macMaxEntries+1)
@@ -52,7 +53,12 @@ func TestCheckMacACL(t *testing.T) {
 		want string // "" means no error
 	}{
 		{"no ACL", none, ""},
-		{"an empty ACL that the kernel says it returned", set(append([]byte(nil), none...), 4, macSecurityAttr), form},
+		{"an empty ACL that the kernel says it returned", set(append([]byte(nil), none...), 4, macReturned|macSecurityAttr), form},
+		{"no mark of the returned attributes", set(append([]byte(nil), none...), 4, 0), form},
+		{"an ACL without the mark", set(macAnswer(deny), 4, macSecurityAttr), form},
+		{"another attribute", set(macAnswer(deny), 4, macReturned|macSecurityAttr|1), form},
+		{"an attribute of another group", set(macAnswer(deny), 12, 1), form},
+		{"no ACL, with another offset", set(append([]byte(nil), none...), macRefOffset, 12), form},
 		{"a filesec without an ACL", noACL, ""},
 		{"an empty ACL", macAnswer(), ""},
 		{"everyone deny delete", macAnswer(deny), ""},
@@ -82,7 +88,7 @@ func TestCheckMacACL(t *testing.T) {
 		{"no ACL, but bytes of one", set(macAnswer(allow), macAttrHeader+36, macNoACL), form},
 		{"bytes after the ACL", set(append(macAnswer(deny), 0, 0, 0, 0), 0, macAttrHeader+macFilesecHeader+macEntrySize+4), form},
 		{"an ACL with a length of 0", set(macAnswer(allow), macRefOffset+4, 0), form},
-		{"no returned ACL, but bytes", set(set(macAnswer(allow), 4, 0), macRefOffset+4, 0), form},
+		{"no returned ACL, but bytes", set(set(macAnswer(allow), 4, macReturned), macRefOffset+4, 0), form},
 		{"more entries than there are bytes", set(macAnswer(deny), macAttrHeader+36, 2), form},
 		{"a huge count", set(macAnswer(deny), macAttrHeader+36, 0xfffffffe), form},
 	}
@@ -109,7 +115,7 @@ func FuzzCheckMacACL(f *testing.F) {
 			return
 		}
 		// An ACL that passes: each of its entries is a deny entry.
-		first := macRefOffset + int(binary.NativeEndian.Uint32(buf[macRefOffset:])) + macFilesecHeader
+		const first = macAttrHeader + macFilesecHeader
 		for e := first; e < int(binary.NativeEndian.Uint32(buf)); e += macEntrySize {
 			if kind := binary.NativeEndian.Uint32(buf[e+16:]) & 0xf; kind != 2 {
 				t.Errorf("an entry of the kind %d passed", kind)

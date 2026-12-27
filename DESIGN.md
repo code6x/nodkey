@@ -7716,7 +7716,8 @@ off.
 Issue #35. `run`, `keygen`, `pair`, `ssh-grant`, `preapprove`,
 `agent-browser-plugin`, `doctor` and `version` are built, but no release has
 files for macOS yet. `ssh-agent` is not built yet: it does not start.
-Nobody has tried any of it on a real Mac: it is tested only in CI.
+Nobody has tried any of it on a real Mac: it is tested only in CI, and the
+macOS job of CI comes in its own change of the workflow file.
 
 Many people run their agent on a Mac. So the client runs there too: `nodkey
 run`, `ssh-agent`, `ssh-grant`, `preapprove`, `agent-browser-plugin`,

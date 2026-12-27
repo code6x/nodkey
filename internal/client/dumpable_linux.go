@@ -1,6 +1,9 @@
 package client
 
-import "syscall"
+import (
+	"fmt"
+	"syscall"
+)
 
 // notDumpable marks nodkey as not dumpable (prctl PR_SET_DUMPABLE 0): the
 // kernel writes no core dump of it, and other processes of the same user
@@ -9,7 +12,7 @@ import "syscall"
 // would inherit it.
 func notDumpable() error {
 	if _, _, errno := syscall.RawSyscall(syscall.SYS_PRCTL, syscall.PR_SET_DUMPABLE, 0, 0); errno != 0 {
-		return errno
+		return fmt.Errorf("%w; a sandbox stops prctl(PR_SET_DUMPABLE), so run nodkey outside of it", errno)
 	}
 	return nil
 }

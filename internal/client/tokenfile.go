@@ -22,18 +22,32 @@ import (
 // cannot save. Errors that wrap it never hold the token.
 var ErrTokenFile = errors.New("grant token file")
 
-// CheckGrantTokenFile checks that path is free to use as a token file:
-// either nothing is there, or a regular file that the user owns, with no
-// permission for the group and for others (mode 0600 at most). A symbolic
-// link is refused. It does not read the file. On macOS it also refuses a
+// tokenDir returns the directory of the file path as the system finds it. It
+// does not shorten "link/../file", as filepath.Dir does, because the
+// directory above the target of a link is another one.
+func tokenDir(path string) string {
+	dir, _ := filepath.Split(path)
+	if dir == "" {
+		return "./"
+	}
+	return dir
+}
+
+// CheckGrantTokenFile checks that path is free to use as a token file, in a
+// directory that exists: either nothing is there, or a regular file that
+// the user owns, with no permission for the group and for others (mode 0600
+// at most). A symbolic link is refused. It does not read the file. On macOS it also refuses a
 // file or a directory with an ACL that gives someone access, because the new
 // token file would inherit it (config.CheckPathAccess).
 func CheckGrantTokenFile(path string) error {
 	if path == "" {
 		return fmt.Errorf("%w: the path is empty", ErrTokenFile)
 	}
-	dir := filepath.Dir(path)
-	if err := config.CheckPathAccess(dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	dir := tokenDir(path)
+	switch err := config.CheckPathAccess(dir); {
+	case errors.Is(err, fs.ErrNotExist):
+		return fmt.Errorf("%w: the directory %q does not exist; make it first with mkdir -p", ErrTokenFile, dir)
+	case err != nil:
 		return fmt.Errorf("%w: the directory %q: %s", ErrTokenFile, dir, errText(err))
 	}
 	fi, err := os.Lstat(path) //nolint:gosec // G703: the path is the one that the person gave.
@@ -78,12 +92,12 @@ func SaveGrantToken(path string, tok grantkey.Token) (err error) {
 	if _, perr := grantkey.Parse(tok.Reveal()); perr != nil {
 		return fmt.Errorf("%w: not a token", ErrTokenFile)
 	}
-	dir := filepath.Dir(path)
+	dir := tokenDir(path)
 	var rnd [8]byte
 	if _, err := rand.Read(rnd[:]); err != nil {
 		return fmt.Errorf("%w: no random bytes", ErrTokenFile)
 	}
-	tmp := filepath.Join(dir, "."+filepath.Base(path)+".tmp-"+hex.EncodeToString(rnd[:]))
+	tmp := dir + "." + filepath.Base(path) + ".tmp-" + hex.EncodeToString(rnd[:])
 	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL|noFollow, 0o600) //nolint:gosec // G304: the path is the one that the person gave.
 	if err != nil {
 		return fmt.Errorf("%w: cannot make a file in %q: %s", ErrTokenFile, dir, errText(err))

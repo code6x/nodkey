@@ -14,6 +14,7 @@ const (
 	macRefOffset  = 4 + 20     // the attrreference; its offset counts from here
 
 	macSecurityAttr = 0x00400000 // ATTR_CMN_EXTENDED_SECURITY
+	macReturned     = 0x80000000 // ATTR_CMN_RETURNED_ATTRS, in every answer
 
 	macFilesecMagic  = 0x012cc16d // KAUTH_FILESEC_MAGIC
 	macFilesecHeader = 4 + 16 + 16 + 4 + 4
@@ -43,21 +44,29 @@ func checkMacACL(buf []byte) error {
 	if total < macAttrHeader || total > uint64(len(buf)) {
 		return errMacACLForm
 	}
+	// Of the five groups of returned attributes, only the first has some.
 	returned := order.Uint32(buf[4:])
-	offset := uint64(order.Uint32(buf[macRefOffset:])) // an int32; a negative one is too large here
+	for i := 8; i < macRefOffset; i++ {
+		if buf[i] != 0 {
+			return errMacACLForm
+		}
+	}
+	offset := uint64(order.Uint32(buf[macRefOffset:]))
 	length := uint64(order.Uint32(buf[macRefOffset+4:]))
-	if returned&macSecurityAttr == 0 {
+	if offset != macAttrHeader-macRefOffset {
+		return errMacACLForm // the ACL comes right after the header
+	}
+	if returned == macReturned {
 		// No ACL: then the answer is empty.
 		if length != 0 || total != macAttrHeader {
 			return errMacACLForm
 		}
 		return nil
 	}
-	start := macRefOffset + offset
-	if offset < 8 || length < macFilesecHeader || start+length != total {
+	if returned != macReturned|macSecurityAttr || length < macFilesecHeader || macAttrHeader+length != total {
 		return errMacACLForm
 	}
-	sec := buf[start : start+length]
+	sec := buf[macAttrHeader:total]
 	if order.Uint32(sec) != macFilesecMagic {
 		return errMacACLForm
 	}
