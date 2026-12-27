@@ -5801,8 +5801,9 @@ cannot do:
    table of their own, `inet nodkey`: they accept the port of the broker
    from these addresses and drop it from all others, and touch no other
    port. They have no destination address, so the port does not open when
-   the machine gets another address. The setup looks again after the yes,
-   and stops when something changed meanwhile. For the load at boot, it installs `nodkey-firewall.service`, which
+   the machine gets another address. After the yes, the setup reads the
+   config again and looks again, and stops when something changed meanwhile.
+   For the load at boot, it installs `nodkey-firewall.service`, which
    is built into the binary. `/etc/nftables.conf` belongs to the person, so
    it is not changed. This file often starts with `flush ruleset`, so the
    unit starts after `nftables.service`, and loads the rules again when that
@@ -5813,7 +5814,9 @@ cannot do:
    that service stops and flushes them, or starts while the unit is active
    already;
    docs/setup.md section 9 has the command for these cases. The setup offers
-   nothing when `nft` does not work, when ufw is on (`ENABLED=` in
+   nothing while the running broker can use another config than the saved
+   one: the rules would be for the new port, and the old one stays open. It
+   also offers nothing when `nft` does not work, when ufw is on (`ENABLED=` in
    `/etc/ufw/ufw.conf` is not `no`), when firewalld is active or systemd
    does not say, or when the file, the table or the unit is there with
    something else: `--check` says what. After a stop, the next run finds
@@ -5830,7 +5833,8 @@ new file is written under another name, synced, and gets its name at the
 end, so after a stop at any moment it is there complete or not at all; the
 next run removes what is left and goes on. A second run changes nothing.
 The setup does not start the broker. At the end it prints the steps of
-`--check` that are left, and the commands of the start and of a last test.
+`--check` that are left, also the optional ones, and the commands of the start
+and of a last test. It says that every step is done only when none is left.
 The exit code is 0 when it did its part, also when steps are left for the
 person, 1 on an error, and 64 on wrong usage.
 
@@ -5896,6 +5900,7 @@ Two lines, `fix:` and `see:`, follow a step that is not done. The steps:
    way to it, also each folder that holds a link. The step is left out when the config has no
    `bws` store, and optional when there is no config.
 6. `config`: it loads, and holds no value of the example in docs/setup.md.
+   As for the broker, `~/` in it is the home directory of the user `nodkey`.
 7. `unit`: only root can change `/etc/systemd/system/nodkey.service`, and
    it has the settings of the example unit, which is built into the
    binary, so it always is the unit of this version. Comments, the
@@ -5904,9 +5909,9 @@ Two lines, `fix:` and `see:`, follow a step that is not done. The steps:
    credentials do not count. The file of each credential that it loads is
    there. Only the names of the settings that differ are
    shown, never a value. Other settings of the owner belong in a drop-in.
-8. `unit credentials`, `files`, `systemd`, `cgroup v2`, `swap`, `core
-   dumps` and `service`: the checks of `nodkey doctor broker` with these
-   names (`unit` is `unit credentials`, `core_pattern` is `core dumps`).
+8. `unit credentials`, `files`, `systemd`, `cgroup v2`, `swap` and `core
+   dumps`: the checks of `nodkey doctor broker` with these names (`unit` is
+   `unit credentials`, `core_pattern` is `core dumps`).
 9. `firewall`, optional: `/etc/nodkey/firewall.nft` has the rules of the
    setup for the port of the broker, the loaded nftables table `inet
    nodkey` has the same rules with the same addresses, and they are loaded
@@ -5917,23 +5922,32 @@ Two lines, `fix:` and `see:`, follow a step that is not done. The steps:
    rules of the file are not loaded, such as when `nft -c` refuses the file
    or the unit failed, it says plainly that every address can reach the
    port, and how to repair it. It never shows a text of `nft` or of the
-   file. It is never `done` while `nodkey.service` runs with another config
-   than the saved one, or when `reload-status.json` (section 14, "Reload")
-   does not say which one it uses: only a restart changes `listen`, so the
-   broker can still listen on another address or port. A broker that runs
-   in another way is found only by that file, next to the saved
-   `audit_log`. The broker writes that file at the end of its start, so when
-   it is not there yet, the fix says first to wait for `the broker is
-   ready`. The fix never asks for a restart before the steps above are
-   done, because a restart with a wrong config, file or credential leaves no
-   broker. When rules must be loaded too, it stops the broker first and
-   starts it last, only when the rules are loaded, so neither the old port
-   nor the new one is open meanwhile. For a broker that `nodkey.service`
-   does not run, it says to stop that one first. The step is
-   `done` too when the broker listens on a loopback address. Another
-   firewall is not checked; when ufw or firewalld is active, it says the
-   command for that one.
-10. `journal`: `/var/log/journal` is there, and journald has no
+   file. It comes just before the step `service`, so that the port has its
+   rules when the broker starts.
+
+   It is never `done` when no config loads, because nobody can compare its
+   port with the rules then: the fix is another `--check` before the broker
+   starts. It is also never `done` while `nodkey.service` runs with another
+   config than the saved one, or when `reload-status.json` (section 14,
+   "Reload") does not say which one it uses: only a restart changes `listen`,
+   so the broker can still listen on another address or port. When the rules
+   are right for the saved config, the fix is a restart after the steps
+   above; else it names the order of docs/setup.md section 9, which opens
+   neither the old port nor the new one. Between two starts of a service that
+   fails (`activating`), no broker runs, but the next one starts by itself.
+   So the fix stops it before the steps above.
+
+   A broker that runs in another way is found only by `reload-status.json`,
+   next to the saved `audit_log`. When the service does not run and that file
+   is not one of a broker, the step names it and says to move it away.
+
+   The step is `done` too when the saved config has a loopback address, unless
+   the loaded rules of the setup are for its port: they drop the connections
+   from the broker host too, and the fix is to remove them. Another firewall is
+   not checked; when ufw or firewalld is active, it says the command for that
+   one.
+10. `service`: the check of `nodkey doctor broker` with this name.
+11. `journal`: `/var/log/journal` is there, and journald has no
     `Storage=volatile` or `Storage=none`, so the journal stays on the disk.
 
 It runs its programs, except `bws`, from the same fixed `PATH` as `nodkey

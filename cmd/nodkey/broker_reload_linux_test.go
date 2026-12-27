@@ -331,7 +331,8 @@ func TestBrokerReloadNoBroker(t *testing.T) {
 // TestRunningSum: the setup sees which config the running broker uses. A
 // change of listen waits for a restart: a reload refuses it.
 func TestRunningSum(t *testing.T) {
-	t.Parallel()
+	// The config of the broker names credentials, and this process reads it too.
+	t.Setenv("CREDENTIALS_DIRECTORY", "/run/credentials/nodkey.service")
 	e := startListening(t, brokerOptions{})
 	e.stderr.wait(t, lineListening)
 	read := func() *config.Broker {
@@ -371,9 +372,11 @@ func TestRunningSum(t *testing.T) {
 		t.Fatalf("SIGTERM: exit %d", code)
 	}
 	want("after the stop", next, "", false)
-	writeTestFile(t, e.reloadStatusFile(), []byte("{}"), 0o600)
-	if s, runs, err := runningSum(next); s != "" || runs || err == nil {
-		t.Errorf("a file without a status: got %q, %v, %v", s, runs, err)
+	for _, data := range []string{"", "{}"} {
+		writeTestFile(t, e.reloadStatusFile(), []byte(data), 0o600)
+		if s, runs, err := runningSum(next); s != "" || runs || err == nil || err.Error() != e.reloadStatusFile()+" is not a status file of the broker" {
+			t.Errorf("a file with %q: got %q, %v, %v", data, s, runs, err)
+		}
 	}
 	if err := os.Remove(e.reloadStatusFile()); err != nil {
 		t.Fatal(err)

@@ -2758,6 +2758,9 @@ installer checked. It never runs on an agent machine.
   person sees them whole before the yes. An address goes into the rules only
   after it was read as one IP address, so an answer cannot add a rule. `nft`
   takes the file whole or not at all, and the setup compares what is loaded.
+  It reads the config again after the yes, and offers no rules while the
+  running broker can use another config, so rules for a new port do not hide
+  that the old one is open.
   A file, table or unit with something else is never replaced, and
   `/etc/nftables.conf`, ufw and firewalld are never changed.
 - It names the settings of a unit that differ, never their values: a
@@ -2776,10 +2779,12 @@ the rules, until the unit loads them again: about a second in our test.
 When the rules get a new port while the broker runs, the old port is open
 until the broker stops. `--check` says then that the running broker does not
 use the saved config, and docs/setup.md section 9 has the order that avoids
-it. `--check` trusts the status file, which the user `nodkey` writes, about
-the config that the broker uses: so a broker that somebody took over can
-make this step say `done`. An address can be
-faked by a machine in the same network; it still needs a pinned key.
+it. A broker that starts before the rules have its new port is open too: so
+`--check` has the step `firewall` before the step `service`. `--check` trusts
+the status file, which the user `nodkey` writes, about the config that the
+broker uses: so a broker that somebody took over can make this step say
+`done`. An address can be faked by a machine in the same network; it still
+needs a pinned key.
 `--check` opens every credential, where `nodkey doctor
 broker` opens none (T37). Root can do that in any case. The output holds
 names, paths, versions, lengths, the pin, errors of the config, which hold

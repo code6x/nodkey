@@ -155,20 +155,35 @@ func runSetup(args []string, stdout, stderr io.Writer, env setupEnv) int {
 	if err := host.Make(opts, say); err != nil {
 		return fail(stderr, exitFailure, claim.Line(err.Error(), 1200)+"; what was made before stays, and a new run goes on from there")
 	}
-	todo := slices.DeleteFunc(host.Check(), func(s setup.Step) bool { return s.State == setup.Done })
-	if setup.Complete(todo) {
+	if err := writeTodo(host.Check(), stdout, say); err != nil {
+		return exitFailure
+	}
+	return exitOK
+}
+
+// writeTodo writes the steps that are not done, at the end of the setup, and
+// what comes after them. An optional step can say that a port is open, so the
+// text never says that it is done too.
+func writeTodo(steps []setup.Step, stdout io.Writer, say func(string)) error {
+	todo := slices.DeleteFunc(steps, func(s setup.Step) bool { return s.State == setup.Done })
+	complete := setup.Complete(todo)
+	switch {
+	case len(todo) == 0:
 		say("Every step of the setup is done. A last test: " + lastTest)
-	} else {
+	case complete:
+		say("Every step that the broker needs is done. A last test: " + lastTest)
+		say("Not done, and optional:")
+	default:
 		say("Still to do, in this order:")
 	}
 	if err := setup.Write(stdout, todo); err != nil {
-		return exitFailure
+		return err
 	}
-	if !setup.Complete(todo) {
+	if !complete {
 		say("When the config has your clients and secrets, start the broker: systemctl daemon-reload && systemctl enable --now nodkey && journalctl -u nodkey -f")
 		say("Then a last test: " + lastTest)
 	}
-	return exitOK
+	return nil
 }
 
 // runSetupKey runs nodkey setup key with args (after "key") and returns the
@@ -372,12 +387,25 @@ func ownAddresses() []netip.Addr {
 	return out
 }
 
+// readAsBroker reads the config as the broker does: "~/" in it is the home of
+// the user nodkey, and not that of root. config.ExpandPath reads HOME. Only
+// this process sees it: the programs of the setup get an environment of their
+// own.
+func readAsBroker(lookup func(string) (setup.User, bool, error)) func(string) (*config.Broker, error) {
+	return func(path string) (*config.Broker, error) {
+		if u, found, err := lookup("nodkey"); err == nil && found && u.Home != "" {
+			_ = os.Setenv("HOME", u.Home)
+		}
+		return config.ReadBroker(path)
+	}
+}
+
 // realSetupHost is the Host of a real broker host.
 func realSetupHost() *setup.Host {
 	// The files that bws makes are private, as UMask=0077 of the unit makes
 	// them. The setup sets the mode of each file that it makes itself.
 	syscall.Umask(0o077)
-	return &setup.Host{
+	h := &setup.Host{
 		Telegram: func(token []byte, method string, body []byte) (int, []byte, error) {
 			return callTelegram(telegramAPI, token, method, body)
 		},
@@ -412,4 +440,6 @@ func realSetupHost() *setup.Host {
 		RunningSum: runningSum,
 		Doctor:     realBrokerDoctorEnv(defaultBrokerConfig),
 	}
+	h.Doctor.ReadConfig = readAsBroker(h.LookupUser)
+	return h
 }

@@ -6,7 +6,9 @@ import (
 	"net/netip"
 	"os"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/code6x/nodkey/contrib/systemd"
 	"github.com/code6x/nodkey/internal/config"
@@ -44,16 +46,31 @@ func firewallHost(t *testing.T, listen string, answers ...string) *fakeHost {
 	return f
 }
 
-// port gives the broker another port.
+// port gives the saved config another port.
 func (f *fakeHost) port(port uint16) {
-	real := f.Doctor.ReadConfig
-	f.Doctor.ReadConfig = func(p string) (*config.Broker, error) {
-		c, err := real(p)
-		if err == nil {
-			c.Listen = netip.AddrPortFrom(c.Listen.Addr(), port)
-		}
-		return c, err
+	f.listen(netip.AddrPortFrom(f.saved().Listen.Addr(), port).String())
+}
+
+// listen gives the saved config another address and port.
+func (f *fakeHost) listen(listen string) {
+	c := f.saved()
+	c.Listen = netip.MustParseAddrPort(listen)
+	c.Sum = "saved, with " + listen
+	f.Doctor.ReadConfig = func(string) (*config.Broker, error) { return c, nil }
+}
+
+func (f *fakeHost) saved() *config.Broker {
+	f.t.Helper()
+	c, err := f.Doctor.ReadConfig("")
+	if err != nil {
+		f.t.Fatal(err)
 	}
+	return c
+}
+
+// broken makes the saved config one that does not load.
+func (f *fakeHost) broken() {
+	f.Doctor.ReadConfig = func(string) (*config.Broker, error) { return nil, errors.New("marker") }
 }
 
 // changes returns the calls that change a firewall or the start at boot.
@@ -270,6 +287,31 @@ func TestMakeFirewallMeanwhile(t *testing.T) {
 	}
 }
 
+// TestMakeFirewallConfigMeanwhile: rules for a port that the saved config does
+// not have any more are not loaded.
+func TestMakeFirewallConfigMeanwhile(t *testing.T) {
+	for name, change := range map[string]func(f *fakeHost){
+		"another port":                    func(f *fakeHost) { f.port(7744) },
+		"a config that does not load":     (*fakeHost).broken,
+		"a broker that uses an older one": func(f *fakeHost) { f.state, f.sum = "active", "old" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := firewallHost(t, "192.0.2.10:7743", "192.0.2.21", "", "y")
+			real := f.Line
+			f.Line = func(q string) (string, error) {
+				if strings.HasPrefix(q, "Load these rules?") {
+					change(f)
+				}
+				return real(q)
+			}
+			if _, err := f.make(Options{}); err == nil || !strings.Contains(err.Error(), "changed while the setup asked, so it changed nothing; fix: run the setup again") || strings.Contains(err.Error(), "marker") {
+				t.Errorf("got %v", err)
+			}
+			f.noFirewall(t)
+		})
+	}
+}
+
 // readOnly takes the right to write into dir away until repair runs.
 func (f *fakeHost) readOnly(dir string) (repair func()) {
 	f.t.Helper()
@@ -328,7 +370,7 @@ func TestFirewallOfThePerson(t *testing.T) {
 		{"a file for another port", Different, "port 7000", func(f *fakeHost) {
 			f.write(firewallPath, strings.ReplaceAll(guideRules, "7743", "7000"), 0o644)
 		}},
-		{"a file for IPv6", Different, "another kind (IPv4 or IPv6) than the address in the saved config", func(f *fakeHost) {
+		{"a file for IPv6", Different, "is for port 7743 and IPv6, but the saved config has port 7743 and IPv4", func(f *fakeHost) {
 			f.write(firewallPath, strings.NewReplacer("192.0.2.21, 192.0.2.22", "2001:db8::1", "ipv4", "ipv6", "ip saddr", "ip6 saddr").Replace(guideRules), 0o644)
 		}},
 		{"a table without a file", Different, "is not there", func(f *fakeHost) { f.table = loaded }},
@@ -498,16 +540,38 @@ func TestFirewallNotLoaded(t *testing.T) {
 			f.write(firewallPath, broken, 0o644)
 			f.nft = false
 		}},
-		{"another port in the config, and no file", Different, "so every address can reach port 7744 of the saved config", "the broker listens on", "with the port of the saved config, then load it", func(f *fakeHost) {
+		{"another port in the config, and no file", Different, "the loaded rules are for port 7743 and IPv4, but the saved config has port 7744 and IPv4, so every address can reach that port, unless another firewall stops it; /etc/nodkey/firewall.nft is not there", "the broker listens on", "put the rules for the saved config into that file, as docs/setup.md section 9 says, then load it", func(f *fakeHost) {
 			f.port(7744)
 			if err := os.Remove(f.Root + firewallPath); err != nil {
 				t.Fatal(err)
 			}
 		}},
-		{"another port in the config", Different, "but the saved config says port 7744; the loaded rules are for port 7743, so every address can reach port 7744 of the saved config", "the broker listens on", "put that port into both rules", func(f *fakeHost) {
+		{"another port and an IPv6 address in the config, and no file", Different, "the loaded rules are for port 7743 and IPv4, but the saved config has port 7744 and IPv6, so every address can reach that port", other, "put the rules for the saved config into that file", func(f *fakeHost) {
+			f.listen("[2001:db8::1]:7744")
+			if err := os.Remove(f.Root + firewallPath); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"another port in the config", Different, "firewall.nft is for port 7743 and IPv4, but the saved config has port 7744 and IPv4; the loaded rules are for port 7743 and IPv4, but the saved config has port 7744 and IPv4, so every address can reach that port", "the broker listens on", "correct the file for the saved config, as docs/setup.md section 9 says, then load it as root: nft -f /etc/nodkey/firewall.nft", func(f *fakeHost) {
 			f.port(7744)
 		}},
-		{"another port in the config and the file, not loaded yet", Different, "the loaded rules are for port 7743, so every address can reach port 7744 of the saved config, unless another firewall stops it; but /etc/nodkey/firewall.nft says", other, "nft -f", func(f *fakeHost) {
+		{"an IPv6 address in the config", Different, "firewall.nft is for port 7743 and IPv4, but the saved config has port 7743 and IPv6", "every address", "correct the file for the saved config", func(f *fakeHost) {
+			f.listen("[2001:db8::1]:7743")
+		}},
+		{"a loopback address in the config, and a file of the person", Different, "but the loaded rules drop the connections from this machine to port 7743 too", "no other machine", "remove the firewall, as docs/setup.md section 9 says", func(f *fakeHost) {
+			f.listen("127.0.0.1:7743")
+			f.write(firewallPath, "table ip marker {\n}\n", 0o644)
+		}},
+		{"a loopback address in the config that the old rules let in", Done, "so no other machine reaches it", "drop", "", func(f *fakeHost) {
+			f.listen("127.0.0.1:7743")
+			f.table = strings.Replace(f.table, "{ 192.0.2.21", "{ 127.0.0.1, 192.0.2.21", 1)
+		}},
+		{"a file that others can change, and rules are loaded", Different, "the loaded rules let in", "NOT loaded", "because others could change them; then run nodkey setup broker --check again", func(f *fakeHost) {
+			if err := os.Chmod(f.Root+firewallPath, 0o666); err != nil { //nolint:gosec // G302: the wrong mode is the case.
+				t.Fatal(err)
+			}
+		}},
+		{"another port in the config and the file, not loaded yet", Different, "the loaded rules are for port 7743 and IPv4, but the saved config has port 7744 and IPv4, so every address can reach that port, unless another firewall stops it; but /etc/nodkey/firewall.nft says", other, "nft -f", func(f *fakeHost) {
 			f.port(7744)
 			f.write(firewallPath, strings.ReplaceAll(f.read(firewallPath), "7743", "7744"), 0o644)
 		}},
@@ -627,58 +691,70 @@ func TestFirewallNotLoaded(t *testing.T) {
 	}
 }
 
+// The texts of the check about the running broker.
+const (
+	stepsFirst   = "when the steps above are done, "
+	restartFix   = "restart the broker as root: systemctl restart nodkey"
+	waitFirst    = "if the broker just started, check again in a moment; else, "
+	changeRules  = "make the rules right for the saved config before the broker restarts, in the order of \"Change the port or the address\" in docs/setup.md section 9"
+	stopFirst    = "before the steps above, stop the service as root, because it starts again by itself: systemctl stop nodkey; then "
+	loadsFix     = "when the config loads, run nodkey setup broker --check again, before the broker starts"
+	byHandFix    = "find that broker as root (pgrep -af \"nodkey broker\") and stop it; then run nodkey setup broker --check again"
+	moveFix      = "as root: look for one (pgrep -af \"nodkey broker\") and stop it; move that file away; then run nodkey setup broker again"
+	badStatus    = "/var/lib/nodkey/reload-status.json is not a status file of the broker"
+	loadRulesFix = "correct the file if it is wrong, then load it as root: nft -f /etc/nodkey/firewall.nft"
+)
+
 // TestFirewallRunningBroker: only a restart changes where the broker listens.
 // So the step is never done while the running broker uses another config than
 // the saved one, or when nobody can see which one it uses.
 func TestFirewallRunningBroker(t *testing.T) {
 	const differs = "the running broker does not use the saved config, so it can listen on another address or port"
-	const unknown = "cannot see which config the running broker uses, so it can listen on another address or port"
-	// A restart with a config, a file or a credential that is not right stops
-	// a broker that works, so the fix starts with the steps above.
-	const steps, restart = "when the steps above are done, ", "restart the broker as root: systemctl restart nodkey"
-	// The old port must not be open while the rules are only for the new one,
-	// and the new one not when nft refuses the rules.
-	const stop, start = "as root: systemctl stop nodkey; ", "; if all is right, systemctl start nodkey"
-	// The broker writes its status only at the end of its start.
-	const wait = "if the broker started just now, wait for \"the broker is ready\" in journalctl -fu nodkey and check again; else, " + steps
-	// systemctl does not stop a broker that no service runs.
-	const alone = "when the steps above are done (service can wait), if a broker runs without nodkey.service, stop it; then "
-	first := "" // the start of the fix
+	const unknown = "cannot see which config the running broker uses"
 	for _, tt := range []struct {
 		name    string
 		want    string // the start of the detail; "" when the step is done
+		fix     string // when the rules are right for the saved config
+		wrong   string // when other rules are loaded
 		prepare func(f *fakeHost)
 	}{
-		{"no broker runs", "", func(*fakeHost) {}},
-		{"the service failed", "", func(f *fakeHost) { f.state = "failed" }},
-		{"the broker uses the saved config", "", func(f *fakeHost) { f.state, f.sum = "active", "saved" }},
-		{"the port changed, and the rules too", differs, func(f *fakeHost) {
-			f.state, f.sum = "active", "old"
+		{"no broker runs", "", "", loadRulesFix, func(*fakeHost) {}},
+		{"the service failed", "", "", loadRulesFix, func(f *fakeHost) { f.state = "failed" }},
+		// The next start uses the saved config, and can come at any moment.
+		{"the service starts again and again", "", "", stopFirst + loadRulesFix, func(f *fakeHost) { f.state = "activating" }},
+		{"the broker uses the saved config", "", "", loadRulesFix, func(f *fakeHost) { f.state, f.sum = "active", "saved" }},
+		{"the port changed, and the rules too", differs, stepsFirst + restartFix, stepsFirst + changeRules, func(f *fakeHost) {
+			f.state, f.sum = "active", "saved"
 			f.port(7744)
 			f.write(firewallPath, strings.ReplaceAll(f.read(firewallPath), "7743", "7744"), 0o644)
 			f.table = strings.ReplaceAll(f.table, "7743", "7744")
 		}},
-		{"a broker that no service runs", differs, func(f *fakeHost) { f.sum, first = "old", alone }},
-		{"the config has a loopback address now", differs, func(f *fakeHost) {
-			f.state, f.sum = "active", "old"
-			real := f.Doctor.ReadConfig
-			f.Doctor.ReadConfig = func(p string) (*config.Broker, error) {
-				c, err := real(p)
-				c.Listen = netip.MustParseAddrPort("127.0.0.1:7743")
-				return c, err
-			}
+		{"the config has a loopback address and another port now", differs, stepsFirst + restartFix, stepsFirst + restartFix, func(f *fakeHost) {
+			f.state, f.sum = "active", "saved"
+			f.listen("127.0.0.1:7744")
 		}},
-		{"the broker runs and wrote no status yet", unknown, func(f *fakeHost) { f.state, first = "active", wait }},
-		{"the broker starts", unknown, func(f *fakeHost) { f.state, first = "activating", wait }},
-		{"the status is not readable", unknown, func(f *fakeHost) { f.state, f.sumErr = "active", errors.New("marker") }},
-		{"the status is not readable, and no service runs", unknown, func(f *fakeHost) { f.sumErr, first = errors.New("marker"), alone }},
-		{"systemd does not say", unknown, func(f *fakeHost) {
-			first = wait
+		{"the config has a loopback address now", differs, stepsFirst + changeRules, stepsFirst + changeRules, func(f *fakeHost) {
+			f.state, f.sum = "active", "saved"
+			f.listen("127.0.0.1:7743")
+		}},
+		{"a broker that no service runs", "a broker runs without nodkey.service, and it does not use the saved config", byHandFix, byHandFix, func(f *fakeHost) { f.sum = "old" }},
+		{"the broker runs and wrote no status yet", unknown + ", so it can listen", waitFirst + stepsFirst + restartFix, waitFirst + stepsFirst + changeRules, func(f *fakeHost) { f.state = "active" }},
+		{"systemd does not say", unknown + ", so it can listen", waitFirst + stepsFirst + restartFix, waitFirst + stepsFirst + changeRules, func(f *fakeHost) {
 			f.Doctor.Service = func() (string, []string, error) { return "", nil, errors.New("marker") }
 		}},
-		{"the saved config does not load", "a broker runs, but the saved config does not load, so it can listen", func(f *fakeHost) {
-			f.state, f.sum = "active", "old"
-			f.Doctor.ReadConfig = func(string) (*config.Broker, error) { return nil, errors.New("marker") }
+		{"a file that is no status", unknown + " (" + badStatus + ")", waitFirst + stepsFirst + restartFix, waitFirst + stepsFirst + changeRules, func(f *fakeHost) {
+			f.state, f.sumErr = "active", errors.New(badStatus)
+		}},
+		{"a file that is no status, and no service runs", badStatus + ", so nobody knows whether a broker runs", moveFix, moveFix, func(f *fakeHost) { f.sumErr = errors.New(badStatus) }},
+		// The config can have another port when it loads again.
+		{"no config loads", "no config loads, so nobody can compare its port", loadsFix, loadsFix, (*fakeHost).broken},
+		{"no config loads, and a broker runs", "no config loads, so nobody can compare its port", loadsFix, loadsFix, func(f *fakeHost) {
+			f.state = "active"
+			f.broken()
+		}},
+		{"no config loads, and the service starts again and again", "no config loads, so nobody can compare its port", stopFirst + loadsFix, stopFirst + loadsFix, func(f *fakeHost) {
+			f.state = "activating"
+			f.broken()
 		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -686,51 +762,185 @@ func TestFirewallRunningBroker(t *testing.T) {
 			if _, err := f.make(Options{}); err != nil {
 				t.Fatal(err)
 			}
-			first = steps
 			tt.prepare(f)
 			s := step(t, f.Check(), "firewall")
-			if tt.want == "" {
-				if s.State != Done {
-					t.Errorf("got %+v", s)
-				}
-				return
-			}
-			if s.State != Different || !s.Optional || !strings.HasPrefix(s.Detail, tt.want) || s.Fix != first+restart || s.Docs == "" {
+			if tt.want == "" && s.State != Done || tt.want != "" && s.State != Different || !strings.HasPrefix(s.Detail, tt.want) || s.Fix != tt.fix || !s.Optional || s.Docs == "" {
 				t.Errorf("got %+v", s)
 			}
-			if strings.Contains(s.Detail+s.Fix, "marker") {
-				t.Errorf("an error is shown: %+v", s)
-			}
-			// Rules to load too: the broker is away until they are there.
 			f.table = strings.ReplaceAll(f.table, "192.0.2.21", "192.0.2.22")
-			s = step(t, f.Check(), "firewall")
-			if tt.name == "the config has a loopback address now" {
-				if s.Fix != first+restart {
-					t.Errorf("no rules are needed: got %+v", s)
-				}
-				return
-			}
-			if s.State != Different || !strings.HasPrefix(s.Detail, tt.want) || !strings.Contains(s.Detail, "; the loaded rules let in") || !strings.HasPrefix(s.Fix, first+stop) || !strings.HasSuffix(s.Fix, "nft -f "+firewallPath+start) {
-				t.Errorf("with other rules in the table: got %+v", s)
+			if w := step(t, f.Check(), "firewall"); w.State != Different || !strings.HasPrefix(w.Detail, tt.want) || w.Fix != tt.wrong || strings.Contains(s.Detail+w.Detail, "marker") {
+				t.Errorf("with other rules in the table: got %+v", w)
 			}
 		})
 	}
+}
 
-	// Each text fits, also the longest ones.
-	f := firewallHost(t, "192.0.2.10:7743", "192.0.2.21", "", "y")
+// TestFirewallPipe: with a loopback address, nothing opens the file of the
+// rules, because a pipe there would hold the setup forever.
+func TestFirewallPipe(t *testing.T) {
+	f := firewallHost(t, "127.0.0.1:7743", "192.0.2.21", "", "y")
+	if err := syscall.Mkfifo(f.Root+firewallPath, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan firewall, 1)
+	go func() { done <- f.lookFirewall(f.saved()) }()
+	select {
+	case fw := <-done:
+		if fw.step.State != Done {
+			t.Errorf("got %+v", fw.step)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the look at the firewall hangs")
+	}
+}
+
+// TestFirewallAdvice follows the advice of the check, one step after the other:
+// each one goes on, the setup offers nothing before its turn, and the way ends
+// with rules for the port before the broker starts on it.
+func TestFirewallAdvice(t *testing.T) {
+	want := func(t *testing.T, f *fakeHost, fix string) {
+		t.Helper()
+		if s := step(t, f.Check(), "firewall"); s.State == Done || s.Fix != fix {
+			t.Fatalf("got %+v, want the fix %q", s, fix)
+		}
+		// The setup would protect the new port, and the open one can be another.
+		before, table := f.snapshot(), f.table
+		f.answers, f.calls, f.questions = []string{"192.0.2.21", "", "y"}, nil, nil
+		if said, err := f.make(Options{}); err != nil || len(f.questions) != 0 || f.snapshot() != before || f.table != table || f.changes() != "" {
+			t.Fatalf("%v, asked %q, changed %q\n%s", err, f.questions, f.changes(), said)
+		}
+	}
+	ends := func(t *testing.T, f *fakeHost) {
+		t.Helper()
+		f.answers = []string{"192.0.2.21", "", "y"}
+		if said, err := f.make(Options{}); err != nil || step(t, f.Check(), "firewall").State != Done {
+			t.Fatalf("the way does not end: %v\n%s", err, said)
+		}
+	}
+	const correct = "correct the file for the saved config, as docs/setup.md section 9 says, then load it as root: nft -f /etc/nodkey/firewall.nft"
+	t.Run("another port, no rules, and a file that is no status", func(t *testing.T) {
+		f := firewallHost(t, "192.0.2.10:7743")
+		f.port(7744)
+		f.state, f.sum = "active", "old"
+		want(t, f, stepsFirst+changeRules)
+		f.sum, f.sumErr = "", errors.New(badStatus)
+		want(t, f, waitFirst+stepsFirst+changeRules)
+		f.state = "inactive"
+		want(t, f, moveFix)
+		f.sumErr = nil
+		ends(t, f)
+	})
+	// The broker would start on port 7744, and the rules are for 7743.
+	for _, state := range []string{"inactive", "failed", "activating"} {
+		t.Run("another port, a config that does not load, and the service is "+state, func(t *testing.T) {
+			f := firewallHost(t, "192.0.2.10:7743", "192.0.2.21", "", "y")
+			if _, err := f.make(Options{}); err != nil {
+				t.Fatal(err)
+			}
+			f.port(7744)
+			good := f.Doctor.ReadConfig
+			f.broken()
+			if f.state = state; state == "activating" {
+				want(t, f, stopFirst+loadsFix)
+				f.Doctor.ReadConfig = good
+				want(t, f, stopFirst+correct)
+				f.state = "inactive"
+			} else {
+				want(t, f, loadsFix)
+				f.Doctor.ReadConfig = good
+			}
+			want(t, f, correct)
+			f.write(firewallPath, strings.ReplaceAll(f.read(firewallPath), "7743", "7744"), 0o644)
+			if _, err := f.Run("nft", []string{"-f", firewallPath}, nil); err != nil {
+				t.Fatal(err)
+			}
+			ends(t, f)
+		})
+	}
+}
+
+// TestFirewallFixes looks at every mix of a file, a table, a unit, another
+// firewall and a broker: each text fits, none deletes a file, and none opens a
+// port.
+func TestFirewallFixes(t *testing.T) {
+	f := firewallHost(t, "192.0.2.10:65535", "192.0.2.21", "", "y")
 	if _, err := f.make(Options{}); err != nil {
 		t.Fatal(err)
 	}
-	f.write(firewallPath, strings.Replace(guideRules, "7743 drop", "7743 marker", 1), 0o644)
-	f.port(65535)
-	f.table, f.failed, f.fail["nft -c"], f.firewalld, f.state, f.sum = "", true, true, "active", "active", ""
-	for _, mode := range []os.FileMode{0o644, 0o666} {
-		if err := os.Chmod(f.Root+firewallPath, mode); err != nil {
-			t.Fatal(err)
-		}
-		s := step(t, f.Check(), "firewall")
-		if len(s.Detail) > maxText || len(s.Fix) > maxText || !strings.Contains(s.Detail, "firewalld is active") || !strings.HasPrefix(s.Fix, wait+stop) || !strings.HasSuffix(s.Fix, start) {
-			t.Errorf("mode %v, %d and %d characters: %+v", mode, len(s.Detail), len(s.Fix), s)
+	good, table := f.read(firewallPath), f.table
+	six := strings.NewReplacer("192.0.2.21", "2001:db8::1", "ipv4", "ipv6", "ip saddr", "ip6 saddr")
+	files := map[string]string{"no file": "", "a good file": good, "another port": strings.ReplaceAll(good, "65535", "65534"), "IPv6": six.Replace(good),
+		"other rules": strings.Replace(good, "drop", "accept", 1), "another table": "table ip other {\n}\n", "others can change it": good}
+	tables := map[string]string{"nothing loaded": "", "loaded": table, "another port loaded": strings.ReplaceAll(table, "65535", "65534"),
+		"IPv6 loaded": six.Replace(table), "other rules loaded": strings.Replace(table, "drop", "accept", 1)}
+	others := map[string]func(){
+		"nft":                 func() {},
+		"nft, failed unit":    func() { f.enabled[firewallUnitName], f.active[firewallUnitName], f.failed = true, false, true },
+		"nft, no unit":        func() { f.enabled[firewallUnitName], f.active[firewallUnitName] = false, false },
+		"nft refuses":         func() { f.fail["nft -c"] = true },
+		"refuses, and failed": func() { f.fail["nft -c"], f.failed = true, true },
+		"no nft":              func() { f.nft = false },
+		"firewalld":           func() { f.firewalld, f.failed = "active", true },
+		"firewalld, refuses":  func() { f.firewalld, f.fail["nft -c"], f.failed = "active", true, true },
+		"ufw":                 func() { f.write(ufwConfPath, "ENABLED=yes\n", 0o644) },
+	}
+	brokers := []struct {
+		name, state, sum string // the sum "saved" is that of the saved config
+		bad              bool   // the file is no status of a broker
+	}{
+		{"none", "inactive", "", false}, {"failed", "failed", "", false}, {"starts again", "activating", "", false}, {"the same config", "active", "saved", false},
+		{"another config", "active", "old", false}, {"no status", "active", "", false}, {"a bad file, running", "active", "", true},
+		{"a bad file", "inactive", "", true}, {"a bad file, starts again", "activating", "", true}, {"by hand", "inactive", "old", false},
+	}
+	for _, listen := range []string{"192.0.2.10:65535", "127.0.0.1:65535", ""} {
+		for file, text := range files {
+			for tab, now := range tables {
+				for other, set := range others {
+					for _, b := range brokers {
+						f.nft, f.fail["nft -c"], f.failed, f.firewalld, f.table = true, false, false, "inactive", now
+						f.enabled[firewallUnitName], f.active[firewallUnitName] = true, true
+						for _, p := range []string{firewallPath, ufwConfPath} {
+							if err := os.RemoveAll(f.Root + p); err != nil {
+								t.Fatal(err)
+							}
+						}
+						if text != "" {
+							f.write(firewallPath, text, map[bool]os.FileMode{false: 0o644, true: 0o666}[file == "others can change it"])
+						}
+						set()
+						var cfg *config.Broker // "" is a config that does not load
+						if f.state, f.sum, f.sumErr = b.state, b.sum, nil; listen != "" {
+							f.listen(listen)
+							if cfg = f.saved(); b.sum == "saved" {
+								f.sum = cfg.Sum
+							}
+						}
+						if b.bad {
+							f.sumErr = errors.New(badStatus)
+						}
+						fw := f.lookFirewall(cfg)
+						s, name := fw.step, strings.Join([]string{listen, file, tab, other, b.name}, ", ")
+						if len(s.Detail) > maxText || len(s.Fix) > maxText || s.State != Done && (s.Fix == "" || s.Detail == "") {
+							t.Errorf("%s: %d and %d characters: %+v", name, len(s.Detail), len(s.Fix), s)
+						}
+						if strings.Contains(s.Fix, "rm ") || strings.Contains(s.Fix, "delete") || strings.Contains(s.Fix, "&&") {
+							t.Errorf("%s: a command that deletes, or a chain: %s", name, s.Fix)
+						}
+						if (b.state == "activating" && s.State != Done) != strings.HasPrefix(s.Fix, stopFirst) {
+							t.Errorf("%s: the stop of a service that starts again: %s", name, s.Fix)
+						}
+						right := listen == "192.0.2.10:65535" && file == "a good file" && tab == "loaded" || listen == "127.0.0.1:65535"
+						moved := cfg != nil && (b.bad || b.state == "active" && b.sum != "saved" || b.name == "by hand")
+						if moved && (s.State != Different || fw.ask || fw.load || fw.boot || strings.Contains(s.Fix, "nft -f")) {
+							t.Errorf("%s: done, or it loads or offers rules: %+v", name, fw)
+						}
+						restart := moved && b.state == "active" && right
+						if s.State == Done && !right || strings.Contains(s.Fix, restartFix) && !restart {
+							t.Errorf("%s: the broker starts without the right rules: %+v", name, s)
+						}
+					}
+				}
+			}
 		}
 	}
 }
@@ -748,6 +958,12 @@ func TestFirewallUnit(t *testing.T) {
 	for _, tt := range [][2]string{
 		{"docs/setup.md", "or when its own load hangs for 30 seconds, the broker still starts, and its port is open. A start of `nftables.service` that hangs still holds back the network and the broker"},
 		{"docs/setup.md", "nft -c -f /etc/nodkey/firewall.nft && systemctl stop nodkey && nft -f /etc/nodkey/firewall.nft && systemctl start nodkey"},
+		{"docs/setup.md", "The rules let in only the agent machines, so they also drop the connections from the broker host itself."},
+		// The texts of the check point to these.
+		{"docs/setup.md", "**Change the port or the address.** When you change"},
+		{"docs/setup.md", "**Remove the firewall.** Look at `/etc/nodkey/firewall.nft` first. When it holds nothing but the rules of the setup, do this"},
+		{"docs/setup.md", "When the file also has rules of your own, keep the file, the unit and the `include` line."},
+		{"docs/setup.md", "from `/etc/nftables.conf` and from `/etc/sysconfig/nftables.conf`"},
 		{"THREAT-MODEL.md", "for a moment at each restart or reload of `nftables.service`"},
 		{"THREAT-MODEL.md", "the old port is open until the broker stops"},
 		{"THREAT-MODEL.md", "`--check` trusts the status file, which the user `nodkey` writes"},

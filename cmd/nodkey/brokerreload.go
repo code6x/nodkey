@@ -84,14 +84,18 @@ func reloadStatusPath(cfg *config.Broker) string {
 
 // runningSum returns the SHA-256 of the config that the running broker of cfg
 // uses, in hex. runs is false when no broker runs that wrote the status file.
+// The error only names the file: its cause has a fix for a broker that runs.
 func runningSum(cfg *config.Broker) (sum string, runs bool, err error) {
 	path := reloadStatusPath(cfg)
 	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
 		return "", false, nil
 	}
 	st, uid, err := readReloadStatus(path)
-	if err != nil || !statusRuns(st, uid) {
-		return "", false, err
+	if err != nil {
+		return "", false, errors.New(path + " is not a status file of the broker")
+	}
+	if !statusRuns(st, uid) {
+		return "", false, nil
 	}
 	return st.ConfigSHA256, true, nil
 }

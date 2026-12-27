@@ -72,6 +72,18 @@ func (r rules) equal(o rules) bool {
 	return r.port == o.port && slices.Equal(r.agents, o.agents)
 }
 
+// unlike says for which port and kind of address the rules are, when the broker
+// of the saved config listens on another one, and else "".
+func (r rules) unlike(listen netip.AddrPort) string {
+	kind := map[bool]string{false: " and IPv4", true: " and IPv6"}
+	is := "port " + strconv.Itoa(int(r.port)) + kind[r.agents[0].Is6()]
+	want := "port " + strconv.Itoa(int(listen.Port())) + kind[listen.Addr().Is6()]
+	if is == want {
+		return ""
+	}
+	return "for " + is + ", but the saved config has " + want
+}
+
 // say names the agents and the port.
 func (r rules) say() string {
 	const most = 10
@@ -158,72 +170,77 @@ type firewall struct {
 // checkFirewall is the step of the firewall for --check.
 func (h *Host) checkFirewall(cfg *config.Broker) Step { return h.lookFirewall(cfg).step }
 
+const checkAgain = "run nodkey setup broker --check again"
+
 // lookFirewall looks at the rules for the saved config, and whether the
-// running broker uses that config. It changes nothing. Only a restart of the
-// broker changes where it listens. So until then, the rules can be for another
-// port than the open one, and the step is not done. The fix never stops a
-// broker that works before the steps above are done, and never loads the
-// rules of a new port while the old one is open.
+// running broker uses that config. It changes nothing. Only a restart changes
+// where the broker listens. So until then the open port can be another one:
+// the step is not done, and the setup offers nothing.
 func (h *Host) lookFirewall(cfg *config.Broker) firewall {
 	fw := h.lookRules(cfg)
-	why, first := h.otherConfig(cfg)
-	switch {
-	case why == "":
-		return fw
-	case fw.step.State == Done:
-		fw.step.Detail, fw.step.Fix = why, "restart the broker as root: systemctl restart nodkey"
-	default:
-		// why comes first, because a long list of addresses can cut the end.
-		fw.step.Detail = why + "; " + fw.step.Detail
-		fw.step.Fix = "as root: systemctl stop nodkey; " + fw.step.Fix + "; if all is right, systemctl start nodkey"
+	s := &fw.step
+	different := func(detail, fix string) {
+		s.State, s.Detail, s.Fix = Different, detail, fix
+		fw.ask, fw.load, fw.boot = false, false, false
 	}
-	fw.step.State, fw.step.Fix = Different, first+fw.step.Fix
+	state := h.serviceState()
+	if cfg == nil {
+		if s.State != Missing || fw.load || fw.boot {
+			different("no config loads, so nobody can compare its port with the rules; "+s.Detail,
+				"when the config loads, "+checkAgain+", before the broker starts")
+		}
+	} else {
+		// The status file finds also a broker that is not nodkey.service.
+		sum, runs, err := h.RunningSum(cfg)
+		service := state != "inactive" && state != "failed" && state != "activating"
+		switch {
+		case err != nil && !service:
+			different(err.Error()+", so nobody knows whether a broker runs without nodkey.service",
+				"as root: look for one (pgrep -af \"nodkey broker\") and stop it; move that file away; then run nodkey setup broker again")
+		case service && (err != nil || !runs || sum != cfg.Sum):
+			why, first := "the running broker does not use the saved config", "when the steps above are done, "
+			if err != nil || !runs {
+				// It writes the status file at the end of its start.
+				why, first = "cannot see which config the running broker uses", "if the broker just started, check again in a moment; else, "+first
+			}
+			if err != nil {
+				why += " (" + err.Error() + ")"
+			}
+			why += ", so it can listen on another address or port, which was not checked"
+			if s.State == Done {
+				different(why, first+"restart the broker as root: systemctl restart nodkey")
+			} else {
+				different(why+"; "+s.Detail, first+"make the rules right for the saved config before the broker restarts, in the order of \"Change the port or the address\" in "+firewallDocs)
+			}
+		case runs && sum != cfg.Sum:
+			different("a broker runs without nodkey.service, and it does not use the saved config", "find that broker as root (pgrep -af \"nodkey broker\") and stop it; then "+checkAgain)
+		}
+	}
+	if state == "activating" && s.State != Done {
+		s.Fix = "before the steps above, stop the service as root, because it starts again by itself: systemctl stop nodkey; then " + s.Fix
+	}
 	return fw
 }
 
-// otherConfig says why the running broker can listen on another address or
-// port than cfg says, or "" when it cannot. When no broker runs, the next one
-// uses the saved config. It finds a broker that is not nodkey.service only by
-// the status file next to the audit log of cfg. first is the start of the fix,
-// before a restart of nodkey.service. The broker writes the status file at the
-// end of its start, and systemd says before that the service is active. So
-// when the file is not there, a restart may not be needed.
-func (h *Host) otherConfig(cfg *config.Broker) (why, first string) {
-	const steps = "when the steps above are done, "
-	const so = ", so it can listen on another address or port, which was not checked"
-	const unknown = "cannot see which config the running broker uses" + so
-	service := h.serviceRuns()
-	if cfg == nil {
-		if service {
-			return "a broker runs, but the saved config does not load" + so, steps
-		}
-		return "", ""
+// serviceState returns the state of the service of the broker, as systemd says
+// it: "activating" also between two starts of one that fails, when no broker
+// runs. It is "" when systemd does not answer.
+func (h *Host) serviceState() string {
+	if !h.systemdRuns() {
+		return "inactive"
 	}
-	first = steps
-	if !service {
-		// The service cannot start while the other broker runs.
-		first = "when the steps above are done (service can wait), if a broker runs without nodkey.service, stop it; then "
+	state, _, err := h.Doctor.Service()
+	if err != nil {
+		return ""
 	}
-	sum, runs, err := h.RunningSum(cfg)
-	switch {
-	case err != nil:
-		return unknown, first
-	case service && !runs:
-		return unknown, "if the broker started just now, wait for \"the broker is ready\" in journalctl -fu nodkey and check again; else, " + steps
-	case runs && sum != cfg.Sum:
-		return "the running broker does not use the saved config" + so, first
-	}
-	return "", ""
+	return state
 }
 
 // serviceRuns reports whether the service of the broker runs or starts, and
 // also when systemd does not say.
 func (h *Host) serviceRuns() bool {
-	if !h.systemdRuns() {
-		return false
-	}
-	state, _, err := h.Doctor.Service()
-	return err != nil || state != "inactive" && state != "failed"
+	state := h.serviceState()
+	return state != "inactive" && state != "failed"
 }
 
 // lookRules looks at the file, at the loaded table and at the start at boot.
@@ -233,6 +250,11 @@ func (h *Host) lookRules(cfg *config.Broker) firewall {
 	s := Step{Name: "firewall", State: Different, Optional: true, Docs: firewallDocs}
 	if cfg != nil && cfg.Listen.Addr().IsLoopback() {
 		s.State, s.Detail = Done, "the broker listens on a loopback address, so no other machine reaches it"
+		out, err := h.Run("nft", []string{"list", "table", "inet", "nodkey"}, nil)
+		if r, ok := parseTable(string(out)); err == nil && ok && r.port == cfg.Listen.Port() && !slices.Contains(r.agents, cfg.Listen.Addr()) {
+			s.State, s.Detail = Different, "the saved config has a loopback address, but the loaded rules drop the connections from this machine to port "+strconv.Itoa(int(r.port))+" too"
+			s.Fix = "remove the firewall, as " + firewallDocs + " says"
+		}
 		return firewall{step: s}
 	}
 	different := func(detail, fix string) firewall {
@@ -265,12 +287,9 @@ func (h *Host) lookRules(cfg *config.Broker) firewall {
 			otherRules, sameTable = true, hasTable.MatchString(cleanLines(string(data)))
 			wrong, wrongFix = firewallPath+" has other rules than those of the setup, so they are not checked",
 				"compare it with \"A firewall for the broker port\"; the setup never replaces it"
-		} else if cfg != nil && file.port != cfg.Listen.Port() {
-			wrong, wrongFix = firewallPath+" is for port "+strconv.Itoa(int(file.port))+", but the saved config says port "+strconv.Itoa(int(cfg.Listen.Port())),
-				"put that port into both rules of the file, then load it as root: nft -f "+firewallPath
-		} else if cfg != nil && file.agents[0].Is6() != cfg.Listen.Addr().Is6() {
-			wrong, wrongFix = firewallPath+" has addresses of another kind (IPv4 or IPv6) than the address in the saved config, so it lets in no agent machine",
-				"put the addresses of the agent machines into the file that they reach the broker from, then load it as root: nft -f "+firewallPath
+		} else if cfg != nil && file.unlike(cfg.Listen) != "" {
+			wrong, wrongFix = firewallPath+" is "+file.unlike(cfg.Listen),
+				"correct the file for the saved config, as "+firewallDocs+" says, then load it as root: nft -f "+firewallPath
 		}
 	}
 
@@ -288,8 +307,11 @@ func (h *Host) lookRules(cfg *config.Broker) firewall {
 		now, known = parseTable(string(out))
 	}
 	lets := "the loaded rules let in " + now.say()
-	if known && cfg != nil && now.port != cfg.Listen.Port() {
-		lets = "the loaded rules are for port " + strconv.Itoa(int(now.port)) + ", so every address can reach port " + strconv.Itoa(int(cfg.Listen.Port())) + " of the saved config, unless another firewall stops it"
+	forOther := known && cfg != nil && now.unlike(cfg.Listen) != ""
+	if forOther {
+		if lets = "the loaded rules are " + now.unlike(cfg.Listen); now.port != cfg.Listen.Port() {
+			lets += ", so every address can reach that port, unless another firewall stops it"
+		}
 	}
 	failed := h.unitFailed()
 
@@ -341,6 +363,9 @@ func (h *Host) lookRules(cfg *config.Broker) firewall {
 		if loaded && refused {
 			wrong += "; they can be gone after a restart"
 		}
+		if loaded && unread {
+			wrongFix += "; then " + checkAgain
+		}
 		return different(wrong+unitSays, wrongFix)
 	}
 	if err != nil {
@@ -364,8 +389,8 @@ func (h *Host) lookRules(cfg *config.Broker) firewall {
 			"compare nft list table inet nodkey with \"A firewall for the broker port\"; the setup never replaces it")
 	case state == Missing:
 		fix := "put the rules into that file, as the docs show, so that this check can compare them"
-		if cfg != nil && now.port != cfg.Listen.Port() {
-			fix = "put the rules into that file, as the docs show, with the port of the saved config, then load it as root: nft -f " + firewallPath
+		if forOther {
+			fix = "put the rules for the saved config into that file, as " + firewallDocs + " says, then load it as root: nft -f " + firewallPath
 		}
 		return different(lets+"; "+firewallPath+" is not there", fix)
 	case !now.equal(file):

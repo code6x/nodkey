@@ -31,8 +31,12 @@ func (h *Host) Check() []Step {
 		steps = append(steps, h.checkBWS(cfg))
 	}
 	steps = append(steps, cfgStep, h.checkUnit())
-	steps = append(steps, h.checkDoctor()...)
-	return append(steps, h.checkFirewall(cfg), h.checkJournal())
+	// The firewall comes just before the service, so that the port has its rules
+	// when the broker starts.
+	rest := h.checkDoctor()
+	service := slices.IndexFunc(rest, func(s Step) bool { return s.Name == "service" })
+	steps = append(steps, slices.Insert(rest, service, h.checkFirewall(cfg))...)
+	return append(steps, h.checkJournal())
 }
 
 // checkBinary checks the installed binary, which the unit starts as the

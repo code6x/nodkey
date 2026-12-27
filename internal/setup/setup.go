@@ -115,7 +115,8 @@ type Host struct {
 	// never holds the output of the program.
 	RunAs func(u User, program string, args []string, home string, env []string) ([]byte, error)
 	// RunningSum returns the SHA-256 of the config that the running broker of
-	// cfg uses, in hex. runs is false when it finds none that runs.
+	// cfg uses, in hex. runs is false when it finds none that runs. Its error
+	// names the file that it cannot read, and holds nothing of it.
 	RunningSum func(cfg *config.Broker) (sum string, runs bool, err error)
 	// Doctor makes the checks of nodkey doctor broker.
 	Doctor doctor.BrokerEnv

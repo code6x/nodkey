@@ -66,6 +66,11 @@ func TestCheckNewMachine(t *testing.T) {
 	if s := step(t, steps, "nodkey"); s.State != Done {
 		t.Errorf("nodkey: %+v", s)
 	}
+	// A person follows the steps in their order: the port has its rules before
+	// the broker starts, and all that the broker needs comes before a restart.
+	if n := len(steps); steps[n-3].Name != "firewall" || steps[n-2].Name != "service" || steps[n-1].Name != "journal" {
+		t.Errorf("the last steps are %+v", steps[n-3:])
+	}
 }
 
 func TestCheckDone(t *testing.T) {

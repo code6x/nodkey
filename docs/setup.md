@@ -2646,7 +2646,9 @@ can at least make the broker do TLS handshakes
 terminal, offers the rules when the config is there and the machine has
 `nft` (the package `nftables`). It asks for the address of each agent
 machine, one by one, as the broker sees it. Then it shows the whole rules,
-and does nothing without a yes. After a yes:
+and does nothing without a yes. While a broker runs with another config than
+the saved one, it does not ask, and its last lines say what to do. After a
+yes:
 
 1. It checks the rules with `nft -c`, writes them to
    `/etc/nodkey/firewall.nft`, and loads them.
@@ -2672,13 +2674,30 @@ broker, so your other rules and SSH go on working. They are for this port
 on every address of the machine: another program with the same port number
 on another address is behind them too. An agent machine that is
 not in the list cannot reach the broker any more. To add one, put its
-address into the file and load it: `nft -f /etc/nodkey/firewall.nft`. To
-remove the firewall, run `systemctl disable --now nodkey-firewall`, then
-`nft delete table inet nodkey`, and remove the file.
+address into the file and load it: `nft -f /etc/nodkey/firewall.nft`.
 
-When you change the port of the broker in `broker.toml`, change it in both
-rules of the file too. Then check the rules, stop the broker, load the
-rules, and start the broker, as root and in this order:
+**Remove the firewall.** Look at `/etc/nodkey/firewall.nft` first. When it
+holds nothing but the rules of the setup, do this as root and in this order:
+
+1. Remove the line `include "/etc/nodkey/firewall.nft"` from
+   `/etc/nftables.conf` and from `/etc/sysconfig/nftables.conf`, if it is
+   there. With the line and without the file, the service `nftables` loads
+   none of its rules, also none of your other ones.
+2. Run `systemctl disable --now nodkey-firewall`, then `nft delete table inet
+   nodkey`.
+3. Remove the file.
+
+When the file also has rules of your own, keep the file, the unit and the
+`include` line. Take only the rules for the port of the broker out of the
+file, run `nft delete table inet nodkey`, and load the rest of the file as
+you did before.
+
+**Change the port or the address.** When you change `listen` in
+`broker.toml`, change the file too: put the new port into both rules. When
+the address changes between IPv4 and IPv6, also put the new addresses of the
+agent machines into it, with `ipv6_addr` and `ip6 saddr` for IPv6, or
+`ipv4_addr` and `ip saddr` for IPv4. Then check the rules, stop the broker,
+load the rules, and start the broker, as root and in this order:
 
 ```sh
 nft -c -f /etc/nodkey/firewall.nft &&
@@ -2693,6 +2712,17 @@ new port before its rules are loaded. Do not load the rules of a new port
 while the broker runs either: it listens on the old port until it stops, and
 every address can reach that port then. `--check` says when the running
 broker does not use the saved config.
+
+Three cases have another order:
+
+- There are no rules yet: stop the broker, run `nodkey setup broker` on a
+  terminal, and start the broker.
+- ufw or firewalld is active: allow the new port there, as below, and restart
+  the broker.
+- The new address is a loopback address, such as `127.0.0.1`: stop the
+  broker, remove the firewall as above, and start the broker. The rules let
+  in only the agent machines, so they also drop the connections from the
+  broker host itself.
 
 The setup never replaces a file, a table or a unit that has something else.
 `nodkey setup broker --check` compares the loaded rules with the file, and
