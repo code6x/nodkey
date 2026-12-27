@@ -257,7 +257,7 @@ the installed sealtap ([section 13](#a-new-version-of-sealtap)). It takes
 ### The Ansible role
 
 For hosts that you run with Ansible, the release file
-`sealtap_<version>_ansible.tar.gz` (from 0.8.0 on) holds a role that
+`sealtap_<version>_ansible.tar.gz` holds a role that
 does the steps of this guide: it installs sealtap with the installer of
 the same tag, and the same checks. On the broker host, it also makes the
 user `sealtap`, `/etc/sealtap`, `/etc/sealtap/credentials` and the
@@ -279,14 +279,13 @@ from the source.
 
 **From a release.** Download the tarball for your machine,
 `sealtap_<version>_linux_amd64.tar.gz` (`sealtap_<version>_linux_arm64.tar.gz`
-on 64-bit ARM), `SHA256SUMS`, and the bundle `sealtap_<version>.sigstore.json`
-if the release has one, from the
+on 64-bit ARM), `SHA256SUMS`, and the bundle `sealtap_<version>.sigstore.json`,
+from the
 [release page](https://github.com/code6x/sealtap/releases). Check it, as
 [docs/releasing.md](releasing.md#verify-a-download) says, with all the
 steps there. From gh 2.96.0 on, `gh release download` needs no GitHub
-login. `gh attestation verify` needs none with `--bundle`, but needs one
-without it, such as for 0.1.0. Then take the file `sealtap` out of the
-tarball:
+login, and `gh attestation verify` needs none with `--bundle`. Then take the
+file `sealtap` out of the tarball:
 
 ```sh
 # the version you downloaded

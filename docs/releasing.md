@@ -256,7 +256,7 @@ the files of the draft release, as a user gets them:
 3. The attestation in the bundle verifies each tarball, offline, with
    the identity of [Verify a download](#verify-a-download). The bundle
    names exactly the tarballs of `SHA256SUMS`.
-4. Each binary is built for its CPU, from the commit of the release, as
+4. Each binary is built for its system and CPU, from the commit of the release, as
    version `v<version>`, from a clean checkout (its build info). The
    amd64 binary also runs and prints `sealtap <version>`.
 5. `install.sh` of the release installs the draft's tarball as root in a
@@ -280,7 +280,8 @@ release stays a draft, and nobody but the maintainers can see it.
 
 **Dry run.** To see the gate work without a release, run the
 **Verify release** workflow by hand (Actions, "Verify release", "Run
-workflow"), with a published version and a way to break a file:
+workflow"), with a published version from 0.2.0 on (0.1.0 has no bundle and
+no `install.sh`) and a way to break a file:
 
 ```sh
 gh workflow run verify-release.yml --repo code6x/sealtap -f version=0.7.0 -f break=tarball
@@ -290,7 +291,9 @@ It downloads the files of that release, breaks one if you ask, and runs
 the same checks. With `break=none` it passes, and the job
 `would-publish` runs. With a broken file, `verify` fails, and
 `would-publish` is skipped, as `publish` is in a release. A dry run
-publishes nothing.
+publishes nothing. For check 5 it takes the `install.sh` of that release:
+the one of `main` installs no release before 0.16.0. The output begins with
+one `note:` line for each thing that is not as in a release.
 
 ### If `build`, `upload`, `verify` or `publish` fails
 
@@ -378,16 +381,16 @@ sh scripts/release-check/facts.sh 0.14.0 linux_amd64
 ```
 
 The Release check workflow, the Verify release workflow,
-`scripts/verify-release.sh` and the scripts in `scripts/release-check/`
-ask it. They use the file of the checked-out commit, never a value of a
+`scripts/verify-release.sh`, the weekly check of the newest release in
+`ci.yml` ([Vulnerability checks](#vulnerability-checks)) and the scripts in
+`scripts/release-check/` ask it. They use the file of the checked-out commit, never a value of a
 downloaded release or of the environment. A malformed version, a version
 that has no row there, and an unknown fact are errors, and the check
 fails.
 
 These have fixed values, because each is about one release only:
 `install.sh`, the program, `scripts/build-release.sh`, the steps of
-`release.yml`, the weekly check of the newest release in `ci.yml` (see
-[Vulnerability checks](#vulnerability-checks)), and two scripts of the
+`release.yml`, and two scripts of the
 pullgate recipe: `contrib/pullgate/host-get-recipe.sh` (the identity and
 the repository) and `contrib/pullgate/host-lib.sh` (the repository). A
 test checks that the newest row has the values of `install.sh`,
@@ -438,6 +441,36 @@ candidate and the older releases of nodkey.
 
 Each fact that the check compares must differ in this step. When one is the
 same, the check fails.
+
+**Before the first release of sealtap**, a person does this, in this order:
+
+1. Release nodkey 0.15.1, the last nodkey.
+2. Rename the repository on GitHub to `code6x/sealtap`. The attestation names
+   the repository at the time of the build. Without the rename, the verify
+   gate fails, and the release stays a draft.
+3. Look at what the rename keeps: the rulesets, the secrets, the GitHub App
+   and its installation ([One-time setup](#one-time-setup-a-github-app)).
+4. In the pull request with the rename in the code, put its number `#N` into
+   the section "Updating from 0.15.1 or older" of `docs/updating.md`. Check 8
+   looks for it. The title has `!`.
+
+**What can be seen only after the rename.** Do these by hand once, before you
+merge the release pull request:
+
+```sh
+# the old addresses lead to the new repository
+curl -fsSLo /dev/null -w '%{url_effective}\n' https://github.com/code6x/nodkey/releases/tag/v0.15.1
+git ls-remote https://github.com/code6x/nodkey.git refs/tags/v0.15.1
+gh release download v0.15.1 --repo code6x/nodkey --pattern SHA256SUMS --output -
+# the verify gate on the last nodkey
+gh workflow run verify-release.yml --repo code6x/sealtap -f version=0.15.1 -f break=none
+```
+
+Then check nodkey 0.15.1 as [A release of nodkey](#a-release-of-nodkey) says,
+once with `--bundle` and once without it. After the release of 0.16.0, do the
+check in [go install](#go-install), and turn on the job `pullgate-new-host` in
+`ci.yml` (it has `if: false`). Turn on `pullgate-takeover` after 0.17.0: it
+needs two releases of sealtap.
 
 ### Read the result
 
@@ -556,6 +589,34 @@ is built with the newest Go.
 GitHub turns off scheduled workflows in a public repository after 60 days
 without activity. If this happens, turn on the CI workflow again in the
 **Actions** tab.
+
+## go install
+
+`go install sealtap.dev/sealtap/cmd/sealtap@latest` builds the newest
+release from its source. The page `https://sealtap.dev/sealtap` tells `go`
+where the repository is, in its `go-import` tag. `TestGoInstall` checks our
+side with no network: `@latest` takes the newest tag of sealtap, and not a tag
+of nodkey, and `go.mod` has no line that `go install` refuses, such as
+`replace`.
+
+This way checks no build attestation, and the program says `sealtap dev`, not
+its version. So it is for a try or for development. A host with a broker or
+an agent gets a release with `install.sh`.
+
+After the first release of sealtap, and after a change of the page, check the
+real way by hand, as a normal user on a machine with Go:
+
+```sh
+D="$(mktemp -d)"
+curl -fsSL 'https://sealtap.dev/sealtap/cmd/sealtap?go-get=1' | grep go-import
+GOPROXY=direct GOMODCACHE="$D/mod" GOBIN="$D" GOFLAGS=-modcacherw \
+  go install sealtap.dev/sealtap/cmd/sealtap@latest
+go version -m "$D/sealtap" | grep sealtap.dev/sealtap
+```
+
+The last line must show the version of the newest release. Then do it again
+without `GOPROXY=direct`: that asks proxy.golang.org, as most people do.
+Go keeps a version there for good, so a tag never moves.
 
 ## Repository settings
 
@@ -692,37 +753,36 @@ deleted it can still work for up to one hour.
 
 ## Verify a download
 
-A release has these files:
+This section is for sealtap, from 0.16.0 on. For an older release, see
+[A release of nodkey](#a-release-of-nodkey). A release has these files:
 
 - `sealtap_<version>_linux_amd64.tar.gz` and
   `sealtap_<version>_linux_arm64.tar.gz`: the binary, `LICENSE` and
   `README.md`;
 - `sealtap_<version>_pullgate.tar.gz`: the pullgate recipe, the files of
   `contrib/pullgate/` and `LICENSE` (docs/setup.md, "Change the config
-  from git with pullgate"). Releases before 0.7.0 do not have it. From
-  the release after 0.9.0 it is a recipe for `pullgate bootstrap
+  from git with pullgate"). It is a recipe for `pullgate bootstrap
   --recipe`, with the instances `sealtap-broker` and `sealtap-host`;
 - `sealtap_<version>_ansible.tar.gz`: the Ansible recipe, the role, the
   playbooks and `check-data` of `contrib/ansible/`, with the `install.sh`
   and the unit of the tag in the role, and `LICENSE`
-  (contrib/ansible/README.md). Releases before 0.8.0 do not have it;
+  (contrib/ansible/README.md);
 - `SHA256SUMS`: the SHA-256 of all tarballs;
 - `sealtap_<version>.sigstore.json`: the build provenance attestation of
-  all tarballs, as a Sigstore bundle. 0.1.0 does not have this file;
+  all tarballs, as a Sigstore bundle;
 - `sealtap_<version>_pullgate.sigstore.json`: the same bundle, under the
-  name that `pullgate recipe fetch` looks for. Releases up to 0.9.0 do
-  not have it.
+  name that `pullgate recipe fetch` looks for.
 
 Set the version you want, and your machine's arch: `amd64`, or `arm64`
 on 64-bit ARM.
 
 ```sh
-VERSION=0.1.0
+VERSION=0.16.0
 ARCH=amd64
 ```
 
 Then download the tarball, `SHA256SUMS` and the bundle file, with `curl`
-or with `gh`. 0.1.0 has no bundle file, so skip that download for 0.1.0:
+or with `gh`:
 
 ```sh
 U="https://github.com/code6x/sealtap/releases/download/v$VERSION"
@@ -767,8 +827,7 @@ needs a login (`gh auth login`), even for this public repository.
    ```
 
    Without `--bundle`, gh gets the attestation from GitHub. Then it needs a
-   login, even for this public repository. Use this form for 0.1.0, which
-   has no bundle file:
+   login, even for this public repository:
 
    ```sh
    gh attestation verify "sealtap_${VERSION}_linux_${ARCH}.tar.gz" \
@@ -789,9 +848,8 @@ needs a login (`gh auth login`), even for this public repository.
    file, but not which version it is: the tarball of an older release
    passes step 2 under a newer name too. The attestation holds the file
    names that the workflow gave the tarballs. Run step 2 again with
-   `--format json`, and check that the name of your file is in it. Add
-   the same `--format` and `--jq` lines to the form without `--bundle`
-   for 0.1.0.
+   `--format json`, and check that the name of your file is in it. The form
+   without `--bundle` takes the same `--format` and `--jq` lines.
 
    ```sh
    gh attestation verify "sealtap_${VERSION}_linux_${ARCH}.tar.gz" \
@@ -808,8 +866,47 @@ needs a login (`gh auth login`), even for this public repository.
    binary is for, `sealtap version` must also print the version, after you
    take it out of the tarball (`tar -xzf <tarball> sealtap`, then
    `./sealtap version`). Its first line is `sealtap` and the version, such
-   as `sealtap 0.1.0`. On a terminal, a sealtap newer than 0.1.x then asks
+   as `sealtap 0.16.0`. On a terminal, it then asks
    GitHub for the newest release, from the machine where you check the
    binary, and prints one more line on stderr. To check it without that
-   call, run `./sealtap version --offline`. nodkey 0.1.x does not know
-   `--offline`, and does not ask GitHub.
+   call, run `./sealtap version --offline`.
+
+### A release of nodkey
+
+The releases up to 0.15.x keep their old names for good: the files
+`nodkey_<version>_...`, the program `nodkey`, and the repository and the
+workflow in the build attestation, `code6x/nodkey`. Do the steps above with
+these names. This check needs no login:
+
+```sh
+VERSION=0.15.1
+ARCH=amd64
+U="https://github.com/code6x/sealtap/releases/download/v$VERSION"
+curl -fLO "$U/nodkey_${VERSION}_linux_${ARCH}.tar.gz"
+curl -fLO "$U/SHA256SUMS"
+curl -fLO "$U/nodkey_${VERSION}.sigstore.json"
+sha256sum -c --ignore-missing SHA256SUMS
+gh attestation verify "nodkey_${VERSION}_linux_${ARCH}.tar.gz" \
+  --bundle "nodkey_${VERSION}.sigstore.json" \
+  --repo code6x/nodkey \
+  --cert-identity https://github.com/code6x/nodkey/.github/workflows/release.yml@refs/heads/main \
+  --deny-self-hosted-runners \
+  --format json --jq '.[].verificationResult.statement.subject[].name' |
+  grep -Fx "nodkey_${VERSION}_linux_${ARCH}.tar.gz"
+```
+
+The last line must be the name of your file. If it is not there, stop.
+
+With `--repo code6x/sealtap`, gh refuses it: the attestation names the
+repository at the time of the build. `--bundle` asks GitHub nothing about the
+repository, so the new name of the repository changes nothing here.
+
+The bundle is in the releases from 0.2.0 on. For 0.1.0, leave out the
+download of the bundle and the line `--bundle`, and log in first. nodkey 0.1.x
+does not know `version --offline`, and never asks GitHub. The pullgate
+recipe is in the releases from 0.7.0 on (its own bundle from 0.10.0 on), and
+the Ansible recipe from 0.8.0 on.
+
+GitHub redirects the old addresses of the repository, also those of the
+release files, for `git`, `curl -L` and `gh`. This ends when somebody makes a
+new repository `code6x/nodkey`, so never make one.

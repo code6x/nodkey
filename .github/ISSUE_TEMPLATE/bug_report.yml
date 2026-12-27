@@ -16,7 +16,7 @@ body:
     attributes:
       label: sealtap version
       description: The output of `sealtap version`.
-      placeholder: sealtap 0.1.0
+      placeholder: sealtap 0.16.0
     validations:
       required: true
   - type: input

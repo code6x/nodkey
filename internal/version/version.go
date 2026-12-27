@@ -82,7 +82,7 @@ func (r Release) String() string {
 	return strconv.Itoa(r.Major) + "." + strconv.Itoa(r.Minor) + "." + strconv.Itoa(r.Patch)
 }
 
-// The names of the program (docs/updating.md, "Updating from 0.15.0").
+// The names of the program (docs/updating.md, "Updating from 0.15.1 or older").
 const (
 	nameNow = "sealtap"
 	nameOld = "nodkey" // up to 0.15.x

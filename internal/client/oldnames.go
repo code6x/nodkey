@@ -10,7 +10,7 @@ import (
 // The old names. Up to 0.15.x, sealtap had the name nodkey. The scripts,
 // the units and the files of a client may still have it, so the client
 // commands know both names (DESIGN.md section 14, "The old names").
-// docs/updating.md, "Updating from 0.15.0", is the one place that says how
+// docs/updating.md, "Updating from 0.15.1 or older", is the one place that says how
 // long. The new name wins each time.
 //
 // This is the one list of what to change when the support for the old

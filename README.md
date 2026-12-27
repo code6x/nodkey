@@ -48,7 +48,7 @@ stays on the broker.](docs/diagrams/who-sees-the-secret.svg)
 
 **Status:** work in progress. On 2026-10-15, the code of version 1 is
 on `main`, and the test with a real Telegram bot
-([#17](https://github.com/code6x/nodkey/issues/17)) is done. The latest
+([#17](https://github.com/code6x/sealtap/issues/17)) is done. The latest
 release is on the
 [release page](https://github.com/code6x/sealtap/releases/latest).
 Try it on a test setup first. See the
@@ -167,11 +167,11 @@ root on the broker host on the agent machine
    sh /root/install.sh
    ```
 
-   The installer needs the Sigstore bundle of the attestation in the
-   release, and 0.1.0 has none. For 0.1.0, get nodkey by hand on a
-   trusted machine, check it, and copy it to both machines, as
-   [docs/setup.md section 2](docs/setup.md#2-get-sealtap) says. Later,
-   `sealtap update`, as root, installs a new release.
+   To get sealtap by hand on a trusted machine, see
+   [docs/setup.md section 2](docs/setup.md#2-get-sealtap). Later,
+   `sealtap update`, as root, installs a new release. Does the machine have
+   nodkey, the name of sealtap up to 0.15.x? Then follow
+   [From nodkey to sealtap](docs/setup.md#from-nodkey-to-sealtap).
 
 2. **Make a Telegram bot** with [@BotFather](https://t.me/BotFather)
    (`/newbot`), on your phone or a trusted computer. Keep the token

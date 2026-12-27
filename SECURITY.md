@@ -39,6 +39,11 @@ Until 1.0, only the
 fixes. To get a fix, upgrade to the newest release
 ([docs/setup.md section 13](docs/setup.md#a-new-version-of-sealtap)).
 
+sealtap had the name nodkey up to 0.15.x. nodkey gets no more fixes, and its
+broker no longer tells you about a new release, not even one that fixes a
+security problem. `nodkey update` cannot install sealtap. Move each machine to
+sealtap ([docs/setup.md](docs/setup.md#from-nodkey-to-sealtap)).
+
 A release that fixes a security problem has a `### Security` section first
 in its notes and in CHANGELOG.md. A line there may name the advisory
 (`GHSA-xxxx-xxxx-xxxx`). The pull request of the fix has the type

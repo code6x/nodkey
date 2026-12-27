@@ -262,7 +262,7 @@ func checkAgentSocket(env ClientEnv) (string, *Problem) {
 		case filepath.Join(dir, "nodkey", "agent.sock"):
 			// A nodkey ssh-agent that still runs may serve it instead.
 			return "the socket of nodkey, the old name of sealtap; sealtap ssh-agent serves it for a time " +
-				"(docs/updating.md, \"Updating from 0.15.0\"); set SSH_AUTH_SOCK to " + strconv.Quote(main), nil
+				"(docs/updating.md, \"Updating from 0.15.1 or older\"); set SSH_AUTH_SOCK to " + strconv.Quote(main), nil
 		}
 	}
 	return "SSH_AUTH_SOCK is not the default socket of sealtap ssh-agent: " + strconv.Quote(sock), nil
