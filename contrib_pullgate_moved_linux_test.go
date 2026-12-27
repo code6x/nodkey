@@ -44,7 +44,7 @@ func movedHost(t *testing.T, root, phase string) {
 
 func movePhase(t *testing.T, root, phase string) {
 	t.Helper()
-	pgWrite(t, filepath.Join(root, "var/lib/sealtap-move/state.json"), "{\n \"format\": 1,\n \"kind\": \"broker\",\n \"phase\": \""+phase+"\",\n \"step\": \"unit\",\n \"from\": \"0.15.1\"\n}\n")
+	pgWrite(t, filepath.Join(root, "var/lib/sealtap-move/state.json"), "{\n \"format\": 1,\n \"kind\": \"broker\",\n \"phase\": \""+phase+"\",\n \"step\": \"unit\",\n \"from\": \"0.15.1\",\n \"active\": true\n}\n")
 }
 
 // notMoved are the hosts that no script of the recipe may touch.
@@ -345,11 +345,13 @@ func moveHost(t *testing.T, dir string) string {
 		"bin/nodkey": "#!/bin/sh\nif [ \"$1\" != version ]; then " + strings.TrimPrefix(fakeCall(""), "#!/bin/sh\n") + "exit\nfi\n" +
 			"v=0.15.1\n[ ! -e \"$DIR/nodkey\" ] || v=$(cat \"$DIR/nodkey\")\necho \"nodkey $v\"\n",
 		"bin/sealtap": "#!/bin/sh\n[ -e \"$DIR/have\" ] || exit 127\nexec \"$DIR/program\" \"$@\"\n",
+		// The new broker starts only when the old one ran.
 		"program": "#!/bin/sh\nif [ \"$1\" = version ]; then echo \"sealtap $(cat \"$DIR/have\")\"; exit; fi\n" +
 			"if [ \"$*\" = 'setup move --check' ] && [ -e \"$DIR/says\" ]; then echo 'sealtap setup move --check' >>\"$DIR/calls\"; cat \"$DIR/says\"; exit 1; fi\n" +
-			strings.Replace(strings.TrimPrefix(fakeCall("if [ \"$call\" = \"sealtap setup move\" ] && { [ \"$call\" != \"$FAIL\" ] || [ -e \"$DIR/begin\" ]; }; then mkdir -p \"$DIR/var/lib/sealtap-move\" && : >\"$DIR/var/lib/sealtap-move/state.json\"; [ \"$call\" = \"$FAIL\" ] || echo sealtap >\"$DIR/broker\"; fi\n"+
+			strings.Replace(strings.TrimPrefix(fakeCall("on=''; if grep -qs '\"active\": true' \"$DIR/var/lib/sealtap-move/state.json\" || { [ \"$call\" = \"sealtap setup move\" ] && grep -qx nodkey \"$DIR/broker\"; }; then on=yes; fi\n"+
+				"if [ \"$call\" = \"sealtap setup move\" ] && { [ \"$call\" != \"$FAIL\" ] || [ -e \"$DIR/begin\" ]; }; then mkdir -p \"$DIR/var/lib/sealtap-move\" && : >\"$DIR/var/lib/sealtap-move/state.json\"; [ \"$call\" = \"$FAIL\" ] || echo \"${on:+sealtap}\" >\"$DIR/broker\"; fi\n"+
 				"if [ \"$call\" = \"sealtap setup move --back\" ]; then\n"+
-				"if [ \"$call\" != \"$FAIL\" ]; then rm -r \"$DIR/var/lib/sealtap-move\"; echo nodkey >\"$DIR/broker\"\n"+
+				"if [ \"$call\" != \"$FAIL\" ]; then [ ! -e \"$DIR/var/lib/sealtap-move/state.json\" ] || echo \"${on:+nodkey}\" >\"$DIR/broker\"; rm -r \"$DIR/var/lib/sealtap-move\"\n"+
 				"elif [ -e \"$DIR/begin\" ]; then echo '  \"phase\": \"back\"' >\"$DIR/var/lib/sealtap-move/state.json\"; rm -f \"$DIR/broker\"; fi\nfi\n"),
 				"#!/bin/sh\n"), "${0##*/}", "sealtap", 1),
 		"usr/local/lib/pullgate/recipes/code6x/nodkey/0.15.1/host-get-recipe.sh": fakeCall(""),
@@ -359,6 +361,7 @@ func moveHost(t *testing.T, dir string) string {
 		"bin/systemd-run": "#!/bin/sh\necho \"$*\" >\"$DIR/unit\"\n[ ! -e \"$DIR/no-systemd\" ] && [ ! -e \"$DIR/loaded\" ] && [ ! -e \"$DIR/loaded.last\" ] || exit 1\nwhile [ \"${1#/}\" = \"$1\" ]; do shift; done\n\"$@\" </dev/null >/dev/null 2>&1 &\necho $! >\"$DIR/pid\"\n",
 		// broker has the name of the broker that runs.
 		"bin/systemctl": "#!/bin/sh\n[ \"$*\" != \"is-active --quiet $(cat \"$DIR/broker\" 2>/dev/null).service\" ] || exit 0\n" +
+			"if [ \"$1\" = start ]; then echo \"systemctl $*\" >>\"$DIR/calls\"; [ ! -e \"$DIR/no-start\" ] && echo \"${2%.service}\" >\"$DIR/broker\"; exit; fi\n" +
 			// loaded: the unit of a run that was killed is gone at the second look.
 			// later: another run started before the second look.
 			"case \"$*\" in *LoadState*) rm -f \"$DIR/loaded.last\"; [ ! -e \"$DIR/loaded\" ] || { mv \"$DIR/loaded\" \"$DIR/loaded.last\"; echo loaded; }; [ ! -e \"$DIR/later\" ] || mv \"$DIR/later\" \"$DIR/pid\"; exit ;; esac\npid=$(cat \"$DIR/pid\" 2>/dev/null)\nif [ \"$1\" = show ]; then echo \"${pid:-0}\"; exit; fi\n[ \"$*\" = 'is-active --quiet sealtap-move-host.service' ] && [ -n \"$pid\" ] && kill -0 \"$pid\" 2>/dev/null\n",
@@ -541,10 +544,11 @@ func TestMoveHost(t *testing.T) {
 		return func(t *testing.T, dir string) { pgWrite(t, filepath.Join(dir, path), text) }
 	}
 	// begun is a host where an earlier run stopped in the move, with this
-	// phase, and with sealtap VERSION.
+	// phase, and with sealtap VERSION. Only after the move a broker runs.
 	begun := func(phase, version string) func(t *testing.T, dir string) {
 		return func(t *testing.T, dir string) {
 			movePhase(t, dir, phase)
+			file("broker", map[string]string{"moved": "sealtap"}[phase])(t, dir)
 			file("have", version)(t, dir)
 			file("var/lib/pullgate/nodkey-host/paused", "")(t, dir)
 			file("var/lib/pullgate/nodkey-broker/paused", "")(t, dir)
@@ -554,6 +558,7 @@ func TestMoveHost(t *testing.T) {
 	done := func(version string) func(t *testing.T, dir string) {
 		return func(t *testing.T, dir string) {
 			movePhase(t, dir, "moved")
+			file("broker", "sealtap")(t, dir)
 			file("have", version)(t, dir)
 			movedInstances(t, dir)
 		}
@@ -577,6 +582,8 @@ func TestMoveHost(t *testing.T) {
 		{"an older program is there", file("have", "0.9.0"), "", "DONE: this host runs sealtap 0.16.0", join(get, both("pause"), []string{move}, rest)},
 		{"a newer program is there", file("have", "0.16.1"), "", "STOPPED: this host has sealtap 0.16.1, and this recipe does not put the older 0.16.0 in its place. Nothing was changed.", get[:1]},
 		{"another version of nodkey", file("nodkey", "0.15.0"), "", "STOPPED: this host does not have nodkey 0.15.1. Nothing was changed.", nil},
+		{"nodkey is off", file("broker", ""), "", "STOPPED: this host has nodkey 0.15.1, but nodkey does not run. Nothing was changed. The move starts sealtap only when nodkey runs before it." +
+			" See why with journalctl -u nodkey.service -b, start it with systemctl start nodkey.service, then run the same command again.", nil},
 		{"a config with no repo", file("etc/pullgate/nodkey-host.toml", "[other]\nurl = \"https://example.com\"\n[repo]\nbranch = \"main\"\n[more]\nurl = \"https://example.com\"\n"), "",
 			"STOPPED: cannot read url in [repo] of /etc/pullgate/nodkey-host.toml. Nothing was changed.", nil},
 		{"a paused instance", file("var/lib/pullgate/nodkey-host/paused", ""), "", "STOPPED: nodkey-host is paused. Nothing was changed.", nil},
@@ -607,6 +614,11 @@ func TestMoveHost(t *testing.T) {
 		}, "pullgate doctor", "STOPPED: pullgate has a problem. This run changed nothing, but pullgate is still paused.", get[:1]},
 		{"it goes on in the move", begun("move", "0.16.0"), "", "DONE: this host runs sealtap 0.16.0", join(both("pause"), []string{move}, rest)},
 		{"it goes on after the move", begun("moved", "0.16.0"), "", "DONE: this host runs sealtap 0.16.0", join(both("pause"), []string{move}, rest)},
+		{"it goes on in a move that began when nodkey was off", func(t *testing.T, dir string) {
+			begun("move", "0.16.0")(t, dir)
+			file("var/lib/sealtap-move/state.json", "{\n \"phase\": \"move\",\n \"from\": \"0.15.1\"\n}\n")(t, dir)
+		}, "", "STOPPED: pullgate has the recipe of sealtap, and is paused, but sealtap does not run. See why with journalctl -u sealtap.service -b, start it with systemctl start sealtap.service, then run the same command again.",
+			join(both("pause"), []string{move, bootstrap})},
 		{"it goes on with a newer version", begun("move", "0.15.99"), "", "DONE: this host runs sealtap 0.16.0", join(get[1:], both("pause"), []string{move}, rest)},
 		{"it goes on, and the download fails", begun("move", "0.15.99"), getRole, "STOPPED: sealtap 0.16.0 is not installed; the move began, so maybe no broker runs: go on with sealtap setup move", get[1:2]},
 		{"it goes on, and the pause fails", begun("other", "0.16.0"), both("pause")[0], "STOPPED: cannot pause all instances; the move began, so maybe no broker runs", both("pause")[:1]},
@@ -650,6 +662,10 @@ func TestMoveHost(t *testing.T) {
 		}, "", "DONE: this host was moved before. Nothing was changed.", nil},
 		{"the host is moved", done("0.16.0"), "", "DONE: this host was moved before. Nothing was changed.", nil},
 		{"the host is moved, and has a newer version", done("0.17.0"), "", "DONE: this host was moved before. Nothing was changed.", nil},
+		{"the host is moved, and sealtap is off", func(t *testing.T, dir string) {
+			done("0.16.0")(t, dir)
+			file("broker", "")(t, dir)
+		}, "", "STOPPED: this host is moved, but sealtap does not run. Nothing was changed. See why with journalctl -u sealtap.service -b, start it with systemctl start sealtap.service, then", nil},
 		{"the host is moved, and an instance is paused", func(t *testing.T, dir string) {
 			done("0.17.0")(t, dir)
 			file("var/lib/pullgate/nodkey-host/paused", "")(t, dir)
@@ -729,6 +745,16 @@ func TestMoveHostBack(t *testing.T) {
 		{"only the broker instance is there", all(moved, remove("etc/pullgate/nodkey-host.toml"), remove("etc/pullgate/nodkey-host.recipe")), "", done,
 			slices.Concat([]string{fetch}, pause[:1], []string{back, boot + broker}, resume[:1], end[2:])},
 		{"a problem of the broker at the end", moved, "nodkey doctor broker", done + " nodkey doctor broker names a problem above." + commit, slices.Concat(get, pause, []string{back, boot + broker + host}, end)},
+
+		{"nodkey was off before the move, and sealtap runs", all(moved, file("var/lib/sealtap-move/state.json", "{\n \"phase\": \"moved\",\n \"from\": \"0.15.1\"\n}\n")), "", done,
+			slices.Concat(get, pause, []string{back, "systemctl start nodkey.service", boot + broker + host}, end)},
+		{"nodkey was off before the move, and does not start", all(moved, file("var/lib/sealtap-move/state.json", "{\n \"phase\": \"moved\",\n \"from\": \"0.15.1\"\n}\n"), file("no-start", "")), "",
+			"STOPPED: pullgate has the recipe of nodkey, and is paused, but nodkey does not run. See why with journalctl -u nodkey.service -b, start it with",
+			slices.Concat(get, pause, []string{back, "systemctl start nodkey.service", boot + broker + host})},
+		{"back at nodkey by hand, and the broker is off", all(undone, paused, file("broker", "")), "", "STOPPED: pullgate has the recipe of nodkey, and is paused, but nodkey does not run.",
+			slices.Concat(get, pause, []string{boot + broker + host})},
+		{"all is done, and nodkey is off", file("broker", ""), "",
+			"STOPPED: this host has nodkey 0.15.1 and its recipe, and no move to undo, but nodkey does not run. This run changed nothing, and no broker runs, so every request is refused. See why with", nil},
 
 		// Nothing to undo, or no way.
 		{"a host that never had nodkey", all(undone, file("nodkey", ""), file("broker", "sealtap")), "",
@@ -940,12 +966,25 @@ func TestMoveHostCheck(t *testing.T) {
 		{"a move that stopped, with an older sealtap", "The move stopped.\nrefused: /usr/local/bin/sealtap is not the sealtap 0.16.0 that runs now\n    fix: x\nNothing was changed. As root, sealtap setup move goes on, and y.\n",
 			func(t *testing.T, dir string) {
 				movePhase(t, dir, "move")
+				pgWrite(t, filepath.Join(dir, "broker"), "")
 				pgWrite(t, filepath.Join(dir, "have"), "0.15.99")
-			}, "", "READY: ", strings.TrimPrefix(get, "pullgate doctor\n")},
+			}, "", "STOPPED: the move began, and did not come to its end: no broker runs", strings.TrimPrefix(get, "pullgate doctor\n")},
 		{"a move that stopped", "", func(t *testing.T, dir string) {
 			movePhase(t, dir, "move")
+			pgWrite(t, filepath.Join(dir, "broker"), "")
 			pgWrite(t, filepath.Join(dir, "have"), "0.16.0")
-		}, "", "READY: the checks passed. This run changed nothing, but the move began, so maybe no broker runs: ", "sealtap setup move --check"},
+		}, "", "STOPPED: the move began, and did not come to its end: no broker runs, so every request is refused. This run changed nothing. The checks passed, so the move can go on: SCRIPT. Or undo it: SCRIPT --back", "sealtap setup move --check"},
+		{"nodkey is off", "", func(t *testing.T, dir string) { pgWrite(t, filepath.Join(dir, "broker"), "") }, "", "STOPPED: this host has nodkey 0.15.1, but nodkey does not run. Nothing was changed.", ""},
+		{"moved by hand, and pullgate still has the old recipe", "", func(t *testing.T, dir string) {
+			movePhase(t, dir, "moved")
+			pgWrite(t, filepath.Join(dir, "broker"), "sealtap")
+			pgWrite(t, filepath.Join(dir, "have"), "0.16.0")
+		}, "", "READY: ", "sealtap setup move --check"},
+		{"moved by hand, and sealtap is off", "", func(t *testing.T, dir string) {
+			movePhase(t, dir, "moved")
+			pgWrite(t, filepath.Join(dir, "broker"), "")
+			pgWrite(t, filepath.Join(dir, "have"), "0.16.0")
+		}, "", "STOPPED: this host is moved, but sealtap does not run. Nothing was changed.", ""},
 		{"a role that fails its check", "", nil, "host-get-recipe.sh 0.16.0", "STOPPED: cannot get sealtap 0.16.0, or it did not pass its checks. Nothing was changed.", "pullgate doctor\nhost-get-recipe.sh 0.16.0"},
 		{"a program that fails its check", "", nil, "install.sh --version 0.16.0 --bin-dir", "STOPPED: cannot get sealtap 0.16.0, or it did not pass its checks.", strings.TrimSuffix(get, "\nsealtap setup move --check")},
 		{"a problem of pullgate", "", nil, "pullgate doctor", "STOPPED: pullgate has a problem. Nothing was changed.", "pullgate doctor"},

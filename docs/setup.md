@@ -5104,7 +5104,8 @@ maybe its host settings, come from git with this recipe. You run it once, as
 root. It needs no tap. Before you run it:
 
 1. The host must have nodkey 0.15.1. Update it as always, with a commit that
-   sets `nodkey_version: "0.15.1"`, and a tap.
+   sets `nodkey_version: "0.15.1"`, and a tap. Its broker must run:
+   `systemctl is-active nodkey`.
 2. Do you have a playbook of your own that writes files of nodkey or of
    pullgate on this host? Then read
    [A playbook of your own](#a-playbook-of-your-own) first.
@@ -5184,7 +5185,7 @@ had no problem before the move. The lines above say how to fix each one.
 
 | it stopped in | what runs now | what to do |
 |---|---|---|
-| `--check` | what ran before: it changes nothing | fix what it says, run the same command again |
+| `--check` | what ran before: it changes nothing | do what the line says, run the same command again |
 | step 1, first run | nodkey, and pullgate as before | fix what it says, run the same command again |
 | step 1, when an earlier run began the move | what the line says; maybe no broker | run `sealtap setup move`, then the same command again; or [go back](#going-back) |
 | step 2, `cannot pause`, or `is broken` | what the line says; maybe pullgate is paused | do what the line says. When the move began, leave no instance resumed before the script says `DONE`: its old recipe does not know the move |

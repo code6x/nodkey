@@ -252,10 +252,18 @@ pause_all() {
 	fi
 }
 
+# must_run NAME TEXT MORE: NAME has the broker of this host now, so its unit
+# must run. Else it stops, with TEXT before the reason, and MORE after it.
+must_run() {
+	systemctl is-active --quiet "$1.service" ||
+		stop "$2, but $1 does not run.${3:+ $3} See why with journalctl -u $1.service -b, start it with systemctl start $1.service, then run the same command again."
+}
+
 # finish PROGRAM: PROGRAM is the one that has the broker now, and the
 # instances have its recipe. It resumes them, and sets note to what the
 # doctors found.
 finish() {
+	must_run "$1" "pullgate has the recipe of $1, and is paused"
 	if ! each --resume || ! rm -f "$ours"; then
 		stop "$(running), and pullgate has the recipe of $1, but an instance is still paused. Fix what it says above, then run the same command again."
 	fi
@@ -381,6 +389,7 @@ go_back() {
 	printf '%s\n' "$last" | grep -Eqx '0\.15\.[0-9]{1,9}' ||
 		stop "this host has no move from nodkey 0.15.x to undo: ${mark%/*} does not have it. $same See docs/setup.md section 13, \"Going back\"."
 	if [ -z "$begun" ] && [ $# = 0 ] && [ ! -e "$ours" ] && [ ! -e "${mark%/*}" ]; then
+		must_run nodkey "this host has nodkey $last and its recipe, and no move to undo" "$same"
 		[ -z "$off" ] || stop "this host has nodkey $last, with its recipe, but $off is paused. $same If you did not pause it, run pullgate status $off --resume."
 		echo "DONE: this host has nodkey $last and its recipe, and no move to undo. $same"
 		exit 0
@@ -413,6 +422,12 @@ go_back() {
 				stop "the way back did not begin: $now, as before, and pullgate too. Fix what it says above, a line of broker.toml also in its repo, then run the same command again."
 			fi
 			stop "the way back is not done: $(running), and pullgate is paused. Do what it says above, then run the same command again."
+		fi
+		# It leaves nodkey off when nodkey did not run before the move. But
+		# requests were answered up to now.
+		if [ "$now" = "sealtap runs" ] && [ "$(running)" != "nodkey runs" ]; then
+			echo "nodkey did not run before the move, but sealtap ran until now. So this starts nodkey."
+			systemctl start nodkey.service
 		fi
 	fi
 
@@ -486,6 +501,7 @@ run() {
 	fi
 	sound || stop "$bad is broken, or an apply runs or was cut off. $same See why with pullgate status $bad. $clean"
 	[ -z "$back" ] || go_back "$@"
+	[ "$phase" != moved ] || must_run sealtap "this host is moved" "$same"
 	if [ "$phase" = moved ] && [ -n "$switched" ] && [ ! -e "$ours" ]; then
 		[ -z "$off" ] || stop "this host is moved, with the new recipe, but $off is paused. $same If you did not pause it, run pullgate status $off --resume."
 		echo "DONE: this host was moved before. $same$left"
@@ -496,6 +512,8 @@ run() {
 			stop "$off is paused, and pullgate has the recipe of sealtap, but this host has nodkey. $same Leave it paused, and finish the way back: $undo"
 		[ -z "$off" ] || [ -e "$ours" ] || stop "$off is paused. $same See why with pullgate status $off, then run pullgate status $off --resume."
 		[ "$(nodkey version --offline)" = "nodkey 0.15.1" ] || stop "this host does not have nodkey 0.15.1. $same Update nodkey first, with a commit and a tap."
+		# The move leaves sealtap off when nodkey is off.
+		must_run nodkey "this host has nodkey 0.15.1" "$same The move starts sealtap only when nodkey runs before it."
 		doctor pullgate doctor || stop "pullgate has a problem. $same Fix what it says above."
 	fi
 	have=$(sealtap version --offline 2>/dev/null)
@@ -505,6 +523,10 @@ run() {
 	if [ "$mode" = check ]; then
 		[ "$phase" != back ] || stop "a way back to nodkey did not come to its end. This run changed nothing. Finish it with $undo. Or go to sealtap again with $command"
 		check_move || stop "sealtap setup move --check refuses this host. $same Fix what it says above, then run the same command again."
+		case $begun$phase in
+		'' | yesmoved) ;;
+		*) stop "the move began, and did not come to its end: $(running). This run changed nothing. The checks passed, so the move can go on: $command. Or undo it: $undo" ;;
+		esac
 		echo "READY: the checks passed. $same$left To move this host, run: $command"
 		exit 0
 	fi

@@ -6550,6 +6550,11 @@ can run again.
   the two repos need. A path in `broker.toml` that nodkey does not have stops
   `sealtap setup move --back` before it stops sealtap, and then the script
   resumes the instances.
+- It says `DONE` or `READY` only when the broker of this host runs. It does
+  not begin when nodkey is off, because `sealtap setup move` leaves sealtap
+  off then. In the same way, `sealtap setup move --back` leaves nodkey off when
+  it was off before the move. When sealtap ran, `--back` of the script
+  starts nodkey after that.
 - It never resumes an instance while the recipe of the instance is not the
   one of the broker of this host. It does not tell a person to do it either,
   but to pause it again at once, which ends the state "broken".
