@@ -29,12 +29,15 @@ Planned. Each v1 issue adds its part.
   root of the module. CI checks them with shellcheck.
   `scripts/release-check/facts.sh` has the facts about a release (its
   repository, the identity of its attestation, its file names) in one
-  place, by version. The other scripts there, `scripts/verify-release.sh` and
-  the workflows of both ask it (docs/releasing.md "The facts about a
-  release").
+  place, by version. The other scripts there, `scripts/verify-release.sh`,
+  the workflows of both and the weekly check of the newest release in
+  `ci.yml` ask it (docs/releasing.md "The facts about a release").
   `scripts/verify-release.sh` is the verify gate of a release: release.yml
   runs it through `.github/workflows/verify-release.yml` on the files of
   the draft, before it publishes (docs/releasing.md "The verify gate").
+- `goinstall_linux_test.go` (at the root of the module) - the test of
+  `go install sealtap.dev/sealtap/cmd/sealtap@latest`, with no network
+  (docs/releasing.md "go install").
 - `cmd/sealtap/` - the one binary. Subcommands: `broker`, `try`, `run`,
   `ssh-agent`, `ssh-grant`, `preapprove`, `agent-browser-plugin`, `revoke`,
   `keygen`, `pair`, `audit verify`, `update`, `changes`, `version`, `doctor`,
