@@ -10,6 +10,7 @@ require (
 	github.com/infisical/go-sdk v0.9.2
 	golang.org/x/crypto v0.61.0
 	golang.org/x/net v0.65.0
+	golang.org/x/sys v0.51.0
 )
 
 require (
@@ -56,7 +57,6 @@ require (
 	go.opentelemetry.io/proto/otlp v1.9.0 // indirect
 	golang.org/x/oauth2 v0.36.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
-	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/text v0.45.0 // indirect
 	golang.org/x/time v0.14.0 // indirect
 	google.golang.org/api v0.267.0 // indirect

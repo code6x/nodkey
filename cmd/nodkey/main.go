@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -111,6 +112,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 
 	name, rest := fs.Arg(0), fs.Args()[1:]
+	if cmd := linuxOnly(name, rest); cmd != "" && runtime.GOOS != "linux" {
+		return fail(stderr, exitFailure, "nodkey "+cmd+" runs on Linux only; the broker needs a Linux host (docs/setup.md section 3)")
+	}
 	switch name {
 	case "broker":
 		return runBroker(rest, stdout, stderr)
@@ -150,6 +154,30 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	default:
 		return usageFail(stderr, "", fmt.Sprintf("unknown command %.64q", name))
 	}
+}
+
+// helpFlags are the forms of the question for help.
+var helpFlags = []string{"-h", "--h", "-help", "--help"}
+
+// linuxOnly returns the name of the command when it runs on Linux only
+// (DESIGN.md section 22.1): the broker, the commands of its host, and the
+// trial, which runs a broker. It returns "" for every other command, and for
+// a question for its help or for the help of a subcommand.
+func linuxOnly(name string, args []string) string {
+	question := args
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		question = args[1:]
+	}
+	if len(question) == 1 && slices.Contains(helpFlags, question[0]) {
+		return ""
+	}
+	switch {
+	case name == "broker", name == "try", name == "revoke", name == "setup":
+		return name
+	case name == "doctor" && len(args) > 0 && args[0] == "broker":
+		return "doctor broker"
+	}
+	return ""
 }
 
 // printUsage writes the usage text to w. A failed write to stderr cannot

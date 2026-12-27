@@ -63,9 +63,8 @@ what it protects against, and what it does not.
 - A passkey web page, a phone app.
 - An HTTP proxy that injects credentials.
 - An MCP server.
-- Windows, and the broker on macOS. The client on macOS is planned
+- Windows, and the broker on macOS. The client on macOS is being built
   ([section 22](#22-the-client-on-macos) says what each system can do).
-  Until it is built, nodkey runs on Linux only.
 - Signing anything that is not an SSH login (for example git commit signing).
 - SSH agent forwarding.
 - SSH clients that do not send `session-bind@openssh.com` (OpenSSH older
@@ -6097,13 +6096,15 @@ name would not work for the whole update. Use `HTTPS_PROXY`.
   host. The broker reads both settings back, and does not start if it
   cannot make them. A hard limit of 0 is such a case, because the soft
   limit cannot be higher than the hard limit.
-- `nodkey run` marks itself not dumpable (`PR_SET_DUMPABLE` 0) before it
-  sends its request, so it writes no core dump while it holds the values,
+- `nodkey run` and `nodkey agent-browser-plugin` mark themselves not
+  dumpable (`PR_SET_DUMPABLE` 0) before they ask. For `nodkey run`, this is
+  before it sends its request, so it writes no core dump while it holds the values,
   also when the agent sets `GOTRACEBACK`, and other processes of the user
   cannot read its memory. `execve` makes the command dumpable again. It
   does not change `RLIMIT_CORE`, which the command would inherit. When it
   masks the output, nodkey stays not dumpable while the command runs, as it holds
-  the values to mask.
+  the values to mask. macOS has no such mark; section 22.3 says what nodkey
+  does there.
 - Time limits use Go's monotonic clock, so setting the wall clock does not
   move them. The monotonic clock stops while the host sleeps (suspend), so
   a request and a grant also end when the wall clock reaches their end:
@@ -7718,8 +7719,11 @@ off.
 
 ## 22. The client on macOS
 
-Issue #35. This section is the plan. A part is marked *(built)* once its
-code is on `main`. Until then nodkey refuses to work on macOS.
+Issue #35. `run`, `keygen`, `pair`, `ssh-grant`, `preapprove`,
+`agent-browser-plugin`, `doctor` and `version` are built, but no release has
+files for macOS yet. `ssh-agent` is not built yet: it does not start.
+Nobody has tried any of it on a real Mac: it is tested only in CI, and the
+macOS job of CI comes in its own change of the workflow file.
 
 Many people run their agent on a Mac. So the client runs there too: `nodkey
 run`, `ssh-agent`, `ssh-grant`, `preapprove`, `agent-browser-plugin`,
@@ -7736,8 +7740,8 @@ run`, `ssh-agent`, `ssh-grant`, `preapprove`, `agent-browser-plugin`,
 | `version`, `changes`, `audit verify` | yes | yes | not tested |
 
 A command that does not run on macOS says so in one line before it does
-anything else, such as `nodkey: nodkey broker runs on Linux only; run it on
-the broker host`. The help of each command works everywhere.
+anything else: `nodkey: nodkey broker runs on Linux only; the broker needs a
+Linux host (docs/setup.md section 3) (exit 1)`. The help of each command works everywhere.
 
 Windows is not planned here. It needs its own agent pipe, its own check of
 the owner of a file, and its own lock (issue #35).
@@ -7754,7 +7758,7 @@ and `golang.org/x/sys/unix`, which other dependencies bring already.
 |---|---|---|---|
 | The user at the other end of the agent socket | `SO_PEERCRED` | `LOCAL_PEERCRED`: the effective user ID that the kernel recorded at `connect`. An answer with another version number is refused | yes |
 | The process at the other end | `SO_PEERCRED`, and a pidfd on Linux 6.5 and newer | `LOCAL_PEERPID`: only a number, and it is the process that used the socket last. A new process can get the number of a process that ended | no: a little weaker than Linux before 6.5. It counts only for claimed lines |
-| The command lines of `ssh` and its parents, and `NODKEY_REASON` | `/proc` | `sysctl`: `kern.proc.pid` for the parent and the start time, and `kern.procargs2` for the command line and the environment. The start time must be the same before and after the read. See "Arguments and environment" below the table | almost: macOS hides the environment of its own programs, such as `/usr/bin/ssh`. Then the message shows no reason |
+| The command lines of `ssh` and its parents, and `NODKEY_REASON` | `/proc` | `sysctl`: `kern.proc.pid` for the parent and the start time, and `kern.procargs2` for the command line and the environment. The start time must be the same before and after the read. See "Arguments and environment" below the table | almost: with System Integrity Protection, macOS can hide the environment of its own programs, such as `/usr/bin/ssh`. Then the message shows no reason |
 | Nobody reads the memory of nodkey | `PR_SET_DUMPABLE` 0 | `PT_DENY_ATTACH`, and a soft limit of 0 for core dumps | **no**, see 22.3 |
 | Nobody else can read a private file or change a file or a directory: owner and mode | the owner, the mode, and the POSIX ACL behind the group bits | the owner and the mode, with the same rules. For a private file, any group bit is refused, as there is no POSIX ACL that could explain it | almost: macOS shows a file of the user `_unknown` (ID 99) to every user as their own. Such a file comes from root, or from a disk that was used with "Ignore ownership" |
 | The same: the access list | the mode shows it | the mode does **not** show an ACL of macOS. So nodkey reads the ACL of each file (`fgetattrlist` on the open file) and of each directory on the way (`getattrlist`), and refuses one with an entry that is not `deny`. An answer that is cut, or that nodkey cannot read, is refused. The entry `everyone deny delete` that macOS puts on a home directory is fine | yes |
@@ -7781,8 +7785,7 @@ environment.
 
 On Linux, another process of the same user cannot read the memory of
 `nodkey run`. On macOS, nodkey can only make this harder. `nodkey run` and
-`nodkey agent-browser-plugin` will do this before they ask (the plugin does
-not do it on Linux yet; it comes with this work):
+`nodkey agent-browser-plugin` do this before they ask:
 
 - `PT_DENY_ATTACH` stops a debugger that attaches with `ptrace`. It does
   **not** stop a program that gets the task port of nodkey. macOS gives that
@@ -7819,7 +7822,7 @@ client. No way here gets a value without an approval.
   both systems.
 - The key and the config must not be in a folder that iCloud Drive copies,
   such as `~/Documents` or `~/Desktop` when it is on. nodkey cannot see
-  that, so docs/setup.md says it.
+  that. docs/setup.md gets this warning with the install steps for a Mac.
 - The default socket of `nodkey ssh-agent` is `~/.nodkey/agent.sock`: macOS
   has no `XDG_RUNTIME_DIR`. When that variable is set, it counts, as on
   Linux. nodkey makes the directory with mode `0700`. The rules of the

@@ -78,7 +78,11 @@ func trustDir(t testing.TB, dir string) {
 // writable by the group.
 func privateTempDir(t testing.TB) string {
 	t.Helper()
-	dir := t.TempDir()
+	// On macOS, the temporary directory is behind a symbolic link.
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	chmod(t, dir, 0o700)
 	trustDir(t, filepath.Dir(dir))
 	return dir
