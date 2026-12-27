@@ -241,6 +241,12 @@ sound() {
 	done
 }
 
+# still_sound WHAT: WHAT did not begin, and a resume can follow. An apply that
+# began just before the pause can have failed since.
+still_sound() {
+	sound || stop "$1 did not begin: $now, but $bad is broken, or an apply runs or was cut off. So pullgate stays paused. See why with pullgate status $bad. $clean"
+}
+
 # pause_all pauses the instances, and leaves our mark. fresh says that no
 # earlier run began, and that a person may resume them: then a stop here
 # leaves no mark.
@@ -286,6 +292,7 @@ switch() {
 # doctors found.
 finish() {
 	must_run "$1" "pullgate has the recipe of $1, and is paused"
+	sound || stop "$1 runs, and pullgate has its recipe, but $bad is broken, or an apply runs or was cut off. So pullgate stays paused. See why with pullgate status $bad. Check the host. Then run pullgate status $bad --resume && pullgate status $bad --pause, and run the same command again."
 	if ! each --resume || ! rm -f "$ours"; then
 		stop "$(running), and pullgate has the recipe of $1, but an instance is still paused. Fix what it says above, then run the same command again."
 	fi
@@ -441,6 +448,7 @@ go_back() {
 		if ! sealtap setup move --back; then
 			if [ -n "$fresh" ] && [ "$(mark_value phase)" = moved ]; then
 				rm -f "$ours"
+				still_sound "the way back"
 				each --resume || stop "the way back did not begin: $now, as before, but an instance is still paused. Run pullgate status NAME --resume."
 				stop "the way back did not begin: $now, as before, and pullgate too. Fix what it says above, a line of broker.toml also in its repo, then run the same command again."
 			fi
@@ -578,6 +586,7 @@ run() {
 			stop "the move is not done, and pullgate is paused. Do what it says above, then run the same command again. To undo the move: $undo"
 		fi
 		rm -f "$ours"
+		still_sound "the move"
 		each --resume || stop "the move did not begin; nodkey runs as before, but an instance is still paused. Run pullgate status NAME --resume."
 		stop "the move did not begin; nodkey runs as before, and pullgate too. Fix what it says above, then run the same command again."
 	fi

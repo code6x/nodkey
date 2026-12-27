@@ -348,7 +348,8 @@ func moveHost(t *testing.T, dir string) string {
 		// The new broker starts only when the old one ran.
 		"program": "#!/bin/sh\nif [ \"$1\" = version ]; then echo \"sealtap $(cat \"$DIR/have\")\"; exit; fi\n" +
 			"if [ \"$*\" = 'setup move --check' ] && [ -e \"$DIR/says\" ]; then echo 'sealtap setup move --check' >>\"$DIR/calls\"; cat \"$DIR/says\"; exit 1; fi\n" +
-			strings.Replace(strings.TrimPrefix(fakeCall("on=''; if grep -qs '\"active\": true' \"$DIR/var/lib/sealtap-move/state.json\" || { [ \"$call\" = \"sealtap setup move\" ] && grep -qx nodkey \"$DIR/broker\"; }; then on=yes; fi\n"+
+			strings.Replace(strings.TrimPrefix(fakeCall("[ ! -e \"$DIR/breaks-late\" ] || printf '{\\n  \"broken\": {}\\n}\\n' >\"$DIR/var/lib/pullgate/nodkey-host/state.json\"\n"+
+				"on=''; if grep -qs '\"active\": true' \"$DIR/var/lib/sealtap-move/state.json\" || { [ \"$call\" = \"sealtap setup move\" ] && grep -qx nodkey \"$DIR/broker\"; }; then on=yes; fi\n"+
 				"if [ \"$call\" = \"sealtap setup move\" ] && { [ \"$call\" != \"$FAIL\" ] || [ -e \"$DIR/begin\" ]; }; then mkdir -p \"$DIR/var/lib/sealtap-move\" && : >\"$DIR/var/lib/sealtap-move/state.json\"; [ \"$call\" = \"$FAIL\" ] || echo \"${on:+sealtap}\" >\"$DIR/broker\"; fi\n"+
 				"if [ \"$call\" = \"sealtap setup move --back\" ]; then\n"+
 				"if [ \"$call\" != \"$FAIL\" ]; then [ ! -e \"$DIR/var/lib/sealtap-move/state.json\" ] || echo \"${on:+nodkey}\" >\"$DIR/broker\"; rm -r \"$DIR/var/lib/sealtap-move\"\n"+
@@ -628,6 +629,11 @@ func TestMoveHost(t *testing.T) {
 		{"a pause that fails", nil, both("pause")[1], "STOPPED: cannot pause all instances; nodkey runs as before.", join(get, both("pause"))},
 		{"a move that is refused", nil, move, "STOPPED: the move did not begin; nodkey runs as before, and pullgate too.", join(get, both("pause"), []string{move}, both("resume"))},
 		{"a move that is refused, and a resume that fails", file("no-resume", ""), move, "STOPPED: the move did not begin; nodkey runs as before, but an instance is still paused.", join(get, both("pause"), []string{move}, both("resume")[:1])},
+		// An apply that ran at the pause can fail after it.
+		{"a move that is refused, and an apply that broke meanwhile", file("breaks-late", ""), move, "STOPPED: the move did not begin: nodkey runs as before, but nodkey-host is broken, or an apply runs or was cut off. So pullgate stays paused." +
+			" See why with pullgate status nodkey-host. Fix that. Then run pullgate status NAME --resume for each instance, and run the same command again.", join(get, both("pause"), []string{move})},
+		{"an apply that broke meanwhile", file("breaks-late", ""), "", "STOPPED: sealtap runs, and pullgate has its recipe, but nodkey-host is broken, or an apply runs or was cut off. So pullgate stays paused. See why with pullgate status nodkey-host." +
+			" Check the host. Then run pullgate status nodkey-host --resume && pullgate status nodkey-host --pause, and run the same command again.", join(get, both("pause"), []string{move, bootstrap})},
 		{"a move that stops in the middle", file("begin", ""), move, "STOPPED: the move is not done, and pullgate is paused.", join(get, both("pause"), []string{move})},
 		{"a recipe that does not fit", nil, bootstrap, "STOPPED: sealtap runs, but pullgate is paused. Fix what it says above, then run the same command again: it goes on from here. When GitHub or the git host does not answer, wait, and leave pullgate paused until then.", join(get, both("pause"), []string{move, bootstrap})},
 		{"a resume that fails", nil, both("resume")[0], "STOPPED: sealtap runs, and pullgate has the recipe of sealtap, but an instance is still paused.", join(get, both("pause"), []string{move, bootstrap}, both("resume")[:1])},
@@ -821,8 +827,11 @@ func TestMoveHostBack(t *testing.T) {
 		{"an apply that breaks in the last moment", all(moved, file("breaks", "")), "", "STOPPED: nodkey-broker is broken, or an apply runs or was cut off, and pullgate is paused; sealtap runs.", slices.Concat(get, pause)},
 		{"it is refused", moved, back, "STOPPED: the way back did not begin: sealtap runs, as before, and pullgate too. Fix what it says above, a line of broker.toml also in its repo, then", slices.Concat(get, pause, []string{back}, resume)},
 		{"it is refused, and a resume fails", all(moved, file("no-resume", "")), back, "STOPPED: the way back did not begin: sealtap runs, as before, but an instance is still paused. Run pullgate status NAME --resume.", slices.Concat(get, pause, []string{back}, resume[:1])},
+		{"it is refused, and an apply broke meanwhile", all(moved, file("breaks-late", "")), back, "STOPPED: the way back did not begin: sealtap runs, but nodkey-host is broken, or an apply runs or was cut off. So pullgate stays paused." +
+			" See why with pullgate status nodkey-host. Fix that. Then run pullgate status NAME --resume for each instance, and", slices.Concat(get, pause, []string{back})},
 
 		// After that, pullgate stays paused.
+		{"an apply broke meanwhile", all(moved, file("breaks-late", "")), "", "STOPPED: nodkey runs, and pullgate has its recipe, but nodkey-host is broken, or an apply runs or was cut off. So pullgate stays paused.", slices.Concat(get, pause, []string{back, boot + broker + host})},
 		{"it is refused at the second run", all(moved, ours), back, "STOPPED: the way back is not done: sealtap runs, and pullgate is paused.", slices.Concat(get, pause, []string{back})},
 		{"it stops in the middle", all(moved, file("begin", "")), back, "STOPPED: the way back is not done: no broker runs, so every request is refused, and pullgate is paused. Do what it says above, then run the same command again.", slices.Concat(get, pause, []string{back})},
 		{"a recipe that does not fit", moved, boot + broker + host, "STOPPED: nodkey runs, but pullgate is paused. Fix what it says above, then run the same command again: it goes on from here. When GitHub or the git host does not answer, wait, and leave pullgate paused until then.", slices.Concat(get, pause, []string{back, boot + broker + host})},

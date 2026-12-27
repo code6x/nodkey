@@ -3169,7 +3169,8 @@ What could go wrong, and what stops it:
   resumes pullgate only when nothing began, or when both instances have the
   recipe of the broker that runs. It stops when an instance is broken or an
   apply was cut off, because a resume would remove this state without a look
-  at the host.
+  at the host. It looks for this before the pause, after it, and again right
+  before each resume.
 - **The way back brings an old state back.** `--back` renames the same
   folders again, so the broker of nodkey goes on with the log as it is now,
   not with an old copy. Grants that were used up or revoked after the move
