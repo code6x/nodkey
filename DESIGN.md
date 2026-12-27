@@ -455,10 +455,12 @@ value: a program that does nothing with a value can run or print a file.
 | `GZIP`, `BZIP2`, `BZIP`, `ZSTD_CLEVEL` | gzip, bzip2 and zstd read them as options, also when tar runs them, and print a value that they cannot use. |
 | `MAKEFLAGS`, `GNUMAKEFLAGS` | make reads each letter of the value as an option. With a `p` in it, make prints its database, with every variable of the environment and its value, so also the other secrets of the command. |
 | `CC`, `CXX`, `CFLAGS`, `CXXFLAGS`, `CPPFLAGS`, `LDFLAGS`, `LDLIBS`, `TARGET_ARCH` | The built-in rules of make print them in each command that they run, and run `CC` and `CXX` as the compiler. |
-| `CPATH`, `LIBRARY_PATH` | clang prints a directory in `CPATH` that is not there, with `-v`. The linker of macOS prints one in `LIBRARY_PATH`, such as when `swiftc` runs it. Checked on macOS 26 on 2026-12-27. |
+| `CPATH`, `C_INCLUDE_PATH`, `CPLUS_INCLUDE_PATH`, `OBJC_INCLUDE_PATH`, `OBJCPLUS_INCLUDE_PATH`, `LIBRARY_PATH` | gcc and clang with `-v` print a directory in the first five that is not there. The linker of macOS prints one in `LIBRARY_PATH`, such as when `swiftc` runs it. Checked on macOS on 2026-12-27. |
+| `SOURCE_DATE_EPOCH` | clang prints a value that is not a number. Checked on macOS on 2026-12-27. |
 | `DEVELOPER_DIR`, `SDKROOT` | On macOS, `git`, `make`, `clang`, `swift` and `python3` in `/usr/bin` only start the real tool of Xcode. They print a value that is not the directory of Xcode, or not an SDK. `xcode-select -p` prints `DEVELOPER_DIR`. Checked on macOS 26 on 2026-12-27. |
-| `MACOSX_DEPLOYMENT_TARGET`, `IPHONEOS_DEPLOYMENT_TARGET` | clang on macOS prints a value that is not a version. Checked with Xcode 16.4 on 2026-12-27. |
-| `HOMEBREW_CACHE` | `brew config` prints it. Checked on macOS 26 on 2026-12-27. |
+| `MACOSX_DEPLOYMENT_TARGET`, `IPHONEOS_DEPLOYMENT_TARGET`, `TVOS_DEPLOYMENT_TARGET`, `WATCHOS_DEPLOYMENT_TARGET`, `XROS_DEPLOYMENT_TARGET`, `DRIVERKIT_DEPLOYMENT_TARGET` | clang on macOS prints a value that is not a version. Checked with Xcode 16.4 on 2026-12-27. |
+| `CCC_OVERRIDE_OPTIONS` | clang changes its own options with it, and prints it. Checked with Xcode 16.4 on 2026-12-27. |
+| `HOMEBREW_*` | `brew config` prints most settings of Homebrew, such as `HOMEBREW_CACHE`, and brew runs others, such as `HOMEBREW_EDITOR`. It does not print a name with `AUTH`, `COOKIE`, `KEY`, `PASSPHRASE`, `PASSWORD` or `TOKEN` in it. So these pass, such as `HOMEBREW_GITHUB_API_TOKEN`. Checked on macOS 15 on 2026-12-27. |
 | `GH_BROWSER`, `GH_EDITOR`, `GH_PAGER` | gh runs them. (`GH_EDITOR` and `GH_PAGER` not checked.) |
 | `GH_REPO` | gh prints a value that is not `OWNER/REPO`. |
 | `GH_HOST` | gh connects to the host that it names, and prints the name when it cannot. |
@@ -7762,7 +7764,7 @@ and `golang.org/x/sys/unix`, which other dependencies bring already.
 | `ssh` hangs up while the request waits | `POLLRDHUP` | `poll`, asked for `POLLIN` and `POLLHUP`, reports `POLLHUP` when the other side closed the connection, or its half for writing, also when bytes wait that nobody read | yes |
 | The mask of the output, and the signals of the command | section 5 | the same code. `TIOCGETA` says whether stdout and stderr are a terminal | yes |
 | `keygen` removes the key when it cannot print the pin | it ignores `SIGPIPE` | the same | yes |
-| Variable names that run or print a value | the deny list of the broker | the same list, checked by the broker for every client. `DYLD_*` is on it | yes: names that only programs of macOS read were checked on macOS too, on 2026-12-27. The list has those that show the value, such as `DEVELOPER_DIR`. `Malloc*`, `OBJC_*`, `NS*`, `CFNETWORK_DIAGNOSTICS` and `TOOLCHAINS` did not show it |
+| Variable names that run or print a value | the deny list of the broker | the same list, checked by the broker for every client. `DYLD_*` is on it | yes: names that only programs of macOS read were checked on macOS too, on 2026-12-27, with the programs of macOS and Xcode, and Homebrew. The list has those that showed the value, such as `DEVELOPER_DIR`. The settings of the runtimes (`Malloc*`, `OBJC_PRINT_*`, `NSZombieEnabled`), `CFNETWORK_DIAGNOSTICS` and `TOOLCHAINS` did not show it |
 | A secret in a file (`--secret-file`) | a sealed file in memory | nothing: a RAM disk is a volume that every process of the user can read, and shared memory has a name that others can open. nodkey stops before it asks | does not run |
 
 **Arguments and environment.** `kern.procargs2` gives the arguments and the
