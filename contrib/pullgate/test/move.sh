@@ -21,7 +21,8 @@
 # Then:
 #   - nodkey LAST comes with a commit and a tap;
 #   - move-host.sh stops, and changes nothing, with a changed recipe folder,
-#     a wrong name, an instance with no record, a paused instance, when the
+#     a wrong name, an instance with no record, a paused instance or one that
+#     is off, a broker that is off, a host with no gh, when the
 #     real gh refuses the build that nobody signed, and when the move is
 #     refused;
 #   - --check says READY, and no file on the host is another one after it;
@@ -289,6 +290,30 @@ person "$recipe/move-host.sh"
 stopped "a paused instance" "nodkey-host is paused. Nothing was changed."
 pullgate status nodkey-host --resume >/dev/null
 
+# What would leave the host with no broker, with the recipe of nodkey, or with
+# an instance that is on and was off, stops both before the move.
+both_stop() { # WHAT TEXT
+	for command in "$recipe/move-host.sh --check" "$recipe/move-host.sh"; do
+		# shellcheck disable=SC2086 # the words of the command
+		person $command
+		stopped "$1 ($command)" "$2"
+	done
+}
+systemctl stop nodkey
+pid=0
+both_stop "a broker that is off" "this host has nodkey $last, but nodkey does not run. Nothing was changed."
+systemctl start nodkey
+wait_for 30 broker_runs nodkey || fail "the broker of nodkey does not start again"
+pid=$(broker_pid nodkey)
+mv /usr/bin/gh /srv/work/gh
+both_stop "no gh" "pullgate cannot get the recipe of sealtap $new again, or it did not pass its checks, and step 3 needs it. Nothing was changed."
+grep -q 'there is no /usr/bin/gh' /srv/work/seen || fail "it does not show what pullgate says about gh: $(cat /srv/work/seen)"
+mv /srv/work/gh /usr/bin/gh
+sed -i 's/^mode = "ask"/mode = "off"/' /etc/pullgate/nodkey-host.toml
+both_stop "an instance that is off" "/etc/pullgate/nodkey-host.toml does not have mode = \"ask\", and step 3 writes this mode. Nothing was changed."
+sed -i 's/^mode = "off"/mode = "ask"/' /etc/pullgate/nodkey-host.toml
+none_paused || fail "a run that stopped in step 1 paused an instance"
+
 # --check and the move name what stands in the way. The move gets sealtap
 # first, with the real download from the local server.
 install -d -m 0755 /etc/sealtap
@@ -490,13 +515,22 @@ killed move-now.sh 2 test -e /var/lib/sealtap-move/state.json
 none_paused && fail "no instance is paused after a kill in the move"
 killed move-now.sh 3
 none_paused && fail "no instance is paused after a kill in the switch of the recipe"
+# Two persons at once: one run, and both see its lines.
+bash "$t/move-now.sh" >/srv/work/seen-too 2>&1 </dev/null &
+shell=$!
 person bash "$t/move-now.sh"
-grep -q "^DONE: this host runs sealtap $new" /srv/work/seen || {
-	cat /srv/work/seen
-	fail "it did not go on after a kill in the middle"
-}
+wait "$shell" || :
+for seen in /srv/work/seen /srv/work/seen-too; do
+	grep -q "^DONE: this host runs sealtap $new" "$seen" || {
+		cat "$seen"
+		fail "it did not go on after a kill in the middle"
+	}
+done
+[ "$(cat /srv/work/seen /srv/work/seen-too | grep -c '^A run of this script goes on already, as the unit sealtap-move-host.')" = 1 ] ||
+	fail "two starts at once: $(head -n 2 /srv/work/seen /srv/work/seen-too)"
 fake_gh off
 moved
+ok "two starts at once make one run, and both show its lines"
 ok "a run that was killed in the move, and again in the switch of the recipe, ends with DONE when it runs again"
 sed -i -e "s/^nodkey_version: .*/sealtap_version: \"$new\"/" -e 's/^nodkey_/sealtap_/' /srv/src/host-data/host.yml
 commit host-data "sealtap $new, with the new key names"
