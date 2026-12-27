@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -110,7 +111,10 @@ func TestConsoleSignals(t *testing.T) {
 		return
 	}
 	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGPIPE, syscall.SIGQUIT} {
-		_, tty := openPTY(t)
+		ptmx, tty := openPTY(t)
+		// Someone must read what the terminal shows: macOS waits for that
+		// before it changes the settings.
+		go func() { _, _ = io.Copy(io.Discard, ptmx) }()
 		exited := make(chan int, 1)
 		if _, err := openConsole(tty, func(code int) { exited <- code }); err != nil {
 			t.Fatal(err)
