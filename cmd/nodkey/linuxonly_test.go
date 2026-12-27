@@ -51,3 +51,12 @@ func TestLinuxOnly(t *testing.T) {
 		}
 	}
 }
+
+// onlyLinux skips a test of a command that is refused on this system before
+// it reads its arguments (TestLinuxOnly).
+func onlyLinux(t *testing.T, args ...string) {
+	t.Helper()
+	if runtime.GOOS != "linux" && linuxOnly(args[0], args[1:]) != "" {
+		t.Skipf("nodkey %s runs on Linux only", args[0])
+	}
+}

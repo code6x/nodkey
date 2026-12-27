@@ -155,7 +155,7 @@ func clientCommands(t *testing.T, env []string, args []string) map[string]struct
 		r.load = loadSpy(&paths)
 		r.getenv = func(name string) string {
 			if name == "XDG_RUNTIME_DIR" {
-				return t.TempDir()
+				return shortTempDir(t)
 			}
 			return lookupEnv(env, name)
 		}
