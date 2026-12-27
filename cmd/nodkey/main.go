@@ -162,7 +162,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 // a question for its help or for the help of a subcommand.
 func linuxOnly(name string, args []string) string {
 	question := args
-	if len(args) == 2 && !strings.HasPrefix(args[0], "-") {
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		question = args[1:]
 	}
 	if len(question) == 1 && slices.Contains([]string{"-h", "-help", "--help"}, question[0]) {
