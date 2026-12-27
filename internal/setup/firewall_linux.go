@@ -15,7 +15,8 @@ const maxAgents = 64
 
 // makeFirewall offers the firewall rules for the broker port, and loads them
 // after a yes. It changes nothing when there are other rules in the file or in
-// the table, or when ufw or firewalld is active: the check says that.
+// the table, when ufw or firewalld is active, or when the running broker can
+// use another config than the saved one: the check says that.
 func (h *Host) makeFirewall(say func(string)) error {
 	cfg, _ := h.checkConfig()
 	if cfg == nil {
@@ -54,9 +55,13 @@ func (h *Host) makeFirewall(say func(string)) error {
 		return err
 	}
 	// The person took some time: look again, so that nothing that came
-	// meanwhile is replaced.
+	// meanwhile is replaced, and the rules are for the config that is there now.
+	const meanwhile = " changed while the setup asked, so it changed nothing; fix: run the setup again"
+	if now, _ := h.checkConfig(); now == nil || now.Sum != cfg.Sum {
+		return errors.New("firewall: the config of the broker" + meanwhile)
+	}
 	if now := h.lookFirewall(cfg); now.ask != fw.ask || now.load != fw.load || now.boot != fw.boot || !now.rules.equal(fw.rules) {
-		return errors.New("firewall: the rules on this machine changed while the setup asked, so it changed nothing; fix: run the setup again")
+		return errors.New("firewall: the rules on this machine, or the config of the running broker," + meanwhile)
 	}
 	if fw.ask {
 		// nft reads them from its stdin, so rules that it refuses are in no file.
