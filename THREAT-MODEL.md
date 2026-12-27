@@ -2996,9 +2996,6 @@ What is weaker than on Linux:
   user allowed, can still get in, and so can root. nodkey holds a value only
   from the answer until the command starts, and with the mask on, until the
   command has ended and its output is closed (DESIGN.md section 22.3).
-- **The deny list of names was checked on Linux only.** It has `DYLD_*`,
-  but not yet the names that only programs of macOS read, such as
-  `DEVELOPER_DIR`. They must be on it before a release has files for macOS.
 - **The claimed lines of an SSH login can be those of another process**,
   when `ssh` ended and a new process got its number, or when another
   process used the same connection last.
