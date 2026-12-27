@@ -7750,10 +7750,10 @@ and `golang.org/x/sys/unix`, which other dependencies bring already.
 | The process at the other end | `SO_PEERCRED`, and a pidfd on Linux 6.5 and newer | `LOCAL_PEERPID`: only a number, and it is the process that used the socket last. A new process can get the number of a process that ended | no: a little weaker than Linux before 6.5. It counts only for claimed lines |
 | The command lines of `ssh` and its parents, and `NODKEY_REASON` | `/proc` | `sysctl`: `kern.proc.pid` for the parent and the start time, and `kern.procargs2` for the command line and the environment. The start time must be the same before and after the read. See "Arguments and environment" below the table | almost: macOS hides the environment of its own programs, such as `/usr/bin/ssh`. Then the message shows no reason |
 | Nobody reads the memory of nodkey | `PR_SET_DUMPABLE` 0 | `PT_DENY_ATTACH`, and a soft limit of 0 for core dumps | **no**, see 22.3 |
-| Nobody else can read a private file or change a file or a directory: owner and mode | the owner, the mode, and the POSIX ACL behind the group bits | the owner and the mode, with the same rules. For a private file, any group bit is refused, as there is no POSIX ACL that could explain it | almost: macOS shows a file of the user `_unknown` (ID 99) to every user as their own. Only root can make one |
+| Nobody else can read a private file or change a file or a directory: owner and mode | the owner, the mode, and the POSIX ACL behind the group bits | the owner and the mode, with the same rules. For a private file, any group bit is refused, as there is no POSIX ACL that could explain it | almost: macOS shows a file of the user `_unknown` (ID 99) to every user as their own. Such a file comes from root, or from a disk that was used with "Ignore ownership" |
 | The same: the access list | the mode shows it | the mode does **not** show an ACL of macOS. So nodkey reads the ACL of each file (`fgetattrlist` on the open file) and of each directory on the way (`getattrlist`), and refuses one with an entry that is not `deny`. An answer that is cut, or that nodkey cannot read, is refused. The entry `everyone deny delete` that macOS puts on a home directory is fine | yes |
-| A file that nodkey makes: the key, the client config, the token file of a standing grant, the lock | mode `0600`, set after the umask | the same. A new file can also inherit ACL entries from its directory, and the mode does not remove them. So nodkey checks the ACL of the open file before it writes a secret into it, and of the token file each time it uses it | yes |
-| File systems where the owner and the mode mean something | an allow list for private files | `apfs` and `hfs` only, also for each directory on the way, and never a volume with "Ignore ownership on this volume" | yes |
+| A file that nodkey makes: the key, the client config, the token file of a standing grant, the lock | mode `0600`, or less with a strict umask | the same. A new file can also inherit ACL entries from its directory, and the mode does not remove them. So nodkey checks the ACL of the open file before it writes a secret into it, and of the token file each time it uses it | yes |
+| File systems where the owner and the mode mean something | an allow list for the TLS key and other files with the checks of section 14 | `apfs` and `hfs` only, for these files and the config, and for each directory on the way, and never a volume with "Ignore ownership on this volume" | yes |
 | One agent for one socket | `flock` | `flock` | yes |
 | `ssh` hangs up while the request waits | `POLLRDHUP` | `poll`, asked for `POLLIN` and `POLLHUP`, reports `POLLHUP` when the other side closed the connection, or its half for writing, also when bytes wait that nobody read | yes |
 | The mask of the output, and the signals of the command | section 5 | the same code. `TIOCGETA` says whether stdout and stderr are a terminal | yes |
@@ -7774,8 +7774,9 @@ environment.
 ### 22.3 The memory of nodkey
 
 On Linux, another process of the same user cannot read the memory of
-nodkey. On macOS, nodkey can only make this harder. `nodkey run` and
-`nodkey agent-browser-plugin` do this before they ask:
+`nodkey run`. On macOS, nodkey can only make this harder. `nodkey run` and
+`nodkey agent-browser-plugin` will do this before they ask (the plugin does
+not do it on Linux yet; it comes with this work):
 
 - `PT_DENY_ATTACH` stops a debugger that attaches with `ptrace`. It does
   **not** stop a program that gets the task port of nodkey. macOS gives that
@@ -7829,7 +7830,8 @@ A release gets the files `nodkey_VERSION_darwin_arm64.tar.gz` and
 with `-trimpath`, in `SHA256SUMS`, and with the same build attestation.
 `install.sh` takes them with the same checks (section 18). On macOS it also
 refuses a file or a directory that has an ACL entry that is not `deny`. It
-uses only programs that macOS brings.
+uses only programs that macOS brings, and `gh`, which it downloads and
+checks as on Linux.
 
 When a release has no file for macOS, `install.sh` says so and stops,
 before it downloads anything else.

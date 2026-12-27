@@ -2965,20 +2965,21 @@ brings every value of the file into the memory of the broker for a moment,
 as `bws secret list` does (T51). Put only secrets for nodkey into the file.
 
 **T68. The client runs on a Mac.**
-This is planned (issue #35, DESIGN.md section 22). Nothing changes on the
-broker: a client on a Mac is not trusted, as every client, and each request
-needs the same yes. What differs is how well the Mac keeps other programs
+This is planned (issue #35, DESIGN.md section 22). The broker does not trust
+a client on a Mac, as it trusts no client, and each request needs the same
+yes. What differs is how well the Mac keeps other programs
 and other users away from the client.
 What stops it:
 - **Other users of the Mac** cannot use the agent socket: a directory with
   mode `0700`, and the user of each connection from the kernel
-  (`LOCAL_PEERCRED`). They cannot read or change the TLS key and the
-  config: the owner and the mode, as on Linux, and also the ACL of each file
+  (`LOCAL_PEERCRED`). They cannot read the TLS key, or change it
+  or the config: the owner and the mode, as on Linux, and also the ACL of each file
   and directory, because on macOS the mode does not show an ACL. A volume
   that ignores owners, and any file system but `apfs` and `hfs`, is refused.
   This does not hold for files and directories of the user `_unknown` (ID
   99): macOS shows them to every user as their own, so nodkey cannot refuse
-  them. nodkey never makes one, and only root can.
+  them. nodkey never makes one. Root can, and so can a disk that was used
+  with "Ignore ownership on this volume".
 - **What cannot be checked is refused.** The client stops when it cannot
   read an owner, an ACL or a file system, or cannot take the lock.
 - **nodkey writes no value into a file.** macOS has no safe private file in
@@ -2993,7 +2994,7 @@ What is weaker than on Linux:
   that uses `ptrace`. A program that is signed as a debugger, and that the
   user allowed, can still get in, and so can root. nodkey holds a value only
   from the answer until the command starts, and with the mask on, until the
-  command ends (DESIGN.md section 22.3).
+  command has ended and its output is closed (DESIGN.md section 22.3).
 - **The deny list of names was checked on Linux only.** It has `DYLD_*`,
   but not yet the names that only programs of macOS read, such as
   `DEVELOPER_DIR`. They must be on it before a release has files for macOS.
