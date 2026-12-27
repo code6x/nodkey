@@ -18,8 +18,9 @@
 #   - what the Ansible role of nodkey 0.15.0 does, in the middle of the
 #     move;
 #   - a kill at each step, between the two renames of the folders and their
-#     links, and between the files that usermod and groupmod write, of the move
-#     and of --back, also with a restart of the machine after it. Then the
+#     links, and between the files that usermod and groupmod write (with
+#     them, as in a power cut, and without them), of the move and of
+#     --back, also with a restart of the machine after it. Then the
 #     same command goes on, or the other one. A kill that comes too late fails
 #     the test.
 #
@@ -97,6 +98,10 @@ move_points='mark:move:keep mark:move:stop mark:move:mask mark:move:audit mark:m
 	mark:move:user half:/etc/passwd:/etc/shadow half:/etc/group:/etc/gshadow mark:move:unit mark:move:start mark:move:program'
 back_points='mark:back:program mark:back:start mark:back:unit mark:back:user half:/etc/passwd:/etc/shadow half:/etc/group:/etc/gshadow
 	mark:back:folders gone:/etc/nodkey gone:/var/lib/nodkey mark:back:audit mark:back:mask mark:back:stop mark:back:keep'
+# Only the move is killed here, and usermod goes on. After it, the user is
+# renamed, so half cannot come in the same round. After half, the machine is
+# at this point already. So only the second round has it.
+held=held:/etc/passwd:/etc/shadow
 
 host setup
 host check
@@ -122,12 +127,12 @@ done
 host back
 
 # A kill at each point, and then the other command.
-for point in $move_points; do
+for point in $move_points $held; do
 	host kill move "$point" 0
 	host back quick
 done
 host grant
-for point in $back_points; do
+for point in $held $back_points; do
 	host move
 	host moved quick
 	host kill back "$point" 0
@@ -141,9 +146,9 @@ for delay in 0.1 0.3; do
 	host back quick
 done
 # shellcheck disable=SC2086 # a list of words
-host hit move $move_points
+host hit move $move_points $held
 # shellcheck disable=SC2086 # a list of words
-host hit back $back_points
+host hit back $back_points $held
 
 host kill move mark:move:start 0
 host weaker move

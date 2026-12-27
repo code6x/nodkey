@@ -12,16 +12,22 @@ POINT is one of these:
     half:FILE:FILE    of the names nodkey and sealtap, the first file has
                       only the one, and the second file only the other: such
                       as after usermod wrote /etc/passwd, and before it
-                      wrote /etc/shadow
+                      wrote /etc/shadow. usermod is killed too, as in a
+                      power cut
+    held:FILE:FILE    the same point, but only the move is killed. It starts
+                      usermod in a process group of its own, so usermod must
+                      go on, and write the second file too
 
-It kills COMMAND and what COMMAND started with SIGKILL, DELAY seconds after
-the point. Some points are over in less than a millisecond. So with DELAY 0,
+It kills COMMAND with SIGKILL, DELAY seconds after the point, and for half
+also what COMMAND started. At the other points, a program that the move
+started in a process group of its own, such as systemctl, goes on. Some
+points are over in less than a millisecond. So with DELAY 0,
 strace holds a program for 0.3 seconds after each rename and each removal of
 these paths and of the mark file.
 
 The exit code is 0 only when POINT is still true after the kill: then the
-command really stopped there. It is 3 when the command ended before that, or
-was at another point already.
+command really stopped there. For held, usermod must also go on after that.
+It is 3 when the command ended before that, or was at another point already.
 """
 
 import json
@@ -46,7 +52,7 @@ def is_at(point):
     if kind == "gone":
         return not os.path.lexists(args[0])
     try:
-        if kind == "half":
+        if kind in ("half", "held"):
             first, second = names(args[0]), names(args[1])
             return len(first) == 1 and len(second) == 1 and first != second
         with open(MARK, encoding="utf-8") as f:
@@ -56,9 +62,39 @@ def is_at(point):
         return False  # it is replaced now, or not there yet
 
 
+def started_by(pid):
+    """The processes that pid started, and what these started, parents first."""
+    children = {}
+    for name in os.listdir("/proc"):
+        if name.isdigit():
+            try:
+                with open("/proc/" + name + "/stat", encoding="utf-8", errors="replace") as f:
+                    parent = int(f.read().rpartition(")")[2].split()[1])
+            except (OSError, IndexError):
+                continue  # it ended
+            children.setdefault(parent, []).append(int(name))
+    found = [pid]
+    for each in found:
+        found += children.get(each, [])
+    return found[1:]
+
+
+def ended(pid):
+    """Whether no process pid runs any more."""
+    try:
+        with open("/proc/" + str(pid) + "/stat", encoding="utf-8", errors="replace") as f:
+            return f.read().rpartition(")")[2].split()[0] in "ZX"
+    except OSError:
+        return True
+
+
 point, delay, command = sys.argv[1], float(sys.argv[2]), sys.argv[3:]
 if delay == 0:
     paths = [MARK] if point.startswith("mark:") else point.split(":")[1:]
+    if point.startswith(("half:", "held:")):
+        # usermod renames /etc/passwd+ to /etc/passwd, and for rename, -P
+        # looks only at the first name.
+        paths = [path + "+" for path in paths]
     calls = "?rename,renameat,renameat2,?unlink,unlinkat"
     command = [
         "strace", "-f", "-qq", "-o", "/dev/null",
@@ -78,6 +114,21 @@ while p.poll() is None:
 if p.poll() is not None:
     print("killat.py: the command ended with", p.returncode, "before", point)
     sys.exit(3)
+# For half and held, strace is killed last, so that it holds usermod until the
+# others ended. The first process that strace started is the move.
+first = []
+if point.startswith(("half:", "held:")):
+    first = started_by(p.pid)
+    if point.startswith("held:"):
+        first = first[:1]
+for pid in first:
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+while not all(ended(pid) for pid in first):
+    time.sleep(0.001)
+there = is_at(point)
 os.killpg(p.pid, signal.SIGKILL)
 p.wait()
 while True:  # what it started ends too
@@ -86,6 +137,15 @@ while True:  # what it started ends too
     except ProcessLookupError:
         break
     time.sleep(0.01)
-if not is_at(point):
+if point.startswith("held:"):
+    until = time.monotonic() + 10
+    while there and is_at(point):
+        if time.monotonic() > until:
+            print("killat.py: what the command started did not go on at", point)
+            sys.exit(3)
+        time.sleep(0.01)
+else:
+    there = is_at(point)
+if not there:
     print("killat.py: the kill came after", point)
     sys.exit(3)
