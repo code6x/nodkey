@@ -80,7 +80,7 @@ func TestCheckMacACL(t *testing.T) {
 		{"a filesec that is too short", set(macAnswer(deny), macRefOffset+4, macFilesecHeader-1), form},
 		{"fewer entries than there are bytes", set(macAnswer(deny, allow), macAttrHeader+36, 1), form},
 		{"no ACL, but bytes of one", set(macAnswer(allow), macAttrHeader+36, macNoACL), form},
-		{"bytes after the ACL", set(append(macAnswer(deny), 0, 0, 0, 0), 0, uint32(len(macAnswer(deny))+4)), form},
+		{"bytes after the ACL", set(append(macAnswer(deny), 0, 0, 0, 0), 0, macAttrHeader+macFilesecHeader+macEntrySize+4), form},
 		{"an ACL with a length of 0", set(macAnswer(allow), macRefOffset+4, 0), form},
 		{"no returned ACL, but bytes", set(set(macAnswer(allow), 4, 0), macRefOffset+4, 0), form},
 		{"more entries than there are bytes", set(macAnswer(deny), macAttrHeader+36, 2), form},

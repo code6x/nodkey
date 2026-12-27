@@ -161,10 +161,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 // trial, which runs a broker. It returns "" for every other command, and for
 // a question for its help or for the help of a subcommand.
 func linuxOnly(name string, args []string) string {
-	if n := len(args); n == 1 || n == 2 && !strings.HasPrefix(args[0], "-") {
-		if last := args[n-1]; last == "-h" || last == "-help" || last == "--help" {
-			return ""
-		}
+	question := args
+	if len(args) == 2 && !strings.HasPrefix(args[0], "-") {
+		question = args[1:]
+	}
+	if len(question) == 1 && slices.Contains([]string{"-h", "-help", "--help"}, question[0]) {
+		return ""
 	}
 	switch {
 	case name == "broker", name == "try", name == "revoke", name == "setup":
