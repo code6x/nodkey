@@ -40,7 +40,7 @@ func TestCheckMacACL(t *testing.T) {
 		return b
 	}
 	none := append(set(macAnswer()[:macAttrHeader], 0, macAttrHeader), make([]byte, 100)...)
-	set(set(none, 4, macReturned), macRefOffset+4, 0)
+	set(set(set(none, 4, macReturned), macRefOffset, 0), macRefOffset+4, 0)
 	noACL := set(macAnswer(), macAttrHeader+36, macNoACL)
 	const form, gives = "in a form nodkey does not know", "gives someone access"
 	many := make([]uint32, macMaxEntries+1)
@@ -58,7 +58,8 @@ func TestCheckMacACL(t *testing.T) {
 		{"an ACL without the mark", set(macAnswer(deny), 4, macSecurityAttr), form},
 		{"another attribute", set(macAnswer(deny), 4, macReturned|macSecurityAttr|1), form},
 		{"an attribute of another group", set(macAnswer(deny), 12, 1), form},
-		{"no ACL, with another offset", set(append([]byte(nil), none...), macRefOffset, 12), form},
+		{"no ACL, with another offset", set(append([]byte(nil), none...), macRefOffset, 8), form},
+		{"an ACL with another offset", set(macAnswer(deny), macRefOffset, 12), form},
 		{"a filesec without an ACL", noACL, ""},
 		{"an empty ACL", macAnswer(), ""},
 		{"everyone deny delete", macAnswer(deny), ""},

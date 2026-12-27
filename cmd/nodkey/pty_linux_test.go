@@ -11,6 +11,14 @@ import (
 // inputWaits is the ioctl that says how many bytes of input wait.
 const inputWaits = syscall.TIOCINQ
 
+// raise sends sig to this process.
+func raise(t *testing.T, sig syscall.Signal) {
+	t.Helper()
+	if err := syscall.Kill(os.Getpid(), sig); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // openPTY returns both ends of a new pseudo-terminal.
 func openPTY(t *testing.T) (ptmx, tty *os.File) {
 	t.Helper()

@@ -119,9 +119,7 @@ func TestConsoleSignals(t *testing.T) {
 		if _, err := openConsole(tty, func(code int) { exited <- code }); err != nil {
 			t.Fatal(err)
 		}
-		if err := syscall.Kill(os.Getpid(), sig); err != nil {
-			t.Fatal(err)
-		}
+		raise(t, sig)
 		if code := <-exited; code != exitFailure || !echoes(t, tty) {
 			t.Errorf("after %v: exit code %d, the terminal shows input: %v", sig, code, echoes(t, tty))
 		}

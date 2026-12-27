@@ -53,17 +53,15 @@ func checkMacACL(buf []byte) error {
 	}
 	offset := uint64(order.Uint32(buf[macRefOffset:]))
 	length := uint64(order.Uint32(buf[macRefOffset+4:]))
-	if offset != macAttrHeader-macRefOffset {
-		return errMacACLForm // the ACL comes right after the header
-	}
 	if returned == macReturned {
-		// No ACL: then the answer is empty.
-		if length != 0 || total != macAttrHeader {
+		// No ACL: then the attrreference is empty, and nothing follows.
+		if offset != 0 || length != 0 || total != macAttrHeader {
 			return errMacACLForm
 		}
 		return nil
 	}
-	if returned != macReturned|macSecurityAttr || length < macFilesecHeader || macAttrHeader+length != total {
+	// The ACL comes right after the header.
+	if returned != macReturned|macSecurityAttr || offset != macAttrHeader-macRefOffset || length < macFilesecHeader || macAttrHeader+length != total {
 		return errMacACLForm
 	}
 	sec := buf[macAttrHeader:total]
