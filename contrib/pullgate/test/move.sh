@@ -314,10 +314,10 @@ wait_for 60 grep -q '^== 1' "$log" || fail "the script did not start"
 kill -KILL "-$shell"
 idle && fail "the script died with its connection"
 person "$recipe/move-host.sh" --check
-tail -n 1 /srv/work/seen | grep -q '^STOPPED: the move runs now, as the unit sealtap-move-host.' || fail "--check next to the move: $(cat /srv/work/seen)"
+tail -n 1 /srv/work/seen | grep -q '^STOPPED: a run of this script goes on, as the unit sealtap-move-host. Nothing was changed.' || fail "--check next to the move: $(cat /srv/work/seen)"
 person bash "$t/move-now.sh"
 cat /srv/work/seen
-head -n 1 /srv/work/seen | grep -q '^The move runs already, as the unit sealtap-move-host.' || fail "a second run does not show the first one"
+head -n 1 /srv/work/seen | grep -q '^A run of this script goes on already, as the unit sealtap-move-host.' || fail "a second run does not show the first one"
 tail -n 1 /srv/work/seen | grep -q "^DONE: this host runs sealtap $new" || fail "it did not end with DONE"
 [ "$(grep -c '^== 1' /srv/work/seen)" = 1 ] || fail "a second move ran next to the first one"
 ok "it goes on when the connection dies, the same command shows the rest, and it ends with DONE"

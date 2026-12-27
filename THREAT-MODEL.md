@@ -3174,7 +3174,11 @@ What could go wrong, and what stops it:
   folders again, so the broker of nodkey goes on with the log as it is now,
   not with an old copy. Grants that were used up or revoked after the move
   stay so, and so does a pause of the broker. It checks the hash of each kept
-  file, and refuses when sealtap wrote entries that nodkey may not know.
+  file, and refuses when sealtap wrote entries that nodkey may not know. With
+  pullgate, `move-host.sh --back` runs it. The recipe of nodkey that the
+  instances get is a release that pullgate checked again, before anything
+  stopped. Its version comes from the state of the move, or from the installed
+  nodkey, which only root can write.
 - **An apply of the config repo runs in the middle.** The move refuses
   active instances of pullgate and unfinished applies, and holds the lock of
   the applies, with the old and the new name, until it ends.

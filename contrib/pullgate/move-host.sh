@@ -6,6 +6,7 @@
 #
 #   move-host.sh --check [NAME...]   look, and change nothing
 #   move-host.sh [NAME...]           move the host
+#   move-host.sh --back [NAME...]    undo the move, also one that stopped
 #
 # It runs only in the folder that "pullgate recipe fetch" made: pullgate
 # checked the SHA-256 and the build attestation of this file before it
@@ -18,7 +19,8 @@
 # the person ends. The same command shows the rest then, and goes on after
 # a stop. It has no copy of the steps of the move: it checks pullgate,
 # installs the checked sealtap, pauses the instances, runs "sealtap setup
-# move", and gives the instances the new recipe.
+# move", and gives the instances the new recipe. The way back is the same
+# with "sealtap setup move --back", and the recipe of nodkey.
 #
 # The last line begins with DONE, READY (--check) or STOPPED.
 # Exit codes: 0 DONE or READY, 1 STOPPED, 64 wrong usage.
@@ -51,12 +53,14 @@ docs='docs/setup.md section 13, "A broker host with pullgate"'
 
 usage() {
 	cat <<EOF
-Usage: move-host.sh [--check] [NAME[=broker|=host] ...]
+Usage: move-host.sh [--check | --back] [NAME[=broker|=host] ...]
 
 Move this broker host from nodkey to sealtap, and give its pullgate
 instances the recipe of sealtap. Run it as root. Run it with --check first.
 
   --check   look, and change nothing
+  --back    undo the move, also one that stopped in the middle, and give
+            the instances the recipe of nodkey again
   NAME      a pullgate instance, as ls /etc/pullgate/*.toml shows it
             (default: the instances that have the recipe of nodkey or of
             sealtap)
@@ -229,6 +233,37 @@ sound() {
 	done
 }
 
+# pause_all pauses the instances, and leaves our mark. fresh says that no
+# earlier run began, and that a person may resume them: then a stop here
+# leaves no mark.
+pause_all() {
+	next="Leave the instances paused, and run the same command again after that."
+	if [ -n "$fresh" ]; then
+		next="Then run pullgate status NAME --resume for each instance, and run the same command again."
+		clean="Fix that. $next"
+	fi
+	if ! touch "$ours" || ! each --pause; then
+		[ -z "$fresh" ] || rm -f "$ours"
+		stop "cannot pause all instances; $now. Fix what it says above. $next"
+	fi
+	if ! sound; then
+		[ -z "$fresh" ] || rm -f "$ours"
+		stop "$bad is broken, or an apply runs or was cut off, and pullgate is paused; $now. See why with pullgate status $bad. $clean"
+	fi
+}
+
+# finish PROGRAM: PROGRAM is the one that has the broker now, and the
+# instances have its recipe. It resumes them, and sets note to what the
+# doctors found.
+finish() {
+	if ! each --resume || ! rm -f "$ours"; then
+		stop "$(running), and pullgate has the recipe of $1, but an instance is still paused. Fix what it says above, then run the same command again."
+	fi
+	note=''
+	doctor "$1" doctor broker || note=" $1 doctor broker names a problem above."
+	doctor pullgate doctor || note="$note pullgate doctor names a problem above."
+}
+
 # get_sealtap OPT [ARGS...]: install.sh of the role in OPT, which
 # host-get-recipe.sh checked, gets sealtap and checks it. Its lines are
 # shown only when it fails: at the end it says to restart the broker, and
@@ -316,29 +351,105 @@ not_ours() {
 		END { exit !(all > 0 && told == all && !others) }'
 }
 
+# mark_value KEY: a text value in the state of the move.
+mark_value() { sed -n 's/^ *"'"$1"'": "\([^"]*\)".*/\1/p' "$mark" 2>/dev/null | head -n 1; }
+
+# running says which broker runs.
+running() {
+	for b in nodkey sealtap; do
+		if systemctl is-active --quiet "$b.service"; then
+			echo "$b runs"
+			return
+		fi
+	done
+	echo "no broker runs, so every request is refused"
+}
+
+# go_back ARGS...: the second half of run with --back. ARGS are for pullgate
+# bootstrap: the instances that have the recipe of sealtap. It goes on from
+# each point where the move, the way back or a person stopped.
+go_back() {
+	now=$(running)
+	same="This run changed nothing, and $now."
+	last=$(nodkey version --offline 2>/dev/null | head -n 1)
+	last=${last#nodkey }
+	if [ -n "$begun" ]; then
+		last=$(mark_value from)
+	elif [ "$now" = "sealtap runs" ]; then
+		last='' # nodkey is only a program here, such as for a client
+	fi
+	printf '%s\n' "$last" | grep -Eqx '0\.15\.[0-9]{1,9}' ||
+		stop "this host has no move from nodkey 0.15.x to undo: ${mark%/*} does not have it. $same See docs/setup.md section 13, \"Going back\"."
+	if [ -z "$begun" ] && [ $# = 0 ] && [ ! -e "$ours" ] && [ ! -e "${mark%/*}" ]; then
+		[ -z "$off" ] || stop "this host has nodkey $last, with its recipe, but $off is paused. $same If you did not pause it, run pullgate status $off --resume."
+		echo "DONE: this host has nodkey $last and its recipe, and no move to undo. $same"
+		exit 0
+	fi
+	# A pause before the first run is not from this script.
+	fresh=''
+	if [ "$phase" = moved ] && [ -n "$switched" ] && [ ! -e "$ours" ]; then
+		fresh=yes
+		[ -z "$off" ] || stop "$off is paused. $same See why with pullgate status $off, then run pullgate status $off --resume, and the same command again."
+	fi
+	echo "Your repos: broker.toml needs no change when it has the old paths, such as /etc/nodkey. When it has a new one, such as /etc/sealtap, step 2 stops, before it stops sealtap."
+	todo="host.yml must have nodkey_version: \"$last\" and the old key names nodkey_... again, with a commit. Tap Apply for no other version."
+	[ -z "$hosts" ] || echo "After this, $todo"
+	if [ $# -gt 0 ]; then
+		first=''
+		case $begun$now in "yesno broker"*) first=" To have a broker before that, run sealtap setup move --back, and leave the instances paused." ;; esac
+		old=https://github.com/code6x/nodkey/releases/download/v$last/nodkey_${last}_pullgate.tar.gz
+		if ! pullgate recipe fetch "$old" || { [ -n "$hosts" ] && ! "${recipes%/*}/nodkey/$last/host-get-recipe.sh" "$last"; }; then
+			stop "cannot get the recipe of nodkey $last, or it did not pass its checks. $same$first Fix what it says above, then run the same command again."
+		fi
+	fi
+
+	echo "== 2. Pause pullgate, and go back to nodkey"
+	pause_all
+	if [ -n "$begun" ] || [ -e "${mark%/*}" ]; then
+		if ! sealtap setup move --back; then
+			if [ -n "$fresh" ] && [ "$(mark_value phase)" = moved ]; then
+				rm -f "$ours"
+				each --resume || stop "the way back did not begin: $now, as before, but an instance is still paused. Run pullgate status NAME --resume."
+				stop "the way back did not begin: $now, as before, and pullgate too. Fix what it says above, a line of broker.toml also in its repo, then run the same command again."
+			fi
+			stop "the way back is not done: $(running), and pullgate is paused. Do what it says above, then run the same command again."
+		fi
+	fi
+
+	echo "== 3. Give the instances the recipe of nodkey"
+	if [ $# -gt 0 ]; then
+		pullgate bootstrap --add --recipe "$old" --replace-config "$@" ||
+			stop "$(running), but pullgate is paused. Fix what it says above, then run the same command again."
+	fi
+	finish nodkey
+	echo "DONE: this host is back at nodkey $last: $(running), and pullgate has its recipe.$note${hosts:+ Now $todo}"
+	exit 0
+}
+
 run() {
-	if [ "$mode" = check ]; then echo "== Check this host. Nothing is changed"; else echo "== 1. Check this host, and get sealtap $V"; fi
+	case $mode$back in
+	check) echo "== Check this host. Nothing is changed" ;;
+	unit) echo "== 1. Check this host, and get sealtap $V" ;;
+	*) echo "== 1. Check this host, and get the recipe of nodkey" ;;
+	esac
 	begun='' phase='' off='' switched=yes now="nodkey runs as before" same="Nothing was changed."
 	[ "$(readlink "$ROOT/etc/nodkey")" != sealtap ] || begun=yes phase=moved
-	[ ! -e "$mark" ] || begun=yes phase=$(sed -n 's/^ *"phase": "\([a-z]*\)".*/\1/p' "$mark")
-	clean="Fix that first, and run the same command again."
+	[ ! -e "$mark" ] || begun=yes phase=$(mark_value phase)
 	if [ "$phase" = moved ]; then
 		now="this host is moved"
 	elif [ -n "$begun" ]; then
-		now="the move began, so maybe no broker runs: go on with sealtap setup move, or undo it with sealtap setup move --back"
+		now="the move began, so maybe no broker runs: go on with sealtap setup move, or undo it with $undo"
 		same="This run changed nothing, but $now."
 	elif [ -e "$ours" ]; then
 		now="nodkey runs as before, but pullgate is still paused"
 		same="This run changed nothing, but pullgate is still paused."
-	fi
-	if [ -n "$begun" ] && { [ "$phase" != moved ] || [ -e "$ours" ]; }; then
-		clean="Check the host. Then run pullgate status NAME --resume && pullgate status NAME --pause, and run the same command again."
 	fi
 
 	why=$(folder_ok) ||
 		stop "the folder $dir is not as pullgate unpacked it: $why. $same Move the folder away, run pullgate recipe fetch $url, then run the same command again."
 	find_instances
 	set --
+	fits=yes
 	echo "The pullgate instances:"
 	for i in $instances; do
 		n=${i%:*} kind=${i#*:}
@@ -350,17 +461,39 @@ run() {
 		echo "  $n: $text, from ${from:-an unknown repo}, with the recipe $(field "$etc/$n.recipe" repo) $(field "$etc/$n.recipe" version)"
 		[ -n "$from" ] || stop "cannot read url in [repo] of $etc/$n.toml. $same Write it as url = \"...\"."
 		[ ! -e "$ROOT/var/lib/pullgate/$n/paused" ] || off=$n
-		[ "$(field "$etc/$n.recipe" repo)" = code6x/sealtap ] || switched=
-		set -- "$@" --instance "$n" --recipe-instance "sealtap-$kind" --repo "$from" ${keys:+--known-hosts "$keys"}
+		# pullgate writes the config first, and then the record. When it was
+		# cut off, only one of them has the new recipe.
+		if [ "$(field "$etc/$n.recipe" repo)" != code6x/sealtap ] || grep -q 'code6x/nodkey/' "$etc/$n.toml"; then switched=''; fi
+		if grep -qs 'code6x/sealtap[/"]' "$etc/$n.toml" "$etc/$n.recipe"; then
+			[ -n "$begun" ] || fits=''
+		elif [ -n "$back" ]; then
+			continue # it still has the recipe of nodkey
+		fi
+		set -- "$@" --instance "$n" --recipe-instance "${back:-sealtap}-$kind" --repo "$from" ${keys:+--known-hosts "$keys"}
 	done
 	echo "If one is missing or wrong, stop here, and give the names by hand (move-host.sh --help)."
+	# fits says that all instances have the recipe of the broker of this host.
+	# If not, nobody may resume them, or only to pause them again.
+	case $begun$phase in
+	'') ;;
+	yesmoved) fits=$switched ;;
+	*) fits='' ;;
+	esac
+	clean="Fix that first, and run the same command again."
+	[ -z "$back" ] || clean="Check the host. Then run pullgate status NAME --resume, and run the same command again."
+	if [ -z "$fits" ] || { [ -n "$begun$back" ] && [ -e "$ours" ]; }; then
+		clean="Check the host. Then run pullgate status NAME --resume && pullgate status NAME --pause, and run the same command again."
+	fi
 	sound || stop "$bad is broken, or an apply runs or was cut off. $same See why with pullgate status $bad. $clean"
+	[ -z "$back" ] || go_back "$@"
 	if [ "$phase" = moved ] && [ -n "$switched" ] && [ ! -e "$ours" ]; then
 		[ -z "$off" ] || stop "this host is moved, with the new recipe, but $off is paused. $same If you did not pause it, run pullgate status $off --resume."
 		echo "DONE: this host was moved before. $same$left"
 		exit 0
 	fi
 	if [ -z "$begun" ]; then
+		[ -z "$off" ] || [ -e "$ours" ] || [ -n "$fits" ] ||
+			stop "$off is paused, and pullgate has the recipe of sealtap, but this host has nodkey. $same Leave it paused, and finish the way back: $undo"
 		[ -z "$off" ] || [ -e "$ours" ] || stop "$off is paused. $same See why with pullgate status $off, then run pullgate status $off --resume."
 		[ "$(nodkey version --offline)" = "nodkey 0.15.1" ] || stop "this host does not have nodkey 0.15.1. $same Update nodkey first, with a commit and a tap."
 		doctor pullgate doctor || stop "pullgate has a problem. $same Fix what it says above."
@@ -370,7 +503,7 @@ run() {
 	[ "$(printf '%s\n' "$have" "$V" | sort -V | tail -n 1)" = "$V" ] ||
 		stop "this host has sealtap $have, and this recipe does not put the older $V in its place. $same Run the move-host.sh of the recipe of that version: pullgate recipe fetch $releases/vX.Y.Z/sealtap_X.Y.Z_pullgate.tar.gz, with its X.Y.Z."
 	if [ "$mode" = check ]; then
-		[ "$phase" != back ] || stop "a way back to nodkey did not come to its end. This run changed nothing. Finish it with sealtap setup move --back. Or go to sealtap again with $command"
+		[ "$phase" != back ] || stop "a way back to nodkey did not come to its end. This run changed nothing. Finish it with $undo. Or go to sealtap again with $command"
 		check_move || stop "sealtap setup move --check refuses this host. $same Fix what it says above, then run the same command again."
 		echo "READY: the checks passed. $same$left To move this host, run: $command"
 		exit 0
@@ -382,22 +515,11 @@ run() {
 	fi
 
 	echo "== 2. Pause pullgate, and move the host"
-	next="Leave the instances paused, and run the same command again after that."
-	if [ -z "$begun" ]; then
-		next="Then run pullgate status NAME --resume for each instance, and run the same command again."
-		clean="Fix that. $next"
-	fi
-	if ! touch "$ours" || ! each --pause; then
-		[ -n "$begun" ] || rm -f "$ours"
-		stop "cannot pause all instances; $now. Fix what it says above. $next"
-	fi
-	if ! sound; then
-		[ -n "$begun" ] || rm -f "$ours"
-		stop "$bad is broken, or an apply runs or was cut off, and pullgate is paused; $now. See why with pullgate status $bad. $clean"
-	fi
+	fresh=$fits
+	pause_all
 	if ! sealtap setup move; then
-		if [ -n "$begun" ] || [ -e "$mark" ]; then
-			stop "the move is not done, and pullgate is paused. Do what it says above, then run the same command again. To undo the move: sealtap setup move --back"
+		if [ -n "$begun" ] || [ -z "$fresh" ] || [ -e "$mark" ]; then
+			stop "the move is not done, and pullgate is paused. Do what it says above, then run the same command again. To undo the move: $undo"
 		fi
 		rm -f "$ours"
 		each --resume || stop "the move did not begin; nodkey runs as before, but an instance is still paused. Run pullgate status NAME --resume."
@@ -406,13 +528,8 @@ run() {
 
 	echo "== 3. Give the instances the recipe of sealtap"
 	pullgate bootstrap --add --recipe "$url" --replace-config "$@" ||
-		stop "sealtap runs, but pullgate is paused. Fix what it says above, then run the same command again."
-	if ! each --resume || ! rm -f "$ours"; then
-		stop "sealtap runs, with the new recipe, but an instance is still paused. Fix what it says above, then run the same command again."
-	fi
-	note=''
-	doctor sealtap doctor broker || note=" sealtap doctor broker names a problem above."
-	doctor pullgate doctor || note="$note pullgate doctor names a problem above."
+		stop "$(running), but pullgate is paused. Fix what it says above, then run the same command again."
+	finish sealtap
 	echo "DONE: this host runs sealtap $V, and pullgate has its recipe.$note$left"
 	exit 0
 }
@@ -435,24 +552,31 @@ follow() {
 
 # start runs this script as a unit, and shows its lines.
 start() {
-	if busy; then
-		echo "The move runs already, as the unit $unit. These are its lines:"
-		follow
-	fi
+	# After a kill, systemd has the old unit for a moment, and would refuse a
+	# new one with its name. Another person can start one in the meantime.
+	for _ in 1 2 3 4 5 6 7 8 9 10; do
+		if busy; then
+			echo "A run of this script goes on already, as the unit $unit. If yours is another one, run it again after that. These are its lines:"
+			follow
+		fi
+		[ "$(systemctl show -p LoadState --value "$unit.service" 2>/dev/null)" = loaded ] || break
+		sleep 1
+	done
 	if [ -e "$log" ]; then mv -f "$log" "$log.old"; fi
 	(umask 077 && : >"$log") || stop "cannot write $log. Nothing was changed. Fix what it says above, then run the same command again."
 	# shellcheck disable=SC2086 # the names, one word each
-	systemd-run --quiet --collect --unit="$unit" -p Type=exec "$dir/move-host.sh" --in-unit $names || busy ||
+	systemd-run --quiet --collect --unit="$unit" -p Type=exec "$dir/move-host.sh" --in-unit ${back:+--back} $names || busy ||
 		stop "systemd did not start the unit $unit. Nothing was changed. Fix what it says above, then run the same command again."
-	echo "The move runs as the unit $unit. If the connection ends, it goes on: log in again, and run the same command to see the rest."
+	echo "This runs as the unit $unit. If the connection ends, it goes on: log in again, and run the same command to see the rest."
 	follow
 }
 
 main() {
-	mode=move names=''
+	mode=move names='' back=''
 	for a in "$@"; do
 		case $a in
 		--check) mode=check ;;
+		--back) back=nodkey ;;
 		--in-unit) mode=unit ;; # only start gives this
 		-h | --help)
 			usage
@@ -470,6 +594,7 @@ main() {
 			;;
 		esac
 	done
+	[ "$mode$back" != checknodkey ] || usage_error "give --check or --back, not both"
 	[ "$(id -u)" = "$ROOT_UID" ] || stop "run this as root. Nothing was changed."
 	dir=$(cd -- "$(dirname -- "$0")" 2>/dev/null && pwd -P) || dir=''
 	V=${dir##*/}
@@ -477,10 +602,10 @@ main() {
 		stop "this script runs only in the folder that pullgate made. Nothing was changed. Run pullgate recipe fetch $releases/vX.Y.Z/sealtap_X.Y.Z_pullgate.tar.gz, then $recipes/X.Y.Z/move-host.sh ($docs)."
 	fi
 	url=$releases/v$V/sealtap_${V}_pullgate.tar.gz
-	command=$dir/move-host.sh$names
+	command=$dir/move-host.sh$names undo="$dir/move-host.sh --back$names"
 	case $mode in
 	check)
-		! busy || stop "the move runs now, as the unit $unit. To see it, run: $command"
+		! busy || stop "a run of this script goes on, as the unit $unit. Nothing was changed. To see it: tail -f $log"
 		run
 		;;
 	unit)

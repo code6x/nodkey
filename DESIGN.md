@@ -6540,6 +6540,19 @@ can run again.
   `sealtap setup move` refuses as long as it is active.
 - systemd runs it, as the unit `sealtap-move-host`, so it goes on when the
   connection of the person ends. The same command shows its lines then.
+- `--back` is the way back, in the same order: pause, `sealtap setup move
+  --back`, the recipe of nodkey, resume. The version of nodkey is the one in
+  the state of the move, or the installed one when nothing is left to undo.
+  It goes on from each point where the move, the way back or a person
+  stopped: it leaves out the move when nothing is left to undo, and the
+  bootstrap of an instance that still has the recipe of nodkey.
+  It gets the recipe of nodkey before it pauses anything. It says first what
+  the two repos need. A path in `broker.toml` that nodkey does not have stops
+  `sealtap setup move --back` before it stops sealtap, and then the script
+  resumes the instances.
+- It never resumes an instance while the recipe of the instance is not the
+  one of the broker of this host. It does not tell a person to do it either,
+  but to pause it again at once, which ends the state "broken".
 - `--check` does the same checks and runs `sealtap setup move --check`. It
   changes nothing: when this version of sealtap is not installed yet, a
   checked copy in a folder of root does it, which goes away. Two refusals of

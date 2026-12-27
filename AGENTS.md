@@ -100,7 +100,7 @@ Planned. Each v1 issue adds its part.
   with `setup.sh`, the templates `*.toml.in` and the manifest
   `pullgate-recipe.toml`, so `pullgate bootstrap --recipe` sets up both.
   `moved-lib.sh` stops both on a host that still has nodkey, and
-  `move-host.sh` is what a person runs to move such a host.
+  `move-host.sh` is what a person runs to move such a host, or back.
   Its tests are in `contrib_pullgate_linux_test.go`,
   `contrib_pullgate_host_linux_test.go` and
   `contrib_pullgate_moved_linux_test.go`, at the root of the module, and

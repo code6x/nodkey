@@ -74,7 +74,9 @@ commit and no tap can move a host. The owner runs `move-host.sh` of this
 recipe as root, first with `--check`. It finds the instances, installs
 sealtap, runs the move, and gives the instances this recipe (docs/setup.md,
 "A broker host with pullgate"). It runs only from the folder that `pullgate
-recipe fetch` made, and only when nobody changed a file there. After the move:
+recipe fetch` made, and only when nobody changed a file there. With `--back`,
+it undoes the move, and gives the instances the recipe of nodkey again. After
+the move:
 
 - the instances keep their old names, such as `nodkey-broker`, with
   `--recipe-instance sealtap-broker`;
