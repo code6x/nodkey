@@ -15,6 +15,26 @@ From 2026-11-17 on, the release notes list such a change under
 ([docs/releasing.md](releasing.md#changes-in-behavior-for-callers)).
 Older releases listed it as a normal feature.
 
+## Updating from 0.14.0 or older: more variable names are refused
+
+**What changed (#35).** The broker and the client refuse seven more variable
+names, because a program on macOS prints their value: `CPATH`,
+`DEVELOPER_DIR`, `HOMEBREW_CACHE`, `IPHONEOS_DEPLOYMENT_TARGET`,
+`LIBRARY_PATH`, `MACOSX_DEPLOYMENT_TARGET` and `SDKROOT`
+([DESIGN.md section 5](../DESIGN.md#variable-names-that-the-broker-refuses)).
+Lower case is refused too.
+
+**Who is affected.** A call that puts a secret into one of these names, such
+as `--secret SDKROOT=github-token`. These names are for paths and versions,
+so we know of no such call.
+
+**What to do.** Give the secret another name, one that the command reads for
+a secret, for example:
+
+```sh
+nodkey run --secret GH_TOKEN=github-token --reason "list the issues" -- gh issue list
+```
+
 ## Updating from 0.14.0 or older: `nodkey revoke --all` can fail
 
 **What changed (#246, #315).** `nodkey revoke --all` exits 1 when the grants

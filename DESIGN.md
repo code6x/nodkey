@@ -419,7 +419,7 @@ value: a program that does nothing with a value can run or print a file.
 | name | what programs do with the value |
 |---|---|
 | `LD_*` | The dynamic loader prints a library in `LD_PRELOAD` or `LD_AUDIT` that it cannot load, and an `LD_DEBUG` option that it does not know. It writes a file named after `LD_DEBUG_OUTPUT`, and loads code from `LD_PRELOAD` and `LD_LIBRARY_PATH`. |
-| `DYLD_*` | The same for the dynamic loader of macOS. Not checked; no use on Linux. |
+| `DYLD_*` | The same for the dynamic loader of macOS. It prints a library in `DYLD_INSERT_LIBRARIES` that it cannot load, and writes a file named after `DYLD_PRINT_TO_FILE`. Checked on macOS 26 on 2026-12-27; no use on Linux. |
 | `GCONV_*` | glibc loads character set modules, which are code, from the directories in `GCONV_PATH`. Not checked. |
 | `GLIBC_TUNABLES` | The dynamic loader prints a value that it does not know. |
 | `RESOLV_*` | glibc prints a `RESOLV_MULTI` or `RESOLV_REORDER` that is not `on` or `off`, when a program looks up a host name. |
@@ -455,6 +455,10 @@ value: a program that does nothing with a value can run or print a file.
 | `GZIP`, `BZIP2`, `BZIP`, `ZSTD_CLEVEL` | gzip, bzip2 and zstd read them as options, also when tar runs them, and print a value that they cannot use. |
 | `MAKEFLAGS`, `GNUMAKEFLAGS` | make reads each letter of the value as an option. With a `p` in it, make prints its database, with every variable of the environment and its value, so also the other secrets of the command. |
 | `CC`, `CXX`, `CFLAGS`, `CXXFLAGS`, `CPPFLAGS`, `LDFLAGS`, `LDLIBS`, `TARGET_ARCH` | The built-in rules of make print them in each command that they run, and run `CC` and `CXX` as the compiler. |
+| `CPATH`, `LIBRARY_PATH` | clang prints a directory in `CPATH` that is not there, with `-v`. The linker of macOS prints one in `LIBRARY_PATH`, such as when `swiftc` runs it. Checked on macOS 26 on 2026-12-27. |
+| `DEVELOPER_DIR`, `SDKROOT` | On macOS, `git`, `make`, `clang`, `swift` and `python3` in `/usr/bin` only start the real tool of Xcode. They print a value that is not the directory of Xcode, or not an SDK. `xcode-select -p` prints `DEVELOPER_DIR`. Checked on macOS 26 on 2026-12-27. |
+| `MACOSX_DEPLOYMENT_TARGET`, `IPHONEOS_DEPLOYMENT_TARGET` | clang on macOS prints a value that is not a version. Checked with Xcode 16.4 on 2026-12-27. |
+| `HOMEBREW_CACHE` | `brew config` prints it. Checked on macOS 26 on 2026-12-27. |
 | `GH_BROWSER`, `GH_EDITOR`, `GH_PAGER` | gh runs them. (`GH_EDITOR` and `GH_PAGER` not checked.) |
 | `GH_REPO` | gh prints a value that is not `OWNER/REPO`. |
 | `GH_HOST` | gh connects to the host that it names, and prints the name when it cannot. |
@@ -7758,7 +7762,7 @@ and `golang.org/x/sys/unix`, which other dependencies bring already.
 | `ssh` hangs up while the request waits | `POLLRDHUP` | `poll`, asked for `POLLIN` and `POLLHUP`, reports `POLLHUP` when the other side closed the connection, or its half for writing, also when bytes wait that nobody read | yes |
 | The mask of the output, and the signals of the command | section 5 | the same code. `TIOCGETA` says whether stdout and stderr are a terminal | yes |
 | `keygen` removes the key when it cannot print the pin | it ignores `SIGPIPE` | the same | yes |
-| Variable names that run or print a value | the deny list of the broker | the same list, checked by the broker for every client. `DYLD_*` is on it | not yet: the list was checked on Linux only. Names that only programs of macOS read, such as `DEVELOPER_DIR`, `Malloc*` and `OBJC_*`, must be checked on macOS, and the broker must refuse those that show the value, before a release has files for macOS |
+| Variable names that run or print a value | the deny list of the broker | the same list, checked by the broker for every client. `DYLD_*` is on it | yes: names that only programs of macOS read were checked on macOS too, on 2026-12-27. The list has those that show the value, such as `DEVELOPER_DIR`. `Malloc*`, `OBJC_*`, `NS*`, `CFNETWORK_DIAGNOSTICS` and `TOOLCHAINS` did not show it |
 | A secret in a file (`--secret-file`) | a sealed file in memory | nothing: a RAM disk is a volume that every process of the user can read, and shared memory has a name that others can open. nodkey stops before it asks | does not run |
 
 **Arguments and environment.** `kern.procargs2` gives the arguments and the
