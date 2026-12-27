@@ -2965,7 +2965,8 @@ brings every value of the file into the memory of the broker for a moment,
 as `bws secret list` does (T51). Put only secrets for nodkey into the file.
 
 **T68. The client runs on a Mac.**
-This is planned (issue #35, DESIGN.md section 22). The broker does not trust
+This is being built (issue #35, DESIGN.md section 22), and no release has
+files for macOS yet. The broker does not trust
 a client on a Mac, as it trusts no client, and each request needs the same
 yes. What differs is how well the Mac keeps other programs
 and other users away from the client.

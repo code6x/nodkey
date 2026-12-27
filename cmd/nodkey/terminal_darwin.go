@@ -21,7 +21,7 @@ func isTerminal(w io.Writer) bool {
 	}
 	terminal := false
 	if err := rc.Control(func(fd uintptr) {
-		_, err := unix.IoctlGetTermios(int(fd), unix.TIOCGETA) //nolint:gosec // G115: a file descriptor fits in an int.
+		_, err := unix.IoctlGetTermios(int(fd), unix.TIOCGETA)
 		terminal = err == nil
 	}); err != nil {
 		return false

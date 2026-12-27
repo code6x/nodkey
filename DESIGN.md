@@ -63,9 +63,8 @@ what it protects against, and what it does not.
 - A passkey web page, a phone app.
 - An HTTP proxy that injects credentials.
 - An MCP server.
-- Windows, and the broker on macOS. The client on macOS is planned
+- Windows, and the broker on macOS. The client on macOS is being built
   ([section 22](#22-the-client-on-macos) says what each system can do).
-  Until it is built, nodkey runs on Linux only.
 - Signing anything that is not an SSH login (for example git commit signing).
 - SSH agent forwarding.
 - SSH clients that do not send `session-bind@openssh.com` (OpenSSH older
@@ -6091,13 +6090,15 @@ name would not work for the whole update. Use `HTTPS_PROXY`.
   host. The broker reads both settings back, and does not start if it
   cannot make them. A hard limit of 0 is such a case, because the soft
   limit cannot be higher than the hard limit.
-- `nodkey run` marks itself not dumpable (`PR_SET_DUMPABLE` 0) before it
-  sends its request, so it writes no core dump while it holds the values,
+- `nodkey run` and `nodkey agent-browser-plugin` mark themselves not
+  dumpable (`PR_SET_DUMPABLE` 0) before they ask. For `nodkey run`, this is
+  before it sends its request, so it writes no core dump while it holds the values,
   also when the agent sets `GOTRACEBACK`, and other processes of the user
   cannot read its memory. `execve` makes the command dumpable again. It
   does not change `RLIMIT_CORE`, which the command would inherit. When it
   masks the output, nodkey stays not dumpable while the command runs, as it holds
-  the values to mask.
+  the values to mask. macOS has no such mark; section 22.3 says what nodkey
+  does there.
 - Time limits use Go's monotonic clock, so setting the wall clock does not
   move them. The monotonic clock stops while the host sleeps (suspend), so
   a request and a grant also end when the wall clock reaches their end:
@@ -7712,8 +7713,10 @@ off.
 
 ## 22. The client on macOS
 
-Issue #35. This section is the plan. A part is marked *(built)* once its
-code is on `main`. Until then nodkey refuses to work on macOS.
+Issue #35. `run`, `keygen`, `pair`, `ssh-grant`, `preapprove`,
+`agent-browser-plugin`, `doctor` and `version` are built, but no release has
+files for macOS yet. `ssh-agent` is not built yet: it refuses every
+connection. Nobody has tried any of it on a real Mac: it is tested only in CI.
 
 Many people run their agent on a Mac. So the client runs there too: `nodkey
 run`, `ssh-agent`, `ssh-grant`, `preapprove`, `agent-browser-plugin`,
@@ -7730,8 +7733,8 @@ run`, `ssh-agent`, `ssh-grant`, `preapprove`, `agent-browser-plugin`,
 | `version`, `changes`, `audit verify` | yes | yes | not tested |
 
 A command that does not run on macOS says so in one line before it does
-anything else, such as `nodkey: nodkey broker runs on Linux only; run it on
-the broker host`. The help of each command works everywhere.
+anything else: `nodkey: nodkey broker runs on Linux only; the broker needs a
+Linux host (docs/setup.md section 3) (exit 1)`. The help of each command works everywhere.
 
 Windows is not planned here. It needs its own agent pipe, its own check of
 the owner of a file, and its own lock (issue #35).
@@ -7775,8 +7778,7 @@ environment.
 
 On Linux, another process of the same user cannot read the memory of
 `nodkey run`. On macOS, nodkey can only make this harder. `nodkey run` and
-`nodkey agent-browser-plugin` will do this before they ask (the plugin does
-not do it on Linux yet; it comes with this work):
+`nodkey agent-browser-plugin` do this before they ask:
 
 - `PT_DENY_ATTACH` stops a debugger that attaches with `ptrace`. It does
   **not** stop a program that gets the task port of nodkey. macOS gives that

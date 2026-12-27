@@ -13,7 +13,7 @@ func macAnswer(kinds ...uint32) []byte {
 	order := binary.NativeEndian
 	var b []byte
 	u32 := func(n uint32) { b = order.AppendUint32(b, n) }
-	length := uint32(macFilesecHeader + len(kinds)*macEntrySize)
+	length := uint32(macFilesecHeader + len(kinds)*macEntrySize) //nolint:gosec // G115: a test has few entries.
 	u32(macAttrHeader + length)
 	u32(macSecurityAttr)
 	b = append(b, make([]byte, 16)...)
@@ -21,7 +21,7 @@ func macAnswer(kinds ...uint32) []byte {
 	u32(length)
 	u32(macFilesecMagic)
 	b = append(b, make([]byte, 32)...)
-	u32(uint32(len(kinds)))
+	u32(uint32(len(kinds))) //nolint:gosec // G115: a test has few entries.
 	u32(0)
 	for _, k := range kinds {
 		b = append(b, make([]byte, 16)...)
