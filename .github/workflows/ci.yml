@@ -88,7 +88,7 @@ jobs:
           (cd contrib/pullgate && "$dir/shellcheck-${SHELLCHECK_VERSION}/shellcheck" --shell=sh -x -- *.sh)
           "$dir/shellcheck-${SHELLCHECK_VERSION}/shellcheck" --shell=sh contrib/pullgate/test/ci.sh contrib/pullgate/test/inside.sh contrib/pullgate/test/takeover.sh contrib/pullgate/test/newhost.sh contrib/pullgate/test/move.sh contrib/pullgate/test/fake-gh.sh contrib/pullgate/test/fake-gh-setup.sh
           "$dir/shellcheck-${SHELLCHECK_VERSION}/shellcheck" --shell=sh contrib/ansible/build.sh contrib/ansible/test/ci.sh contrib/ansible/test/sign-setup.sh contrib/ansible/test/test-cert.sh contrib/ansible/test/local-github.sh
-          "$dir/shellcheck-${SHELLCHECK_VERSION}/shellcheck" --shell=sh contrib/seal/sealtap-seal test/e2e/testdata/setup/test.sh test/e2e/testdata/sshd/entrypoint.sh
+          "$dir/shellcheck-${SHELLCHECK_VERSION}/shellcheck" --shell=sh contrib/seal/sealtap-seal test/e2e/testdata/setup/test.sh test/e2e/testdata/sshd/entrypoint.sh test/move/ci.sh test/move/host.sh
           # The release build and the checks of the Release check workflow.
           "$dir/shellcheck-${SHELLCHECK_VERSION}/shellcheck" --shell=sh scripts/build-release.sh scripts/verify-release.sh scripts/release-check/*.sh
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -375,6 +375,10 @@ jobs:
     if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Only for the facts about the release (facts.sh).
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: stable
@@ -387,18 +391,24 @@ jobs:
           tag="$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts \
             --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // empty')"
           if [ -z "$tag" ]; then
-            echo "No release yet. Nothing to check."
-            exit 0
+            echo "::error::gh lists no release of ${GITHUB_REPOSITORY}, so nothing was checked. Look at the release page: when it has a release, run this job again."
+            exit 1
           fi
-          dir="${RUNNER_TEMP}/release"
-          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir "$dir" \
-            --pattern 'sealtap_*_linux_*.tar.gz'
+          # The newest release has the name nodkey until 0.16.0 is out, so
+          # its names come from the facts about it, by version. Each binary
+          # is asked for by its full name: a missing one fails the job.
+          version="${tag#v}"
+          fact() { sh scripts/release-check/facts.sh "$version" "$1"; }
+          program="$(fact program)"
+          binaries="$(fact binaries)"
           status=0
-          for tarball in "$dir"/*.tar.gz; do
-            out="${tarball%.tar.gz}"
+          for system in $binaries; do
+            tarball="$(fact "$system")"
+            out="${RUNNER_TEMP}/release/${system}"
             mkdir -p "$out"
-            tar -xzf "$tarball" -C "$out" sealtap
-            echo "== ${tag}: $(basename "$tarball")"
-            go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 -mode=binary "$out/sealtap" || status=1
+            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir "$out" --pattern "$tarball"
+            tar -xzf "$out/$tarball" -C "$out" "$program"
+            echo "== ${tag}: ${tarball}"
+            go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 -mode=binary "$out/$program" || status=1
           done
           exit "$status"
