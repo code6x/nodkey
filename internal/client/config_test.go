@@ -239,7 +239,7 @@ func TestPluginConfig(t *testing.T) {
 		{[]string{"-config", "/srv/a.toml"}, "/srv/a.toml"},
 	} {
 		var paths []string
-		r := pluginRunner{load: loadSpy(&paths), configPath: defaultConfigPath}
+		r := pluginRunner{load: loadSpy(&paths), configPath: defaultConfigPath, notDumpable: hideNothing}
 		var stdout, stderr bytes.Buffer
 		code := r.run(t.Context(), c.args, bytes.NewReader(req), &stdout, &stderr)
 		if code != exitOK || !slices.Equal(paths, []string{c.want}) || !strings.Contains(stdout.String(), "test: no broker") {
@@ -251,7 +251,7 @@ func TestPluginConfig(t *testing.T) {
 		{"x"}, {"--socket", "/a"}, {"config", "/a.toml"},
 	} {
 		var paths []string
-		r := pluginRunner{load: loadSpy(&paths), configPath: defaultConfigPath}
+		r := pluginRunner{load: loadSpy(&paths), configPath: defaultConfigPath, notDumpable: hideNothing}
 		var stdout, stderr bytes.Buffer
 		code := r.run(t.Context(), args, bytes.NewReader(req), &stdout, &stderr)
 		if code != exitUsage || len(paths) != 0 || stdout.Len() != 0 || strings.Count(stderr.String(), "\n") != 1 {
@@ -259,7 +259,7 @@ func TestPluginConfig(t *testing.T) {
 		}
 	}
 	var paths []string
-	r := pluginRunner{load: loadSpy(&paths), configPath: defaultConfigPath}
+	r := pluginRunner{load: loadSpy(&paths), configPath: defaultConfigPath, notDumpable: hideNothing}
 	var stdout, stderr bytes.Buffer
 	_ = r.run(t.Context(), []string{"--config", "team.toml"}, bytes.NewReader(req), &stdout, &stderr)
 	if len(paths) != 0 || !strings.Contains(stdout.String(), "the client config must be an absolute path") {

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -111,6 +112,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 
 	name, rest := fs.Arg(0), fs.Args()[1:]
+	if cmd := linuxOnly(name, rest); cmd != "" && runtime.GOOS != "linux" {
+		return fail(stderr, exitFailure, "nodkey "+cmd+" runs on Linux only; the broker needs a Linux host (docs/setup.md section 3)")
+	}
 	switch name {
 	case "broker":
 		return runBroker(rest, stdout, stderr)
@@ -150,6 +154,25 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	default:
 		return usageFail(stderr, "", fmt.Sprintf("unknown command %.64q", name))
 	}
+}
+
+// linuxOnly returns the name of the command when it runs on Linux only
+// (DESIGN.md section 22.1): the broker, the commands of its host, and the
+// trial, which runs a broker. It returns "" for every other command, and for
+// a question for the help.
+func linuxOnly(name string, args []string) string {
+	for _, a := range args {
+		if a == "-h" || a == "-help" || a == "--help" {
+			return ""
+		}
+	}
+	switch {
+	case name == "broker", name == "try", name == "revoke", name == "setup":
+		return name
+	case name == "doctor" && len(args) > 0 && args[0] == "broker":
+		return "doctor broker"
+	}
+	return ""
 }
 
 // printUsage writes the usage text to w. A failed write to stderr cannot

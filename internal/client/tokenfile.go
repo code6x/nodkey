@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/code6x/nodkey/internal/config"
 	"github.com/code6x/nodkey/internal/grantkey"
 )
 
@@ -81,6 +82,10 @@ func SaveGrantToken(path string, tok grantkey.Token) (err error) {
 		}
 	}()
 	if err = f.Chmod(0o600); err == nil {
+		// On macOS a new file can get an ACL from its directory.
+		err = config.CheckOpenAccess(f)
+	}
+	if err == nil {
 		_, err = f.WriteString(tok.Reveal() + "\n")
 	}
 	if err == nil {

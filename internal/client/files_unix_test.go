@@ -1,3 +1,5 @@
+//go:build linux || darwin
+
 package client
 
 import (
@@ -5,9 +7,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 
 	"github.com/code6x/nodkey/internal/audit"
@@ -21,6 +23,9 @@ import (
 func checkedDir(t *testing.T) string {
 	t.Helper()
 	base := os.Getenv("XDG_RUNTIME_DIR")
+	if base == "" && runtime.GOOS == "darwin" {
+		base = os.Getenv("HOME") // macOS has no XDG_RUNTIME_DIR
+	}
 	if base == "" {
 		t.Skip("no XDG_RUNTIME_DIR, so no directory that passes the checks of the key files")
 	}
@@ -30,7 +35,10 @@ func checkedDir(t *testing.T) string {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) }) //nolint:gosec // G703: dir is the new directory that MkdirTemp made.
 	if err := config.CheckParentDirs(filepath.Join(dir, "client.key")); err != nil {
-		t.Skipf("XDG_RUNTIME_DIR does not pass the checks of the key files: %v", err)
+		if runtime.GOOS == "darwin" && os.Getenv("CI") != "" {
+			t.Fatalf("the home directory does not pass the checks of the key files: %v", err)
+		}
+		t.Skipf("%s does not pass the checks of the key files: %v", base, err)
 	}
 	return dir
 }
@@ -60,11 +68,7 @@ func TestRunWithTheRealFiles(t *testing.T) { // not parallel: it sets HOME
 	t.Setenv("HOME", home)
 	// Run marks the test process as not dumpable, as it marks nodkey;
 	// make it dumpable again for the other tests.
-	t.Cleanup(func() {
-		if _, _, errno := syscall.RawSyscall(syscall.SYS_PRCTL, syscall.PR_SET_DUMPABLE, 1, 0); errno != 0 {
-			t.Errorf("cannot make the test process dumpable again: %v", errno)
-		}
-	})
+	t.Cleanup(func() { makeDumpable(t) })
 	var stderr strings.Builder
 	code := Run([]string{"--secret", "GH_TOKEN=github-token", "--", self(t)}, &stderr, "dev")
 	if d := dumpable(); d != 0 {
