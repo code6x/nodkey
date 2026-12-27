@@ -6554,6 +6554,8 @@ can run again.
   the two repos need. A path in `broker.toml` that nodkey does not have stops
   `sealtap setup move --back` before it stops sealtap, and then the script
   resumes the instances.
+- `pullgate bootstrap` writes `mode = "ask"`. So an instance with another mode
+  stops the script in the first step: one that is `off` would be on at the end.
 - It says `DONE` or `READY` only when the broker of this host runs. It does
   not begin when nodkey is off, because `sealtap setup move` leaves sealtap
   off then. In the same way, `sealtap setup move --back` leaves nodkey off when

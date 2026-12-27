@@ -133,6 +133,13 @@ field() { sed -n 's/^'"$2"' = "\([^"\\]*\)"$/\1/p' "$1" 2>/dev/null | head -n 1;
 # repo_value FILE KEY: a text value of [repo] in the config of an instance.
 repo_value() { sed -n '/^\[repo\]/,/^\[/s/^[[:space:]]*'"$2"'[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$1" | head -n 1; }
 
+# mode_of FILE: the mode at the top of the config of an instance, as it is
+# written there. No line means "ask".
+mode_of() {
+	sed -n -e '/^[[:space:]]*\[/q' \
+		-e 's/^[[:space:]]*["'\'']\{0,1\}mode["'\'']\{0,1\}[[:space:]]*=[[:space:]]*\(.*\)/\1/p' "$1" | head -n 1
+}
+
 # record_kind RECORD: broker or host, or nothing when it does not say it.
 record_kind() {
 	case $(field "$1" repo):$(field "$1" instance) in
@@ -258,6 +265,13 @@ pause_all() {
 must_run() {
 	systemctl is-active --quiet "$1.service" ||
 		stop "$2, but $1 does not run.${3:+ $3} See why with journalctl -u $1.service -b, start it with systemctl start $1.service, then run the same command again."
+}
+
+# must_ask: each instance that gets a new config has the mode "ask". pullgate
+# writes that mode, so an instance that is "off" would be on at the end.
+must_ask() {
+	[ -z "$other" ] ||
+		stop "$etc/$other.toml does not have mode = \"ask\", and step 3 writes this mode. $same Write mode = \"ask\" there now, then run the same command again. After DONE, write your own mode there again."
 }
 
 # switch ARGS...: pullgate bootstrap, which gives the instances a recipe. It
@@ -402,6 +416,7 @@ go_back() {
 		echo "DONE: this host has nodkey $last and its recipe, and no move to undo. $same"
 		exit 0
 	fi
+	must_ask
 	# A pause before the first run is not from this script.
 	fresh=''
 	if [ "$phase" = moved ] && [ -n "$switched" ] && [ ! -e "$ours" ]; then
@@ -469,7 +484,7 @@ run() {
 		stop "the folder $dir is not as pullgate unpacked it: $why. $same Move the folder away, run pullgate recipe fetch $url, then run the same command again."
 	find_instances
 	set --
-	fits=yes
+	fits=yes other=''
 	echo "The pullgate instances:"
 	for i in $instances; do
 		n=${i%:*} kind=${i#*:}
@@ -489,6 +504,10 @@ run() {
 		elif [ -n "$back" ]; then
 			continue # it still has the recipe of nodkey
 		fi
+		case $(mode_of "$etc/$n.toml") in
+		'' | \"ask\"* | \'ask\'*) ;;
+		*) other=$n ;;
+		esac
 		set -- "$@" --instance "$n" --recipe-instance "${back:-sealtap}-$kind" --repo "$from" ${keys:+--known-hosts "$keys"}
 	done
 	echo "If one is missing or wrong, stop here, and give the names by hand (move-host.sh --help)."
@@ -512,6 +531,7 @@ run() {
 		echo "DONE: this host was moved before. $same$left"
 		exit 0
 	fi
+	must_ask
 	if [ -z "$begun" ]; then
 		[ -z "$off" ] || [ -e "$ours" ] || [ -n "$fits" ] ||
 			stop "$off is paused, and pullgate has the recipe of sealtap, but this host has nodkey. $same Leave it paused, and finish the way back: $undo"

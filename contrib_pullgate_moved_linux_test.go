@@ -393,15 +393,33 @@ func movedInstances(t *testing.T, dir string) {
 }
 
 // moveInstance makes the pullgate instance name, with the recipe instance
-// kind of code6x/PROJECT.
+// kind of code6x/PROJECT. The host instance has no mode in its config, which
+// means "ask" too, and only the mode at the top counts.
 func moveInstance(t *testing.T, dir, name, project, kind, repo, more string) {
 	t.Helper()
+	mode := "mode = \"ask\" # each change waits for a tap\n"
+	if strings.HasSuffix(kind, "-host") {
+		mode = ""
+	}
 	pgWrite(t, filepath.Join(dir, "etc/pullgate", name+".toml"),
-		"[other]\nurl = \"https://example.com\"\n\n[repo]\n# url = \"no\"\nurl = \"ssh://git@github.com/owner/"+repo+".git\"\nbranch = \"main\"\n"+more+
+		mode+"[other]\nmode = \"off\"\nurl = \"https://example.com\"\n\n[repo]\n# url = \"no\"\nurl = \"ssh://git@github.com/owner/"+repo+".git\"\nbranch = \"main\"\n"+more+
 			"\n[commands]\napply = [\"/usr/local/lib/pullgate/recipes/code6x/"+project+"/0.15.1/apply.sh\"]\n\n[more]\nurl = \"https://example.com\"\n")
 	pgWrite(t, filepath.Join(dir, "etc/pullgate", name+".recipe"),
 		"url = \"https://github.com/code6x/"+project+"/releases/download/v0.15.1/x.tar.gz\"\nrepo = \"code6x/"+project+"\"\nversion = \"0.15.1\"\ninstance = \""+kind+"\"\n")
 	pgWrite(t, filepath.Join(dir, "var/lib/pullgate", name, "state.json"), "{\n  \"last_tip\": \"\"\n}\n")
+}
+
+// moveMode gives an instance of the fake host this line for its mode.
+func moveMode(name, line string) func(t *testing.T, dir string) {
+	return func(t *testing.T, dir string) {
+		t.Helper()
+		p := filepath.Join(dir, "etc/pullgate", name+".toml")
+		b, err := os.ReadFile(p) //nolint:gosec // a file of the test
+		if err != nil {
+			t.Fatal(err)
+		}
+		pgWrite(t, p, "# A config.\n"+line+"\n"+strings.TrimPrefix(string(b), "mode = \"ask\" # each change waits for a tap\n"))
+	}
 }
 
 // runMoveHost runs the script, and returns its lines, its exit code, and the
@@ -585,6 +603,17 @@ func TestMoveHost(t *testing.T) {
 		{"another version of nodkey", file("nodkey", "0.15.0"), "", "STOPPED: this host does not have nodkey 0.15.1. Nothing was changed.", nil},
 		{"nodkey is off", file("broker", ""), "", "STOPPED: this host has nodkey 0.15.1, but nodkey does not run. Nothing was changed. The move starts sealtap only when nodkey runs before it." +
 			" See why with journalctl -u nodkey.service -b, start it with systemctl start nodkey.service, then run the same command again.", nil},
+		{"an instance that is off", moveMode("nodkey-host", "mode = \"off\""), "", "STOPPED: /etc/pullgate/nodkey-host.toml does not have mode = \"ask\", and step 3 writes this mode. Nothing was changed. Write mode = \"ask\" there now, then run the same command again. After DONE, write your own mode there again.", nil},
+		{"an instance that asks nobody", moveMode("nodkey-broker", " mode='auto' # no taps"), "", "STOPPED: /etc/pullgate/nodkey-broker.toml does not have mode = \"ask\"", nil},
+		{"a mode in another spelling", moveMode("nodkey-broker", "\"mode\" = 'ask'"), "", "DONE: this host runs sealtap 0.16.0", join(get, both("pause"), []string{move}, rest)},
+		{"moved by hand, and an instance is off", func(t *testing.T, dir string) {
+			begun("moved", "0.16.0")(t, dir)
+			moveMode("nodkey-broker", "mode = \"off\"")(t, dir)
+		}, "", "STOPPED: /etc/pullgate/nodkey-broker.toml does not have mode = \"ask\"", nil},
+		{"the host is moved, and an instance is off", func(t *testing.T, dir string) {
+			done("0.16.0")(t, dir)
+			moveMode("nodkey-broker", "mode = \"off\"")(t, dir)
+		}, "", "DONE: this host was moved before. Nothing was changed.", nil},
 		{"a config with no repo", file("etc/pullgate/nodkey-host.toml", "[other]\nurl = \"https://example.com\"\n[repo]\nbranch = \"main\"\n[more]\nurl = \"https://example.com\"\n"), "",
 			"STOPPED: cannot read url in [repo] of /etc/pullgate/nodkey-host.toml. Nothing was changed.", nil},
 		{"a paused instance", file("var/lib/pullgate/nodkey-host/paused", ""), "", "STOPPED: nodkey-host is paused. Nothing was changed.", nil},
@@ -771,6 +800,8 @@ func TestMoveHostBack(t *testing.T) {
 
 		// Before the way back begins.
 		{"all is done, and an instance is paused", paused, "", "STOPPED: this host has nodkey 0.15.1, with its recipe, but nodkey-host is paused. This run changed nothing, and nodkey runs.", nil},
+		{"an instance is off", all(moved, moveMode("nodkey-host", "mode = \"off\"")), "", "STOPPED: /etc/pullgate/nodkey-host.toml does not have mode = \"ask\", and step 3 writes this mode. This run changed nothing, and sealtap runs. Write mode = \"ask\" there now, then run the same command again. After DONE, write your own mode there again.", nil},
+		{"an instance that keeps its recipe is off", all(phase("moved", "sealtap"), link, paused, moveMode("nodkey-host", "mode = \"off\"")), "", done, slices.Concat(pause, []string{back}, end)},
 		{"the owner paused an instance", all(moved, file("var/lib/pullgate/nodkey-host/paused", "")), "", "STOPPED: nodkey-host is paused. This run changed nothing, and sealtap runs. See why with pullgate status nodkey-host, then", nil},
 		{"a broken instance", all(moved, file("var/lib/pullgate/nodkey-host/state.json", "{\n  \"broken\": {}\n}\n")), "",
 			"STOPPED: nodkey-host is broken, or an apply runs or was cut off. Nothing was changed. See why with pullgate status nodkey-host. Check the host. Then run pullgate status NAME --resume, and run the same command again.", nil},
@@ -978,6 +1009,7 @@ func TestMoveHostCheck(t *testing.T) {
 			pgWrite(t, filepath.Join(dir, "broker"), "")
 			pgWrite(t, filepath.Join(dir, "have"), "0.16.0")
 		}, "", "STOPPED: the move began, and did not come to its end: no broker runs, so every request is refused. This run changed nothing. The checks passed, so the move can go on: SCRIPT. Or undo it: SCRIPT --back", "sealtap setup move --check"},
+		{"an instance is off", "", moveMode("nodkey-host", "mode = \"off\""), "", "STOPPED: /etc/pullgate/nodkey-host.toml does not have mode = \"ask\"", ""},
 		{"nodkey is off", "", func(t *testing.T, dir string) { pgWrite(t, filepath.Join(dir, "broker"), "") }, "", "STOPPED: this host has nodkey 0.15.1, but nodkey does not run. Nothing was changed.", ""},
 		{"moved by hand, and pullgate still has the old recipe", "", func(t *testing.T, dir string) {
 			movePhase(t, dir, "moved")

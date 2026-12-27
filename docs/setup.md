@@ -5113,6 +5113,9 @@ root. It needs no tap. Before you run it:
    into their two repos until the script says `DONE`.
 4. pullgate must find `gh` without `--gh PATH`: at `/usr/bin/gh`, or as the
    copy that its own `install.sh` keeps. The first look says when it does not.
+5. Both instances must have `mode = "ask"` in `/etc/pullgate/NAME.toml`, or no
+   `mode`, which means the same: pullgate writes this mode with the new recipe.
+   If you use another mode, write it there again after `DONE`.
 
 **First look.** This gets the recipe of sealtap, looks at the host, and
 changes nothing on it:
