@@ -17,7 +17,7 @@ Older releases listed it as a normal feature.
 
 ## Updating from 0.14.0 or older: more variable names are refused
 
-**What changed (#35).** The broker and the client refuse more variable
+**What changed (#35, #371).** The broker and the client refuse more variable
 names, because a compiler, a tool of macOS or Homebrew prints their value:
 `CPATH`, `C_INCLUDE_PATH`, `CPLUS_INCLUDE_PATH`, `OBJC_INCLUDE_PATH`,
 `OBJCPLUS_INCLUDE_PATH`, `LIBRARY_PATH`, `SOURCE_DATE_EPOCH`,
