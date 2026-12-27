@@ -5111,6 +5111,8 @@ root. It needs no tap. Before you run it:
    [A playbook of your own](#a-playbook-of-your-own) first.
 3. Answer or skip the open questions of both instances, and merge nothing
    into their two repos until the script says `DONE`.
+4. pullgate must find `gh` without `--gh PATH`: at `/usr/bin/gh`, or as the
+   copy that its own `install.sh` keeps. The first look says when it does not.
 
 **First look.** This gets the recipe of sealtap, looks at the host, and
 changes nothing on it:
@@ -5162,7 +5164,9 @@ begins with `DONE` or `STOPPED`. The phone gets the message of the new
 broker that it started. No client can get a secret between the stop of the
 old broker and the start of the new one
 ([The broker host](#the-broker-host) says how long). The grants of an
-"Approve N min" tap end.
+"Approve N min" tap end. When the git host does not answer in step 3, pullgate
+waits up to 30 minutes for each instance, and asks for a deploy key that is
+there already; sealtap runs meanwhile.
 
 **If the connection dies**, nothing happens to the move: systemd runs it, not
 your shell. Log in again, and see how far it is:
@@ -5191,7 +5195,7 @@ had no problem before the move. The lines above say how to fix each one.
 | step 2, `cannot pause`, or `is broken` | what the line says; maybe pullgate is paused | do what the line says. When the move began, leave no instance resumed before the script says `DONE`: its old recipe does not know the move |
 | step 2, `the move did not begin` | nodkey, and pullgate as before | fix what it says, run the same command again |
 | step 2, `the move is not done` | maybe no broker | do what the lines above it say, run the same command again; or [go back](#going-back) |
-| step 3 | sealtap; pullgate is paused, maybe with the new recipe | fix what it says, run the same command again; or [go back](#going-back) |
+| step 3 | sealtap; pullgate is paused, maybe with the new recipe | fix what it says, or wait until GitHub or the git host answers; then run the same command again; or [go back](#going-back) |
 | any step, `the run ended in the middle` | maybe no broker | run the same command again; or [go back](#going-back) |
 
 **If the move does not begin because of an open line of the audit log**, and
@@ -5358,7 +5362,8 @@ The script gets the recipe of nodkey, with the checks of pullgate, before it
 stops anything. Then it pauses the instances, runs `sealtap setup move
 --back`, gives the instances the recipe of nodkey again, and resumes them. It
 goes on when the connection dies, and its last line begins with `DONE` or
-`STOPPED`, as with the move. After `STOPPED`, do what the line says, and run
+`STOPPED`, as with the move. It waits for the git host in step 3 as the move
+does, and nodkey runs meanwhile. After `STOPPED`, do what the line says, and run
 the same command again: it goes on. The line says which broker runs.
 
 What you must do with the two repos:

@@ -50,6 +50,7 @@ ours=$ROOT/root/sealtap-move-host.paused
 log=$ROOT/root/sealtap-move-host.log
 unit=sealtap-move-host
 docs='docs/setup.md section 13, "A broker host with pullgate"'
+gh="Fix what it says above, then run the same command again. This script gives pullgate no --gh PATH, so your own gh counts only at /usr/bin/gh."
 
 usage() {
 	cat <<EOF
@@ -259,6 +260,13 @@ must_run() {
 		stop "$2, but $1 does not run.${3:+ $3} See why with journalctl -u $1.service -b, start it with systemctl start $1.service, then run the same command again."
 }
 
+# switch ARGS...: pullgate bootstrap, which gives the instances a recipe. It
+# gets the recipe again, also when it is there.
+switch() {
+	pullgate bootstrap --add --recipe "$@" ||
+		stop "$(running), but pullgate is paused. Fix what it says above, then run the same command again: it goes on from here. When GitHub or the git host does not answer, wait, and leave pullgate paused until then."
+}
+
 # finish PROGRAM: PROGRAM is the one that has the broker now, and the
 # instances have its recipe. It resumes them, and sets note to what the
 # doctors found.
@@ -408,7 +416,7 @@ go_back() {
 		case $begun$now in "yesno broker"*) first=" To have a broker before that, run sealtap setup move --back, and leave the instances paused." ;; esac
 		old=https://github.com/code6x/nodkey/releases/download/v$last/nodkey_${last}_pullgate.tar.gz
 		if ! pullgate recipe fetch "$old" || { [ -n "$hosts" ] && ! "${recipes%/*}/nodkey/$last/host-get-recipe.sh" "$last"; }; then
-			stop "cannot get the recipe of nodkey $last, or it did not pass its checks. $same$first Fix what it says above, then run the same command again."
+			stop "cannot get the recipe of nodkey $last, or it did not pass its checks. $same$first $gh"
 		fi
 	fi
 
@@ -432,10 +440,7 @@ go_back() {
 	fi
 
 	echo "== 3. Give the instances the recipe of nodkey"
-	if [ $# -gt 0 ]; then
-		pullgate bootstrap --add --recipe "$old" --replace-config "$@" ||
-			stop "$(running), but pullgate is paused. Fix what it says above, then run the same command again."
-	fi
+	[ $# = 0 ] || switch "$old" --replace-config "$@"
 	finish nodkey
 	echo "DONE: this host is back at nodkey $last: $(running), and pullgate has its recipe.$note${hosts:+ Now $todo}"
 	exit 0
@@ -520,8 +525,17 @@ run() {
 	have=${have#sealtap }
 	[ "$(printf '%s\n' "$have" "$V" | sort -V | tail -n 1)" = "$V" ] ||
 		stop "this host has sealtap $have, and this recipe does not put the older $V in its place. $same Run the move-host.sh of the recipe of that version: pullgate recipe fetch $releases/vX.Y.Z/sealtap_X.Y.Z_pullgate.tar.gz, with its X.Y.Z."
+	if [ "$mode$phase" = checkback ]; then
+		stop "a way back to nodkey did not come to its end. This run changed nothing. Finish it with $undo. Or go to sealtap again with $command"
+	fi
+	# Step 3 gets the recipe again, so this looks if pullgate can do that. In the
+	# middle of a move there may be no broker, and that comes first.
+	case $begun$phase in
+	'' | yesmoved)
+		pullgate recipe fetch "$url" || stop "pullgate cannot get the recipe of sealtap $V again, or it did not pass its checks, and step 3 needs it. $same $gh"
+		;;
+	esac
 	if [ "$mode" = check ]; then
-		[ "$phase" != back ] || stop "a way back to nodkey did not come to its end. This run changed nothing. Finish it with $undo. Or go to sealtap again with $command"
 		check_move || stop "sealtap setup move --check refuses this host. $same Fix what it says above, then run the same command again."
 		case $begun$phase in
 		'' | yesmoved) ;;
@@ -549,8 +563,7 @@ run() {
 	fi
 
 	echo "== 3. Give the instances the recipe of sealtap"
-	pullgate bootstrap --add --recipe "$url" --replace-config "$@" ||
-		stop "$(running), but pullgate is paused. Fix what it says above, then run the same command again."
+	switch "$url" --replace-config "$@"
 	finish sealtap
 	echo "DONE: this host runs sealtap $V, and pullgate has its recipe.$note$left"
 	exit 0

@@ -521,6 +521,7 @@ func (c moveCase) test(t *testing.T, args ...string) {
 // program open that this one just wrote, and then it does not start.
 func TestMoveHost(t *testing.T) {
 	const (
+		fetch     = "pullgate recipe fetch " + moveHostURL
 		getRole   = "host-get-recipe.sh 0.16.0"
 		install   = "install.sh --version 0.16.0"
 		move      = "sealtap setup move"
@@ -538,7 +539,7 @@ func TestMoveHost(t *testing.T) {
 		}
 		return all
 	}
-	get := []string{"pullgate doctor", getRole, install}
+	get := []string{"pullgate doctor", fetch, getRole, install}
 	rest := join([]string{bootstrap}, both("resume"), []string{"sealtap doctor broker", "pullgate doctor"})
 	file := func(path, text string) func(t *testing.T, dir string) {
 		return func(t *testing.T, dir string) { pgWrite(t, filepath.Join(dir, path), text) }
@@ -590,14 +591,16 @@ func TestMoveHost(t *testing.T) {
 		{"a broken instance", file("var/lib/pullgate/nodkey-host/state.json", "{\n  \"broken\": {\n    \"sha\": \"\"\n  }\n}\n"), "", "STOPPED: nodkey-host is broken, or an apply runs or was cut off. Nothing was changed.", nil},
 		{"an apply that was cut off", file("var/lib/pullgate/nodkey-broker/state.json", "{\n  \"last_tip\": \"\",\n  \"in_progress\": {}\n}\n"), "", "STOPPED: nodkey-broker is broken, or an apply runs or was cut off. Nothing was changed.", nil},
 		{"a problem of pullgate", nil, "pullgate doctor", "STOPPED: pullgate has a problem. Nothing was changed.", get[:1]},
-		{"a role that fails its check", nil, getRole, "STOPPED: sealtap 0.16.0 is not installed; nodkey runs as before.", get[:2]},
+		{"a role that fails its check", nil, getRole, "STOPPED: sealtap 0.16.0 is not installed; nodkey runs as before.", get[:3]},
+		{"no gh, or no GitHub", nil, fetch, "STOPPED: pullgate cannot get the recipe of sealtap 0.16.0 again, or it did not pass its checks, and step 3 needs it. Nothing was changed. Fix what it says above, then run the same command again." +
+			" This script gives pullgate no --gh PATH, so your own gh counts only at /usr/bin/gh.", get[:2]},
 		{"a program that fails its check", nil, install, "STOPPED: sealtap 0.16.0 is not installed; nodkey runs as before.", get},
 		{"an apply that breaks in the last moment", file("breaks", ""), "", "STOPPED: nodkey-broker is broken, or an apply runs or was cut off, and pullgate is paused; nodkey runs as before.", join(get, both("pause"))},
 		{"a pause that fails", nil, both("pause")[1], "STOPPED: cannot pause all instances; nodkey runs as before.", join(get, both("pause"))},
 		{"a move that is refused", nil, move, "STOPPED: the move did not begin; nodkey runs as before, and pullgate too.", join(get, both("pause"), []string{move}, both("resume"))},
 		{"a move that is refused, and a resume that fails", file("no-resume", ""), move, "STOPPED: the move did not begin; nodkey runs as before, but an instance is still paused.", join(get, both("pause"), []string{move}, both("resume")[:1])},
 		{"a move that stops in the middle", file("begin", ""), move, "STOPPED: the move is not done, and pullgate is paused.", join(get, both("pause"), []string{move})},
-		{"a recipe that does not fit", nil, bootstrap, "STOPPED: sealtap runs, but pullgate is paused. Fix what it says above, then run the same command again.", join(get, both("pause"), []string{move, bootstrap})},
+		{"a recipe that does not fit", nil, bootstrap, "STOPPED: sealtap runs, but pullgate is paused. Fix what it says above, then run the same command again: it goes on from here. When GitHub or the git host does not answer, wait, and leave pullgate paused until then.", join(get, both("pause"), []string{move, bootstrap})},
 		{"a resume that fails", nil, both("resume")[0], "STOPPED: sealtap runs, and pullgate has the recipe of sealtap, but an instance is still paused.", join(get, both("pause"), []string{move, bootstrap}, both("resume")[:1])},
 		// A problem that a doctor names can be from before the move.
 		{"a problem of the broker at the end", nil, "sealtap doctor broker", "DONE: this host runs sealtap 0.16.0, and pullgate has its recipe. sealtap doctor broker names a problem above.", join(get, both("pause"), []string{move}, rest)},
@@ -613,14 +616,14 @@ func TestMoveHost(t *testing.T) {
 			file("var/lib/pullgate/nodkey-host/paused", "")(t, dir)
 		}, "pullgate doctor", "STOPPED: pullgate has a problem. This run changed nothing, but pullgate is still paused.", get[:1]},
 		{"it goes on in the move", begun("move", "0.16.0"), "", "DONE: this host runs sealtap 0.16.0", join(both("pause"), []string{move}, rest)},
-		{"it goes on after the move", begun("moved", "0.16.0"), "", "DONE: this host runs sealtap 0.16.0", join(both("pause"), []string{move}, rest)},
+		{"it goes on after the move", begun("moved", "0.16.0"), "", "DONE: this host runs sealtap 0.16.0", join(get[1:2], both("pause"), []string{move}, rest)},
 		{"it goes on in a move that began when nodkey was off", func(t *testing.T, dir string) {
 			begun("move", "0.16.0")(t, dir)
 			file("var/lib/sealtap-move/state.json", "{\n \"phase\": \"move\",\n \"from\": \"0.15.1\"\n}\n")(t, dir)
 		}, "", "STOPPED: pullgate has the recipe of sealtap, and is paused, but sealtap does not run. See why with journalctl -u sealtap.service -b, start it with systemctl start sealtap.service, then run the same command again.",
 			join(both("pause"), []string{move, bootstrap})},
-		{"it goes on with a newer version", begun("move", "0.15.99"), "", "DONE: this host runs sealtap 0.16.0", join(get[1:], both("pause"), []string{move}, rest)},
-		{"it goes on, and the download fails", begun("move", "0.15.99"), getRole, "STOPPED: sealtap 0.16.0 is not installed; the move began, so maybe no broker runs: go on with sealtap setup move", get[1:2]},
+		{"it goes on with a newer version", begun("move", "0.15.99"), "", "DONE: this host runs sealtap 0.16.0", join(get[2:], both("pause"), []string{move}, rest)},
+		{"it goes on, and the download fails", begun("move", "0.15.99"), getRole, "STOPPED: sealtap 0.16.0 is not installed; the move began, so maybe no broker runs: go on with sealtap setup move", get[2:3]},
 		{"it goes on, and the pause fails", begun("other", "0.16.0"), both("pause")[0], "STOPPED: cannot pause all instances; the move began, so maybe no broker runs", both("pause")[:1]},
 		{"it goes on in the way back", begun("back", "0.16.0"), move, "STOPPED: the move is not done, and pullgate is paused.", join(both("pause"), []string{move})},
 		{"it goes on, and an instance is broken", func(t *testing.T, dir string) {
@@ -643,14 +646,14 @@ func TestMoveHost(t *testing.T) {
 		{"only one instance has the new recipe", func(t *testing.T, dir string) {
 			done("0.16.0")(t, dir)
 			file("etc/pullgate/nodkey-host.recipe", "repo = \"code6x/nodkey\"\ninstance = \"nodkey-host\"\n")(t, dir)
-		}, "", "DONE: this host runs sealtap 0.16.0", join(both("pause"), []string{move}, rest)},
+		}, "", "DONE: this host runs sealtap 0.16.0", join(get[1:2], both("pause"), []string{move}, rest)},
 		// pullgate bootstrap wrote the configs, and failed after that.
 		{"it goes on when an earlier run left both instances paused", func(t *testing.T, dir string) {
 			done("0.16.0")(t, dir)
 			file("root/sealtap-move-host.paused", "")(t, dir)
 			file("var/lib/pullgate/nodkey-host/paused", "")(t, dir)
 			file("var/lib/pullgate/nodkey-broker/paused", "")(t, dir)
-		}, "", "DONE: this host runs sealtap 0.16.0", join(both("pause"), []string{move}, rest)},
+		}, "", "DONE: this host runs sealtap 0.16.0", join(get[1:2], both("pause"), []string{move}, rest)},
 		{"the host is moved, and the state of the move was removed", func(t *testing.T, dir string) {
 			done("0.16.0")(t, dir)
 			if err := os.RemoveAll(filepath.Join(dir, "var/lib/sealtap-move")); err != nil {
@@ -777,7 +780,7 @@ func TestMoveHostBack(t *testing.T) {
 			"STOPPED: nodkey-host is broken, or an apply runs or was cut off. Nothing was changed. See why with pullgate status nodkey-host. Check the host. Then run pullgate status NAME --resume && pullgate status NAME --pause, and", nil},
 		{"back by hand, and an instance is broken", all(undone, paused, file("var/lib/pullgate/nodkey-host/state.json", "{\n  \"broken\": {}\n}\n")), "",
 			"STOPPED: nodkey-host is broken, or an apply runs or was cut off. Nothing was changed. See why with pullgate status nodkey-host. Check the host. Then run pullgate status NAME --resume && pullgate status NAME --pause, and", nil},
-		{"no recipe of nodkey", moved, fetch, "STOPPED: cannot get the recipe of nodkey 0.15.1, or it did not pass its checks. This run changed nothing, and sealtap runs.", get[:1]},
+		{"no recipe of nodkey", moved, fetch, "STOPPED: cannot get the recipe of nodkey 0.15.1, or it did not pass its checks. This run changed nothing, and sealtap runs. Fix what it says above, then run the same command again. This script gives pullgate no --gh PATH, so your own gh counts only at /usr/bin/gh.", get[:1]},
 		{"no role of nodkey", moved, role, "STOPPED: cannot get the recipe of nodkey 0.15.1, or it did not pass its checks. This run changed nothing, and sealtap runs.", get},
 		{"no recipe of nodkey in the middle", all(moved, phase("back", ""), ours), fetch, "STOPPED: cannot get the recipe of nodkey 0.15.1, or it did not pass its checks. This run changed nothing, and no broker runs, so every request is refused. To have a broker before that, run sealtap setup move --back, and leave the instances paused. Fix what it says above, then", get[:1]},
 		{"no recipe of nodkey, back at nodkey", all(undone, ours), fetch, "STOPPED: cannot get the recipe of nodkey 0.15.1, or it did not pass its checks. This run changed nothing, and nodkey runs. Fix what it says above, then run", get[:1]},
@@ -791,7 +794,7 @@ func TestMoveHostBack(t *testing.T) {
 		// After that, pullgate stays paused.
 		{"it is refused at the second run", all(moved, ours), back, "STOPPED: the way back is not done: sealtap runs, and pullgate is paused.", slices.Concat(get, pause, []string{back})},
 		{"it stops in the middle", all(moved, file("begin", "")), back, "STOPPED: the way back is not done: no broker runs, so every request is refused, and pullgate is paused. Do what it says above, then run the same command again.", slices.Concat(get, pause, []string{back})},
-		{"a recipe that does not fit", moved, boot + broker + host, "STOPPED: nodkey runs, but pullgate is paused. Fix what it says above, then run the same command again.", slices.Concat(get, pause, []string{back, boot + broker + host})},
+		{"a recipe that does not fit", moved, boot + broker + host, "STOPPED: nodkey runs, but pullgate is paused. Fix what it says above, then run the same command again: it goes on from here. When GitHub or the git host does not answer, wait, and leave pullgate paused until then.", slices.Concat(get, pause, []string{back, boot + broker + host})},
 		{"a recipe that does not fit, because the broker is off", all(undone, paused, file("broker", "")), boot + broker + host, "STOPPED: no broker runs, so every request is refused, but pullgate is paused.", slices.Concat(get, pause, []string{boot + broker + host})},
 		{"a resume that fails", moved, resume[0], "STOPPED: nodkey runs, and pullgate has the recipe of nodkey, but an instance is still paused.", slices.Concat(get, pause, []string{back, boot + broker + host}, resume[:1])},
 	} {
@@ -941,7 +944,8 @@ func TestMoveHostCheck(t *testing.T) {
 	end := func(n string) string {
 		return "Nothing was changed. The move does not start before the " + n + " refused thing(s) above are fixed.\n"
 	}
-	get := "pullgate doctor\nhost-get-recipe.sh 0.16.0\ninstall.sh --version 0.16.0 --bin-dir\nsealtap setup move --check"
+	const fetch = "pullgate recipe fetch " + moveHostURL
+	get := "pullgate doctor\n" + fetch + "\nhost-get-recipe.sh 0.16.0\ninstall.sh --version 0.16.0 --bin-dir\nsealtap setup move --check"
 	for _, c := range []struct {
 		name string
 		says string // what sealtap setup move --check says, with exit code 1
@@ -951,7 +955,7 @@ func TestMoveHostCheck(t *testing.T) {
 		run  string
 	}{
 		{"all is well", "", nil, "", "READY: the checks passed. Nothing was changed. To move this host, run: SCRIPT", get},
-		{"sealtap is installed", "", func(t *testing.T, dir string) { pgWrite(t, filepath.Join(dir, "have"), "0.16.0") }, "", "READY: ", "pullgate doctor\nsealtap setup move --check"},
+		{"sealtap is installed", "", func(t *testing.T, dir string) { pgWrite(t, filepath.Join(dir, "have"), "0.16.0") }, "", "READY: ", "pullgate doctor\n" + fetch + "\nsealtap setup move --check"},
 		{"only what the script does itself", "This host has nodkey.\n" + missing + paused + end("2"), nil, "", "READY: ", get},
 		{"another refusal", "This host has nodkey.\n" + missing + paused + other + end("3"), nil, "", "STOPPED: sealtap setup move --check refuses this host. Nothing was changed.", get},
 		{"an instance that the script does not know", strings.ReplaceAll(paused, "nodkey-broker", "web") + end("1"), nil, "", "STOPPED: sealtap setup move --check refuses this host.", get},
@@ -968,7 +972,7 @@ func TestMoveHostCheck(t *testing.T) {
 				movePhase(t, dir, "move")
 				pgWrite(t, filepath.Join(dir, "broker"), "")
 				pgWrite(t, filepath.Join(dir, "have"), "0.15.99")
-			}, "", "STOPPED: the move began, and did not come to its end: no broker runs", strings.TrimPrefix(get, "pullgate doctor\n")},
+			}, "", "STOPPED: the move began, and did not come to its end: no broker runs", strings.TrimPrefix(get, "pullgate doctor\n"+fetch+"\n")},
 		{"a move that stopped", "", func(t *testing.T, dir string) {
 			movePhase(t, dir, "move")
 			pgWrite(t, filepath.Join(dir, "broker"), "")
@@ -979,13 +983,14 @@ func TestMoveHostCheck(t *testing.T) {
 			movePhase(t, dir, "moved")
 			pgWrite(t, filepath.Join(dir, "broker"), "sealtap")
 			pgWrite(t, filepath.Join(dir, "have"), "0.16.0")
-		}, "", "READY: ", "sealtap setup move --check"},
+		}, "", "READY: ", fetch + "\nsealtap setup move --check"},
 		{"moved by hand, and sealtap is off", "", func(t *testing.T, dir string) {
 			movePhase(t, dir, "moved")
 			pgWrite(t, filepath.Join(dir, "broker"), "")
 			pgWrite(t, filepath.Join(dir, "have"), "0.16.0")
 		}, "", "STOPPED: this host is moved, but sealtap does not run. Nothing was changed.", ""},
-		{"a role that fails its check", "", nil, "host-get-recipe.sh 0.16.0", "STOPPED: cannot get sealtap 0.16.0, or it did not pass its checks. Nothing was changed.", "pullgate doctor\nhost-get-recipe.sh 0.16.0"},
+		{"a role that fails its check", "", nil, "host-get-recipe.sh 0.16.0", "STOPPED: cannot get sealtap 0.16.0, or it did not pass its checks. Nothing was changed.", strings.Join(strings.Split(get, "\n")[:3], "\n")},
+		{"no gh, or no GitHub", "", nil, fetch, "STOPPED: pullgate cannot get the recipe of sealtap 0.16.0 again, or it did not pass its checks, and step 3 needs it. Nothing was changed.", "pullgate doctor\n" + fetch},
 		{"a program that fails its check", "", nil, "install.sh --version 0.16.0 --bin-dir", "STOPPED: cannot get sealtap 0.16.0, or it did not pass its checks.", strings.TrimSuffix(get, "\nsealtap setup move --check")},
 		{"a problem of pullgate", "", nil, "pullgate doctor", "STOPPED: pullgate has a problem. Nothing was changed.", "pullgate doctor"},
 		{"a paused instance", "", func(t *testing.T, dir string) {

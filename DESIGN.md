@@ -6530,6 +6530,10 @@ can run again.
   before the script is on the host. The script runs only in that folder, and
   only when each file there still has the SHA-256 of pullgate's record. Its
   version is the one of the folder.
+- `pullgate bootstrap` gets the recipe again. So the first step, and `--check`,
+  run `pullgate recipe fetch` too: a missing `gh` stops the script before the
+  move, and not after it. In the middle of a move it leaves this out, because
+  the broker comes first.
 - It finds the instances by the records of pullgate, `/etc/pullgate/NAME.recipe`,
   which say the project and the kind. It stops when it finds none, two of
   one kind, an instance that names nodkey but has no record, or one that a
