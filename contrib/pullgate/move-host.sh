@@ -480,6 +480,7 @@ run() {
 	[ ! -e "$mark" ] || begun=yes phase=$(mark_value phase)
 	if [ "$phase" = moved ]; then
 		now="this host is moved"
+		[ ! -e "$ours" ] || same="This run changed nothing: this host is moved, but pullgate is still paused."
 	elif [ -n "$begun" ]; then
 		now="the move began, so maybe no broker runs: go on with sealtap setup move, or undo it with $undo"
 		same="This run changed nothing, but $now."
@@ -560,7 +561,11 @@ run() {
 	# middle of a move there may be no broker, and that comes first.
 	case $begun$phase in
 	'' | yesmoved)
-		pullgate recipe fetch "$url" || stop "pullgate cannot get the recipe of sealtap $V again, or it did not pass its checks, and step 3 needs it. $same $gh"
+		if ! said=$(pullgate recipe fetch "$url" 2>&1); then
+			printf '%s\n' "$said"
+			stop "pullgate cannot get the recipe of sealtap $V again, or it did not pass its checks, and step 3 needs it. $same $gh"
+		fi
+		echo "pullgate can get this recipe again, as step 3 needs it."
 		;;
 	esac
 	if [ "$mode" = check ]; then

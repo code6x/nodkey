@@ -693,6 +693,10 @@ func TestMoveHost(t *testing.T) {
 			done("0.16.0")(t, dir)
 			file("etc/pullgate/nodkey-host.recipe", "repo = \"code6x/nodkey\"\ninstance = \"nodkey-host\"\n")(t, dir)
 		}, "", "DONE: this host runs sealtap 0.16.0", join(get[1:2], both("pause"), []string{move}, rest)},
+		{"GitHub goes away after the move", func(t *testing.T, dir string) {
+			begun("moved", "0.16.0")(t, dir)
+			file("root/sealtap-move-host.paused", "")(t, dir)
+		}, fetch, "STOPPED: pullgate cannot get the recipe of sealtap 0.16.0 again, or it did not pass its checks, and step 3 needs it. This run changed nothing: this host is moved, but pullgate is still paused. Fix what it says above, then run", get[1:2]},
 		// pullgate bootstrap wrote the configs, and failed after that.
 		{"it goes on when an earlier run left both instances paused", func(t *testing.T, dir string) {
 			done("0.16.0")(t, dir)
