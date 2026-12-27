@@ -61,7 +61,8 @@ they win. A command of `sealtap run` that itself reads `$SEALTAP_CONFIG` or
 `$SEALTAP_REASON`: they are not there, so it must read the old names too.
 Each host: `nodkey update` cannot install sealtap, and a broker of nodkey
 no longer says that a newer release is out: it asks for the release at the old
-address on GitHub, and follows no redirect. A play with the Ansible
+address on GitHub, and follows no redirect. A broker of 0.15.1 says so in one
+notice at each start; an older one says nothing. A play with the Ansible
 role, and a host with the pullgate recipe: the role and the recipe of sealtap
 stop on a host with nodkey, and change nothing, until the host is moved.
 
