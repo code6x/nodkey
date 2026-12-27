@@ -26,9 +26,8 @@ func makeDumpable(*testing.T) {}
 // memFDs counts no files: macOS has no private files in memory.
 func memFDs(string) int { return 0 }
 
-// TestRunTurnsOffCoreDumps: nodkey run turns off its core dumps and denies
-// a debugger before it starts the command, also when the caller allows core
-// dumps. The command inherits the limit of 0, and still runs.
+// TestRunTurnsOffCoreDumps: nodkey run turns off its core dumps before it
+// starts the command, also when the caller allows them. The command inherits the limit of 0, and still runs.
 func TestRunTurnsOffCoreDumps(t *testing.T) {
 	t.Parallel()
 	tb := newTestBroker(t)

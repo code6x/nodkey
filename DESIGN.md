@@ -7715,8 +7715,8 @@ off.
 
 Issue #35. `run`, `keygen`, `pair`, `ssh-grant`, `preapprove`,
 `agent-browser-plugin`, `doctor` and `version` are built, but no release has
-files for macOS yet. `ssh-agent` is not built yet: it refuses every
-connection. Nobody has tried any of it on a real Mac: it is tested only in CI.
+files for macOS yet. `ssh-agent` is not built yet: it does not start.
+Nobody has tried any of it on a real Mac: it is tested only in CI.
 
 Many people run their agent on a Mac. So the client runs there too: `nodkey
 run`, `ssh-agent`, `ssh-grant`, `preapprove`, `agent-browser-plugin`,
@@ -7815,7 +7815,7 @@ client. No way here gets a value without an approval.
   both systems.
 - The key and the config must not be in a folder that iCloud Drive copies,
   such as `~/Documents` or `~/Desktop` when it is on. nodkey cannot see
-  that, so docs/setup.md says it.
+  that. docs/setup.md gets this warning with the install steps for a Mac.
 - The default socket of `nodkey ssh-agent` is `~/.nodkey/agent.sock`: macOS
   has no `XDG_RUNTIME_DIR`. When that variable is set, it counts, as on
   Linux. nodkey makes the directory with mode `0700`. The rules of the

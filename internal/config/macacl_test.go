@@ -105,6 +105,15 @@ func FuzzCheckMacACL(f *testing.F) {
 	f.Add(macAnswer())
 	f.Add([]byte{})
 	f.Fuzz(func(t *testing.T, buf []byte) {
-		_ = checkMacACL(buf)
+		if checkMacACL(buf) != nil || binary.NativeEndian.Uint32(buf[4:])&macSecurityAttr == 0 {
+			return
+		}
+		// An ACL that passes: each of its entries is a deny entry.
+		first := macRefOffset + int(binary.NativeEndian.Uint32(buf[macRefOffset:])) + macFilesecHeader
+		for e := first; e < int(binary.NativeEndian.Uint32(buf)); e += macEntrySize {
+			if kind := binary.NativeEndian.Uint32(buf[e+16:]) & 0xf; kind != 2 {
+				t.Errorf("an entry of the kind %d passed", kind)
+			}
+		}
 	})
 }
