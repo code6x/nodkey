@@ -5279,8 +5279,8 @@ by hand: [contrib/ansible/README.md](../contrib/ansible/README.md#from-the-role-
 
 #### Going back
 
-On an agent machine and on the broker host, also in the middle of a move, run
-this as root:
+On an agent machine and on a broker host without pullgate, also in the middle
+of a move, run this as root:
 
 ```sh
 sealtap setup move --back
@@ -5344,40 +5344,47 @@ systemctl --user enable --now nodkey-ssh-agent
 nodkey reads only `~/.config/nodkey`. If you renamed this folder to
 `~/.config/sealtap`, rename it back, with the paths in the files.
 
-**On a broker host with pullgate**, pullgate must go back too. See the line
-`recipe:` of `pullgate status NAME`. In the middle of the move, both instances
-still have the recipe of `code6x/nodkey`, and are paused. Then this is all:
+**On a broker host with pullgate**, pullgate must go back too. Run this command
+as root, and not the first one of this part. It works after `DONE`, in the
+middle of a move, and after a way back that stopped:
 
 ```sh
-sealtap setup move --back
-rm -f /root/sealtap-move-host.paused
-pullgate status nodkey-broker --resume
-pullgate status nodkey-host --resume
+/usr/local/lib/pullgate/recipes/code6x/sealtap/0.16.0/move-host.sh --back
 ```
 
-After `DONE`, and maybe after a stop in step 3, an instance has the recipe of
-`code6x/sealtap`. Write the URLs of your two repos into this, and run it as
-root:
+If you gave the move the names of the instances by hand, give them here too.
+The script gets the recipe of nodkey, with the checks of pullgate, before it
+stops anything. Then it pauses the instances, runs `sealtap setup move
+--back`, gives the instances the recipe of nodkey again, and resumes them. It
+goes on when the connection dies, and its last line begins with `DONE` or
+`STOPPED`, as with the move. After `STOPPED`, do what the line says, and run
+the same command again: it goes on. The line says which broker runs.
+
+What you must do with the two repos:
+
+- **`broker.toml`** needs no change when it still has the old paths. If you
+  changed one to `/etc/sealtap` or `/var/lib/sealtap`, the script names the
+  line, and stops before it stops sealtap. Put the old path back with a commit
+  and a tap, and run the script again. For `known_hosts` and `audit_log`,
+  change the live file and the repo in the same way.
+- **`host.yml`** must have `nodkey_version: "0.15.1"` again, and the old names
+  of the keys, if you changed them. Do that after `DONE`, in the next commit.
+  The instance does not ask again for a commit that is applied. It may ask
+  for one that is not applied yet and still has 0.16.0: skip it. An Apply
+  would fail, because nodkey has no such version.
+
+**When the script cannot get the recipe of nodkey**, such as when GitHub does
+not answer, and you cannot wait, bring back the broker by hand:
 
 ```sh
 pullgate status nodkey-broker --pause
 pullgate status nodkey-host --pause
 sealtap setup move --back
-pullgate bootstrap --add --replace-config \
-  --recipe https://github.com/code6x/nodkey/releases/download/v0.15.1/nodkey_0.15.1_pullgate.tar.gz \
-  --instance nodkey-broker --repo CONFIG_REPO \
-  --instance nodkey-host --repo HOST_REPO
-rm -f /root/sealtap-move-host.paused
-pullgate status nodkey-broker --resume
-pullgate status nodkey-host --resume
 ```
 
-Go on with the next command only when the one before it said no error. If a
-repo is not on github.com, add `--known-hosts FILE` after its URL, with the
-file that `known_hosts` names in `/etc/pullgate/NAME.toml`. If
-`host.yml` has `nodkey_version: "0.16.0"` already, the next commit must set
-`"0.15.1"` again, and the old names of the keys, if you changed them. The
-instance does not ask again for a commit that is applied.
+Leave the instances paused, and run the script with `--back` later. It does
+the rest. Do the same when you had to start the broker of nodkey yourself, as
+above.
 
 When you are sure that you will not go back, you may remove
 `/var/lib/sealtap-move`, with the old program and the old unit in it. Leave

@@ -128,8 +128,8 @@ if [ "$old" = move ]; then
 		cmp -s - "$work/look.sh" || fail "the first commands of docs/setup.md are not the ones for sealtap $v: give the version that they have"
 	grep -qxF "$script" docs/setup.md || fail "docs/setup.md does not have the line $script"
 	echo "$script" >"$work/move-now.sh"
-	fence 'pullgate bootstrap --add --replace-config' >"$work/back" || fail "docs/setup.md does not have one block for the way back with pullgate"
-	sed -e 's|CONFIG_REPO|/srv/git/config.git|' -e 's|HOST_REPO|/srv/git/host-data.git|' "$work/back" >"$work/back.sh"
+	grep -qxF "$script --back" docs/setup.md || fail "docs/setup.md does not have the line $script --back"
+	echo "$script --back" >"$work/back-now.sh"
 	mkdir "$work/old"
 	for f in SHA256SUMS "nodkey_${move_old}_linux_amd64.tar.gz" "nodkey_${move_old}_ansible.tar.gz" "nodkey_${move_old}_pullgate.tar.gz"; do
 		curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$work/old/$f" "https://github.com/code6x/nodkey/releases/download/v$move_old/$f"
@@ -193,7 +193,7 @@ if [ "$old" = move ]; then
 	docker cp -q "$dist" "$ct:/opt/new/dist"
 	docker cp -q "$work/last" "$ct:/opt/new/last"
 	for f in contrib/pullgate/test/move.sh contrib/pullgate/test/fake-gh.sh contrib/pullgate/test/fake-gh-setup.sh \
-		contrib/ansible/test/local-github.sh contrib/ansible/test/test-cert.sh install.sh "$work/look.sh" "$work/move-now.sh" "$work/back.sh"; do
+		contrib/ansible/test/local-github.sh contrib/ansible/test/test-cert.sh install.sh "$work/look.sh" "$work/move-now.sh" "$work/back-now.sh"; do
 		docker cp -q "$f" "$ct:/opt/new/${f##*/}"
 	done
 	docker cp -q "$work/pullgate" "$ct:/usr/local/bin/pullgate"

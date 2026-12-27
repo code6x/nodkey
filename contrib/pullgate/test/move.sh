@@ -14,8 +14,7 @@
 #
 #   /opt/new/dist       the files of the test build of sealtap NEW
 #   /opt/new/last       the files of a build of nodkey LAST (0.15.1)
-#   /opt/new/look.sh, move-now.sh   the commands of docs/setup.md, with no change
-#   /opt/new/back.sh    the commands of "Going back" there, with the two URLs
+#   /opt/new/look.sh, move-now.sh, back-now.sh   the commands of docs/setup.md
 #   /opt/new/*          this script and helpers
 #   /opt/test/*         what inside.sh of nodkey OLD had
 #
@@ -28,8 +27,12 @@
 #   - --check says READY, and no file on the host is another one after it;
 #   - move-host.sh runs, and its connection dies in the middle: DONE;
 #   - a commit of each repo is asked, tapped and applied;
-#   - the way back, and a commit of each repo again;
-#   - move-host.sh once more, killed in the middle, and run again: DONE.
+#   - move-host.sh --back, killed in each of its steps, and run again: DONE,
+#     and a commit of each repo again;
+#   - the way back from the middle of the move;
+#   - move-host.sh once more, killed in the middle, and run again: DONE;
+#   - the way back when host.yml has the new key names. It does not begin when
+#     broker.toml has a new path.
 #
 # What is not real here: Telegram, and the attestations. A fake gh passes the
 # recipes. The real gh refuses the role and the program of sealtap first, and
@@ -390,20 +393,76 @@ if [ -e /var/lib/nodkey-ansible ] || ! journalctl --no-pager | grep -E 'localhos
 fi
 [ "$(broker_pid sealtap)" = "$before" ] || fail "the first host commit after the move restarted the broker"
 
-# --- The way back.
-bash -e "$t/back.sh" >/srv/work/back 2>&1 </dev/null || {
-	cat /srv/work/back
-	fail "the way back failed"
+# --- The way back, after a host commit with the new version, and killed in each
+# of its steps, as when the machine stops. A person runs it again each time.
+# soon COMMAND...: waits for it, and looks often.
+soon() {
+	n=6000
+	until "$@" >/dev/null 2>&1; do
+		n=$((n - 1))
+		[ "$n" -gt 0 ] || return 1
+		sleep 0.05
+	done
 }
-wait_for 30 broker_runs nodkey || fail "the broker of nodkey does not run after the way back"
-[ "$(nodkey version --offline)" = "nodkey $last" ] || fail "the way back did not bring nodkey $last"
-for i in nodkey-broker nodkey-host; do
-	paused "$i" && fail "$i is paused after the way back"
-	grep -q "/usr/local/lib/pullgate/recipes/code6x/nodkey/$last/" "/etc/pullgate/$i.toml" || fail "$i does not run the recipe of nodkey $last"
-done
+# killed FILE STEP [COMMAND...]: runs the command of the docs in FILE, and kills
+# every process of the script in STEP, when COMMAND is true.
+killed() {
+	rm -f "$log"
+	bash "$t/$1" >/srv/work/seen 2>&1 </dev/null &
+	shell=$!
+	what="a kill of $1 in step $2"
+	soon grep -q "^== $2" "$log" || fail "$what: it did not come to this step"
+	next=$(($2 + 1))
+	shift 2
+	[ $# = 0 ] || soon "$@" || fail "$what: it did not come to: $*"
+	systemctl kill --signal=KILL sealtap-move-host.service
+	wait "$shell" && fail "$what: the person sees no fault"
+	# Not later: the next run must also work when systemd still has the old unit.
+	soon idle || fail "$what: the script still runs"
+	grep -q "^DONE\|^== $next" "$log" && fail "$what: the kill came too late"
+	tail -n 1 /srv/work/seen | grep -q '^STOPPED: the run ended in the middle' || fail "$what: the person sees: $(tail -n 3 /srv/work/seen)"
+}
+phase() { grep -q "^ *\"phase\": \"$1\"" /var/lib/sealtap-move/state.json; }
+# came_back WHAT: the last run of the way back came to its end.
+came_back() {
+	tail -n 1 /srv/work/seen | grep -q "^DONE: this host is back at nodkey $last: nodkey runs, and pullgate has its recipe\..* Now host.yml must have nodkey_version: \"$last\"" || {
+		cat /srv/work/seen
+		fail "$1: the way back did not end with DONE"
+	}
+	wait_for 30 broker_runs nodkey || fail "$1: the broker of nodkey does not run"
+	[ "$(nodkey version --offline)" = "nodkey $last" ] || fail "$1: it did not bring nodkey $last"
+	[ ! -e /root/sealtap-move-host.paused ] || fail "$1: the mark of the script is still there"
+	[ ! -e /var/lib/sealtap-move ] || fail "$1: the state of the move is still there"
+	for i in nodkey-broker nodkey-host; do
+		paused "$i" && fail "$1: $i is paused"
+		grep -q "/usr/local/lib/pullgate/recipes/code6x/nodkey/$last/" "/etc/pullgate/$i.toml" || fail "$1: $i does not run the recipe of nodkey $last"
+		grep -q 'code6x/sealtap' "/etc/pullgate/$i.toml" "/etc/pullgate/$i.recipe" && fail "$1: $i still names the recipe of sealtap"
+	done
+	pullgate doctor >/srv/work/doctor 2>&1 || {
+		cat /srv/work/doctor
+		fail "$1: pullgate doctor found a problem"
+	}
+	ok "$1: nodkey $last runs, and both instances have its recipe"
+}
+before=$(broker_pid sealtap)
+killed back-now.sh 1
+[ "$(broker_pid sealtap)" = "$before" ] || fail "the way back stopped sealtap in step 1"
+none_paused || fail "the way back paused an instance in step 1"
+killed back-now.sh 2 phase back
+none_paused && fail "no instance is paused after a kill in step 2 of the way back"
+person "$recipe/move-host.sh" --check
+tail -n 1 /srv/work/seen | grep -q "^STOPPED: a way back to nodkey did not come to its end. This run changed nothing. Finish it with $recipe/move-host.sh --back." ||
+	fail "--check in the way back: $(cat /srv/work/seen)"
+killed back-now.sh 3
+none_paused && fail "no instance is paused after a kill in step 3 of the way back"
+broker_runs nodkey || fail "the broker of nodkey does not run in step 3 of the way back"
+person bash "$t/back-now.sh"
+cat /srv/work/seen
+came_back "the way back, killed in each step"
 grep -q '^# A note after the move' /etc/nodkey/broker.toml || fail "the way back lost the config commit"
-pullgate doctor || fail "pullgate doctor found a problem after the way back"
-ok "the way back: nodkey $last runs, and both instances have its recipe"
+person bash "$t/back-now.sh"
+tail -n 1 /srv/work/seen | grep -q "^DONE: this host has nodkey $last and its recipe, and no move to undo. This run changed nothing, and nodkey runs." ||
+	fail "it does something on a host that is back: $(cat /srv/work/seen)"
 printf '\n# A note after the way back.\n' >>/srv/src/config/broker.toml
 commit config "a note after the way back"
 apply_tip nodkey-broker config "a config commit after the way back"
@@ -412,28 +471,25 @@ commit host-data "nodkey $last again"
 apply_tip nodkey-host host-data "the host commit with nodkey $last after the way back"
 playbook_same || fail "the playbook changed something after the way back"
 
-# --- Once more, and every process of the script is killed in the middle, as
-# when the machine stops: first in the move, then with the new recipe. A
-# person runs it again each time.
+# --- Once more, and killed in the move. From there, first back: the instances
+# never had the new recipe.
+fake_gh on
+sum=$(sha256sum /etc/pullgate/*.toml /etc/pullgate/*.recipe)
+killed move-now.sh 2 phase move
+none_paused && fail "no instance is paused after a kill in the move"
+person bash "$t/back-now.sh"
+came_back "the way back from the middle of the move"
+[ "$(sha256sum /etc/pullgate/*.toml /etc/pullgate/*.recipe)" = "$sum" ] || fail "the way back from the middle of the move changed the config of pullgate"
+
+# Then to sealtap, and killed in the move, and again with the new recipe.
 # The first run finds what a stop just before the move leaves: both
 # instances paused, with the mark of the script.
-[ ! -e /root/sealtap-move-host.paused ] || fail "the mark of the script is still there after the way back"
 touch /root/sealtap-move-host.paused
-fake_gh on
 for i in nodkey-broker nodkey-host; do pullgate status "$i" --pause >/dev/null; done
-for step in 2 3; do
-	rm -f "$log"
-	bash "$t/move-now.sh" >/srv/work/seen 2>&1 </dev/null &
-	shell=$!
-	wait_for 300 grep -q "^== $step" "$log" || fail "the script did not come to step $step"
-	[ "$step" = 3 ] || wait_for 60 test -e /var/lib/sealtap-move/state.json || fail "the move did not begin"
-	systemctl kill --signal=KILL sealtap-move-host.service
-	wait "$shell" && fail "the person sees no fault after a kill in step $step"
-	wait_for 20 idle || fail "the script still runs"
-	grep -q '^DONE' "$log" && fail "the script was done before the kill in step $step"
-	tail -n 1 /srv/work/seen | grep -q '^STOPPED: the run ended in the middle' || fail "after a kill, the person sees: $(tail -n 3 /srv/work/seen)"
-	none_paused && fail "no instance is paused after a kill in step $step"
-done
+killed move-now.sh 2 test -e /var/lib/sealtap-move/state.json
+none_paused && fail "no instance is paused after a kill in the move"
+killed move-now.sh 3
+none_paused && fail "no instance is paused after a kill in the switch of the recipe"
 person bash "$t/move-now.sh"
 grep -q "^DONE: this host runs sealtap $new" /srv/work/seen || {
 	cat /srv/work/seen
@@ -446,3 +502,28 @@ sed -i -e "s/^nodkey_version: .*/sealtap_version: \"$new\"/" -e 's/^nodkey_/seal
 commit host-data "sealtap $new, with the new key names"
 apply_tip nodkey-host host-data "the host commit with the new key names"
 playbook_same || fail "the playbook changed something with the new key names"
+
+# --- Back from there too. First with a new path in broker.toml, which nodkey
+# would not find: nothing begins.
+before=$(broker_pid sealtap)
+sed -i 's|^known_hosts = "/etc/nodkey/|known_hosts = "/etc/sealtap/|' /etc/sealtap/broker.toml
+person bash "$t/back-now.sh"
+grep -q 'the config names /etc/sealtap or /var/lib/sealtap, in line [0-9]*, and nodkey would not find them' /srv/work/seen ||
+	fail "it does not name the line of broker.toml: $(cat /srv/work/seen)"
+tail -n 1 /srv/work/seen | grep -q '^STOPPED: the way back did not begin: sealtap runs, as before, and pullgate too.' || fail "a new path in broker.toml: $(cat /srv/work/seen)"
+[ "$(broker_pid sealtap)" = "$before" ] || fail "a way back that is refused stopped sealtap"
+moved
+ok "it stops, and changes nothing, with a path in broker.toml that nodkey does not have"
+sed -i 's|^known_hosts = "/etc/sealtap/|known_hosts = "/etc/nodkey/|' /etc/sealtap/broker.toml
+# The connection dies.
+rm -f "$log"
+setsid bash "$t/back-now.sh" >/srv/work/seen 2>&1 </dev/null &
+shell=$!
+soon grep -q '^== 1' "$log" || fail "the way back did not start"
+kill -KILL "-$shell"
+person bash "$t/back-now.sh"
+came_back "the way back with the new key names in host.yml, after the connection died"
+sed -i -e "s/^sealtap_version: .*/nodkey_version: \"$last\"/" -e 's/^sealtap_/nodkey_/' /srv/src/host-data/host.yml
+commit host-data "nodkey $last, with the old key names"
+apply_tip nodkey-host host-data "the host commit with the old key names after the way back"
+playbook_same || fail "the playbook changed something with the old key names"
