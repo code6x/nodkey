@@ -290,7 +290,7 @@ var (
 )
 
 // homebrewSecret matches the HOMEBREW_ names that pass: Homebrew has settings
-// for secrets, such as HOMEBREW_GITHUB_API_TOKEN, and does not print a
+// for secrets, such as HOMEBREW_GITHUB_API_TOKEN, and hides the value of a
 // setting whose name has one of these words.
 var homebrewSecret = regexp.MustCompile(`^HOMEBREW_.*(AUTH|COOKIE|KEY|PASSPHRASE|PASSWORD|TOKEN)`)
 

@@ -460,7 +460,7 @@ value: a program that does nothing with a value can run or print a file.
 | `DEVELOPER_DIR`, `SDKROOT` | On macOS, `git`, `make`, `clang`, `swift` and `python3` in `/usr/bin` only start the real tool of Xcode. They print a value that is not the directory of Xcode, or not an SDK. `xcode-select -p` prints `DEVELOPER_DIR`. Checked on macOS 26 on 2026-12-27. |
 | `MACOSX_DEPLOYMENT_TARGET`, `IPHONEOS_DEPLOYMENT_TARGET`, `TVOS_DEPLOYMENT_TARGET`, `WATCHOS_DEPLOYMENT_TARGET`, `XROS_DEPLOYMENT_TARGET`, `DRIVERKIT_DEPLOYMENT_TARGET` | clang on macOS prints a value that is not a version. Checked with Xcode 16.4 on 2026-12-27. |
 | `CCC_OVERRIDE_OPTIONS` | clang changes its own options with it, and prints it. Checked with Xcode 16.4 on 2026-12-27. |
-| `HOMEBREW_*` | `brew config` prints most settings of Homebrew, such as `HOMEBREW_CACHE`, and brew runs others, such as `HOMEBREW_EDITOR`. It does not print a name with `AUTH`, `COOKIE`, `KEY`, `PASSPHRASE`, `PASSWORD` or `TOKEN` in it. So these pass, such as `HOMEBREW_GITHUB_API_TOKEN`. Checked on macOS 15 on 2026-12-27. |
+| `HOMEBREW_*` | `brew config` prints most settings of Homebrew, such as `HOMEBREW_CACHE`, and brew runs others, such as `HOMEBREW_EDITOR`. It hides the value of a name with `AUTH`, `COOKIE`, `KEY`, `PASSPHRASE`, `PASSWORD` or `TOKEN` in it. So these pass, such as `HOMEBREW_GITHUB_API_TOKEN`. Checked on macOS 15 on 2026-12-27. |
 | `GH_BROWSER`, `GH_EDITOR`, `GH_PAGER` | gh runs them. (`GH_EDITOR` and `GH_PAGER` not checked.) |
 | `GH_REPO` | gh prints a value that is not `OWNER/REPO`. |
 | `GH_HOST` | gh connects to the host that it names, and prints the name when it cannot. |
