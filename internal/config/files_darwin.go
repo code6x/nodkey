@@ -55,9 +55,14 @@ func checkFileSystemKind(s fileSystem) error {
 func checkFileSystem(f *os.File) error {
 	s, err := openFileSystem(f)
 	if err != nil {
-		return err
+		return errAccess("file system", err)
 	}
 	return checkFileSystemKind(s)
+}
+
+// errAccess is the error when macOS does not say what nodkey asked.
+func errAccess(what string, err error) error {
+	return fmt.Errorf("cannot read its %s: %w; keep it on the disk of the system, in a directory that you can read", what, err)
 }
 
 // fileACL fails: macOS has no POSIX ACL that could explain the group bits
@@ -107,7 +112,7 @@ func checkOpenAccess(f *os.File) error {
 		}
 		return nil
 	}); err != nil {
-		return fmt.Errorf("cannot read its access control list (ACL): %w", err)
+		return errAccess("access control list (ACL)", err)
 	}
 	return checkMacACL(buf)
 }
@@ -118,7 +123,7 @@ func checkOpenAccess(f *os.File) error {
 func checkPathAccess(path string) error {
 	var st unix.Statfs_t
 	if err := unix.Statfs(path, &st); err != nil {
-		return fmt.Errorf("cannot read its file system: %w", err)
+		return errAccess("file system", err)
 	}
 	if err := checkFileSystemKind(toFileSystem(&st)); err != nil {
 		return err
@@ -132,7 +137,7 @@ func checkPathAccess(path string) error {
 	if _, _, errno := syscall.Syscall6(syscall.SYS_GETATTRLIST, uintptr(unsafe.Pointer(name)),
 		uintptr(unsafe.Pointer(aclRequest())), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)),
 		fsoptNoFollow|fsoptFullSize, 0); errno != 0 {
-		return fmt.Errorf("cannot read its access control list (ACL): %w", errno)
+		return errAccess("access control list (ACL)", errno)
 	}
 	return checkMacACL(buf)
 }

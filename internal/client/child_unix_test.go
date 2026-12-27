@@ -445,7 +445,7 @@ func TestRunInterruptStopsAShellLoop(t *testing.T) {
 // (From the second security review of issue #12.)
 func TestRunProgramLinkChanges(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
+	dir := shortTempDir(t)
 	a, b := filepath.Join(dir, "a"), filepath.Join(dir, "b")
 	for path, text := range map[string]string{a: "A", b: "B"} {
 		if err := os.WriteFile(path, []byte("#!/bin/sh\necho "+text+"\n"), 0o700); err != nil { //nolint:gosec // G306: the file must look like a program.

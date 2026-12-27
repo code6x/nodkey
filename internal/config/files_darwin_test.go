@@ -13,7 +13,7 @@ import (
 // chmodACL runs chmod(1) of macOS to change the ACL of path.
 func chmodACL(t *testing.T, path string, args ...string) {
 	t.Helper()
-	out, err := exec.CommandContext(t.Context(), "/bin/chmod", append(args, path)...).CombinedOutput() //nolint:gosec // G204: the test changes its own file.
+	out, err := exec.Command("/bin/chmod", append(args, path)...).CombinedOutput() //nolint:gosec,noctx // G204: the test changes its own file; a cleanup runs it after the test's context ended.
 	if err != nil {
 		t.Fatalf("chmod %v: %v: %s", args, err, out)
 	}
@@ -41,6 +41,7 @@ func TestRealACL(t *testing.T) {
 			p := writeFile(t, dir, "key", "made-up key\n", 0o600)
 			if tt.acl != "" {
 				chmodACL(t, p, "+a", tt.acl)
+				t.Cleanup(func() { chmodACL(t, p, "-N") }) // else nobody can remove the file
 			}
 			if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != 0o600 {
 				t.Fatalf("mode %v, %v; want 0600", fi.Mode(), err)
@@ -114,6 +115,24 @@ func TestInheritedACL(t *testing.T) {
 	}
 }
 
+// TestCheckPathAccess: a path through a symbolic link is the file or the
+// directory behind it.
+func TestCheckPathAccess(t *testing.T) {
+	dir := privateTempDir(t)
+	open := mkdir(t, dir, "open", 0o700)
+	chmodACL(t, open, "+a", "everyone allow read,file_inherit")
+	link := symlink(t, open, filepath.Join(dir, "link"))
+	for _, p := range []string{open, link} {
+		checkError(t, CheckPathAccess(p), givesAccess, "")
+	}
+	if err := CheckPathAccess(dir); err != nil {
+		t.Errorf("a directory without an ACL: %v", err)
+	}
+	if err := CheckPathAccess(filepath.Join(dir, "missing")); err == nil {
+		t.Error("a missing file: got no error")
+	}
+}
+
 // TestOtherFileSystems acts as if a file were on another file system.
 func TestOtherFileSystems(t *testing.T) {
 	p := writeFile(t, privateTempDir(t), "key", "made-up key\n", 0o600)
@@ -147,7 +166,7 @@ func TestOtherFileSystems(t *testing.T) {
 		}
 	}
 	openFileSystem = func(*os.File) (fileSystem, error) { return fileSystem{}, syscall.EIO }
-	checkError(t, CheckPrivateFile(p), p+": input/output error", "made-up")
+	checkError(t, CheckPrivateFile(p), p+": cannot read its file system: input/output error", "made-up")
 }
 
 // TestRealVolumeWithoutOwners mounts a disk image that ignores owners, as

@@ -25,14 +25,15 @@ const (
 	macKindDeny = 2   // KAUTH_ACE_DENY
 )
 
-var errMacACLForm = errors.New("has an access control list (ACL) in a form nodkey does not know")
+var errMacACLForm = errors.New("has an access control list (ACL) in a form nodkey does not know; see it with " +
+	"ls -lde, and remove it with chmod -N")
 
 // checkMacACL checks the answer of getattrlist: the bytes of the whole
 // buffer, of which the kernel filled a part. It allows no ACL, and an ACL
 // with only deny entries, such as "everyone deny delete", which macOS puts
 // on a home directory. Every other entry gives someone access that the mode
 // does not show. An answer that is cut, or that is not exactly as expected,
-// is refused.
+// is refused, also when it has bytes that nothing explains.
 func checkMacACL(buf []byte) error {
 	order := binary.NativeEndian
 	if len(buf) < macAttrHeader {
@@ -45,13 +46,15 @@ func checkMacACL(buf []byte) error {
 	returned := order.Uint32(buf[4:])
 	offset := uint64(order.Uint32(buf[macRefOffset:])) // an int32; a negative one is too large here
 	length := uint64(order.Uint32(buf[macRefOffset+4:]))
-	if length == 0 {
-		// No ACL. The kernel then says that it returned no ACL, or an
-		// empty one.
+	if returned&macSecurityAttr == 0 {
+		// No ACL: then the answer is empty.
+		if length != 0 || total != macAttrHeader {
+			return errMacACLForm
+		}
 		return nil
 	}
 	start := macRefOffset + offset
-	if returned&macSecurityAttr == 0 || offset < 8 || start+length > total || length < macFilesecHeader {
+	if offset < 8 || length < macFilesecHeader || start+length != total {
 		return errMacACLForm
 	}
 	sec := buf[start : start+length]
@@ -60,9 +63,9 @@ func checkMacACL(buf []byte) error {
 	}
 	count := order.Uint32(sec[36:])
 	if count == macNoACL {
-		return nil
+		count = 0
 	}
-	if count > macMaxEntries || length < macFilesecHeader+uint64(count)*macEntrySize {
+	if count > macMaxEntries || length != macFilesecHeader+uint64(count)*macEntrySize {
 		return errMacACLForm
 	}
 	for i := range int(count) {

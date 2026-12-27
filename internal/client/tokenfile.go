@@ -25,10 +25,16 @@ var ErrTokenFile = errors.New("grant token file")
 // CheckGrantTokenFile checks that path is free to use as a token file:
 // either nothing is there, or a regular file that the user owns, with no
 // permission for the group and for others (mode 0600 at most). A symbolic
-// link is refused. It does not read the file.
+// link is refused. It does not read the file. On macOS it also refuses a
+// file or a directory with an ACL that gives someone access, because the new
+// token file would inherit it (config.CheckPathAccess).
 func CheckGrantTokenFile(path string) error {
 	if path == "" {
 		return fmt.Errorf("%w: the path is empty", ErrTokenFile)
+	}
+	dir := filepath.Dir(path)
+	if err := config.CheckPathAccess(dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("%w: the directory %q: %s", ErrTokenFile, dir, errText(err))
 	}
 	fi, err := os.Lstat(path) //nolint:gosec // G703: the path is the one that the person gave.
 	switch {
@@ -37,7 +43,13 @@ func CheckGrantTokenFile(path string) error {
 	case err != nil:
 		return fmt.Errorf("%w: cannot look at %q: %s", ErrTokenFile, path, errText(err))
 	}
-	return checkTokenFileInfo(path, fi)
+	if err := checkTokenFileInfo(path, fi); err != nil {
+		return err
+	}
+	if err := config.CheckPathAccess(path); err != nil {
+		return fmt.Errorf("%w: %q: %s", ErrTokenFile, path, errText(err))
+	}
+	return nil
 }
 
 // checkTokenFileInfo checks the Lstat result fi of the file path.

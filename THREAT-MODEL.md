@@ -3003,8 +3003,8 @@ What is weaker than on Linux:
   when `ssh` ended and a new process got its number, or when another
   process used the same connection last.
   They are claims on every system. The verified lines do not depend on them.
-- **The message often shows no reason for an SSH login**: macOS does not
-  show the environment of its own `/usr/bin/ssh`.
+- **The message can show no reason for an SSH login**: with System Integrity
+  Protection, macOS can hide the environment of its own `/usr/bin/ssh`.
 - **The file is not signed by Apple.** The build attestation, which
   `install.sh` checks, is the only proof of where it comes from (T20).
 Risk that remains: a hostile program of the user can get each value that

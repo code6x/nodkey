@@ -1,6 +1,7 @@
 package client
 
 import (
+	"errors"
 	"fmt"
 
 	"golang.org/x/sys/unix"
@@ -20,19 +21,28 @@ import (
 func notDumpable() error {
 	var lim unix.Rlimit
 	if err := unix.Getrlimit(unix.RLIMIT_CORE, &lim); err != nil {
-		return fmt.Errorf("cannot read the limit of core dumps: %w", err)
+		return hideError("cannot read the limit of core dumps", err)
 	}
 	if lim.Cur != 0 {
 		lim.Cur = 0
 		if err := unix.Setrlimit(unix.RLIMIT_CORE, &lim); err != nil {
-			return fmt.Errorf("cannot turn off core dumps: %w", err)
+			return hideError("cannot turn off core dumps", err)
 		}
-		if err := unix.Getrlimit(unix.RLIMIT_CORE, &lim); err != nil || lim.Cur != 0 {
-			return fmt.Errorf("core dumps are still on after nodkey turned them off (limit %d)", lim.Cur)
+		if err := unix.Getrlimit(unix.RLIMIT_CORE, &lim); err != nil {
+			return hideError("cannot read the limit of core dumps", err)
+		}
+		if lim.Cur != 0 {
+			return errors.New("core dumps are still on after nodkey turned them off; run ulimit -S -c 0 first")
 		}
 	}
 	if err := unix.PtraceDenyAttach(); err != nil {
-		return fmt.Errorf("PT_DENY_ATTACH: %w", err)
+		return hideError("macOS refused PT_DENY_ATTACH", err)
 	}
 	return nil
+}
+
+// hideError is the error when a system call failed that never fails on a
+// normal Mac. So the fix is to leave what stops it, such as a sandbox.
+func hideError(what string, err error) error {
+	return fmt.Errorf("%s: %w; run nodkey outside of a sandbox or a debugger (DESIGN.md section 22.3)", what, err)
 }

@@ -159,10 +159,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 // linuxOnly returns the name of the command when it runs on Linux only
 // (DESIGN.md section 22.1): the broker, the commands of its host, and the
 // trial, which runs a broker. It returns "" for every other command, and for
-// a question for the help.
+// a question for its help or for the help of a subcommand.
 func linuxOnly(name string, args []string) string {
-	for _, a := range args {
-		if a == "-h" || a == "-help" || a == "--help" {
+	if n := len(args); n == 1 || n == 2 && !strings.HasPrefix(args[0], "-") {
+		if last := args[n-1]; last == "-h" || last == "-help" || last == "--help" {
 			return ""
 		}
 	}

@@ -26,6 +26,11 @@ func TestLinuxOnly(t *testing.T) {
 		{[]string{"setup", "key", "deploy"}, "setup"},
 		{[]string{"doctor", "broker"}, "doctor broker"},
 		{[]string{"doctor", "broker", "--json"}, "doctor broker"},
+		{[]string{"broker", "age-check", "--", "--help"}, "broker"},
+		{[]string{"try", "run", "--secret", "A=b", "--", "ls", "-h"}, "try"},
+		{[]string{"broker", "--", "--help"}, "broker"},
+		{[]string{"broker", "pair", "--help"}, ""},
+		{[]string{"doctor", "broker", "-h"}, ""},
 		{[]string{"doctor"}, ""},
 		{[]string{"doctor", "--offline"}, ""},
 		{[]string{"broker", "--help"}, ""},
@@ -56,7 +61,7 @@ func TestLinuxOnly(t *testing.T) {
 // it reads its arguments (TestLinuxOnly).
 func onlyLinux(t *testing.T, args ...string) {
 	t.Helper()
-	if runtime.GOOS != "linux" && linuxOnly(args[0], args[1:]) != "" {
+	if runtime.GOOS != "linux" && len(args) > 0 && linuxOnly(args[0], args[1:]) != "" {
 		t.Skipf("nodkey %s runs on Linux only", args[0])
 	}
 }

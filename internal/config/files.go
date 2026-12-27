@@ -301,6 +301,18 @@ func checkOpenConfigFile(f *os.File, self uint32) error {
 // to check. An error does not name the file.
 func CheckOpenAccess(f *os.File) error { return checkOpenAccess(f) }
 
+// CheckPathAccess is CheckOpenAccess for the file or the directory at path,
+// after its symbolic links. It tells early that a file cannot stay there; the
+// file itself still needs CheckOpenAccess once it is open. An error of an ACL
+// or a file system does not name the path.
+func CheckPathAccess(path string) error {
+	path, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return err
+	}
+	return checkPathAccess(path)
+}
+
 // CheckParentDirs checks the directories on the way to path, with the same
 // walk as ReadPrivateFile: each directory must be owned by root or by the
 // user that runs nodkey, and group and others must not be able to write to
