@@ -45,4 +45,12 @@ func TestTokenFileACL(t *testing.T) {
 	}
 	acl(file, "+a", "everyone allow read")
 	refused("an ACL of the file", file, file)
+
+	// The directory of a link on the way, where only the target is safe.
+	way, safe := t.TempDir(), t.TempDir()
+	if err := os.Symlink(safe, filepath.Join(way, "link")); err != nil {
+		t.Fatal(err)
+	}
+	acl(way, "+a", "everyone allow delete_child")
+	refused("an ACL of a directory on the way", filepath.Join(way, "link", "token"), filepath.Base(way))
 }

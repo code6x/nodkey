@@ -150,3 +150,7 @@ func fgetxattr(fd uintptr, attr string, dest []byte) (int, error) {
 	}
 	return int(n), nil
 }
+
+// checkWayAccess checks nothing here: only macOS has ACLs that the mode does
+// not show.
+func checkWayAccess(string) error { return nil }

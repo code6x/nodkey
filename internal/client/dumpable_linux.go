@@ -12,7 +12,7 @@ import (
 // would inherit it.
 func notDumpable() error {
 	if _, _, errno := syscall.RawSyscall(syscall.SYS_PRCTL, syscall.PR_SET_DUMPABLE, 0, 0); errno != 0 {
-		return fmt.Errorf("%w; a sandbox stops prctl(PR_SET_DUMPABLE), so run nodkey outside of it", errno)
+		return fmt.Errorf("%w; if nodkey runs in a sandbox, let its policy allow prctl(PR_SET_DUMPABLE)", errno)
 	}
 	return nil
 }

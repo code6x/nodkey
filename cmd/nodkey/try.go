@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -116,7 +117,7 @@ func runTry(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 // trial. Each line that nodkey itself writes says TRY MODE.
 func runTryRun(args []string, stderr io.Writer) int {
 	out := &tryLines{w: stderr, start: true}
-	if len(args) == 1 && (args[0] == "-h" || args[0] == "-help" || args[0] == "--help") {
+	if len(args) == 1 && slices.Contains(helpFlags, args[0]) {
 		return client.RunWithConfig(args, out, version, "") // the help needs no trial
 	}
 	dir, err := tryDir()

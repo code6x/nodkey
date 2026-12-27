@@ -50,6 +50,9 @@ func CheckGrantTokenFile(path string) error {
 	case err != nil:
 		return fmt.Errorf("%w: the directory %q: %s", ErrTokenFile, dir, errText(err))
 	}
+	if err := config.CheckWayAccess(path); err != nil {
+		return fmt.Errorf("%w: %w", ErrTokenFile, err)
+	}
 	fi, err := os.Lstat(path) //nolint:gosec // G703: the path is the one that the person gave.
 	switch {
 	case errors.Is(err, fs.ErrNotExist):

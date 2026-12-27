@@ -141,3 +141,6 @@ func checkPathAccess(path string) error {
 	}
 	return checkMacACL(buf)
 }
+
+// checkWayAccess checks the directories on the way to path.
+func checkWayAccess(path string) error { return CheckParentDirs(path) }

@@ -10,7 +10,7 @@ import (
 // on every system.
 func TestTryRunHelp(t *testing.T) {
 	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
-	for _, flag := range []string{"-h", "--help"} {
+	for _, flag := range helpFlags {
 		var stdout, stderr bytes.Buffer
 		code := run([]string{"try", "run", flag}, strings.NewReader(""), &stdout, &stderr)
 		if code != exitOK || !strings.Contains(stderr.String(), "--secret VAR=NAME") {

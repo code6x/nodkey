@@ -23,3 +23,7 @@ func fileACL(*os.File) ([]byte, error) { return nil, errors.ErrUnsupported }
 func checkOpenAccess(*os.File) error { return errors.ErrUnsupported }
 
 func checkPathAccess(string) error { return errors.ErrUnsupported }
+
+// checkWayAccess checks nothing here: only macOS has ACLs that the mode does
+// not show.
+func checkWayAccess(string) error { return nil }

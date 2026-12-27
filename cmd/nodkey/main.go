@@ -156,6 +156,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 }
 
+// helpFlags are the forms of the question for help.
+var helpFlags = []string{"-h", "--h", "-help", "--help"}
+
 // linuxOnly returns the name of the command when it runs on Linux only
 // (DESIGN.md section 22.1): the broker, the commands of its host, and the
 // trial, which runs a broker. It returns "" for every other command, and for
@@ -165,7 +168,7 @@ func linuxOnly(name string, args []string) string {
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		question = args[1:]
 	}
-	if len(question) == 1 && slices.Contains([]string{"-h", "-help", "--help"}, question[0]) {
+	if len(question) == 1 && slices.Contains(helpFlags, question[0]) {
 		return ""
 	}
 	switch {

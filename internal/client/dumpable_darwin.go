@@ -42,7 +42,7 @@ func notDumpable() error {
 }
 
 // hideError is the error when a system call failed that never fails on a
-// normal Mac. So the fix is to leave what stops it, such as a sandbox.
+// normal Mac. So the fix is in what stops it, such as the policy of a sandbox.
 func hideError(what string, err error) error {
-	return fmt.Errorf("%s: %w; run nodkey outside of a sandbox or a debugger (DESIGN.md section 22.3)", what, err)
+	return fmt.Errorf("%s: %w; run nodkey without a debugger, and if it runs in a sandbox, let its policy allow this call (DESIGN.md section 22.3)", what, err)
 }

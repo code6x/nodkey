@@ -313,6 +313,12 @@ func CheckPathAccess(path string) error {
 	return checkPathAccess(path)
 }
 
+// CheckWayAccess checks the directories on the way to path as CheckParentDirs
+// does, but only on macOS: there an ACL can let another user change one of
+// them, or a symbolic link in it, and the mode does not show it. On Linux it
+// checks nothing.
+func CheckWayAccess(path string) error { return checkWayAccess(path) }
+
 // CheckParentDirs checks the directories on the way to path, with the same
 // walk as ReadPrivateFile: each directory must be owned by root or by the
 // user that runs nodkey, and group and others must not be able to write to
