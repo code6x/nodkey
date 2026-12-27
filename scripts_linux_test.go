@@ -282,8 +282,8 @@ func otherFactsRoot(t *testing.T) string {
 	mkdir(t, filepath.Join(root, "scripts"), 0o700)
 	mkdir(t, filepath.Join(root, "scripts", "release-check"), 0o700)
 	row := func(pattern string, r releaseFacts) string {
-		return fmt.Sprintf("\t%s)\n\t\trepository=%s\n\t\tidentity=%s\n\t\tmodule=%s\n\t\tprogram=%s\n\t\tfiles=%s\n\t\tinstances=\"%s %s\"\n\t\t;;\n",
-			pattern, r.repository, r.identity, r.module, r.program, r.files, r.instances[0], r.instances[1])
+		return fmt.Sprintf("\t%s)\n\t\trepository=%s\n\t\tidentity=%s\n\t\tmodule=%s\n\t\tprogram=%s\n\t\tfiles=%s\n\t\tinstances=\"%s %s\"\n\t\tbinaries=linux_amd64\n\t\trow_name='row %s'\n\t\t;;\n",
+			pattern, r.repository, r.identity, r.module, r.program, r.files, r.instances[0], r.instances[1], pattern)
 	}
 	identity, module, instances := codeFacts(""), codeFacts(""), codeFacts("")
 	identity.identity = otherFacts.identity
@@ -293,7 +293,7 @@ func otherFactsRoot(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range append(names, "install.sh", "scripts/verify-release.sh") {
+	for _, name := range append(names, "install.sh", "scripts/verify-release.sh", "scripts/release-check/github.py") {
 		data := string(readFile(t, name))
 		if name == "scripts/release-check/facts.sh" {
 			const table = "\tcase $1 in\n\t0."
@@ -325,7 +325,7 @@ func runFacts(t *testing.T, root string, args ...string) (string, string, int) {
 
 func TestReleaseFacts(t *testing.T) {
 	// The environment of the caller never gives or changes an answer.
-	for _, name := range []string{"repository", "identity", "module", "program", "files", "instances", "answer", "release", "version", "GITHUB_REPOSITORY"} {
+	for _, name := range []string{"repository", "identity", "module", "program", "files", "instances", "binaries", "row_name", "to", "answer", "release", "version", "GITHUB_REPOSITORY"} {
 		t.Setenv(name, "example/attacker")
 	}
 	root := otherFactsRoot(t)
@@ -353,6 +353,7 @@ func TestReleaseFacts(t *testing.T) {
 			"module":          c.want.module,
 			"program":         c.want.program,
 			"instances":       c.want.instances[0] + " " + c.want.instances[1],
+			"by_hand":         "no", // a release and itself
 			"linux_amd64":     c.want.file("_linux_amd64.tar.gz"),
 			"linux_arm64":     c.want.file("_linux_arm64.tar.gz"),
 			"pullgate":        c.want.file("_pullgate.tar.gz"),
@@ -376,6 +377,45 @@ func TestReleaseFacts(t *testing.T) {
 		if got, stderr, code := runFacts(t, root, "0.9.1", fact, "1.2.3"); code != 0 || got != want+"\n" {
 			t.Errorf("0.9.1 %s 1.2.3: exit %d, stdout %q, stderr %q; want %q", fact, code, got, stderr, want)
 		}
+	}
+	// Only a nodkey, up to 0.15.x, gets a sealtap by hand. No other pair, and
+	// not the way back.
+	for _, c := range []struct{ version, release, want string }{
+		{"0.1.0", "0.16.0", "yes"},
+		{"0.10.0", "0.16.0", "yes"},
+		{"0.15.1", "0.16.0", "yes"},
+		{"0.15.12", "0.99.0", "yes"},
+		{"0.15.1", "1.2.3", "yes"},
+		{"0.14.0", "0.15.1", "no"},
+		{"0.16.0", "0.15.1", "no"},
+		{"0.16.0", "0.17.0", "no"},
+		{"0.9.1", "1.2.3", "no"},  // otherFacts
+		{"0.9.1", "0.14.0", "no"}, // otherFacts and a nodkey
+		{"0.14.0", "0.9.1", "no"},
+		{"0.8.0", "1.2.3", "no"}, // a sealtap with only another identity
+		{"0.6.0", "1.2.3", "no"},
+		{"0.5.0", "1.2.3", "no"},
+	} {
+		if got, stderr, code := runFacts(t, root, c.version, "by_hand", c.release); code != 0 || got != c.want+"\n" {
+			t.Errorf("%s by_hand %s: exit %d, stdout %q, stderr %q; want %s", c.version, c.release, code, got, stderr, c.want)
+		}
+	}
+	for _, version := range []string{"0.1.0", "0.15.1", "0.16.0", "1.2.3"} {
+		if got, stderr, code := runFacts(t, ".", version, "binaries"); code != 0 || got != "linux_amd64 linux_arm64\n" {
+			t.Errorf("%s binaries: exit %d, stdout %q, stderr %q", version, code, got, stderr)
+		}
+	}
+	// by_hand goes by the names of the rows, so no two rows have the same.
+	names := regexp.MustCompile(`(?m)^\t\trow_name=(\S+)`).FindAllStringSubmatch(string(readFile(t, "scripts/release-check/facts.sh")), -1)
+	seen := map[string]bool{}
+	for _, name := range names {
+		if seen[name[1]] {
+			t.Errorf("two rows of facts.sh have the name %s; give the new row a name of its own", name[1])
+		}
+		seen[name[1]] = true
+	}
+	if rows := strings.Count(string(readFile(t, "scripts/release-check/facts.sh")), "\n\t\trepository="); rows != len(names) || rows < 2 {
+		t.Errorf("%d rows, and %d of them have a row_name on a line of its own", rows, len(names))
 	}
 	for _, c := range []struct {
 		name string
@@ -403,6 +443,8 @@ func TestReleaseFacts(t *testing.T) {
 		{"an unknown newer release", []string{"1.2.3", "bundle", "0.0.9"}, "there are no facts about the release 0.0.9"},
 		{"a malformed newer release", []string{"1.2.3", "bundle", "latest"}, "is not X.Y.Z"},
 		{"an empty newer release", []string{"1.2.3", "bundle", ""}, "is not X.Y.Z"},
+		{"by hand to an unknown release", []string{"0.15.1", "by_hand", "0.0.9"}, "there are no facts about the release 0.0.9"},
+		{"by hand to the newest release", []string{"0.15.1", "by_hand", "latest"}, "is not X.Y.Z"},
 		// The row of 0.7.* has no identity. $identity of the caller and the
 		// identity of the newer release do not count.
 		{"a row that misses a fact", []string{"0.7.0", "identity", "1.2.3"}, "the row of the release 0.7.0 in scripts/release-check/facts.sh misses a fact"},
@@ -467,7 +509,7 @@ func TestReleaseFactsAreInOnePlace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	files = append(files, "scripts/verify-release.sh", ".github/workflows/release-check.yml", ".github/workflows/verify-release.yml")
+	files = append(files, "scripts/release-check/github.py", "scripts/verify-release.sh", ".github/workflows/release-check.yml", ".github/workflows/verify-release.yml")
 	// A repository, also the one of the run; a file name (sealtap_1.2.3 in a
 	// usage text is an example); the program in a folder or in the arguments
 	// of tar; or an identity that is not an exact match.
@@ -540,7 +582,7 @@ func TestReleaseFactsAreInOnePlace(t *testing.T) {
 func updatePathRun(t *testing.T, root, version string, dockerExit int, olds ...string) (got string, code int, work string) {
 	t.Helper()
 	dist, bin, work := t.TempDir(), t.TempDir(), t.TempDir()
-	tarball := []byte("the candidate")
+	tarball := tarGz(t, tarFile{name: codeFacts(version).program, mode: 0o755, data: []byte("the candidate")})
 	name := codeFacts(version).file("_linux_amd64.tar.gz")
 	writeFile(t, filepath.Join(dist, name), tarball, 0o600)
 	writeFile(t, filepath.Join(dist, "SHA256SUMS"), fmt.Appendf(nil, "%x  %s\n", sha256.Sum256(tarball), name), 0o600)
@@ -582,14 +624,21 @@ func TestUpdatePathServesTheFilesOfEachRelease(t *testing.T) {
 		if exit != 0 || strings.Contains(got, "FAILED") {
 			t.Errorf("exit %d, output:\n%s", exit, got)
 		}
-		has(t, work, code+"sealtap_1.2.3_linux_amd64.tar.gz", code+"sealtap_1.2.3.sigstore.json", "web/repos/code6x/sealtap/releases/latest", "facts.sh")
+		has(t, work, code+"sealtap_1.2.3_linux_amd64.tar.gz", code+"sealtap_1.2.3.sigstore.json", "web/repos/code6x/sealtap/releases/latest",
+			"facts.sh", "github.py", "old/program-1.2.2", "old/install-1.2.1.sh", "old/install-1.2.3.sh")
+		if got := string(readFile(t, filepath.Join(work, "old/program-1.2.3"))); got != "the candidate" {
+			t.Errorf("the program of the candidate is %q", got)
+		}
+		if moved := string(readFile(t, filepath.Join(work, "moved"))); moved != "" {
+			t.Errorf("the server has the redirects %q, want none", moved)
+		}
 		if n := strings.Count(string(readFile(t, filepath.Join(work, code+"SHA256SUMS"))), "\n"); n != 1 {
 			t.Errorf("SHA256SUMS has %d lines, want 1", n)
 		}
 		if _, err := os.Stat(filepath.Join(work, "web/example")); err == nil {
 			t.Error("the server has another repository")
 		}
-		if args := string(readFile(t, filepath.Join(work, "args"))); !strings.HasSuffix(args, "sh /work/inside.sh 1.2.3 1.2.2 1.2.1\n") {
+		if args := string(readFile(t, filepath.Join(work, "args"))); !strings.HasSuffix(args, "sh /work/update-path-inside.sh 1.2.3 1.2.2:update 1.2.1:update\n") {
 			t.Errorf("the container runs %q", args)
 		}
 	})
@@ -598,6 +647,71 @@ func TestUpdatePathServesTheFilesOfEachRelease(t *testing.T) {
 			t.Errorf("exit %d, want the 3 of docker; output:\n%s", exit, got)
 		}
 	})
+	t.Run("the candidate as an older release", func(t *testing.T) {
+		got, exit, work := updatePathRun(t, root, "1.2.3", 0, "1.2.2", "1.2.3")
+		if _, err := os.Stat(filepath.Join(work, "args")); err == nil || exit != 2 || !strings.Contains(got, "this is the version of the candidate") {
+			t.Errorf("exit %d, output:\n%s", exit, got)
+		}
+	})
+	t.Run("from nodkey to sealtap", func(t *testing.T) {
+		got, exit, work := updatePathRun(t, root, "1.2.3", 0, "0.15.1", "0.14.0", "1.2.2")
+		if exit != 0 || strings.Contains(got, "FAILED") || strings.Count(got, " cannot update itself to sealtap 1.2.3. This is decided") != 2 {
+			t.Errorf("exit %d, output:\n%s", exit, got)
+		}
+		if args := string(readFile(t, filepath.Join(work, "args"))); !strings.HasSuffix(args, "sh /work/update-path-inside.sh 1.2.3 0.15.1:by_hand 0.14.0:by_hand 1.2.2:update\n") {
+			t.Errorf("the container runs %q", args)
+		}
+		// The renamed repository has the candidate under its own names only,
+		// and each nodkey with its old names and its old identity.
+		const repo = "web/code6x/sealtap/releases/download/"
+		has(t, work, code+"sealtap_1.2.3_linux_amd64.tar.gz", repo+"v0.15.1/nodkey_0.15.1_linux_amd64.tar.gz",
+			repo+"v0.14.0/SHA256SUMS", repo+"v0.14.0/nodkey_0.14.0.sigstore.json")
+		if found, _ := filepath.Glob(filepath.Join(work, code, "nodkey*")); len(found) > 0 {
+			t.Errorf("the release of the candidate has %q", found)
+		}
+		for _, name := range []string{"web/code6x/nodkey", "web/repos/code6x/nodkey"} {
+			if _, err := os.Stat(filepath.Join(work, name)); err == nil {
+				t.Errorf("the server has %s, want only the redirect", name)
+			}
+		}
+		if moved := string(readFile(t, filepath.Join(work, "moved"))); moved != strings.Repeat("code6x/nodkey code6x/sealtap\n", 2) {
+			t.Errorf("the redirects are %q", moved)
+		}
+		for name, version := range map[string]string{
+			code + "sealtap_1.2.3.sigstore.json":         "1.2.3",
+			repo + "v0.15.1/nodkey_0.15.1.sigstore.json": "0.15.1",
+		} {
+			want := "\nrepository " + codeFacts(version).repository + "\nidentity " + codeFacts(version).identity + "\nfile "
+			if bundle := string(readFile(t, filepath.Join(work, name))); !strings.Contains(bundle, want) {
+				t.Errorf("%s is\n%swant %q", name, bundle, want)
+			}
+		}
+	})
+	t.Run("a failed case of the step from nodkey", func(t *testing.T) {
+		if got, exit, _ := updatePathRun(t, root, "1.2.3", 1, "0.15.1"); exit != 1 {
+			t.Errorf("exit %d, want the 1 of docker; output:\n%s", exit, got)
+		}
+	})
+	// The exception is only for a nodkey that has no fact of a sealtap.
+	for fact, change := range map[string][2]string{
+		"repository":  {"repository=code6x/nodkey\n", "repository=code6x/sealtap\n"},
+		"identity":    {"identity=" + codeFacts("0.15.0").identity, "identity=" + codeFacts("").identity},
+		"linux_amd64": {"files=nodkey ", "files=sealtap "},
+	} {
+		t.Run("a nodkey with the "+fact+" of sealtap", func(t *testing.T) {
+			root := otherFactsRoot(t)
+			facts := filepath.Join(root, "scripts/release-check/facts.sh")
+			data := string(readFile(t, facts))
+			if strings.Count(data, change[0]) != 1 {
+				t.Fatalf("facts.sh has %d times %q, want 1", strings.Count(data, change[0]), change[0])
+			}
+			writeFile(t, facts, []byte(strings.Replace(data, change[0], change[1], 1)), 0o600)
+			got, exit, _ := updatePathRun(t, root, "1.2.3", 0, "0.15.1")
+			if exit != 1 || !strings.Contains(got, "FAILED: facts.sh says that a person installs sealtap 1.2.3 by hand over nodkey 0.15.1, but these facts are the same for both: "+fact) {
+				t.Errorf("exit %d, output:\n%s", exit, got)
+			}
+		})
+	}
 	t.Run("an older release with other facts", func(t *testing.T) {
 		got, exit, work := updatePathRun(t, root, "1.2.3", 0, "1.2.2", "0.9.1", "0.9.0")
 		if exit != 1 || strings.Count(got, "FAILED") != 2 {

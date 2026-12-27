@@ -13,10 +13,15 @@
 #   program          the program: its file in the tarball, and the first
 #                    word that "PROGRAM version" prints
 #   instances        the instances of the pullgate recipe
+#   binaries         the systems that have a tarball with the program, in the
+#                    form of the next line
 #   linux_amd64, linux_arm64, pullgate, ansible
 #                    the file name of this tarball
 #   bundle           the file name of the attestation bundle
 #   pullgate_bundle  the file name of its copy for the pullgate recipe
+#   by_hand          with RELEASE: "yes" when the program of VERSION cannot
+#                    update itself to RELEASE, and the owner decided that a
+#                    person installs RELEASE by hand; else "no"
 # A file name says how the file is named, not that the release has it.
 # SHA256SUMS has this name in every release.
 #
@@ -49,10 +54,11 @@ check_version() {
 # row V sets the facts of the version V. The first row that matches counts.
 # When a fact changes, add a row for the versions before the change, above
 # the open row of the newest versions. Never change a fact of a published
-# release: its files and its attestation do not change.
+# release: its files and its attestation do not change. Each row has a
+# row_name of its own.
 row() {
 	# A fact is never a variable of the caller's environment.
-	unset repository identity module program files instances
+	unset repository identity module program files instances binaries row_name
 	case $1 in
 	0.[1-9].* | 0.1[0-5].*) # 0.1.0, the first release, to 0.15.x, the last ones with the name nodkey
 		repository=code6x/nodkey
@@ -61,6 +67,8 @@ row() {
 		program=nodkey
 		files=nodkey # the first part of each file name
 		instances="nodkey-broker nodkey-host"
+		binaries="linux_amd64 linux_arm64"
+		row_name=nodkey # for by_hand only
 		;;
 	0.[1-9]*.* | [1-9]*.*.*) # 0.16.0, the first release with the name sealtap, and newer
 		repository=code6x/sealtap
@@ -69,10 +77,12 @@ row() {
 		program=sealtap
 		files=sealtap # the first part of each file name
 		instances="sealtap-broker sealtap-host"
+		binaries="linux_amd64 linux_arm64"
+		row_name=sealtap
 		;;
 	*) die "there are no facts about the release $1: no row of scripts/release-check/facts.sh has this version; check the version, or add a row" ;;
 	esac
-	for fact in "${repository-}" "${identity-}" "${module-}" "${program-}" "${files-}" "${instances-}"; do
+	for fact in "${repository-}" "${identity-}" "${module-}" "${program-}" "${files-}" "${instances-}" "${binaries-}" "${row_name-}"; do
 		[ -n "$fact" ] || die "the row of the release $1 in scripts/release-check/facts.sh misses a fact; add it to the row"
 	done
 }
@@ -85,6 +95,7 @@ release=${3-$1}
 check_version "$version"
 check_version "$release"
 row "$release" # RELEASE must have a row too
+to=$row_name
 row "$version"
 
 case $2 in
@@ -93,9 +104,15 @@ identity) answer=$identity ;;
 module) answer=$module ;;
 program) answer=$program ;;
 instances) answer=$instances ;;
+binaries) answer=$binaries ;;
 linux_amd64 | linux_arm64 | pullgate | ansible) answer=${files}_${release}_$2.tar.gz ;;
 bundle) answer=${files}_${release}.sigstore.json ;;
 pullgate_bundle) answer=${files}_${release}_pullgate.sigstore.json ;;
+by_hand)
+	# Only the change of the name from nodkey to sealtap, one way, and no
+	# pattern: any other pair of rows needs a decision of its own.
+	if [ "$row_name $to" = "nodkey sealtap" ]; then answer=yes; else answer=no; fi
+	;;
 *) die "unknown fact '$2'; the facts are listed at the top of scripts/release-check/facts.sh" ;;
 esac
 printf '%s\n' "$answer"

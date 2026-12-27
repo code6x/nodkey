@@ -336,7 +336,7 @@ without a release do not count.
 |---|---|---|
 | 1 | build | `scripts/build-release.sh` builds the candidate, and a second build gives the same files. The pullgate tarball passes `scripts/release-check/recipe.sh`. |
 | 2 | N-1 and N-2 | Both are found, and their files pass `SHA256SUMS` and the attestation check. |
-| 3 | update path | In a container, the real N-1 and N-2 run `sealtap update`, and the `install.sh` of their own release, against a local HTTPS server with the candidate's files: both install the candidate. A wrong or missing checksum, a missing or changed file, and a failed attestation check are refused, and the old binary stays. The candidate has no attestation, so a fake `gh` stands for it. The release workflow checks the real one. The check also fails when one of the facts that it compares differs between the older release and the candidate (see [The facts about a release](#the-facts-about-a-release)). |
+| 3 | update path | In a container, the real N-1 and N-2 run `sealtap update`, and the `install.sh` of their own release, against a local HTTPS server with the candidate's files: both install the candidate. A wrong or missing checksum, a missing or changed file, and a failed attestation check are refused, each for its own reason, and the old binary stays. The candidate does the same with its own release, with `--reinstall`: nobody can leave a release whose own update does not work. The candidate has no attestation, so a fake bundle names its repository, its identity and its files, and a fake `gh` compares them. The release workflow checks the real one. The check also fails when one of the facts that it compares differs between the older release and the candidate (see [The facts about a release](#the-facts-about-a-release)). The one exception is an older release with the name nodkey: see [From nodkey to sealtap](#from-nodkey-to-sealtap). |
 | 4 | configs | Each config in `test/compat/configs/` gives the same result with N-1 and the candidate (`sealtap broker check`). `ok-*` files must pass N-1, `bad-*` files must fail it. |
 | 5 | audit log | The end-to-end test with N-1 as the first broker: N-1 writes the audit log and stops, and the candidate goes on with it with no alarm. `sealtap audit verify` of both versions passes, and both refuse a changed or a cut copy. |
 | 6 | mixed versions | The end-to-end test three times: candidate broker and clients, N-1 broker with candidate clients, and candidate broker with N-1 clients. The test expects the exact notice and warning of each side about the version of the other. |
@@ -370,7 +370,7 @@ The facts about a release are in one place, by version:
 [`scripts/release-check/facts.sh`](../scripts/release-check/facts.sh). It
 gives the GitHub repository, the identity of the build attestation, the
 Go module path, the name of the program, the instances of the pullgate
-recipe, and the names of the files:
+recipe, the systems that have a binary, and the names of the files:
 
 ```sh
 sh scripts/release-check/facts.sh 0.14.0 repository
@@ -409,6 +409,35 @@ name, `sealtap update` of the older release cannot install the candidate:
 it looks for the files, and checks the identity, that it knows. Decide how
 the users of the older release get the new one, and write it in
 [docs/updating.md](updating.md).
+
+### From nodkey to sealtap
+
+For one step, this is decided: from a nodkey (up to 0.15.x) to a sealtap
+(from 0.16.0 on). `nodkey update` cannot install sealtap, and a person runs
+the `install.sh` of sealtap once by hand
+([updating.md](updating.md#updating-from-0151-or-older)). `facts.sh` has
+this decision as the fact `by_hand`: it is `yes` only from the row of
+nodkey to the row of sealtap, one way.
+
+When N-1 or N-2 is a nodkey, check 3 proves this for it. The server does
+what GitHub does after the rename of the repository: it sends each address
+of `code6x/nodkey` to `code6x/sealtap`, which has the files of the
+candidate and the older releases of nodkey.
+
+- `nodkey update --version X` of the newest nodkey still works through the
+  redirect. This case comes first: so the server and the redirect are good,
+  and the next cases are refused for their own reason.
+- `nodkey update` and the old `install.sh` refuse the candidate behind the
+  redirect, with and without `--version`.
+- `nodkey update` also refuses when the old address has no redirect, and when
+  the release has the files of sealtap under the old names. After each of
+  these cases, the file `nodkey` is the same file as before.
+- The `install.sh` of the candidate, next to nodkey, refuses a broken
+  release, and a file that the workflow of nodkey built. With a good release
+  it installs sealtap, and the file `nodkey` stays the same file.
+
+Each fact that the check compares must differ in this step. When one is the
+same, the check fails.
 
 ### Read the result
 
