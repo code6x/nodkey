@@ -6543,7 +6543,8 @@ can run again.
   both kinds are given, an instance with no record is none of them, and
   `sealtap setup move` refuses as long as it is active.
 - systemd runs it, as the unit `sealtap-move-host`, so it goes on when the
-  connection of the person ends. The same command shows its lines then.
+  connection of the person ends. The same command shows its lines then, also
+  when two persons start it at once: a lock lets one start at a time.
 - `--back` is the way back, in the same order: pause, `sealtap setup move
   --back`, the recipe of nodkey, resume. The version of nodkey is the one in
   the state of the move, or the installed one when nothing is left to undo.

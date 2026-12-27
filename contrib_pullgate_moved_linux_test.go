@@ -1,6 +1,7 @@
 package sealtap
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The tests of the pullgate recipe on a host that had nodkey, the name of
@@ -341,7 +343,7 @@ func moveHost(t *testing.T, dir string) string {
 		t.Skip("move-host.sh takes no fake host from root: run this test as another user")
 	}
 	for path, text := range map[string]string{
-		"bin/pullgate": fakeCall("[ ! -e \"$DIR/breaks\" ] || [ \"$3\" != --pause ] || printf '{\\n  \"broken\": {}\\n}\\n' >\"$DIR/var/lib/pullgate/$2/state.json\"\n[ ! -e \"$DIR/no-resume\" ] || [ \"$3\" != --resume ] || exit 1\n"),
+		"bin/pullgate": fakeCall("[ ! -e \"$DIR/slow\" ] || [ \"$1\" != doctor ] || sleep 1\n[ ! -e \"$DIR/breaks\" ] || [ \"$3\" != --pause ] || printf '{\\n  \"broken\": {}\\n}\\n' >\"$DIR/var/lib/pullgate/$2/state.json\"\n[ ! -e \"$DIR/no-resume\" ] || [ \"$3\" != --resume ] || exit 1\n"),
 		"bin/nodkey": "#!/bin/sh\nif [ \"$1\" != version ]; then " + strings.TrimPrefix(fakeCall(""), "#!/bin/sh\n") + "exit\nfi\n" +
 			"v=0.15.1\n[ ! -e \"$DIR/nodkey\" ] || v=$(cat \"$DIR/nodkey\")\necho \"nodkey $v\"\n",
 		"bin/sealtap": "#!/bin/sh\n[ -e \"$DIR/have\" ] || exit 127\nexec \"$DIR/program\" \"$@\"\n",
@@ -358,8 +360,10 @@ func moveHost(t *testing.T, dir string) string {
 		"usr/local/lib/pullgate/recipes/code6x/nodkey/0.15.1/host-get-recipe.sh": fakeCall(""),
 		"install": strings.Replace(fakeCall("[ \"$call\" = \"$FAIL\" ] || if [ \"$3\" = --bin-dir ]; then cp \"$DIR/program\" \"$4/sealtap\"; else echo \"$2\" >\"$DIR/have\"; fi\n"), "$*", "$1 $2${3:+ $3}", 1),
 		// As systemd: the script goes on in the background, with no
-		// environment of the person but the one of this test.
-		"bin/systemd-run": "#!/bin/sh\necho \"$*\" >\"$DIR/unit\"\n[ ! -e \"$DIR/no-systemd\" ] && [ ! -e \"$DIR/loaded\" ] && [ ! -e \"$DIR/loaded.last\" ] || exit 1\nwhile [ \"${1#/}\" = \"$1\" ]; do shift; done\n\"$@\" </dev/null >/dev/null 2>&1 &\necho $! >\"$DIR/pid\"\n",
+		// environment of the person but the one of this test. With slow, it takes a
+		// second, and a second one with the same unit is refused.
+		"bin/systemd-run": "#!/bin/sh\necho \"$*\" >\"$DIR/unit\"\n[ ! -e \"$DIR/no-systemd\" ] && [ ! -e \"$DIR/loaded\" ] && [ ! -e \"$DIR/loaded.last\" ] || exit 1\n" +
+			"if [ -e \"$DIR/slow\" ]; then mkdir \"$DIR/starting\" || exit 1; sleep 1; fi\nwhile [ \"${1#/}\" = \"$1\" ]; do shift; done\n\"$@\" </dev/null >/dev/null 2>&1 &\necho $! >\"$DIR/pid\"\n",
 		// broker has the name of the broker that runs.
 		"bin/systemctl": "#!/bin/sh\n[ \"$*\" != \"is-active --quiet $(cat \"$DIR/broker\" 2>/dev/null).service\" ] || exit 0\n" +
 			"if [ \"$1\" = start ]; then echo \"systemctl $*\" >>\"$DIR/calls\"; [ ! -e \"$DIR/no-start\" ] && echo \"${2%.service}\" >\"$DIR/broker\"; exit; fi\n" +
@@ -423,13 +427,20 @@ func moveMode(name, line string) func(t *testing.T, dir string) {
 	}
 }
 
-// runMoveHost runs the script, and returns its lines, its exit code, and the
-// commands that it ran. The path of dir is left out of all of them.
-func runMoveHost(t *testing.T, dir, script, fail string, args ...string) (lines []string, code int, calls string) {
+// moveHostCmd is the script on the fake host dir, where the call fail fails.
+func moveHostCmd(t *testing.T, dir, script, fail string, args ...string) *exec.Cmd {
 	t.Helper()
 	cmd := exec.CommandContext(t.Context(), script, args...) //nolint:gosec // the script of this repo
 	cmd.Env = []string{"PATH=/nowhere", "NKM_PATH=" + filepath.Join(dir, "bin") + ":/usr/bin:/bin", "NKM_ROOT=" + dir,
 		"NKH_ROOT_UID=" + strconv.Itoa(os.Getuid()), "DIR=" + dir, "FAIL=" + fail}
+	return cmd
+}
+
+// runMoveHost runs the script, and returns its lines, its exit code, and the
+// commands that it ran. The path of dir is left out of all of them.
+func runMoveHost(t *testing.T, dir, script, fail string, args ...string) (lines []string, code int, calls string) {
+	t.Helper()
+	cmd := moveHostCmd(t, dir, script, fail, args...)
 	out, err := cmd.CombinedOutput()
 	var exit *exec.ExitError
 	if err != nil && !errors.As(err, &exit) {
@@ -1230,6 +1241,44 @@ func TestMoveHostUnit(t *testing.T) {
 	lines, code, calls := runMoveHost(t, dir, script, "")
 	if last := lines[len(lines)-1]; code != 1 || calls != "" || !strings.HasPrefix(last, "STOPPED: systemd did not start the unit sealtap-move-host. Nothing was changed.") {
 		t.Errorf("exit %d, it ran %q, the last line is %q", code, calls, last)
+	}
+}
+
+// TestMoveHostTwoStarts: two persons start the script at once. The second one
+// sees the lines of the first run, and the first one does not lose them.
+func TestMoveHostTwoStarts(t *testing.T) {
+	dir := t.TempDir()
+	script := moveHost(t, dir)
+	pgWrite(t, filepath.Join(dir, "slow"), "")
+	pgWrite(t, filepath.Join(dir, "root/sealtap-move-host.log"), "the lines of an older run\n")
+	first := moveHostCmd(t, dir, script, "")
+	var out bytes.Buffer
+	first.Stdout, first.Stderr = &out, &out
+	if err := first.Start(); err != nil {
+		t.Fatal(err)
+	}
+	for end := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(filepath.Join(dir, "starting")); err == nil {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("the first run does not start")
+		}
+	}
+	lines, code, calls := runMoveHost(t, dir, script, "")
+	second := strings.Join(lines, "\n")
+	const done = "\nDONE: this host runs sealtap 0.16.0"
+	if code != 0 || !strings.HasPrefix(second, "A run of this script goes on already, as the unit sealtap-move-host.") || !strings.Contains(second, done) {
+		t.Errorf("the second person: exit %d, output:\n%s", code, second)
+	}
+	if err := first.Wait(); err != nil || !strings.Contains(out.String(), "\n== 1. ") || !strings.Contains(out.String(), done) {
+		t.Errorf("the first person: %v, output:\n%s", err, out.String())
+	}
+	if n := strings.Count(calls, "pullgate bootstrap "); n != 1 {
+		t.Errorf("%d moves ran, want 1:\n%s", n, calls)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "root/sealtap-move-host.log.old")); err != nil || string(b) != "the lines of an older run\n" { //nolint:gosec // a file of the test
+		t.Errorf("the log of the run before has %q (%v)", b, err)
 	}
 }
 

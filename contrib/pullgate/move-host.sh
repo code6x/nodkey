@@ -616,10 +616,15 @@ follow() {
 
 # start runs this script as a unit, and shows its lines.
 start() {
+	# One start at a time: a second one waits here until the unit of the first
+	# one is there, and does not take its log away.
+	exec 9<"$dir/move-host.sh"
+	flock -w 60 9 || stop "another start of this script does not come to its end. Nothing was changed. Run the same command again."
 	# After a kill, systemd has the old unit for a moment, and would refuse a
 	# new one with its name. Another person can start one in the meantime.
 	for _ in 1 2 3 4 5 6 7 8 9 10; do
 		if busy; then
+			flock -u 9
 			echo "A run of this script goes on already, as the unit $unit. If yours is another one, run it again after that. These are its lines:"
 			follow
 		fi
@@ -631,6 +636,7 @@ start() {
 	# shellcheck disable=SC2086 # the names, one word each
 	systemd-run --quiet --collect --unit="$unit" -p Type=exec "$dir/move-host.sh" --in-unit ${back:+--back} $names || busy ||
 		stop "systemd did not start the unit $unit. Nothing was changed. Fix what it says above, then run the same command again."
+	flock -u 9
 	echo "This runs as the unit $unit. If the connection ends, it goes on: log in again, and run the same command to see the rest."
 	follow
 }
