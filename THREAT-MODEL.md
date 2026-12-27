@@ -2975,6 +2975,54 @@ Risk that remains: the program is trusted as `bws` is. Each `sops` fetch
 brings every value of the file into the memory of the broker for a moment,
 as `bws secret list` does (T51). Put only secrets for nodkey into the file.
 
+**T68. The client runs on a Mac.**
+This is being built (issue #35, DESIGN.md section 22), and no release has
+files for macOS yet. The broker does not trust
+a client on a Mac, as it trusts no client, and each request needs the same
+yes. What differs is how well the Mac keeps other programs
+and other users away from the client.
+What stops it:
+- **Other users of the Mac** cannot use the agent socket: a directory with
+  mode `0700`, and the user of each connection from the kernel
+  (`LOCAL_PEERCRED`). They cannot read the TLS key, or change it
+  or the config: the owner and the mode, as on Linux, and also the ACL of each file
+  and directory, because on macOS the mode does not show an ACL. A volume
+  that ignores owners, and any file system but `apfs` and `hfs`, is refused.
+  This does not hold for files and directories of the user `_unknown` (ID
+  99): macOS shows them to every user as their own, so nodkey cannot refuse
+  them. nodkey never makes one. Root can, and so can a disk that was used
+  with "Ignore ownership on this volume".
+- **What cannot be checked is refused.** The client stops when it cannot
+  read an owner, an ACL or a file system, or cannot take the lock.
+- **nodkey writes no value into a file.** macOS has no safe private file in
+  memory, so `--secret-file` stops before it asks. macOS can still move
+  memory to its swap, which it encrypts.
+- **Files that nodkey makes** are checked for an ACL that they inherited,
+  before a secret goes in.
+What is weaker than on Linux:
+- **Another program of the same user can get at the memory of nodkey.** Who
+  starts nodkey with `DYLD_INSERT_LIBRARIES` runs code inside it, as the
+  binary is not static as on Linux. `PT_DENY_ATTACH` stops only a debugger
+  that uses `ptrace`. A program that is signed as a debugger, and that the
+  user allowed, can still get in, and so can root. nodkey holds a value only
+  from the answer until the command starts, and with the mask on, until the
+  command has ended and its output is closed (DESIGN.md section 22.3).
+- **The claimed lines of an SSH login can be those of another process**,
+  when `ssh` ended and a new process got its number, or when another
+  process used the same connection last.
+  They are claims on every system. The verified lines do not depend on them.
+- **The message can show no reason for an SSH login**: with System Integrity
+  Protection, macOS can hide the environment of its own `/usr/bin/ssh`.
+- **The file is not signed by Apple.** The build attestation, which
+  `install.sh` checks, is the only proof of where it comes from (T20).
+Risk that remains: a hostile program of the user can get each value that
+the user's commands get after an approval, as on Linux (section 5, item 1).
+It gets none without one. So use nodkey on
+a Mac as on every agent machine: the values are short-lived or narrow, and
+the approver's Telegram account is not logged in there (T7). A Mac is often
+also the computer where that person uses Telegram: then the agent can
+approve its own requests.
+
 ## 7. Assumptions
 
 - The broker host is patched, has no agent on it, and only the owner has

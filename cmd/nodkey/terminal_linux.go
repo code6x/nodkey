@@ -30,3 +30,10 @@ func isTerminal(w io.Writer) bool {
 	}
 	return terminal
 }
+
+// The ioctls of openConsole. tcsetsf sets the attributes, and drops the
+// input that is not read yet.
+const (
+	tcgets  = syscall.TCGETS
+	tcsetsf = syscall.TCSETS + 2
+)

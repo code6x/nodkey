@@ -58,6 +58,7 @@ func TestUsageErrorsAreOneLine(t *testing.T) {
 		{"nodkey help", []string{"help", "run", "update"}},
 	} {
 		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
+			onlyLinux(t, tt.args...)
 			var stdout, stderr bytes.Buffer
 			code := run(tt.args, strings.NewReader(""), &stdout, &stderr)
 			got := stderr.String()
@@ -98,6 +99,7 @@ func TestUsageErrorLineIsCapped(t *testing.T) {
 		{"long anchors path", []string{"audit", "verify", "f", "--anchors", "/nonexistent/" + long}, ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			onlyLinux(t, tt.args...)
 			var stderr bytes.Buffer
 			run(tt.args, strings.NewReader(""), &bytes.Buffer{}, &stderr)
 			got := stderr.String()

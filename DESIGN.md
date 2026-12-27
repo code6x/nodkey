@@ -63,7 +63,8 @@ what it protects against, and what it does not.
 - A passkey web page, a phone app.
 - An HTTP proxy that injects credentials.
 - An MCP server.
-- Windows and macOS. Version 1 is Linux only.
+- Windows, and the broker on macOS. The client on macOS is being built
+  ([section 22](#22-the-client-on-macos) says what each system can do).
 - Signing anything that is not an SSH login (for example git commit signing).
 - SSH agent forwarding.
 - SSH clients that do not send `session-bind@openssh.com` (OpenSSH older
@@ -417,7 +418,7 @@ value: a program that does nothing with a value can run or print a file.
 | name | what programs do with the value |
 |---|---|
 | `LD_*` | The dynamic loader prints a library in `LD_PRELOAD` or `LD_AUDIT` that it cannot load, and an `LD_DEBUG` option that it does not know. It writes a file named after `LD_DEBUG_OUTPUT`, and loads code from `LD_PRELOAD` and `LD_LIBRARY_PATH`. |
-| `DYLD_*` | The same for the dynamic loader of macOS. Not checked; no use on Linux. |
+| `DYLD_*` | The same for the dynamic loader of macOS. It prints a library in `DYLD_INSERT_LIBRARIES` that it cannot load, and writes a file named after `DYLD_PRINT_TO_FILE`. Checked on macOS 26 on 2026-12-27; no use on Linux. |
 | `GCONV_*` | glibc loads character set modules, which are code, from the directories in `GCONV_PATH`. Not checked. |
 | `GLIBC_TUNABLES` | The dynamic loader prints a value that it does not know. |
 | `RESOLV_*` | glibc prints a `RESOLV_MULTI` or `RESOLV_REORDER` that is not `on` or `off`, when a program looks up a host name. |
@@ -453,6 +454,12 @@ value: a program that does nothing with a value can run or print a file.
 | `GZIP`, `BZIP2`, `BZIP`, `ZSTD_CLEVEL` | gzip, bzip2 and zstd read them as options, also when tar runs them, and print a value that they cannot use. |
 | `MAKEFLAGS`, `GNUMAKEFLAGS` | make reads each letter of the value as an option. With a `p` in it, make prints its database, with every variable of the environment and its value, so also the other secrets of the command. |
 | `CC`, `CXX`, `CFLAGS`, `CXXFLAGS`, `CPPFLAGS`, `LDFLAGS`, `LDLIBS`, `TARGET_ARCH` | The built-in rules of make print them in each command that they run, and run `CC` and `CXX` as the compiler. |
+| `CPATH`, `C_INCLUDE_PATH`, `CPLUS_INCLUDE_PATH`, `OBJC_INCLUDE_PATH`, `OBJCPLUS_INCLUDE_PATH`, `LIBRARY_PATH` | gcc and clang with `-v` print a directory in the first five that is not there. The linker of macOS prints one in `LIBRARY_PATH`, such as when `swiftc` runs it. Checked on macOS on 2026-12-27. |
+| `SOURCE_DATE_EPOCH` | clang prints a value that is not a number. Checked on macOS on 2026-12-27. |
+| `DEVELOPER_DIR`, `SDKROOT` | On macOS, `git`, `make`, `clang`, `swift` and `python3` in `/usr/bin` only start the real tool of Xcode. They print a value that is not the directory of Xcode, or not an SDK. `xcode-select -p` prints `DEVELOPER_DIR`. Checked on macOS 26 on 2026-12-27. |
+| `MACOSX_DEPLOYMENT_TARGET`, `IPHONEOS_DEPLOYMENT_TARGET`, `TVOS_DEPLOYMENT_TARGET`, `WATCHOS_DEPLOYMENT_TARGET`, `XROS_DEPLOYMENT_TARGET`, `DRIVERKIT_DEPLOYMENT_TARGET` | clang on macOS prints a value that is not a version. Checked with Xcode 16.4 on 2026-12-27. |
+| `CCC_OVERRIDE_OPTIONS` | clang changes its own options with it, and prints it. Checked with Xcode 16.4 on 2026-12-27. |
+| `HOMEBREW_*` | `brew config` prints most settings of Homebrew, such as `HOMEBREW_CACHE`, and brew runs others, such as `HOMEBREW_EDITOR`. It hides the value of a name with `AUTH`, `COOKIE`, `KEY`, `PASSPHRASE`, `PASSWORD` or `TOKEN` in it. So these pass, such as `HOMEBREW_GITHUB_API_TOKEN`. Checked on macOS 15 on 2026-12-27. |
 | `GH_BROWSER`, `GH_EDITOR`, `GH_PAGER` | gh runs them. (`GH_EDITOR` and `GH_PAGER` not checked.) |
 | `GH_REPO` | gh prints a value that is not `OWNER/REPO`. |
 | `GH_HOST` | gh connects to the host that it names, and prints the name when it cannot. |
@@ -6117,13 +6124,15 @@ name would not work for the whole update. Use `HTTPS_PROXY`.
   host. The broker reads both settings back, and does not start if it
   cannot make them. A hard limit of 0 is such a case, because the soft
   limit cannot be higher than the hard limit.
-- `nodkey run` marks itself not dumpable (`PR_SET_DUMPABLE` 0) before it
-  sends its request, so it writes no core dump while it holds the values,
+- `nodkey run` and `nodkey agent-browser-plugin` mark themselves not
+  dumpable (`PR_SET_DUMPABLE` 0) before they ask. For `nodkey run`, this is
+  before it sends its request, so it writes no core dump while it holds the values,
   also when the agent sets `GOTRACEBACK`, and other processes of the user
   cannot read its memory. `execve` makes the command dumpable again. It
   does not change `RLIMIT_CORE`, which the command would inherit. When it
   masks the output, nodkey stays not dumpable while the command runs, as it holds
-  the values to mask.
+  the values to mask. macOS has no such mark; section 22.3 says what nodkey
+  does there.
 - Time limits use Go's monotonic clock, so setting the wall clock does not
   move them. The monotonic clock stops while the host sleeps (suspend), so
   a request and a grant also end when the wall clock reaches their end:
@@ -7735,3 +7744,145 @@ the login (THREAT-MODEL.md T48).
 offers to save a filled password in Chrome's own password manager.
 `docs/agent-browser.md` shows the `agents` Chrome profile that turns it
 off.
+
+## 22. The client on macOS
+
+Issue #35. `run`, `keygen`, `pair`, `ssh-grant`, `preapprove`,
+`agent-browser-plugin`, `doctor` and `version` are built, but no release has
+files for macOS yet. `ssh-agent` is not built yet: it does not start.
+Nobody has tried any of it on a real Mac: it is tested only in CI, and the
+macOS job of CI comes in its own change of the workflow file.
+
+Many people run their agent on a Mac. So the client runs there too: `nodkey
+run`, `ssh-agent`, `ssh-grant`, `preapprove`, `agent-browser-plugin`,
+`keygen`, `pair`, `doctor` and `version`. The broker stays on Linux.
+
+### 22.1 What runs where
+
+| command | Linux | macOS | other systems |
+|---|---|---|---|
+| `run`, `ssh-agent`, `ssh-grant`, `preapprove`, `agent-browser-plugin`, `keygen`, `pair`, `doctor` | yes | yes | no: they stop with an error |
+| `run --secret-file` | yes | no: macOS has no safe private file in memory | no |
+| `broker` and its subcommands, `try`, `revoke`, `setup`, `doctor broker` | yes | no | no |
+| `update`, `install.sh` | yes | yes, from the first release with files for macOS | no |
+| `version`, `changes`, `audit verify` | yes | yes | not tested |
+
+A command that does not run on macOS says so in one line before it does
+anything else: `nodkey: nodkey broker runs on Linux only; the broker needs a
+Linux host (docs/setup.md section 3) (exit 1)`. The help of each command works everywhere.
+
+Windows is not planned here. It needs its own agent pipe, its own check of
+the owner of a file, and its own lock (issue #35).
+
+### 22.2 The protections, one by one
+
+Every check that macOS cannot answer counts as failed: the client stops, or
+it closes the connection. The only things that go on without an answer are
+the claimed command lines and the claimed reason of an SSH login, as on
+Linux. nodkey uses no cgo. The system calls come from the standard library
+and `golang.org/x/sys/unix`, which other dependencies bring already.
+
+| protection | Linux | macOS | as good? |
+|---|---|---|---|
+| The user at the other end of the agent socket | `SO_PEERCRED` | `LOCAL_PEERCRED`: the effective user ID that the kernel recorded at `connect`. An answer with another version number is refused | yes |
+| The process at the other end | `SO_PEERCRED`, and a pidfd on Linux 6.5 and newer | `LOCAL_PEERPID`: only a number, and it is the process that used the socket last. A new process can get the number of a process that ended | no: a little weaker than Linux before 6.5. It counts only for claimed lines |
+| The command lines of `ssh` and its parents, and `NODKEY_REASON` | `/proc` | `sysctl`: `kern.proc.pid` for the parent and the start time, and `kern.procargs2` for the command line and the environment. The start time must be the same before and after the read. See "Arguments and environment" below the table | almost: with System Integrity Protection, macOS can hide the environment of its own programs, such as `/usr/bin/ssh`. Then the message shows no reason |
+| Nobody reads the memory of nodkey | `PR_SET_DUMPABLE` 0 | `PT_DENY_ATTACH`, and a soft limit of 0 for core dumps | **no**, see 22.3 |
+| Nobody else can read a private file or change a file or a directory: owner and mode | the owner, the mode, and the POSIX ACL behind the group bits | the owner and the mode, with the same rules. For a private file, any group bit is refused, as there is no POSIX ACL that could explain it | almost: macOS shows a file of the user `_unknown` (ID 99) to every user as their own. Such a file comes from root, or from a disk that was used with "Ignore ownership" |
+| The same: the access list | the mode shows it | the mode does **not** show an ACL of macOS. So nodkey reads the ACL of each file (`fgetattrlist` on the open file) and of each directory on the way (`getattrlist`), and refuses one with an entry that is not `deny`. An answer that is cut, or that nodkey cannot read, is refused. The entry `everyone deny delete` that macOS puts on a home directory is fine | yes |
+| A file that nodkey makes: the key, the client config, the token file of a standing grant, the lock | mode `0600`, or less with a strict umask | the same. A new file can also inherit ACL entries from its directory, and the mode does not remove them. So nodkey checks the ACL of the open file before it writes a secret into it, and of the token file each time it uses it | yes |
+| File systems where the owner and the mode mean something | an allow list for the TLS key and other files with the checks of section 14 | `apfs` and `hfs` only, for these files and the config, and for each directory on the way, and never a volume with "Ignore ownership on this volume" | yes |
+| One agent for one socket | `flock` | `flock` | yes |
+| `ssh` hangs up while the request waits | `POLLRDHUP` | `poll`, asked for `POLLIN` and `POLLHUP`, reports `POLLHUP` when the other side closed the connection, or its half for writing, also when bytes wait that nobody read | yes |
+| The mask of the output, and the signals of the command | section 5 | the same code. `TIOCGETA` says whether stdout and stderr are a terminal | yes |
+| `keygen` removes the key when it cannot print the pin | it ignores `SIGPIPE` | the same | yes |
+| Variable names that run or print a value | the deny list of the broker | the same list, checked by the broker for every client. `DYLD_*` is on it | yes: names that only programs of macOS read were checked on macOS too, on 2026-12-27, with the programs of macOS and Xcode, and Homebrew. The list has those that showed the value, such as `DEVELOPER_DIR`. The settings of the runtimes (`Malloc*`, `OBJC_PRINT_*`, `NSZombieEnabled`), `CFNETWORK_DIAGNOSTICS` and `TOOLCHAINS` did not show it |
+| A secret in a file (`--secret-file`) | a sealed file in memory | nothing: a RAM disk is a volume that every process of the user can read, and shared memory has a name that others can open. nodkey stops before it asks | does not run |
+
+**Arguments and environment.** `kern.procargs2` gives the arguments and the
+environment in one piece, with the number of the arguments. A process can
+write over its own arguments, such as Node.js when it sets a title. Then
+counting can run on into the environment, and a variable, maybe a secret,
+would look like an argument. So when the last of the counted arguments has
+a `=`, nodkey does not use this command line: a variable always has one.
+The chain of parents stops there, as at a process that cannot be read.
+nodkey clears the piece after use and keeps only `NODKEY_REASON` of the
+environment.
+
+### 22.3 The memory of nodkey
+
+On Linux, another process of the same user cannot read the memory of
+`nodkey run`. On macOS, nodkey can only make this harder. `nodkey run` and
+`nodkey agent-browser-plugin` do this before they ask:
+
+- `PT_DENY_ATTACH` stops a debugger that attaches with `ptrace`. It does
+  **not** stop a program that gets the task port of nodkey. macOS gives that
+  port to root, and to programs that are signed as a debugger, when the user
+  allows them.
+- When a debugger is attached with `ptrace` already, the kernel ends nodkey
+  at this call.
+- nodkey sets its soft limit for core dumps to 0, so a crash writes no core
+  file. The hard limit stays. This is a difference from Linux (section 16):
+  the command inherits the soft limit. It is 0 by default on macOS. A
+  command that must write a core file has to raise it.
+- If one of the two calls fails, nodkey stops before it asks. On a system
+  where nodkey has neither these calls nor those of Linux, it stops too.
+
+**The agent can run its own code inside nodkey.** A Go program for macOS
+always loads the system library with the dynamic loader. So who starts
+nodkey with `DYLD_INSERT_LIBRARIES` gets code into its process, which none
+of the calls above stops. On Linux the binary is static, and `LD_PRELOAD`
+does nothing to it. The deny list of the broker is about the names of
+secrets, not about the environment of nodkey. The hardened runtime of macOS
+would close this way, but the binary has to be signed for that. The releases
+do not have it.
+
+All this changes less than it seems. After the approval, the value is in the
+environment of the command, and on both systems a process of the same user
+can read that (THREAT-MODEL.md section 5, item 1; on macOS with `ps eww`,
+but for the programs of Apple). That user can also read the TLS key of the
+client. No way here gets a value without an approval.
+
+### 22.4 The files of the client
+
+- The config is `~/.config/nodkey/client.toml`, as on Linux, not a file in
+  `~/Library`. So the docs, `NODKEY_CONFIG` and `--config` mean the same on
+  both systems.
+- The key and the config must not be in a folder that iCloud Drive copies,
+  such as `~/Documents` or `~/Desktop` when it is on. nodkey cannot see
+  that. docs/setup.md gets this warning with the install steps for a Mac.
+- The default socket of `nodkey ssh-agent` is `~/.nodkey/agent.sock`: macOS
+  has no `XDG_RUNTIME_DIR`. When that variable is set, it counts, as on
+  Linux. nodkey makes the directory with mode `0700`. The rules of the
+  socket are those of section 15. A path of a socket has at most 103 bytes
+  on macOS (107 on Linux).
+- `nodkey ssh-agent` starts at login with a LaunchAgent of the user.
+  docs/setup.md has the file. The user, and so the agent, can change it, as
+  a systemd user unit on Linux.
+
+### 22.5 Install and releases
+
+A release gets the files `nodkey_VERSION_darwin_arm64.tar.gz` and
+`nodkey_VERSION_darwin_amd64.tar.gz`, built as the others: without cgo,
+with `-trimpath`, in `SHA256SUMS`, and with the same build attestation.
+`install.sh` takes them with the same checks (section 18). On macOS it also
+refuses a file or a directory that has an ACL entry that is not `deny`. It
+uses only programs that macOS brings, and `gh`, which it downloads and
+checks as on Linux.
+
+When a release has no file for macOS, `install.sh` says so and stops,
+before it downloads anything else.
+
+nodkey is not signed or notarized by Apple. The build attestation is what
+proves where the file comes from. `curl` in a terminal normally sets no
+quarantine mark, so Gatekeeper does not look at the file. When macOS does
+block it, `install.sh` stops, because it runs the new file before it puts it
+in place.
+
+### 22.6 Tests
+
+The tests of the client and of the config run on macOS as they do on Linux.
+Tests of what only Linux has are in `*_linux_test.go`. CI runs them on a
+macOS runner of GitHub, also with real ACLs, a real socket and a `ssh` that
+hangs up. No test needs a real broker host. Until a person
+tried it on a real Mac, the docs say "tested only in CI".

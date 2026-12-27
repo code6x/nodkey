@@ -12,9 +12,6 @@ import (
 	"syscall"
 )
 
-// noFollow makes an open fail on a symbolic link.
-const noFollow = syscall.O_NOFOLLOW
-
 // procStart returns the start time of the process pid, field 22 of
 // /proc/PID/stat, in clock ticks after the boot.
 func procStart(pid int) (uint64, error) {
