@@ -282,7 +282,7 @@ func otherFactsRoot(t *testing.T) string {
 	mkdir(t, filepath.Join(root, "scripts"), 0o700)
 	mkdir(t, filepath.Join(root, "scripts", "release-check"), 0o700)
 	row := func(pattern string, r releaseFacts) string {
-		return fmt.Sprintf("\t%s)\n\t\trepository=%s\n\t\tidentity=%s\n\t\tmodule=%s\n\t\tprogram=%s\n\t\tfiles=%s\n\t\tinstances=\"%s %s\"\n\t\tbinaries=linux_amd64\n\t\trow_name='row %s'\n\t\t;;\n",
+		return fmt.Sprintf("\t%s)\n\t\trepository=%s\n\t\tidentity=%s\n\t\tmodule=%s\n\t\tprogram=%s\n\t\tfiles=%s\n\t\tinstances=\"%s %s\"\n\t\tbinaries=\"linux_amd64 linux_arm64\"\n\t\trow_name='row %s'\n\t\t;;\n",
 			pattern, r.repository, r.identity, r.module, r.program, r.files, r.instances[0], r.instances[1], pattern)
 	}
 	identity, module, instances := codeFacts(""), codeFacts(""), codeFacts("")
@@ -509,6 +509,14 @@ func TestReleaseFactsAreInOnePlace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	ci := string(readFile(t, ".github/workflows/ci.yml"))
+	_, scan, ok := strings.Cut(ci, "\n  vuln-release:\n")
+	if !ok || strings.Contains(scan, "\n  vuln-release:\n") {
+		t.Fatal("ci.yml has no job vuln-release")
+	}
+	if strings.Contains(scan, "exit 0") || strings.Contains(scan, "sealtap_") {
+		t.Error("the weekly check of the newest release in ci.yml ends without a check, or has a file name of its own")
+	}
 	files = append(files, "scripts/release-check/github.py", "scripts/verify-release.sh", ".github/workflows/release-check.yml", ".github/workflows/verify-release.yml")
 	// A repository, also the one of the run; a file name (sealtap_1.2.3 in a
 	// usage text is an example); the program in a folder or in the arguments
@@ -561,6 +569,20 @@ func TestReleaseFactsAreInOnePlace(t *testing.T) {
 			`repository="$(sh scripts/release-check/facts.sh "$VERSION" repository)"`: 1,
 			`pullgate="$(sh scripts/release-check/facts.sh "$VERSION" pullgate)"`:     1,
 			`gh release download "v$VERSION" --repo "$repository" --dir draft`:        1,
+			// The dry run, and only it, changes what the gate looks at.
+			`git show "${SEALTAP_VERIFY_COMMIT}:install.sh" >"$SEALTAP_VERIFY_INSTALL_SH"`: 1,
+			`binaries="$(sh scripts/release-check/facts.sh "$VERSION" binaries)"`:          1,
+			`unset SEALTAP_VERIFY_COMMIT SEALTAP_VERIFY_INSTALL_SH SEALTAP_VERIFY_KINDS`:   1,
+		},
+		".github/workflows/ci.yml": {
+			// The weekly check of the newest release.
+			`version="${tag#v}"`: 1,
+			`fact() { sh scripts/release-check/facts.sh "$version" "$1"; }`: 1,
+			`program="$(fact program)"`:                                     1,
+			`binaries="$(fact binaries)"`:                                   1,
+			`tarball="$(fact "$system")"`:                                   1,
+			`gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir "$out" --pattern "$tarball"`: 1,
+			`tar -xzf "$out/$tarball" -C "$out" "$program"`:                                            1,
 		},
 	} {
 		lines := map[string]int{}
@@ -571,6 +593,31 @@ func TestReleaseFactsAreInOnePlace(t *testing.T) {
 			if lines[want] != n {
 				t.Errorf("%s has %d lines %q, want %d", file, lines[want], want, n)
 			}
+		}
+	}
+}
+
+// TestOnlyTheDryRunChangesTheVerifyGate: the lines of verify-release.yml that
+// set a SEALTAP_VERIFY_ variable are all between the test of DRY_RUN and its
+// else, and no other workflow names one.
+func TestOnlyTheDryRunChangesTheVerifyGate(t *testing.T) {
+	workflows, err := filepath.Glob(".github/workflows/*.yml")
+	if err != nil || len(workflows) == 0 {
+		t.Fatalf("no workflows: %v", err)
+	}
+	const gate = ".github/workflows/verify-release.yml"
+	for _, name := range workflows {
+		data := string(readFile(t, name))
+		if name == gate {
+			before, rest, ok := strings.Cut(data, "\n          if [ \"$DRY_RUN\" = true ]; then\n")
+			block, after, ok2 := strings.Cut(rest, "\n          else\n            unset SEALTAP_VERIFY_COMMIT SEALTAP_VERIFY_INSTALL_SH SEALTAP_VERIFY_KINDS\n          fi\n")
+			if !ok || !ok2 || !strings.Contains(block, "SEALTAP_VERIFY_INSTALL_SH=") {
+				t.Fatalf("%s does not set the variables only in the dry run", gate)
+			}
+			data = before + after
+		}
+		if strings.Contains(data, "SEALTAP_VERIFY_") {
+			t.Errorf("%s names a SEALTAP_VERIFY_ variable outside the dry run of the verify gate", name)
 		}
 	}
 }
@@ -865,10 +912,10 @@ done
 [ "$repo" = '%s' ] && [ "$identity" = '%s' ] && [ -n "$hosted" ] &&
 	[ "$commit" = "${SEALTAP_VERIFY_COMMIT:-$(git rev-parse HEAD)}" ]
 `, r.repository, r.identity), 0o700)
-	// go version -m: the arch is in the name of the folder of the binary.
+	// go version -m: the system is in the name of the folder of the binary.
 	writeFile(t, filepath.Join(f.bin, "go"), fmt.Appendf(nil, `#!/bin/sh
-arch=$(basename "$(dirname "$3")")
-printf '%%s\n\tmod\t%s\tv%s\t\n\tbuild\tGOARCH=%%s\n\tbuild\tvcs.revision=%%s\n\tbuild\tvcs.modified=false\n' "$3" "$arch" "$(cat "$FAKE_FAIL/../commit")"
+system=${FAKE_SYSTEM:-$(basename "$(dirname "$3")")}
+printf '%%s\n\tmod\t%s\tv%s\t\n\tbuild\tGOOS=%%s\n\tbuild\tGOARCH=%%s\n\tbuild\tvcs.revision=%%s\n\tbuild\tvcs.modified=false\n' "$3" "${system%%_*}" "${system#*_}" "$(cat "$FAKE_FAIL/../commit")"
 `, r.module, r.version), 0o700)
 	// docker run: the server has the files under the repository and the
 	// names of this release, and the last argument is its program.
@@ -880,6 +927,7 @@ while [ "$#" -gt 1 ]; do
 	shift
 done
 cat "$work/web/%[1]s/releases/download/v%[2]s/%[3]s" "$work/web/repos/%[1]s/releases/latest" >/dev/null || exit 1
+cmp "$work/install.sh" "${SEALTAP_VERIFY_INSTALL_SH:-install.sh}" || exit 1
 echo "$1 ${FAKE_DOCKER_VERSION:-%[2]s}"
 `, r.repository, r.version, r.file("_linux_amd64.tar.gz")), 0o700)
 	return f
@@ -972,6 +1020,15 @@ func TestVerifyRelease(t *testing.T) {
 			t.Errorf("exit %d, output:\n%s", code, got)
 		}
 	})
+	t.Run("the install.sh of an older release", func(t *testing.T) {
+		// The dry run gives it, and docker compares it.
+		install := filepath.Join(t.TempDir(), "install.sh")
+		writeFile(t, install, []byte("#!/bin/sh\n"), 0o600)
+		t.Setenv("SEALTAP_VERIFY_INSTALL_SH", install)
+		if got, code := newVerifyFixture(t).run(t); code != 0 || strings.Contains(got, "FAILED") {
+			t.Errorf("exit %d, output:\n%s", code, got)
+		}
+	})
 	t.Run("good files pass", func(t *testing.T) {
 		got, code := newVerifyFixture(t).run(t)
 		if code != 0 || strings.Contains(got, "FAILED") || strings.Count(got, "ok: ") != 9 {
@@ -1047,6 +1104,14 @@ func TestVerifyRelease(t *testing.T) {
 			writeFile(t, p, []byte(strings.Join(lines[1:], "")), 0o600)
 			return nil
 		}, "FAILED: 2 SHA256SUMS does not name each tarball exactly once"},
+		{"a binary of another system", func(t *testing.T, _ *verifyFixture) []string {
+			t.Setenv("FAKE_SYSTEM", "darwin_amd64")
+			return nil
+		}, "FAILED: 4 sealtap_1.2.3_linux_amd64.tar.gz: the build info does not say"},
+		{"a binary of another CPU", func(t *testing.T, _ *verifyFixture) []string {
+			t.Setenv("FAKE_SYSTEM", "linux_amd64")
+			return nil
+		}, "FAILED: 4 sealtap_1.2.3_linux_arm64.tar.gz: the build info does not say"},
 		{"the attestation fails", func(*testing.T, *verifyFixture) []string { return []string{"gh"} },
 			"FAILED: 3 the attestation does not verify"},
 		{"the bundle names other files", func(t *testing.T, f *verifyFixture) []string {
@@ -1116,6 +1181,7 @@ func TestVerifyRelease(t *testing.T) {
 		{"a version without facts", nil, []string{"0.0.9"}, "there are no facts about the release 0.0.9"},
 		{"a bad commit", []string{"SEALTAP_VERIFY_COMMIT=abc"}, nil, "is not a full SHA-1"},
 		{"an unknown kind", []string{"SEALTAP_VERIFY_KINDS=linux_amd64 windows"}, nil, "unknown kind 'windows'"},
+		{"no install.sh", []string{"SEALTAP_VERIFY_INSTALL_SH=/nonexistent/install.sh"}, nil, "there is no /nonexistent/install.sh"},
 		{"no amd64", []string{"SEALTAP_VERIFY_KINDS=pullgate"}, nil, "must have linux_amd64"},
 		{"a recipe without its tarball", []string{"SEALTAP_VERIFY_KINDS=linux_amd64 pullgate_recipe"}, nil, "pullgate_recipe needs pullgate"},
 	} {

@@ -1,8 +1,9 @@
 #!/bin/sh
 # facts.sh prints one fact about a release. The facts about a release are
-# in one place, by version: the Release check workflow, the verify gate
-# and their scripts look at several releases, and all of them ask here
-# (docs/releasing.md, "The facts about a release").
+# in one place, by version: the Release check workflow, the verify gate,
+# their scripts and the weekly check of the newest release in ci.yml look
+# at several releases, and all of them ask here (docs/releasing.md, "The
+# facts about a release").
 #
 #   sh scripts/release-check/facts.sh VERSION FACT [RELEASE]
 #
