@@ -5,4 +5,4 @@
 # a test fails until it is here.
 74355d624e77c1930a11642e0ce359091f302f8a12782c74d4283f5b8518711a 0.8.0 to 0.12.0
 # From 0.16.0 on, the unit is contrib/systemd/sealtap.service.
-62a841a094296ce67f1685595e1d733e1163eebf50745a22139f77c9a0fe3927 from 0.16.0
+2ccb1d56053cb7fc651def1fc468b923be2e112b372dc64679e361bfff1859d7 from 0.16.0

@@ -52,6 +52,9 @@ func (m *mover) look(back bool) (int, []Refusal) {
 	m.refuseChanges(pos, back, &r)
 	if m.st.Kind == kindBroker {
 		m.refuseBroker(pos, back, &r)
+		if back {
+			m.h.refuseNewNames(&r)
+		}
 	}
 	return m.began, r
 }
@@ -99,12 +102,14 @@ func (m *mover) refuseBroker(pos int, back bool, r *refusals) {
 	switch {
 	case !inPlace:
 		// The config names files by the old path, which leads nowhere until
-		// the link is there. The start looks at it.
+		// the link is there. The start looks at it. Its address is enough here.
+		h.refuseOpenPort(r)
 	case back && m.began <= stepStop, !back && m.began >= stepStart:
 		_, no := m.mayStart(s)
 		*r = append(*r, no...)
 	default:
 		h.refuseConfig(m.st, s, r)
+		h.refuseOpenPort(r)
 	}
 	if back && inPlace {
 		h.refuseNewLog(m.st, r)

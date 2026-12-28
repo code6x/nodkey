@@ -2799,7 +2799,9 @@ installer checked. It never runs on an agent machine.
   running broker can use another config, so rules for a new port do not hide
   that the old one is open.
   A file, table or unit with something else is never replaced, and
-  `/etc/nftables.conf`, ufw and firewalld are never changed.
+  `/etc/nftables.conf`, ufw and firewalld are never changed. The table and the
+  unit of nodkey on a moved host get the same checks (T69), so there are never
+  two sets of rules that a person has to keep the same.
 - On a host with a broker of nodkey, the name up to 0.15.x, it makes
   nothing: a second broker next to the first one would have another key,
   another audit log and no grants. It names the move (T69).
@@ -3147,6 +3149,17 @@ What could go wrong, and what stops it:
   `/usr/local/bin/nodkey` are links of root in folders that only root can
   change; the move refuses when that is not so. They are relative and lead
   to the folder next to them.
+- **The port of the broker opens.** The firewall rules of nodkey (T62) stay
+  loaded in both ways: the move loads, unloads and replaces none. Their unit
+  goes on to load them at boot, through the link `/etc/nodkey`, and the unit
+  of the new broker waits for it: the move starts none that does not, such as
+  one that a person has repaired. When the file of the rules is there, the
+  move and `--back` start no broker unless `nft` shows that a table of the
+  setup is loaded, whatever was before: after a power cut without the link,
+  the rules are gone at the next boot. A file that is a link is refused too,
+  because it can lead nowhere after the rename. `--back` refuses when something
+  loads the rules from `/etc/sealtap` at boot, which is gone then, or when the
+  file that `nftables.service` loads cannot be found or read.
 - **A grant gets wider.** The broker rebuilds a grant only for the scope that
   the person approved (T59). The scope of a `command` store names the path of
   its token, and the name of the unit is in this path
@@ -3205,7 +3218,14 @@ which must be byte for byte as before. A power cut in the first seconds after th
 take the last lines of the journal, and the move then stops at its check of the
 audit log: the owner has to go back, and accept the open line as a known gap.
 The copies in `/var/lib/sealtap-move` stay until the owner removes them. Root
-can always start a unit by hand, also one that the move refuses to start.
+can always start a unit by hand, also one that the move refuses to start. The
+move looks at the firewall only in the places of the setup. It does not compare
+the rules with the port of the config, does not find rules in a file with
+another name, and does not read the files that the file of `nftables.service`
+includes. When someone removes the link `/etc/nodkey` after the move, the
+firewall unit of nodkey loads no rules at the next boot, and the broker starts
+with an open port, as when this unit fails (T62): `sealtap setup broker
+--check` says so before.
 
 ## 7. Assumptions
 

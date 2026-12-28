@@ -14,6 +14,24 @@ import (
 	"sealtap.dev/sealtap/internal/config"
 )
 
+// The unit that the setup makes.
+var (
+	firewallUnitName = firewallUnit{userName}.file()
+	firewallUnitPath = firewallUnit{userName}.path()
+)
+
+// names runs a test with a firewall of the setup, and with one of nodkey on
+// a host that was moved. Then to changes the names in a text of the test.
+func names(t *testing.T, test func(t *testing.T, old bool, to func(string) string)) {
+	t.Run("sealtap", func(t *testing.T) { test(t, false, func(s string) string { return s }) })
+	t.Run("nodkey", func(t *testing.T) {
+		test(t, true, strings.NewReplacer("sealtap-firewall", "nodkey-firewall", "table inet sealtap", "table inet nodkey").Replace)
+	})
+}
+
+// tables are the loaded tables of both names.
+func (f *fakeHost) tables() string { return f.table + "\n--\n" + f.oldTable }
+
 // guideRules are the rules as docs/setup.md section 9 has them.
 const guideRules = `# The first two lines remove the old version of this table, if there is one.
 table inet sealtap
@@ -91,7 +109,7 @@ func (f *fakeHost) noFirewall(t *testing.T) {
 			t.Errorf("%s is there", p)
 		}
 	}
-	if f.table != "" || f.changes() != "" {
+	if f.table != "" || f.oldTable != "" || f.changes() != "" {
 		t.Errorf("a table is loaded, or something was changed: %q", f.changes())
 	}
 	f.noTemps(t)
@@ -407,24 +425,29 @@ func TestFirewallOfThePerson(t *testing.T) {
 		{"no nft", Missing, "nft is not installed", func(f *fakeHost) { f.nft = false }},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			f := firewallHost(t, "192.0.2.10:7743")
-			tt.prepare(f)
-			before, table := f.snapshot(), f.table
-			s := step(t, f.Check(), "firewall")
-			if s.State != tt.state || !strings.Contains(s.Detail+"\n"+s.Fix, tt.want) || !s.Optional {
-				t.Errorf("got %+v, want %s and %q", s, tt.state, tt.want)
-			}
-			if s.State != Done && (s.Fix == "" || s.Docs == "") {
-				t.Errorf("no fix: %+v", s)
-			}
-			// There are no answers: a question would be an error. The unit gives
-			// no reason to ask systemctl here.
-			if said, err := f.make(Options{}); err != nil && !f.fail["systemctl show"] {
-				t.Errorf("%v\n%s", err, said)
-			}
-			if f.snapshot() != before || f.table != table || f.changes() != "" || len(f.questions) != 0 {
-				t.Errorf("the setup asked %q or changed something: %q", f.questions, f.changes())
-			}
+			names(t, func(t *testing.T, old bool, to func(string) string) {
+				f := firewallHost(t, "192.0.2.10:7743")
+				tt.prepare(f)
+				if old {
+					f.oldNames()
+				}
+				before, tables := f.snapshot(), f.tables()
+				s := step(t, f.Check(), "firewall")
+				if s.State != tt.state || !strings.Contains(s.Detail+"\n"+s.Fix, to(tt.want)) || !s.Optional {
+					t.Errorf("got %+v, want %s and %q", s, tt.state, to(tt.want))
+				}
+				if s.State != Done && (s.Fix == "" || s.Docs == "") {
+					t.Errorf("no fix: %+v", s)
+				}
+				// There are no answers: a question would be an error. The unit gives
+				// no reason to ask systemctl here.
+				if said, err := f.make(Options{}); err != nil && !f.fail["systemctl show"] {
+					t.Errorf("%v\n%s", err, said)
+				}
+				if f.snapshot() != before || f.tables() != tables || f.changes() != "" || len(f.questions) != 0 {
+					t.Errorf("the setup asked %q or changed something: %q", f.questions, f.changes())
+				}
+			})
 		})
 	}
 	// ufw is installed and off: the setup offers its rules.
@@ -469,22 +492,31 @@ func TestFirewallAtBoot(t *testing.T) {
 		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			f := firewallHost(t, "192.0.2.10:7743", "192.0.2.21", "", "y")
-			if _, err := f.make(Options{}); err != nil {
-				t.Fatal(err)
-			}
-			tt.prepare(f)
-			if s := step(t, f.Check(), "firewall"); s.State != Missing || !strings.Contains(s.Detail, tt.want) {
-				t.Errorf("got %+v, want %q", s, tt.want)
-			}
-			f.answers = []string{"y"}
-			said, err := f.make(Options{})
-			if err != nil || !strings.Contains(said, "makes and starts the unit") || !f.enabled[firewallUnitName] || !f.active[firewallUnitName] || f.table == "" {
-				t.Errorf("the repair: %v\n%s", err, said)
-			}
-			if s := step(t, f.Check(), "firewall"); s.State != Done {
-				t.Errorf("after the repair: %+v", s)
-			}
+			names(t, func(t *testing.T, old bool, to func(string) string) {
+				f := firewallHost(t, "192.0.2.10:7743", "192.0.2.21", "", "y")
+				if _, err := f.make(Options{}); err != nil {
+					t.Fatal(err)
+				}
+				tt.prepare(f)
+				if old {
+					f.oldNames()
+				}
+				if s := step(t, f.Check(), "firewall"); s.State != Missing || !strings.Contains(s.Detail, to(tt.want)) {
+					t.Errorf("got %+v, want %q", s, to(tt.want))
+				}
+				f.answers = []string{"y"}
+				said, err := f.make(Options{})
+				unit := to(firewallUnitName)
+				if err != nil || !strings.Contains(said, "makes and starts the unit "+unit) || !f.enabled[unit] || !f.active[unit] || (f.oldTable != "") != old || (f.table != "") == old {
+					t.Errorf("the repair: %v\n%s", err, said)
+				}
+				if s := step(t, f.Check(), "firewall"); s.State != Done {
+					t.Errorf("after the repair: %+v", s)
+				}
+				if _, err := os.Lstat(f.Root + firewallUnitPath); old && err == nil {
+					t.Error("the setup made a second unit")
+				}
+			})
 		})
 	}
 	// nftables.conf loads the rules at boot: the setup promises no unit.
@@ -632,34 +664,39 @@ func TestFirewallNotLoaded(t *testing.T) {
 		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			f := firewallHost(t, "192.0.2.10:7743", "192.0.2.21", "", "y")
-			if _, err := f.make(Options{}); err != nil {
-				t.Fatal(err)
-			}
-			tt.prepare(f)
-			before, table := f.snapshot(), f.table
-			look := func(when string) {
-				t.Helper()
-				s := step(t, f.Check(), "firewall")
-				if s.State != tt.state || !s.Optional || !strings.Contains(s.Detail, tt.want) || strings.Contains(s.Detail, tt.not) || !strings.Contains(s.Fix, tt.fix) {
-					t.Errorf("%s: got %+v", when, s)
+			names(t, func(t *testing.T, old bool, to func(string) string) {
+				f := firewallHost(t, "192.0.2.10:7743", "192.0.2.21", "", "y")
+				if _, err := f.make(Options{}); err != nil {
+					t.Fatal(err)
 				}
-				if len(s.Detail) > maxText || len(s.Fix) > maxText {
-					t.Errorf("%s: the text is cut: %+v", when, s)
+				tt.prepare(f)
+				if old {
+					f.oldNames()
 				}
-				if strings.Contains(s.Detail+s.Fix, "marker") {
-					t.Errorf("%s: a text of the file is shown: %+v", when, s)
+				before, tables := f.snapshot(), f.tables()
+				look := func(when string) {
+					t.Helper()
+					s := step(t, f.Check(), "firewall")
+					if s.State != tt.state || !s.Optional || !strings.Contains(s.Detail, to(tt.want)) || strings.Contains(s.Detail, to(tt.not)) || !strings.Contains(s.Fix, to(tt.fix)) {
+						t.Errorf("%s: got %+v", when, s)
+					}
+					if len(s.Detail) > maxText || len(s.Fix) > maxText {
+						t.Errorf("%s: the text is cut: %+v", when, s)
+					}
+					if strings.Contains(s.Detail+s.Fix, "marker") {
+						t.Errorf("%s: a text of the file is shown: %+v", when, s)
+					}
 				}
-			}
-			look("the check")
-			f.calls, f.questions = nil, nil
-			if said, err := f.make(Options{}); err != nil || strings.Contains(said, "marker") {
-				t.Errorf("%v\n%s", err, said)
-			}
-			look("after a run of the setup")
-			if f.snapshot() != before || f.table != table || f.changes() != "" || len(f.questions) != 0 {
-				t.Errorf("the setup asked %q or changed something: %q", f.questions, f.changes())
-			}
+				look("the check")
+				f.calls, f.questions = nil, nil
+				if said, err := f.make(Options{}); err != nil || strings.Contains(said, "marker") {
+					t.Errorf("%v\n%s", err, said)
+				}
+				look("after a run of the setup")
+				if f.snapshot() != before || f.tables() != tables || f.changes() != "" || len(f.questions) != 0 {
+					t.Errorf("the setup asked %q or changed something: %q", f.questions, f.changes())
+				}
+			})
 		})
 	}
 
@@ -672,21 +709,26 @@ func TestFirewallNotLoaded(t *testing.T) {
 		{"the unit failed, and the rules are there", "sealtap-firewall.service failed, so they can be gone after a restart", true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			f := firewallHost(t, "192.0.2.10:7743", "192.0.2.21", "", "y")
-			if _, err := f.make(Options{}); err != nil {
-				t.Fatal(err)
-			}
-			f.failed, f.active[firewallUnitName] = true, false
-			if !tt.loaded {
-				f.table = ""
-			}
-			if s := step(t, f.Check(), "firewall"); s.State != Missing || !strings.Contains(s.Detail, tt.want) || s.Fix != unitFix {
-				t.Errorf("got %+v", s)
-			}
-			f.answers = []string{"y"}
-			if said, err := f.make(Options{}); err != nil || f.table == "" || step(t, f.Check(), "firewall").State != Done {
-				t.Errorf("the repair: %v\n%s", err, said)
-			}
+			names(t, func(t *testing.T, old bool, to func(string) string) {
+				f := firewallHost(t, "192.0.2.10:7743", "192.0.2.21", "", "y")
+				if _, err := f.make(Options{}); err != nil {
+					t.Fatal(err)
+				}
+				f.failed, f.active[firewallUnitName] = true, false
+				if !tt.loaded {
+					f.table = ""
+				}
+				if old {
+					f.oldNames()
+				}
+				if s := step(t, f.Check(), "firewall"); s.State != Missing || !strings.Contains(s.Detail, to(tt.want)) || s.Fix != to(unitFix) {
+					t.Errorf("got %+v", s)
+				}
+				f.answers = []string{"y"}
+				if said, err := f.make(Options{}); err != nil || (f.oldTable != "") != old || (f.table != "") == old || step(t, f.Check(), "firewall").State != Done {
+					t.Errorf("the repair: %v\n%s", err, said)
+				}
+			})
 		})
 	}
 }
@@ -758,19 +800,24 @@ func TestFirewallRunningBroker(t *testing.T) {
 		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			f := firewallHost(t, "192.0.2.10:7743", "192.0.2.21", "", "y")
-			if _, err := f.make(Options{}); err != nil {
-				t.Fatal(err)
-			}
-			tt.prepare(f)
-			s := step(t, f.Check(), "firewall")
-			if tt.want == "" && s.State != Done || tt.want != "" && s.State != Different || !strings.HasPrefix(s.Detail, tt.want) || s.Fix != tt.fix || !s.Optional || s.Docs == "" {
-				t.Errorf("got %+v", s)
-			}
-			f.table = strings.ReplaceAll(f.table, "192.0.2.21", "192.0.2.22")
-			if w := step(t, f.Check(), "firewall"); w.State != Different || !strings.HasPrefix(w.Detail, tt.want) || w.Fix != tt.wrong || strings.Contains(s.Detail+w.Detail, "marker") {
-				t.Errorf("with other rules in the table: got %+v", w)
-			}
+			names(t, func(t *testing.T, old bool, _ func(string) string) {
+				f := firewallHost(t, "192.0.2.10:7743", "192.0.2.21", "", "y")
+				if _, err := f.make(Options{}); err != nil {
+					t.Fatal(err)
+				}
+				tt.prepare(f)
+				if old {
+					f.oldNames()
+				}
+				s := step(t, f.Check(), "firewall")
+				if tt.want == "" && s.State != Done || tt.want != "" && s.State != Different || !strings.HasPrefix(s.Detail, tt.want) || s.Fix != tt.fix || !s.Optional || s.Docs == "" {
+					t.Errorf("got %+v", s)
+				}
+				f.table, f.oldTable = strings.ReplaceAll(f.table, "192.0.2.21", "192.0.2.22"), strings.ReplaceAll(f.oldTable, "192.0.2.21", "192.0.2.22")
+				if w := step(t, f.Check(), "firewall"); w.State != Different || !strings.HasPrefix(w.Detail, tt.want) || w.Fix != tt.wrong || strings.Contains(s.Detail+w.Detail, "marker") {
+					t.Errorf("with other rules in the table: got %+v", w)
+				}
+			})
 		})
 	}
 }
@@ -861,13 +908,23 @@ func TestFirewallAdvice(t *testing.T) {
 
 // TestFirewallFixes looks at every mix of a file, a table, a unit, another
 // firewall and a broker: each text fits, none deletes a file, and none opens a
-// port.
+// port. It does so with the names of the setup, and with those of nodkey.
 func TestFirewallFixes(t *testing.T) {
+	t.Run("new names", func(t *testing.T) { testFirewallFixes(t, false) })
+	t.Run("old names", func(t *testing.T) { testFirewallFixes(t, true) })
+}
+
+func testFirewallFixes(t *testing.T, old bool) {
 	f := firewallHost(t, "192.0.2.10:65535", "192.0.2.21", "", "y")
 	if _, err := f.make(Options{}); err != nil {
 		t.Fatal(err)
 	}
-	good, table := f.read(firewallPath), f.table
+	unit, loaded := firewallUnitName, &f.table
+	if old {
+		unit, loaded = oldFirewall.file(), &f.oldTable
+		f.oldNames()
+	}
+	good, table := f.read(firewallPath), *loaded
 	six := strings.NewReplacer("192.0.2.21", "2001:db8::1", "ipv4", "ipv6", "ip saddr", "ip6 saddr")
 	files := map[string]string{"no file": "", "a good file": good, "another port": strings.ReplaceAll(good, "65535", "65534"), "IPv6": six.Replace(good),
 		"other rules": strings.Replace(good, "drop", "accept", 1), "another table": "table ip other {\n}\n", "others can change it": good}
@@ -875,8 +932,8 @@ func TestFirewallFixes(t *testing.T) {
 		"IPv6 loaded": six.Replace(table), "other rules loaded": strings.Replace(table, "drop", "accept", 1)}
 	others := map[string]func(){
 		"nft":                 func() {},
-		"nft, failed unit":    func() { f.enabled[firewallUnitName], f.active[firewallUnitName], f.failed = true, false, true },
-		"nft, no unit":        func() { f.enabled[firewallUnitName], f.active[firewallUnitName] = false, false },
+		"nft, failed unit":    func() { f.enabled[unit], f.active[unit], f.failed = true, false, true },
+		"nft, no unit":        func() { f.enabled[unit], f.active[unit] = false, false },
 		"nft refuses":         func() { f.fail["nft -c"] = true },
 		"refuses, and failed": func() { f.fail["nft -c"], f.failed = true, true },
 		"no nft":              func() { f.nft = false },
@@ -897,8 +954,8 @@ func TestFirewallFixes(t *testing.T) {
 			for tab, now := range tables {
 				for other, set := range others {
 					for _, b := range brokers {
-						f.nft, f.fail["nft -c"], f.failed, f.firewalld, f.table = true, false, false, "inactive", now
-						f.enabled[firewallUnitName], f.active[firewallUnitName] = true, true
+						f.nft, f.fail["nft -c"], f.failed, f.firewalld, *loaded = true, false, false, "inactive", now
+						f.enabled[unit], f.active[unit] = true, true
 						for _, p := range []string{firewallPath, ufwConfPath} {
 							if err := os.RemoveAll(f.Root + p); err != nil {
 								t.Fatal(err)
@@ -929,6 +986,9 @@ func TestFirewallFixes(t *testing.T) {
 						if (b.state == "activating" && s.State != Done) != strings.HasPrefix(s.Fix, stopFirst) {
 							t.Errorf("%s: the stop of a service that starts again: %s", name, s.Fix)
 						}
+						if now != "" && other != "no nft" && strings.Contains(s.Detail, notLoaded) {
+							t.Errorf("%s: the port is not open: %s", name, s.Detail)
+						}
 						right := listen == "192.0.2.10:65535" && file == "a good file" && tab == "loaded" || listen == "127.0.0.1:65535"
 						moved := cfg != nil && (b.bad || b.state == "active" && b.sum != "saved" || b.name == "by hand")
 						if moved && (s.State != Different || fw.ask || fw.load || fw.boot || strings.Contains(s.Fix, "nft -f")) {
@@ -942,6 +1002,142 @@ func TestFirewallFixes(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// TestFirewallTwoNames: with a second name for the table, the check says only
+// that, and where the docs are. It names no command that loads or removes a
+// table, and the setup changes nothing.
+func TestFirewallTwoNames(t *testing.T) {
+	const both = "the nftables tables inet sealtap and inet nodkey are both loaded, so nobody compared their rules with the config"
+	for name, tt := range map[string]struct {
+		want    string
+		prepare func(f *fakeHost)
+	}{
+		"both are loaded": {both, func(*fakeHost) {}},
+		"both are loaded, and there is no file": {both, func(f *fakeHost) {
+			if err := os.Remove(f.Root + firewallPath); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		"both are loaded, and the address is a loopback address": {both, func(f *fakeHost) { f.listen("127.0.0.1:7743") }},
+		"both are loaded, and the broker uses another config":    {both, func(f *fakeHost) { f.state, f.sum = "active", "old" }},
+		"both are loaded, and the config does not load": {both, func(f *fakeHost) {
+			f.Doctor.ReadConfig = func(string) (*config.Broker, error) { return nil, errors.New("made-up") }
+		}},
+		"the file has the other name": {"the loaded table is inet nodkey, and /etc/sealtap/firewall.nft has the table inet sealtap, so nobody compared the rules", func(f *fakeHost) { f.table = "" }},
+		"the file has the other name, and other rules": {"the loaded table is inet nodkey, and /etc/sealtap/firewall.nft has the table inet sealtap, so nobody compared the rules", func(f *fakeHost) {
+			f.table = ""
+			f.write(firewallPath, f.read(firewallPath)+"table ip other {\n}\n", 0o644)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := firewallHost(t, "192.0.2.10:7743", "192.0.2.21", "", "y")
+			if _, err := f.make(Options{}); err != nil {
+				t.Fatal(err)
+			}
+			f.oldTable = strings.ReplaceAll(f.table, userName, oldName)
+			tt.prepare(f)
+			if s := step(t, f.Check(), "firewall"); s.State != Different || s.Detail != tt.want || s.Fix != "see \"On a host that was moved from nodkey\" in docs/setup.md section 9" {
+				t.Errorf("got %+v", s)
+			}
+			before, tables := f.snapshot(), f.tables()
+			f.calls, f.questions = nil, nil
+			if said, _ := f.make(Options{}); f.snapshot() != before || f.tables() != tables || f.changes() != "" || len(f.questions) != 0 {
+				t.Errorf("the setup asked %q or changed something: %q\n%s", f.questions, f.changes(), said)
+			}
+		})
+	}
+}
+
+// TestFirewallOldUnit: the unit of nodkey counts only when it can load the
+// file at the next boot, and the setup never makes a second one next to it.
+func TestFirewallOldUnit(t *testing.T) {
+	const include = "flush ruleset\ninclude \"/etc/nodkey/firewall.nft\"\n"
+	moved := func(t *testing.T, answers ...string) *fakeHost {
+		t.Helper()
+		f := firewallHost(t, "192.0.2.10:7743", append([]string{"192.0.2.21", "", "y"}, answers...)...)
+		if _, err := f.make(Options{}); err != nil {
+			t.Fatal(err)
+		}
+		f.oldNames()
+		f.questions, f.calls = nil, nil
+		return f
+	}
+	noLink := func(f *fakeHost) {
+		if err := os.Remove(f.Root + oldEtc); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+	noUnit := func(f *fakeHost) {
+		if err := os.Remove(f.Root + oldFirewall.path()); err != nil {
+			f.t.Fatal(err)
+		}
+		f.enabled[oldFirewall.file()] = false
+	}
+	for _, tt := range []struct {
+		name      string
+		state     State
+		want, fix string
+		prepare   func(f *fakeHost)
+	}{
+		{"the link is gone", Different, "nodkey-firewall.service loads /etc/nodkey/firewall.nft, and /etc/nodkey does not lead to /etc/sealtap", "Move it away as root", noLink},
+		{"the link leads to another place", Different, "/etc/nodkey does not lead to /etc/sealtap", "Move it away as root", func(f *fakeHost) {
+			noLink(f)
+			if err := os.Symlink("systemd", f.Root+oldEtc); err != nil {
+				f.t.Fatal(err)
+			}
+		}},
+		{"the link is gone, and the rules too", Different, notLoaded, "Move it away as root", func(f *fakeHost) { noLink(f); f.oldTable = "" }},
+		{"nftables.conf has the old path, and the link is gone", Missing, "sealtap-firewall.service is not enabled and active", "run sealtap setup broker on a terminal", func(f *fakeHost) {
+			noLink(f)
+			noUnit(f)
+			f.write("/etc/nftables.conf", include, 0o644)
+			f.enabled["nftables.service"] = true
+		}},
+		{"the unit has another text", Different, "/etc/systemd/system/nodkey-firewall.service is not the unit of this version", "the setup never replaces it", func(f *fakeHost) {
+			f.write(oldFirewall.path(), strings.Replace(oldFirewall.text(), "nodkey.service", "x.service", 1), 0o644)
+		}},
+		{"nftables.conf has the old path", Done, "also after a restart", "", func(f *fakeHost) {
+			noUnit(f)
+			f.write("/etc/nftables.conf", include, 0o644)
+			f.enabled["nftables.service"] = true
+		}},
+		{"both units", Different, "there is another unit sealtap-firewall.service next to nodkey-firewall.service", "Move it away as root", func(f *fakeHost) {
+			f.write(firewallUnitPath, systemd.FirewallUnit, 0o644)
+		}},
+		{"both units, and nftables.conf loads the rules", Different, "there is another unit sealtap-firewall.service next to nodkey-firewall.service", "Move it away as root", func(f *fakeHost) {
+			f.write(firewallUnitPath, systemd.FirewallUnit, 0o644)
+			f.write("/etc/nftables.conf", include, 0o644)
+			f.enabled["nftables.service"] = true
+		}},
+		{"the names of nodkey", Done, "only 192.0.2.21 to port 7743, as /etc/sealtap/firewall.nft says, also after a restart", "", func(*fakeHost) {}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := moved(t)
+			tt.prepare(f)
+			if s := step(t, f.Check(), "firewall"); s.State != tt.state || !strings.Contains(s.Detail, tt.want) || !strings.Contains(s.Fix, tt.fix) {
+				t.Errorf("got %+v", s)
+			}
+			if _, err := f.make(Options{}); tt.state != Missing && (err != nil || len(f.questions) != 0 || f.changes() != "") {
+				t.Errorf("the setup asked %q or changed %q: %v", f.questions, f.changes(), err)
+			}
+		})
+	}
+
+	// Without a file and without rules, the setup asks for the agent machines.
+	// The new rules get the new name, and the unit that is there loads them.
+	f := moved(t, "192.0.2.22", "", "y")
+	f.oldTable = ""
+	if err := os.Remove(f.Root + firewallPath); err != nil {
+		t.Fatal(err)
+	}
+	said, err := f.make(Options{})
+	if err != nil || !strings.Contains(said, "starts the unit nodkey-firewall.service") || f.oldTable != "" || !strings.Contains(f.table, "192.0.2.22") {
+		t.Errorf("%v\n%s", err, said)
+	}
+	if _, err := os.Lstat(f.Root + firewallUnitPath); err == nil || step(t, f.Check(), "firewall").State != Done {
+		t.Errorf("a second unit, or %+v", step(t, f.Check(), "firewall"))
 	}
 }
 
@@ -962,6 +1158,11 @@ func TestFirewallUnit(t *testing.T) {
 		// The texts of the check point to these.
 		{"docs/setup.md", "**Change the port or the address.** When you change"},
 		{"docs/setup.md", "**Remove the firewall.** Look at `/etc/sealtap/firewall.nft` first. When it holds nothing but the rules of the setup, do this"},
+		{"docs/setup.md", "**On a host that was moved from nodkey**, the firewall"},
+		{"docs/setup.md", "3. Remove the file and the unit"},
+		{"docs/setup.md", "**Check the rules and load them again.** Before you load"},
+		{"docs/setup.md", "**Make the file of the rules a plain file.** `sealtap setup move`"},
+		{"docs/setup.md", "**Go back when the firewall uses the new names.** The command also refuses"},
 		{"docs/setup.md", "When the file also has rules of your own, keep the file, the unit and the `include` line."},
 		{"docs/setup.md", "from `/etc/nftables.conf` and from `/etc/sysconfig/nftables.conf`"},
 		{"THREAT-MODEL.md", "for a moment at each restart or reload of `nftables.service`"},
@@ -982,8 +1183,11 @@ func TestFirewallUnit(t *testing.T) {
 // TestParseTable: only the exact rules are taken.
 func TestParseTable(t *testing.T) {
 	table := strings.SplitN(guideRules, "\n\n", 2)[1]
-	if r, ok := parseTable(table); !ok || r.port != 7743 || len(r.agents) != 2 {
+	if r, ok := parseTable(table); !ok || r.port != 7743 || len(r.agents) != 2 || r.name != userName {
 		t.Fatalf("%+v, %v", r, ok)
+	}
+	if r, ok := parseFile(strings.ReplaceAll(guideRules, "inet sealtap", "inet nodkey")); !ok || r.name != oldName || r.port != 7743 {
+		t.Errorf("the rules of nodkey: %+v, %v", r, ok)
 	}
 	for _, change := range [][2]string{
 		{"policy accept;", "policy accept; tcp dport 7743 accept"},
@@ -993,6 +1197,9 @@ func TestParseTable(t *testing.T) {
 		{"7743 drop", "7743 counter"},
 		{"ip saddr", "ip6 saddr"},
 		{"table inet sealtap {", "table inet sealtap { flags dormant"},
+		{"table inet sealtap {", "table inet sealtap2 {"},
+		{"table inet sealtap {", "table inet other {"},
+		{"table inet sealtap {", "table ip nodkey {"},
 		{"hook input", "hook output"},
 		{"7743", "0"},
 		{"7743", "77430"},
@@ -1008,5 +1215,10 @@ func TestParseTable(t *testing.T) {
 	}
 	if _, ok := parseFile(guideRules + "table inet other { }\n"); ok {
 		t.Error("a file with another table is taken")
+	}
+	// The first two lines are for another table, so each load would add to
+	// this one.
+	if _, ok := parseFile(strings.Replace(guideRules, "table inet sealtap {", "table inet nodkey {", 1)); ok {
+		t.Error("a file that removes another table than the one that it makes is taken")
 	}
 }

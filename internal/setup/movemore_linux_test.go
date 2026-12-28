@@ -502,7 +502,7 @@ func TestMoveStep(t *testing.T) {
 
 func TestMoveNotes(t *testing.T) {
 	m := newMoveHost(t)
-	m.nft = "table inet nodkey { chain input { drop } }"
+	m.firewall()
 	m.write(unitsDir+"/backup.service", "[Unit]\nAfter=nodkey.service\n", 0o644)
 	m.write("/etc/pullgate/broker.toml", "[commands]\napply = [\"/etc/pullgate-recipes/nodkey-broker/apply.sh\"]\n", 0o644)
 	m.write("/etc/pullgate/listener.toml", "instances = [\"nodkey-broker\"]\n", 0o644)
@@ -514,7 +514,7 @@ func TestMoveNotes(t *testing.T) {
 		t.Fatalf("MoveCheck: %+v, %v", r, err)
 	}
 	all := strings.Join(r.Notes, "\n")
-	for _, want := range []string{"the firewall table inet nodkey stays", "name nodkey, and the move does not change them: /etc/systemd/system/backup.service",
+	for _, want := range []string{"the loaded table inet nodkey", "name nodkey, and the move does not change them: /etc/systemd/system/backup.service. ",
 		"the pullgate instances broker stay paused", "the settings BindReadOnlyPaths of " + oldUnitPath + ".d/more.conf"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("no note %q in\n%s", want, all)

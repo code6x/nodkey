@@ -33,6 +33,9 @@ After=network-online.target
 # setup move", the old broker never runs next to this one.
 Conflicts=nodkey.service
 After=nodkey.service
+# There, the unit of nodkey can still load the firewall rules of the port. Its
+# Before= names nodkey.service, so this broker must wait for it here.
+After=nodkey-firewall.service
 
 [Service]
 Type=exec

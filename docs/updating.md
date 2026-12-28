@@ -36,7 +36,10 @@ change, because old and new versions, or files that you signed, share them:
 the headers `Nodkey-*` between client and broker, the texts in the proof of a
 pairing, the start `nkg_` of a grant token, and `nodkey-credential:NAME`, the
 namespace of a signed credential. On a moved host, the links `/etc/nodkey` and
-`/var/lib/nodkey` and the mask of `nodkey.service` stay too.
+`/var/lib/nodkey` and the mask of `nodkey.service` stay too. So does the
+firewall of `nodkey setup broker`: the table `inet nodkey` and the unit
+`nodkey-firewall.service`
+([docs/setup.md, section 9](setup.md#a-firewall-for-the-broker-port)).
 
 When the old names go away, `sealtap run` gives its command the config and the
 reason under the new names, `SEALTAP_CONFIG` and `SEALTAP_REASON`, and no

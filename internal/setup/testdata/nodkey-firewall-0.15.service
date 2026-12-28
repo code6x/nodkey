@@ -1,0 +1,40 @@
+# Loads the firewall rules for the port of the nodkey broker at boot.
+# nodkey setup broker installs this unit after a yes (docs/setup.md section 9).
+
+[Unit]
+Description=Firewall rules for the port of the nodkey broker
+Documentation=https://github.com/code6x/nodkey/blob/main/docs/setup.md
+DefaultDependencies=no
+RequiresMountsFor=/etc/nodkey
+Wants=network-pre.target
+Before=network-pre.target nodkey.service shutdown.target
+Conflicts=shutdown.target
+# /etc/nftables.conf often starts with "flush ruleset", which removes these
+# rules too. So they come after it, and again when nftables.service restarts
+# or reloads. When that service stops, or starts while this unit is active
+# already, restart this one by hand (docs/setup.md section 9).
+After=nftables.service
+PartOf=nftables.service
+ReloadPropagatedFrom=nftables.service
+# Each restart of nftables.service removes the rules. After 5 starts in 10
+# seconds, systemd would not start this unit again, and the port would stay
+# open. So there is no such limit here.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# The network and the broker wait for this unit. A load that hangs fails, and
+# does not hold them back for good.
+TimeoutStartSec=30s
+# A stop leaves the rules in place.
+ExecStart=nft -f /etc/nodkey/firewall.nft
+ExecReload=nft -f /etc/nodkey/firewall.nft
+StandardInput=null
+CapabilityBoundingSet=CAP_NET_ADMIN
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectHome=yes
+
+[Install]
+WantedBy=sysinit.target nftables.service

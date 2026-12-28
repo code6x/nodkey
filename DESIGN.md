@@ -5936,6 +5936,9 @@ at the first step that it cannot do:
    does not say, or when the file, the table or the unit is there with
    something else: `--check` says what. After a stop, the next run finds
    the file and offers to load it. A stop of the unit leaves the rules.
+   On a host that was moved from nodkey, the table and the unit can have the
+   old name (below, "The firewall in the move"). Then the setup uses the ones
+   that are there, and makes no second table and no second unit.
 
 What is there but different (a user, a folder, a credential that does not
 open) is never changed: the setup stops and says how to fix it. One setup
@@ -6039,6 +6042,15 @@ Two lines, `fix:` and `see:`, follow a step that is not done. The steps:
    port, and how to repair it. It never shows a text of `nft` or of the
    file. It comes just before the step `service`, so that the port has its
    rules when the broker starts.
+
+   The table `inet nodkey` and the unit `nodkey-firewall.service` count in the
+   same way (below, "The firewall in the move"), and each text has the names of
+   this host. The unit counts only while `/etc/nodkey` leads to `/etc/sealtap`,
+   because it loads `/etc/nodkey/firewall.nft`; the same for an `include` line
+   with this path. When both tables are loaded, when the loaded one has another
+   name than the one in the file, or when both units are there, the step is
+   `different`. For the tables, it names no command that loads or removes one:
+   it only says where docs/setup.md has them.
 
    It is never `done` when no config loads, because nobody can compare its
    port with the rules then: the fix is another `--check` before the broker
@@ -6278,9 +6290,10 @@ point, a restart, a power cut, a full disk, or a `systemctl` or a `usermod`
 that fails. Nobody has to repair anything after it: the same command
 finishes, and the other one goes the other way. This also holds when that run
 stops too, in the same direction or in the other one. No check refuses a state
-that the move itself can leave, but for one: at the last step of `--back`, the
-copies can be gone, so `--back` must finish first. Two of these states need
-more than "do what is left":
+that the move itself can leave, but for two. At the last step of `--back`, the
+copies can be gone, so `--back` must finish first. And when the firewall rules
+are not loaded after a power cut, a person loads them first (below, "The
+firewall in the move"). Two of these states need more than "do what is left":
 
 - Between the rename of a folder and its link, `/etc/nodkey` leads nowhere,
   and `broker.toml` names files with this path. So the config is checked only
@@ -6360,7 +6373,10 @@ checks:
   same files and the same systemd. That is refused, and the text says to put
   the old version of the package back;
 - the config loads, each file that it names passes its checks, and it names
-  the same audit log.
+  the same audit log;
+- when the setup made firewall rules for the port, they are loaded, and
+  `sealtap.service` waits for `nodkey-firewall.service` when that unit is there
+  (below, "The firewall in the move").
 
 These checks look at files, not at a process. A broker that runs already, from
 a run that stopped or from a person, can have begun with other files: nothing
@@ -6409,7 +6425,8 @@ at these places: the paths `/usr/local/bin/nodkey`, `/etc/nodkey` and
 them (`/etc/nodkey+proxy` is another file); `User=`, `Group=` and
 `SupplementaryGroups=`; the names in `StateDirectory=` and
 `ConfigurationDirectory=`; `Description=`, `Documentation=` and comments. It
-adds the two lines about `nodkey.service`. Every other line, such as
+adds the lines about `nodkey.service` and `nodkey-firewall.service`. Every
+other line, such as
 `MemoryMax=`, a proxy or a sandbox setting, stays byte for byte, in the same
 order, in the same drop-in, with the same owner and mode. The unit of 0.15.x
 becomes exactly the example unit of sealtap. The move names each setting that
@@ -6422,9 +6439,50 @@ broker follows a folder link of root, section 14), the TLS key and so the
 pin, each encrypted credential (it is bound to its name, not to the unit or
 the path), the audit log and its chain, the standing and the scheduled
 grants (section 8, "Grants after a restart"), and a pause. The short
-grants end, as at each restart. A loaded nftables table `inet nodkey`
-stays too, and counts for `sealtap setup broker --check`: it works with
-the port and the addresses, not with the name.
+grants end, as at each restart.
+
+**The firewall in the move.** `nodkey setup broker` of 0.15.x could make the
+file `/etc/nodkey/firewall.nft`, the unit `nodkey-firewall.service`, which
+loads it at boot, and the loaded table `inet nodkey`. All three stay, with
+these names, in both ways. The move never loads, unloads or replaces a rule,
+so there is no moment without the rules. The file moves with its folder, and
+the unit finds it through the link `/etc/nodkey`.
+
+- **At boot, the broker waits for the rules.** The old unit has only
+  `Before=nodkey.service`, and `sysinit.target` does not wait for it
+  (`DefaultDependencies=no`). So `sealtap.service` has
+  `After=nodkey-firewall.service`: for systemd, this is the same order from the
+  other side, and both starts are in one transaction at boot. It waits also for
+  a start that fails, as before, and does nothing on a host without that unit.
+  A person can repair `sealtap.service` after a start that failed. So right
+  before each start, the move asks systemd whether the order is there, when the
+  old unit is. After `--back`, `Before=nodkey.service` counts again.
+- **No broker starts without the rules.** When the file of the rules is there,
+  by its old or its new path, one of the tables `inet nodkey` and `inet
+  sealtap` must be loaded. `nft` that is missing or that fails counts as not
+  loaded: the refusal then says how to see the error, and not to load the file.
+  The file must also be a plain file, because a link can lead nowhere after the
+  rename. The move and `--back` ask this before their first change, also in a
+  run that goes on, and right before each start of a broker. They remember
+  nothing about earlier runs. So the one question covers a power cut between
+  the rename of `/etc/nodkey` and its link, after which the old unit does not
+  find its file at boot, and rules that go away in the middle. The refusal
+  names the parts of docs/setup.md section 9 that say how to check the file and
+  load it, and what to do when nobody wants the rules any more. A host without
+  the file needs no `nft`, and a config with a loopback address needs no rules.
+- **The move does not compare the rules with the config.** It changes neither.
+  When a person wrote another `listen`, a start by the move is as any restart
+  of the broker: `sealtap setup broker --check` compares them.
+- **`--back` refuses when something loads the rules from `/etc/sealtap` at
+  boot**, because this folder is gone after it: any `sealtap-firewall.service`
+  that systemd finds, and an enabled `nftables.service` that names
+  `/etc/sealtap/`, in its `ExecStart=` or in the file that it loads with `-f` or
+  `--file`, or whose file cannot be found or read. A person made that after the
+  move. docs/setup.md section 13 says how to give it the old names first. The
+  table can keep the name `inet sealtap`.
+
+`--check`, the move and `--back` print one line about the firewall that stays:
+what is there, and the command that checks it.
 
 **What the move refuses, on a broker host.** Besides rule 2, each one before
 it changes anything:
@@ -6482,7 +6540,8 @@ When a step finds something that was not so at the checks, it stops with an
 error, and changes nothing of it. The error says when no broker runs.
 
 `--back` also refuses when `broker.toml` names `/etc/sealtap` or
-`/var/lib/sealtap`: nodkey would not find them. The same when the last
+`/var/lib/sealtap`: nodkey would not find them. The same for a firewall that
+loads its rules from there at boot (above). The same when the last
 broker that started is a sealtap newer than 0.16.x, and not of the version
 that made the move. Grants stay on the way back, as long as sealtap wrote only
 entries that 0.15.x knows. The release after 0.15.x adds none. With an entry
@@ -6648,6 +6707,8 @@ the move itself. All of them work as before when the move is done.
   keep a broker of nodkey, the name up to 0.15.x, from running next to this
   one: systemd stops one, waits until it is off, and starts the other
   (section 15, "The move from nodkey"). `Conflicts=` alone has no order.
+  `After=nodkey-firewall.service` is for the firewall unit that such a host can
+  still have.
 - Swap and hibernation write memory to disk, and the broker's memory
   holds keys, tokens and, for a moment, secret values. So the broker host
   uses encrypted swap or none, and no hibernation (section 11).
@@ -7099,6 +7160,7 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
     1, and restarts that container. It shows that `sealtap-firewall.service`
     loads the rules at each start: also with an `nftables.service` that
     removes all rules first, and before the network and the broker start.
+    The same for the unit of nodkey, as on a moved host.
     It also shows the cases of docs/setup.md section 9 where the rules go,
     and what the unit and `--check` say about a broken file. systemd needs
     `SYS_ADMIN` and no AppArmor profile there, so this test too runs only
@@ -7148,7 +7210,9 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
   one. Then the test does what the refusal says, and the command goes on. Other
   tests repair the unit of a broker that did not start, change something right
   before each start, start a broker with files that are gone then, update
-  systemd, and run the old Ansible role after each change. One table looks at
+  systemd, and run the old Ansible role after each change. With a firewall of
+  nodkey, they restart the machine after the changes that its unit needs: no
+  broker starts without the rules. One table looks at
   the owner, the group, the mode and the access control list of everything
   that the move makes, both ways.
   `test/move/ci.sh` does the same with the real systemd in a container: a

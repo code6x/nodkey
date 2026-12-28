@@ -73,6 +73,15 @@ func (h *Host) show(unit string, properties ...string) (unitProps, error) {
 	return p, nil
 }
 
+// hasUnit reports whether systemd finds a unit with this name in any folder.
+func (h *Host) hasUnit(unit string, r *refusals) bool {
+	p, err := h.show(unit, "LoadState")
+	if err != nil {
+		r.err(err, "check systemd as root")
+	}
+	return err == nil && p.first("LoadState") != "not-found"
+}
+
 // off reports whether a unit in this ActiveState has no process.
 func off(state string) bool { return state == "inactive" || state == "failed" }
 
@@ -186,7 +195,11 @@ func (m *mover) mayStart(s side) (string, refusals) {
 		unit = m.changedUnit(s)
 	}
 	unit = append(unit, m.refuseSettings(s, !m.strict(s))...)
+	if !s.old {
+		h.refuseBootOrder(&unit)
+	}
 	cfg := h.refuseConfig(m.st, s, &config)
+	h.refuseOpenPort(&config)
 	if n := len(unit); s.old && n > 0 && len(r)+len(config) == 0 {
 		unit[n-1].Fix += ". All but this start is undone. So you can also start it yourself, as root: systemctl enable --now " + oldUnit +
 			". When it runs well, remove " + moveDir + ", and the way back is done"

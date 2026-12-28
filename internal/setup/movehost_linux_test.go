@@ -73,8 +73,7 @@ type moveHost struct {
 	order    []string                 // the lines of all units: "UNIT LINE"
 	procs    []Process                // other processes
 	pid      int
-	notUp    bool   // a started broker never gets ready
-	nft      string // the table inet nodkey
+	notUp    bool // a started broker never gets ready
 	mounts   string
 	show     map[string]string // properties that systemctl show gets wrong
 	busy     bool              // usermod fails
@@ -92,7 +91,9 @@ type moveHost struct {
 	// What a wrong status file has, if it is not "" or 0.
 	statusConfig, statusResult string
 	statusPID                  int
-	alone                      bool // only the move changes the machine, so rules looks at more
+	alone                      bool   // only the move changes the machine, so rules looks at more
+	firewalled                 bool   // a broker must never start without the firewall rules
+	nftArgs                    string // of nft in nftables.service; "" is -f with nftConf
 	// systemd 255 follows a link for StateDirectory=. The versions before and
 	// after it that we know (252, 257, 259) refuse it.
 	follows bool
@@ -393,6 +394,9 @@ func (m *moveHost) processes() ([]Process, error) {
 // load reads the files of a unit, as systemd does.
 func (m *moveHost) load(unit string) fakeUnit {
 	path := unitsDir + "/" + unit
+	if lib := "/usr/lib/systemd/system/" + unit; !m.exists(path) && m.exists(lib) {
+		path = lib
+	}
 	fi, err := os.Lstat(m.Root + path)
 	switch {
 	case err != nil:
@@ -497,6 +501,9 @@ func (m *moveHost) exec(unit string) error {
 	if m.brokers[unit] != nil {
 		return nil
 	}
+	if m.firewalled && m.table == "" && m.oldTable == "" {
+		m.t.Errorf("the broker of %s starts with an open port", unit)
+	}
 	other := oldUnit
 	if unit == oldUnit {
 		other = doctor.Unit
@@ -581,6 +588,7 @@ func (m *moveHost) reboot() {
 	}
 	m.procs = nil
 	m.reload()
+	m.bootFirewall()
 	for _, unit := range []string{oldUnit, doctor.Unit} {
 		if m.enabled(unit) {
 			_ = m.start(unit)
@@ -599,19 +607,22 @@ func (m *moveHost) run(name string, args []string, in []byte) ([]byte, error) {
 	if m.fail[name+" "+args[0]] {
 		return nil, errors.New("failed")
 	}
+	if name == "nft" {
+		return m.fakeHost.run(name, args, in)
+	}
 	unit := args[len(args)-1]
 	switch name + " " + args[0] {
 	case "usermod --help", "groupmod --help", "journalctl --sync":
 		return nil, nil
-	case "nft list":
-		if m.nft == "" || unit != oldName {
-			return nil, errors.New("no table")
-		}
-		return []byte(m.nft), nil
+	case "systemctl is-enabled": // only of the firewall
+		return m.fakeHost.run(name, args, in)
 	case "systemctl daemon-reload":
 		m.reload()
 		return nil, nil
 	case "systemctl show":
+		if slices.Contains(args, "--value") { // only of the firewall
+			return m.fakeHost.run(name, args, in)
+		}
 		return m.showUnit(unit, strings.TrimPrefix(args[1], "--property=")), nil
 	case "systemctl stop":
 		delete(m.loops, unit)
@@ -775,7 +786,18 @@ func (m *moveHost) rename4(program, from, to, home string) error {
 // showUnit is systemctl show. The settings are those of the text that the
 // fake systemd has loaded.
 func (m *moveHost) showUnit(unit, properties string) []byte {
-	u := m.loaded[unit]
+	if unit == "nftables.service" {
+		state := map[bool]string{true: "enabled", false: "disabled"}[m.fakeHost.enabled[unit]]
+		args := m.nftArgs
+		if args == "" {
+			args = "-f " + m.nftConf
+		}
+		return []byte("UnitFileState=" + state + "\nExecStart={ path=/usr/sbin/nft ; argv[]=/usr/sbin/nft " + args + " ; ignore_errors=no ; pid=0 }\n")
+	}
+	u, ok := m.loaded[unit]
+	if !ok { // the units of the firewall
+		u = m.load(unit)
+	}
 	m.shown++
 	p := map[string]string{"LoadState": u.state, "ActiveState": "inactive", "MainPID": "0", "FragmentPath": u.path,
 		"DropInPaths": strings.Join(u.dropIns, " "), "NeedDaemonReload": "no", "UnitFileState": ""}
@@ -816,6 +838,8 @@ func (m *moveHost) showUnit(unit, properties string) []byte {
 				more[k] = append(more[k], "{ path="+strings.Fields(argv)[0]+" ; argv[]="+argv+" ; "+how+" ; start_time=[n/a] ; stop_time=[n/a] ; pid="+
 					p["MainPID"]+" ; code=(null) ; status=0/0 }")
 			}
+		case key == "After":
+			p[key] += " " + s.value // each line adds to the ones before
 		case strings.HasPrefix(key, "LoadCredential"):
 			// systemd 255 and 257 show no value of them.
 			more[key] = []string{"[unprintable]"}

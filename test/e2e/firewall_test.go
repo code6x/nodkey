@@ -165,9 +165,10 @@ func TestFirewallAtBoot(t *testing.T) {
 	// them waits for them, and is not only later by luck.
 	const slow = 3 * time.Second
 	m.dropIn(t, firewallUnit, "ExecStartPre=/bin/sh /test.sh slow")
+	unit := firewallUnit
 	after := func(t *testing.T, events ...[2]string) {
 		t.Helper()
-		start, end := m.time(t, firewallUnit, "InactiveExitTimestamp"), m.time(t, firewallUnit, "ExecMainExitTimestamp")
+		start, end := m.time(t, unit, "InactiveExitTimestamp"), m.time(t, unit, "ExecMainExitTimestamp")
 		if end-start < slow {
 			t.Fatalf("the rules were loaded in %s, so the test shows nothing", end-start)
 		}
@@ -207,6 +208,36 @@ func TestFirewallAtBoot(t *testing.T) {
 		}
 		loaded(t, "after a slow start without a network service")
 		after(t, [2]string{"sealtap.service", "ExecMainStartTimestamp"})
+	})
+
+	// A host that was moved from nodkey keeps the unit, the table and the path
+	// of nodkey. This unit is only Before=nodkey.service, so the broker waits
+	// for it by the After= in its own unit.
+	t.Run("the firewall unit of nodkey on a moved host", func(t *testing.T) {
+		const old = "nodkey-firewall.service"
+		m.run(t, "ln -s sealtap /etc/nodkey; sed -i 's/table inet sealtap/table inet nodkey/' /etc/sealtap/firewall.nft; "+
+			"cd /etc/systemd/system; systemctl disable "+firewallUnit+"; sed s/sealtap/nodkey/g "+firewallUnit+" >"+old+"; "+
+			"mv "+firewallUnit+" /root/; mv "+firewallUnit+".d "+old+".d; systemctl daemon-reload; systemctl enable "+old)
+		m.restart(t)
+		m.settle(t)
+		if state := m.show(t, "network.target", "ActiveState"); state != "inactive" {
+			t.Fatalf("network.target is %s, so the test does not show that the broker waits for the rules", state)
+		}
+		if got := m.table(t, "nodkey"); got != strings.ReplaceAll(rules, "sealtap", "nodkey") || m.table(t, "sealtap") != "" {
+			t.Errorf("the table inet nodkey is %q", got)
+		}
+		unit = old
+		after(t, [2]string{"sealtap.service", "ExecMainStartTimestamp"})
+		unit = firewallUnit
+		closed(t)
+		// The check takes them as they are, without the slow drop-in.
+		m.run(t, "mv /etc/systemd/system/"+old+".d /root/; systemctl daemon-reload")
+		m.checkDone(t, "7743")
+
+		m.run(t, "systemctl disable "+old+"; cd /etc/systemd/system; rm "+old+"; mv /root/"+firewallUnit+" .; mv /root/"+old+".d "+firewallUnit+".d; "+
+			"sed -i 's/table inet nodkey/table inet sealtap/' /etc/sealtap/firewall.nft; rm /etc/nodkey; systemctl daemon-reload; systemctl enable "+firewallUnit)
+		m.restart(t)
+		loaded(t, "with the names of sealtap again")
 	})
 	m.run(t, "rm -r /etc/systemd/system/"+firewallUnit+".d")
 

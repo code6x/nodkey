@@ -361,6 +361,7 @@ func (h *Host) lookAtBroker(st *moveState, accept []audit.Anchor, r *refusals) {
 	h.refusePullgate(r)
 	h.lookAtData(st, accept, r)
 	h.refuseProcesses(st, r)
+	h.refuseOpenPort(r)
 }
 
 // lookAtOldUnit checks that the broker is set up as docs/setup.md has it.
@@ -959,8 +960,8 @@ func (h *Host) moveNotes(st *moveState) []string {
 				add("the settings %s of %s have the old name in another way than the move knows, so it leaves them as they are; look at them", strings.Join(keys, ", "), path)
 			}
 		}
-		if out, err := h.Run("nft", []string{"list", "table", "inet", oldName}, nil); err == nil && strings.Contains(string(out), "drop") {
-			add("the firewall table inet nodkey stays as it is, and counts: it works with the port and the addresses. Its file in %s is reached through the link", oldEtc)
+		if note := h.firewallNote(userName); note != "" {
+			add("%s", note)
 		}
 		if names := h.pullgateInstances(new(refusals)); len(names) > 0 {
 			add("the pullgate instances %s stay paused: they have the recipe of nodkey. Set them up again with the recipe of sealtap before you resume them (docs/setup.md section 13)", strings.Join(names, ", "))
@@ -1002,7 +1003,8 @@ func (h *Host) otherUnits() []string {
 		for _, path := range files {
 			name := strings.TrimPrefix(path, h.Root)
 			if name == oldUnitPath || name == unitPath || strings.HasPrefix(name, oldUnitPath+".d/") || strings.HasPrefix(name, unitPath+".d/") ||
-				filepath.Base(name) == oldUnit { // the link that enables it
+				filepath.Base(name) == oldUnit || // the link that enables it
+				name == (firewallUnit{oldName}).path() { // firewallNote has it
 				continue
 			}
 			if fi, err := os.Lstat(path); err != nil || !fi.Mode().IsRegular() {

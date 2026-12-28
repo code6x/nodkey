@@ -386,10 +386,23 @@ func (h *Host) MoveProblem() *doctor.Problem {
 
 // The lines that the unit of sealtap has and the one of nodkey does not, as
 // in the example unit.
+//
+// The last one keeps the order that nodkey's firewall unit has with
+// Before=nodkey.service: at boot, the broker starts after its rules are loaded.
+// For systemd, After= here is the same order as Before= there, from the other
+// side. It counts when both starts are in one transaction, and at boot they
+// are: sysinit.target wants the firewall unit, and multi-user.target the
+// broker. sysinit.target itself does not wait for that unit, because the unit
+// has DefaultDependencies=no (systemd.target(5)). As before, the broker waits
+// for the end of that start, also of one that fails, and does not need it. On
+// a host without that unit, the line does nothing.
 const oldUnitLines = `# Up to 0.15.x, sealtap was nodkey. On a host that was moved with "sealtap
 # setup move", the old broker never runs next to this one.
 Conflicts=nodkey.service
 After=nodkey.service
+# There, the unit of nodkey can still load the firewall rules of the port. Its
+# Before= names nodkey.service, so this broker must wait for it here.
+After=nodkey-firewall.service
 `
 
 // oldPaths finds the paths of nodkey in a setting of a unit. The path is a

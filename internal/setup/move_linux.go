@@ -217,6 +217,9 @@ func (m *mover) back() error {
 	if m.st.Kind == kindBroker {
 		m.say("The audit log has entries of both now. To check it: journalctl -u nodkey -u sealtap -o cat | " +
 			"nodkey audit verify FILE --anchors -")
+		if note := m.h.firewallNote(oldName); note != "" {
+			m.say("Note: " + note)
+		}
 	}
 	return nil
 }
