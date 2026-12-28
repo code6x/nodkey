@@ -123,6 +123,76 @@ func TestFirstConfigLoads(t *testing.T) {
 	}
 }
 
+// TestReadAsBroker: "~/" in the config is the home of the user of the broker,
+// as in its unit, so root finds the status file of the running broker.
+func TestReadAsBroker(t *testing.T) {
+	t.Setenv("CREDENTIALS_DIRECTORY", "/run/credentials/nodkey.service")
+	e := newBrokerEnv(t, brokerOptions{})
+	replaceConfig(t, e, "audit_log = \""+e.auditPath+"\"", "audit_log = \"~/audit.jsonl\"")
+	for _, tt := range []struct {
+		name, want string
+		found      bool
+		err        error
+	}{
+		{"the user is there", "/var/lib/nodkey/audit.jsonl", true, nil},
+		{"no user yet", "/root/audit.jsonl", false, nil},
+		{"the user is not known", "/root/audit.jsonl", true, errors.New("made up")},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("HOME", "/root")
+			cfg, err := readAsBroker(func(name string) (setup.User, bool, error) {
+				if name != "nodkey" {
+					t.Errorf("looked up %q", name)
+				}
+				return setup.User{UID: 990, Home: "/var/lib/nodkey"}, tt.found, tt.err
+			})(e.cfgPath)
+			if err != nil || cfg.AuditLog != tt.want {
+				t.Errorf("got %+v, %v, want %s", cfg, err, tt.want)
+			}
+		})
+	}
+}
+
+// TestSetupTodo: the end of the setup says that every step is done only when
+// that is so.
+func TestSetupTodo(t *testing.T) {
+	done := setup.Step{Name: "config", State: setup.Done}
+	port := setup.Step{Name: "firewall", State: setup.Different, Optional: true, Detail: "every address can reach the port", Fix: "load the rules", Docs: "docs"}
+	unit := setup.Step{Name: "unit", State: setup.Missing, Fix: "copy it", Docs: "docs"}
+	const every, needed, left = "Every step of the setup is done.", "Every step that the broker needs is done.", "Still to do, in this order:"
+	for _, tt := range []struct {
+		name  string
+		steps []setup.Step
+		want  []string // in this order
+		not   []string
+	}{
+		{"all is done", []setup.Step{done}, []string{every, "A last test"}, []string{needed, left, "optional", "start the broker"}},
+		{"only the firewall is left", []setup.Step{done, port}, []string{needed, "A last test", "Not done, and optional:", "firewall (optional): every address can reach the port", "fix: load the rules"},
+			[]string{every, left, "start the broker"}},
+		{"a step that the broker needs is left", []setup.Step{unit, done, port}, []string{left, "unit", "firewall (optional)", "start the broker", "Then a last test"}, []string{every, needed}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var out bytes.Buffer
+			if err := writeTodo(tt.steps, &out, func(s string) { out.WriteString(s + "\n") }); err != nil {
+				t.Fatal(err)
+			}
+			rest := out.String()
+			for _, want := range tt.want {
+				_, after, ok := strings.Cut(rest, want)
+				if !ok {
+					t.Fatalf("no %q at its place in:\n%s", want, out.String())
+				}
+				rest = after
+			}
+			for _, not := range tt.not {
+				if strings.Contains(out.String(), not) {
+					t.Errorf("%q is in:\n%s", not, out.String())
+				}
+			}
+		})
+	}
+}
+
 // TestCallTelegram: the token goes only into the address, no redirect is
 // followed, and no error holds the token.
 func TestCallTelegram(t *testing.T) {

@@ -67,6 +67,9 @@ type fakeHost struct {
 	active    map[string]bool // the active units
 	failed    bool            // the unit of the firewall failed
 	nftConf   string          // the file that nftables.service loads
+
+	sum    string // the SHA-256 of the config that the running broker uses, "" when none runs
+	sumErr error  // the error of the look at it
 }
 
 // newHost returns a new, empty machine: nodkey is installed, nothing else.
@@ -90,6 +93,7 @@ func newHost(t *testing.T) *fakeHost {
 			}
 			return u, ok, nil
 		},
+		RunningSum:  func(*config.Broker) (string, bool, error) { return f.sum, f.sum != "" && f.sumErr == nil, f.sumErr },
 		Run:         f.run,
 		RootProgram: func(p string) (string, error) { return p, nil },
 		Ask: func(string) ([]byte, error) {

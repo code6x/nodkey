@@ -13,6 +13,8 @@ func readReloadStatus(string) (reloadStatus, uint32, error) {
 	return reloadStatus{}, 0, errReloadLinux
 }
 
+func statusRuns(reloadStatus, uint32) bool { return false }
+
 func signalBroker(reloadStatus, uint32, brokerSignal) error { return errReloadLinux }
 
 // notifyRevokeAll does nothing here: the broker runs only on Linux.

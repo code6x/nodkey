@@ -96,9 +96,25 @@ func TestFirewallAtBoot(t *testing.T) {
 			t.Fatalf("nftables.service is %s, so the test does not show who loaded the rules", state)
 		}
 		loaded(t, "after a restart")
-		if check := m.check(t); !strings.HasPrefix(check, "done       firewall: the loaded rules let in only "+firewallAgent+" to port 7743") {
-			t.Errorf("the check says %s", check)
+		m.checkDone(t, "7743")
+		closed(t)
+	})
+
+	t.Run("a new port that the broker does not use yet", func(t *testing.T) {
+		m.run(t, "cd /etc/nodkey; cp -p broker.toml firewall.nft /root/; sed -i s/7743/7744/ broker.toml firewall.nft; systemctl restart nodkey-firewall")
+		if check := m.check(t); !strings.HasPrefix(check, "different  firewall (optional): the running broker does not use the saved config") ||
+			!strings.Contains(check, "fix: when the steps above are done, restart the broker as root: systemctl restart nodkey") {
+			t.Errorf("the broker listens on the old port: the check says %s", check)
 		}
+		if !reaches(t, image, network, firewallOther) {
+			t.Error("the old port is closed, so the test does not show the risk")
+		}
+		m.run(t, "systemctl restart nodkey")
+		m.checkDone(t, "7744")
+		// Back, in the order of docs/setup.md, which opens no port.
+		m.run(t, "cd /root; mv broker.toml firewall.nft /etc/nodkey/; nft -c -f /etc/nodkey/firewall.nft && systemctl stop nodkey && nft -f /etc/nodkey/firewall.nft && systemctl start nodkey")
+		m.checkDone(t, "7743")
+		loaded(t, "with the old port again")
 		closed(t)
 	})
 
@@ -186,6 +202,9 @@ func TestFirewallAtBoot(t *testing.T) {
 	t.Run("the rules come before the broker without a network service", func(t *testing.T) {
 		m.run(t, "systemctl disable systemd-networkd.service systemd-networkd.socket")
 		m.restart(t)
+		if state := m.show(t, "network.target", "ActiveState"); state != "inactive" {
+			t.Fatalf("network.target is %s, so the test does not show that the broker waits for the rules", state)
+		}
 		loaded(t, "after a slow start without a network service")
 		after(t, [2]string{"nodkey.service", "ExecMainStartTimestamp"})
 	})
@@ -228,6 +247,31 @@ func TestFirewallAtBoot(t *testing.T) {
 		}
 		m.run(t, "systemctl restart nodkey-firewall")
 		loaded(t, "after the file is good again")
+	})
+
+	t.Run("a load that hangs", func(t *testing.T) {
+		if limit := m.show(t, firewallUnit, "TimeoutStartUSec"); limit != "30s" {
+			t.Errorf("a load may take %s, and docs/setup.md says 30 seconds", limit)
+		}
+		const limit = 4 * time.Second
+		m.dropIn(t, firewallUnit, "TimeoutStartSec=4s\nExecStart=\nExecStart=/bin/sleep 300")
+		m.restart(t)
+		if state, result := m.show(t, firewallUnit, "ActiveState"), m.show(t, firewallUnit, "Result"); state != "failed" || result != "timeout" {
+			t.Errorf("the unit is %s with the result %s", state, result)
+		}
+		start, end := m.time(t, firewallUnit, "InactiveExitTimestamp"), m.time(t, firewallUnit, "InactiveEnterTimestamp")
+		if end-start < limit {
+			t.Errorf("the unit failed after %s, so its load did not hang", end-start)
+		}
+		broker := m.time(t, "nodkey.service", "ExecMainStartTimestamp")
+		if state, n := m.show(t, "nodkey.service", "ActiveState"), m.show(t, "nodkey.service", "NRestarts"); state != "active" || n != "0" || broker < end {
+			t.Errorf("the broker is %s after %s restarts, and started %s after the unit failed", state, n, broker-end)
+		}
+		t.Logf("the unit failed after %s; the broker started %s later", end-start, broker-end)
+		if m.table(t, "nodkey") != "" || !reaches(t, image, network, firewallOther) {
+			t.Error("the port is closed, and docs/setup.md says that it is open")
+		}
+		m.run(t, "rm -r /etc/systemd/system/"+firewallUnit+".d")
 	})
 
 	// This shows that the cases above need the unit.
@@ -310,6 +354,20 @@ func (m bootMachine) table(t *testing.T, name string) string {
 func (m bootMachine) check(t *testing.T) string {
 	t.Helper()
 	return m.run(t, "nodkey setup broker --check >/tmp/check || true; grep -A 2 '^[a-z]* *firewall' /tmp/check")
+}
+
+// checkDone waits until the check says that only the agent machine reaches the
+// port: a broker that starts needs a moment to write which config it uses.
+func (m bootMachine) checkDone(t *testing.T, port string) {
+	t.Helper()
+	check := ""
+	for range 20 {
+		if check = m.check(t); strings.HasPrefix(check, "done       firewall: the loaded rules let in only "+firewallAgent+" to port "+port) {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Errorf("the check says %s", check)
 }
 
 // show returns a property of a unit.
