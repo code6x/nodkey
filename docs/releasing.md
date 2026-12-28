@@ -445,6 +445,11 @@ same, the check fails.
 **Before the first release of sealtap**, a person does this, in this order:
 
 1. Release nodkey 0.15.1, the last nodkey.
+   Then put its commit on `main` into `old_commit` of
+   `contrib/ansible/test/ci.sh` and into `move_last_commit` of
+   `contrib/pullgate/test/ci.sh`. These tests build 0.15.1 from it.
+   `test/move/ci.sh` stays at the commit of 0.15.0, so the move from both
+   releases is tested.
 2. Rename the repository on GitHub to `code6x/sealtap`. The attestation names
    the repository at the time of the build. Without the rename, the verify
    gate fails, and the release stays a draft.

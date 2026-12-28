@@ -2718,7 +2718,10 @@ cd /etc/sealtap &&
 
 Each command runs only when the one before it worked. When one stops, look at
 `firewall.new`, and remove it before you try again. The file that the link led to
-stays, and counts no more: from now on, change the copy.
+stays, and counts no more: from now on, change the copy. When the link leads
+nowhere, there is nothing to copy. Then remove the link, and write the file as
+in "By hand" below, with the name of the table, the port and the addresses that
+`nft list table` shows.
 
 **Remove the firewall.** Look at `/etc/sealtap/firewall.nft` first. When it
 holds nothing but the rules of the setup, do this as root and in this order:
@@ -5402,7 +5405,9 @@ something loads the firewall rules from `/etc/sealtap` at boot. After the way
 back, this folder is gone, and the port would be open after a restart. So give
 it the old names first. The rules stay loaded all the time.
 
-First look whether the saved rules are right. The commands below load the file
+First look whether the saved rules are right. Without a file
+`/etc/sealtap/firewall.nft`, there is nothing to look at: go on with the next
+part. The commands below load the file
 `/etc/sealtap/firewall.nft` in place of the loaded rules. So an old port in it
 would open the port of the broker that runs. Run this as root:
 
@@ -5412,9 +5417,11 @@ nft list table inet sealtap
 cat /etc/sealtap/firewall.nft
 ```
 
-The loaded table can also have the name `inet nodkey`. Go on only when the step
-`firewall` is done, or when the only thing that it names is a second unit, and
-when the file has the same port and the same addresses as the table.
+The loaded table can also have the name `inet nodkey`. Go on only when the file
+has the port of the broker that runs, and the same port and addresses as the
+table. The step `firewall` can still name a second unit, the start at boot, or
+rules of your own. Do not run the setup for that now: it would make a new unit
+that stands in the way.
 
 When the unit `sealtap-firewall.service` is there, `sealtap setup broker` made
 it after the move. As root, make the unit of nodkey from it, and move it away.
@@ -5447,7 +5454,8 @@ When `nftables.service` loads the rules, `systemctl cat nftables` shows in
 into this file, and into `ExecStart=` if it is there. It is the same folder, now
 and after the way back. Look that `nft -c -f` with this file prints no error.
 After a change of the unit, run `systemctl daemon-reload`. When the command
-cannot find the file in `ExecStart=`, look yourself that nothing there names
+cannot find the file in `ExecStart=`, or cannot read it, such as when there is
+no `/etc/nftables.conf`, look yourself that nothing there names
 `/etc/sealtap/`. Then run `systemctl disable nftables`, go back, and run
 `systemctl enable nftables`. This stops nothing, and the rules stay loaded.
 
