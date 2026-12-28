@@ -536,6 +536,9 @@ func TestMoveRefuses(t *testing.T) {
 			m.reload()
 			m.show[oldUnit+" Group"] = oldName
 		}, "user.conf has the name nodkey in Group in a form"},
+		{"a config with the home directory", func(m *moveHost) {
+			m.write(oldConfig, "# \"~/x\"\n"+strings.Replace(brokerConfig(), "/var/lib/nodkey/audit", `\u007e/audit`, 1), 0o644)
+		}, "the config names a file with ~/, in audit_log: this is the home directory of the broker's user, which the move changes; fix: as root, write the whole path into these settings of /etc/nodkey/broker.toml: ~ is /var/lib/nodkey on this machine"},
 		{"no usermod", func(m *moveHost) { m.fail["usermod --help"] = true }, "the program usermod is not there"},
 		{"a file at the place of the mark", func(m *moveHost) { m.write(moveDir, "x", 0o600) }, moveDir + " is there, and is not a folder of root"},
 		{"both units of the ssh-agent", func(m *moveHost) {

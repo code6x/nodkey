@@ -6470,7 +6470,9 @@ it changes anything:
 - the config does not load in this sealtap, or a file that it names does
   not pass its checks: the new broker would not start. The same for a
   config that names `/run/credentials/nodkey.service` itself and not
-  `${CREDENTIALS_DIRECTORY}`: the new unit has another folder;
+  `${CREDENTIALS_DIRECTORY}`: the new unit has another folder. And for one that
+  names a file with `~/`: that is the home directory of the broker's user,
+  which the move changes;
 - the user or the group is not in `/etc/passwd` and `/etc/group`, or a
   process of the user runs outside the unit: `usermod` would stop;
 - both `nodkey-ssh-agent.service` and `sealtap-ssh-agent.service` are in
@@ -6496,7 +6498,8 @@ program, with the commands for the person.
 
 **While a move is not finished**, or did not begin on a host with a nodkey
 broker, `sealtap setup broker` does nothing and names `sealtap setup move`:
-it would set up a second broker. Its `--check` and `sealtap doctor broker`
+it would set up a second broker. `sealtap setup key` does the same. The
+`--check` of the setup and `sealtap doctor broker`
 show that one step only, as each other fix would be wrong there. The step
 says which state it is:
 

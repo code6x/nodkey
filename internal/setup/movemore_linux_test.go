@@ -372,6 +372,9 @@ func TestMoveBackRefuses(t *testing.T) {
 		{"a config with the new folder", func(m *moveHost) {
 			m.write(oldConfig, "# /etc/sealtap/x\n"+strings.Replace(brokerConfig(), "/etc/nodkey/known", "/etc/sealtap/known", 1), 0o644)
 		}, "names /etc/sealtap or /var/lib/sealtap, in line 5,"},
+		{"a config with the home directory", func(m *moveHost) {
+			m.write(oldConfig, strings.Replace(brokerConfig(), "/etc/nodkey/known", "~/known", 1), 0o644)
+		}, "names a file with ~/, in known_hosts: this is the home directory of the broker's user, which the move changes; fix: as root, write the whole path into these settings of /etc/sealtap/broker.toml: ~ is /var/lib/nodkey on this machine"},
 		{"a kept file that changed", func(m *moveHost) { m.write(m.kept("-old-nodkey"), "x", 0o755) }, "-old-nodkey for " + oldBinary + " is not there, or it changed"},
 		{"a kept file that is gone", func(m *moveHost) { m.remove(m.kept("-old-nodkey.service")) }, "-old-nodkey.service for " + oldUnitPath + " is not there, or it changed"},
 		{"an active pullgate instance", func(m *moveHost) {

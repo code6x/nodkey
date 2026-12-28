@@ -515,6 +515,49 @@ func ReadBroker(path string) (*Broker, error) { return loadBroker(path, "") }
 // names in KnownHostsFile. An empty dir is ReadBroker.
 func ReadBrokerFiles(path, dir string) (*Broker, error) { return loadBroker(path, dir) }
 
+// brokerSections are the sections of the broker config with names below them.
+var brokerSections = []string{"client", "store", "secret", "key", "logins", "project", "access"}
+
+// PeekBroker returns two things from the text of a broker config, for sealtap
+// setup move (DESIGN.md section 15): the address to listen on, and the keys
+// with a path that begins with "~/". It works also when no file is there that
+// the config names. When the text is no broker config, it returns nothing:
+// ReadBroker says what is wrong.
+func PeekBroker(data []byte) (listen netip.AddrPort, home []string) {
+	var f brokerFile
+	if decode(data, &f, brokerSections...) != nil {
+		return netip.AddrPort{}, nil
+	}
+	look := func(key string, path *string) {
+		if path != nil && strings.HasPrefix(*path, "~/") {
+			home = append(home, key)
+		}
+	}
+	look("tls_key", &f.TLSKey)
+	look("audit_log", &f.AuditLog)
+	look("known_hosts", &f.KnownHosts)
+	if f.Telegram != nil {
+		look("token_file", &f.Telegram.TokenFile)
+	}
+	if f.Ntfy != nil {
+		look("token_file", &f.Ntfy.TokenFile)
+	}
+	for _, s := range f.Store {
+		look("program", &s.Program)
+		look("token_file", s.TokenFile)
+		look("password_file", s.PasswordFile)
+		look("client_secret_file", s.ClientSecret)
+		look("file", s.File)
+		look("age_key_file", s.AgeKeyFile)
+	}
+	for _, k := range f.Key {
+		look("file", &k.File)
+	}
+	slices.Sort(home)
+	listen, _ = parseListen(f.Listen)
+	return listen, slices.Compact(home)
+}
+
 // loadBroker is LoadBroker without CheckFiles. When filesDir is not
 // empty, known_hosts is read from it (see ReadBrokerFiles). The start,
 // a reload, sealtap doctor broker and sealtap broker check all parse the
@@ -526,7 +569,7 @@ func loadBroker(path, filesDir string) (*Broker, error) {
 		return nil, fmt.Errorf("config %s: %w", path, err)
 	}
 	var f brokerFile
-	if err := decode(data, &f, "client", "store", "secret", "key", "logins", "project", "access"); err != nil {
+	if err := decode(data, &f, brokerSections...); err != nil {
 		return nil, fmt.Errorf("config %s: %w", path, err)
 	}
 	b, err := newBroker(&f, filesDir)

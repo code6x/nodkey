@@ -478,6 +478,17 @@ func (h *Host) refuseConfig(st *moveState, s side, r *refusals) *config.Broker {
 		r.add("the config names the folder of the credentials of "+oldUnit+" in line "+strings.Join(lines, ", ")+", and the new unit has another one",
 			"write ${CREDENTIALS_DIRECTORY}/NAME there as root, then restart "+oldUnit)
 	}
+	// "~/" is the home directory of the broker's user, and the move gives this
+	// user another one. The reader of this program would take that of root.
+	if _, keys := config.PeekBroker(data); len(keys) > 0 {
+		home := oldState
+		if !s.old && st.Home != "" {
+			home = st.Home
+		}
+		r.add("the config names a file with ~/, in "+strings.Join(keys, ", ")+": this is the home directory of the broker's user, which the move changes",
+			"as root, write the whole path into these settings of "+path+": ~ is "+home+" on this machine. It is the same file, so the broker needs no restart")
+		return nil
+	}
 	cfg, err := h.Doctor.ReadConfig(h.Root + path)
 	if err != nil {
 		r.add("the config does not load, so no broker would start with it: "+err.Error(), "fix "+path+" as root")
