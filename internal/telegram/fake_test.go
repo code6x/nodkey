@@ -445,6 +445,9 @@ type tapSpec struct {
 	edited bool // the press says the message was edited
 	markup any  // the buttons in the press, instead of the fake's
 	bare   bool // the press holds no buttons and no edit date
+	// old: Telegram no longer shows the message to the bot
+	// (InaccessibleMessage): only its chat, its ID and the date 0.
+	old bool
 	// bot: the press is from a bot; forwarded: on a forwarded message.
 	bot       bool
 	forwarded bool
@@ -508,6 +511,9 @@ func (f *fakeTelegram) tap(s tapSpec) string {
 		if s.forwarded {
 			m["forward_origin"] = map[string]any{"type": "hidden_user", "date": 1, "sender_user_name": "Test"}
 			m["forward_date"] = 1
+		}
+		if s.old {
+			m = map[string]any{"message_id": s.msgID, "date": 0, "chat": m["chat"]}
 		}
 		q["message"] = m
 	}

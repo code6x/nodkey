@@ -15,9 +15,32 @@ From 2026-11-17 on, the release notes list such a change under
 ([docs/releasing.md](releasing.md#changes-in-behavior-for-callers)).
 Older releases listed it as a normal feature.
 
+## Updating from 0.14.0 or older: more variable names are refused
+
+**What changed (#35, #371).** The broker and the client refuse more variable
+names, because a compiler, a tool of macOS or Homebrew prints their value:
+`CPATH`, `C_INCLUDE_PATH`, `CPLUS_INCLUDE_PATH`, `OBJC_INCLUDE_PATH`,
+`OBJCPLUS_INCLUDE_PATH`, `LIBRARY_PATH`, `SOURCE_DATE_EPOCH`,
+`DEVELOPER_DIR`, `SDKROOT`, `CCC_OVERRIDE_OPTIONS`, the six names that end
+with `_DEPLOYMENT_TARGET`, and `HOMEBREW_*`
+([DESIGN.md section 5](../DESIGN.md#variable-names-that-the-broker-refuses)).
+Lower case is refused too. A `HOMEBREW_` name with `TOKEN`, `PASSWORD`,
+`KEY`, `AUTH`, `COOKIE` or `PASSPHRASE` in it still passes, such as
+`HOMEBREW_GITHUB_API_TOKEN`.
+
+**Who is affected.** A call that puts a secret into one of these names, such
+as `--secret HOMEBREW_MIRROR=mirror-url`.
+
+**What to do.** Give the secret another name, one that the command reads for
+a secret, for example:
+
+```sh
+nodkey run --secret GH_TOKEN=github-token --reason "list the issues" -- gh issue list
+```
+
 ## Updating from 0.14.0 or older: `nodkey revoke --all` can fail
 
-**What changed (#246).** `nodkey revoke --all` exits 1 when the grants
+**What changed (#246, #315).** `nodkey revoke --all` exits 1 when the grants
 ended but the audit log could not record it, such as on a full disk.
 Before, it printed success and exited 0, and a restart opened the grants
 again. After a run in which a write to the audit log failed, the next
@@ -35,7 +58,7 @@ nodkey revoke --all || echo "a restart may open some grants again"
 
 ## Updating from 0.14.0 or older: grants must be approved again
 
-**What changed (#246).** After a restart, the broker opens a scheduled or
+**What changed (#246, #317).** After a restart, the broker opens a scheduled or
 standing grant again only when the audit log shows that it started: the
 new entry `grant_started`, which follows the `decision`. A log of 0.14.0
 or older has no such entry, so the first start after the update drops
@@ -55,7 +78,7 @@ nodkey preapprove --secret github-token --uses 1 \
 
 ## Updating from 0.14.0 or older: some lines of `config-diff` say more
 
-**What changed (#311).** Some lines of `nodkey broker config-diff` say
+**What changed (#311, #327).** Some lines of `nodkey broker config-diff` say
 more: a new `[standing]` also has `warn_days` and `summary`; another
 `collection` or `store` of a `[logins.*]`, or a removed item rule, also
 says what happens to an item that another `[logins.*]` has too (the line
@@ -77,7 +100,7 @@ nodkey broker config-diff /etc/nodkey DIR
 
 ## Updating from 0.14.0 or older: a restart ends a grant whose config changed
 
-**What changed (#246).** A scheduled or standing grant does not open again
+**What changed (#246, #326).** A scheduled or standing grant does not open again
 after a restart when one of its names means something else now: another
 store item or SSH key, a new or added host key of a host of the grant, or
 a new TLS key of the client. Before, the grant followed the name. A reload
@@ -99,7 +122,7 @@ nodkey preapprove --secret github-token --uses 1 \
 
 ## Updating from 0.14.0 or older
 
-**What changed (#300).** `nodkey broker config-diff` has other texts for a
+**What changed (#300, #301).** `nodkey broker config-diff` has other texts for a
 change of the approvers, such as `new approver "Bea" (223456789); this
 person can approve every request` in place of `approver ... added`, and
 marks more of them with `⚠`: a removed approver, another first one, and a

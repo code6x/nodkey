@@ -104,7 +104,10 @@ func (h *Host) Make(opts Options, say func(string)) error {
 	if err := stop(); err != nil {
 		return err
 	}
-	return h.makeUnit(unit.State, say)
+	if err := h.makeUnit(unit.State, say); err != nil || !h.Interactive {
+		return err
+	}
+	return h.makeFirewall(say)
 }
 
 // lock makes sure that one setup runs at a time. The lock holds until it is
@@ -517,15 +520,30 @@ func (h *Host) addCredentialLines(say func(string)) error {
 	if len(names) == 0 {
 		return h.reloadIfNeeded()
 	}
+	return h.addLines(names, say)
+}
+
+// serviceLine is the place in the unit where addLines puts its lines.
+const serviceLine = "\n[Service]\n"
+
+var errNoServiceLine = errors.New(unitPath + " has no line that is only [Service], so the setup cannot add a credential; fix: as root, " +
+	"take the spaces or the carriage return (Windows line ends) out of that line, then run this again; see docs/setup.md section 8")
+
+// addLines adds a line for each of the credentials names to the unit file.
+func (h *Host) addLines(names []string, say func(string)) error {
+	data, err := h.readUnit()
+	if err != nil {
+		return err
+	}
 	lines := make([]string, len(names))
 	for i, name := range names {
 		lines[i] = credentialLine(name)
 	}
-	head, tail, ok := strings.Cut(string(data), "\n[Service]\n")
+	head, tail, ok := strings.Cut(string(data), serviceLine)
 	if !ok {
-		return errors.New("the unit has no [Service] section; give --replace-unit")
+		return errNoServiceLine
 	}
-	text := head + "\n[Service]\n" + strings.Join(lines, "\n") + "\n" + tail
+	text := head + serviceLine + strings.Join(lines, "\n") + "\n" + tail
 	if err := h.writeFile(unitPath, []byte(text), 0o644, true); err != nil {
 		return err
 	}
@@ -544,13 +562,6 @@ func (h *Host) reloadIfNeeded() error {
 		return h.reloadSystemd()
 	}
 	return nil
-}
-
-// systemdRuns reports whether systemd runs this machine, as sd_booted(3)
-// does. It does not while an image is built.
-func (h *Host) systemdRuns() bool {
-	fi, err := os.Lstat(h.Root + "/run/systemd/system")
-	return err == nil && fi.IsDir()
 }
 
 // reloadSystemd makes systemd read the unit again.

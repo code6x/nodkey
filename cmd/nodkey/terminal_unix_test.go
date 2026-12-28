@@ -1,3 +1,5 @@
+//go:build linux || darwin
+
 package main
 
 import (
@@ -10,7 +12,7 @@ import (
 
 // TestIsTerminal: only a terminal is one. A pipe, a regular file,
 // /dev/null (a character device) and a writer that is not a file are
-// not. The master side of a new pseudo-terminal is a terminal.
+// not. A new pseudo-terminal is one.
 func TestIsTerminal(t *testing.T) {
 	r, w, err := os.Pipe()
 	if err != nil {
@@ -40,13 +42,7 @@ func TestIsTerminal(t *testing.T) {
 		}
 	}
 
-	// A container may have no pseudo-terminals.
-	ptmx, err := os.OpenFile("/dev/ptmx", os.O_RDWR, 0)
-	if err != nil {
-		t.Skipf("no pseudo-terminal: %v", err)
-	}
-	defer func() { _ = ptmx.Close() }()
-	if !isTerminal(ptmx) {
+	if _, tty := openPTY(t); !isTerminal(tty) {
 		t.Error("a pseudo-terminal is not a terminal")
 	}
 }

@@ -44,7 +44,7 @@ func (rq *request) sign(ctx context.Context, r *http.Request) {
 		rq.deniedBody()
 		return
 	}
-	cl := approval.Claim{Command: sshCommands(req.Commands), Reason: freeText(req.Reason, maxReasonRunes)}
+	cl := sshClaim(*req)
 	rq.pre = audit.Subject{Command: cl.Command, Reason: cl.Reason}
 	rq.releaseBody()
 	// The key is the one with exactly these bytes, among the keys this

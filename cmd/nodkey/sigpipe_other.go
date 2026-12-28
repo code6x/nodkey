@@ -1,10 +1,10 @@
-//go:build !linux
+//go:build !linux && !darwin
 
 package main
 
-// ignoreBrokenPipe does nothing here: version 1 runs on Linux only, and
+// ignoreBrokenPipe does nothing here: nodkey runs on Linux and macOS only, and
 // keygen makes no key file elsewhere.
 func ignoreBrokenPipe() {}
 
-// catchBrokenPipe does nothing here: version 1 runs on Linux only.
+// catchBrokenPipe does nothing here: nodkey runs on Linux and macOS only.
 func catchBrokenPipe() {}

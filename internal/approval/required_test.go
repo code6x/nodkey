@@ -802,3 +802,107 @@ func TestRequiredApprovalsClockSetBack(t *testing.T) {
 		mustResult(t, ch)
 	})
 }
+
+// TestRequiredRenewOverTwoWarnings: Renew taps on the first and on the
+// last warning count together, each only on the newest warning of its time.
+func TestRequiredRenewOverTwoWarnings(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		apr := &approvalRec{}
+		e, renew, rec, _ := renewEnvN(t, apr.add)
+		defer e.stop()
+		wantCounted(t, renew(bea), 1, 2)
+		e.pass(5 * day)
+		all := e.fake.Warnings()
+		if len(all) != 2 {
+			t.Fatalf("%d warnings, want 2", len(all))
+		}
+		if err := renew(ana); !errors.Is(err, approval.ErrWrongMessage) {
+			t.Errorf("Ana's Renew on the first warning: %v, want ErrWrongMessage", err)
+		}
+		last := func(user int64) error {
+			return e.fake.Answer(approval.Answer{RequestID: all[1].Warning.RequestID, Action: audit.AnswerRenew,
+				Message: all[1].Message, UserID: user})
+		}
+		if err := last(bea); !errors.Is(err, approval.ErrAlreadyCounted) {
+			t.Errorf("Bea's second Renew, on the last warning: %v", err)
+		}
+		if err := last(ana); err != nil {
+			t.Fatalf("Ana's Renew on the last warning: %v", err)
+		}
+		if evs := rec.all(); len(evs) != 1 || !slices.Equal(evs[0].ApprovedBy, []int64{bea, ana}) {
+			t.Errorf("renew entries %+v", evs)
+		}
+	})
+}
+
+// TestRevokedRenewalIsNotMadeAgain: a renewal that is revoked before its
+// handover is over. The old grant gets no other warning, and the Renew taps
+// that made the renewal count for nothing else.
+func TestRevokedRenewalIsNotMadeAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		apr := &approvalRec{}
+		e, renew, rec, _ := renewEnvN(t, apr.add)
+		defer e.stop()
+		wantCounted(t, renew(bea), 1, 2)
+		if err := renew(ana); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		rev := approval.Answer{RequestID: rec.all()[0].RequestID, Action: audit.AnswerRevoke, Message: e.warning().Message, UserID: cem}
+		if err := e.fake.Answer(rev); err != nil {
+			t.Fatalf("Cem's Revoke of the renewal: %v", err)
+		}
+		e.pass(5 * day)
+		if n := len(e.fake.Warnings()); n != 1 {
+			t.Errorf("%d warnings, want no other one after the revoked renewal", n)
+		}
+		if err := renew(cem); err == nil || len(rec.all()) != 1 {
+			t.Errorf("Cem's Renew after the revoked renewal: %v, %d renewals", err, len(rec.all()))
+		}
+	})
+}
+
+// TestLastWarningWhileTheLastTapIsWritten: the last warning goes out while
+// the approval entry of the last Renew tap is being written. The entry of
+// the renewal and its Revoke button stay on the message that was tapped,
+// and the new warning loses its button.
+func TestLastWarningWhileTheLastTapIsWritten(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var e *env
+		n := 0
+		apr := func(audit.Approval) error {
+			if n++; n == 2 {
+				e.pass(5 * day)
+				// On the phone, but not known to be the newest yet.
+				w := e.fake.Warnings()[1]
+				if err := e.fake.Answer(approval.Answer{RequestID: w.Warning.RequestID, Action: audit.AnswerRenew,
+					Message: w.Message, UserID: cem}); !errors.Is(err, approval.ErrTooEarly) {
+					t.Errorf("a Renew on the new warning meanwhile: %v, want ErrTooEarly", err)
+				}
+			}
+			return nil
+		}
+		started, renew, rec, _ := renewEnvN(t, apr)
+		e = started
+		defer e.stop()
+		first := e.warning()
+		wantCounted(t, renew(bea), 1, 2)
+		if err := renew(ana); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		all := e.fake.Warnings()
+		if len(all) != 2 {
+			t.Fatalf("%d warnings, want 2", len(all))
+		}
+		if evs := rec.all(); len(evs) != 1 || evs[0].MessageID != string(first.Message) {
+			t.Errorf("renew entries %+v, want one on the tapped message", evs)
+		}
+		if got := e.endingOf(first.Message); !got.Revoke {
+			t.Errorf("the tapped warning got %+v, want Revoke", got)
+		}
+		if got := e.endingOf(all[1].Message); got.GrantEnd != audit.EndRenewed {
+			t.Errorf("the new warning got %+v, want renewed", got)
+		}
+	})
+}

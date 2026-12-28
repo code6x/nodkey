@@ -440,3 +440,29 @@ func TestPreapproveStandingBadTimeCancels(t *testing.T) {
 		t.Error("a token file exists")
 	}
 }
+
+// TestTokenFileDirectory: a directory that is missing is refused before the
+// request, and "link/.." is the directory above the target of the link.
+func TestTokenFileDirectory(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "missing", "token")
+	for _, err := range []error{CheckGrantTokenFile(missing), SaveGrantToken(missing, newToken(t))} {
+		if !errors.Is(err, ErrTokenFile) || !strings.Contains(err.Error(), "does not exist; make it first with mkdir -p") {
+			t.Errorf("a missing directory: %v", err)
+		}
+	}
+
+	if err := errors.Join(os.MkdirAll(filepath.Join(dir, "other", "child"), 0o700), os.Mkdir(filepath.Join(dir, "safe"), 0o700),
+		os.Symlink(filepath.Join(dir, "other", "child"), filepath.Join(dir, "safe", "link"))); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveGrantToken(dir+"/safe/link/../token", newToken(t)); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]int{"other": 2, "safe": 1} { // child and token; the link
+		if entries, err := os.ReadDir(filepath.Join(dir, name)); err != nil || len(entries) != want {
+			t.Errorf("%s holds %v, %v; want %d entries", name, entries, err, want)
+		}
+	}
+}

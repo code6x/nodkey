@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -611,7 +612,11 @@ func signWith(signer ssh.AlgorithmSigner, algorithm, format string) func(http.Re
 // path of a Unix socket must be shorter than 108 bytes.
 func shortTempDir(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "nodkey-")
+	base := ""
+	if runtime.GOOS == "darwin" {
+		base = "/tmp" // TMPDIR is long there, and the path of a socket is short
+	}
+	dir, err := os.MkdirTemp(base, "nodkey-")
 	if err != nil {
 		t.Fatal(err)
 	}

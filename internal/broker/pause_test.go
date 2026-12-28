@@ -425,13 +425,21 @@ func (e *env) waitRunning() {
 	e.t.Fatal("Run did not start")
 }
 
+// mustStayPaused checks got, the answer to a tap on Resume that did not
+// work: it says why, and to send /resume again, as the button is used up.
+// It fits in the popup of Telegram, which holds 200 characters.
+func mustStayPaused(t *testing.T, got, why string) {
+	t.Helper()
+	if !strings.HasPrefix(got, "Still paused: "+why) || !strings.Contains(got, "end /resume again") || len(got) > 200 {
+		t.Errorf("Resume = %q (%d bytes), want why (%s) and what to do, in at most 200", got, len(got), why)
+	}
+}
+
 // TestPauseBeforeRun: a pause before Run works, and a Resume then does not.
 func TestPauseBeforeRun(t *testing.T) {
 	e := newEnv(t, envOptions{noRun: true})
 	e.svc.Pause(approverID)
-	if got := e.svc.Resume(approverID); !strings.HasPrefix(got, "Still paused: the broker is starting") {
-		t.Errorf("Resume = %q", got)
-	}
+	mustStayPaused(t, e.svc.Resume(approverID), "the broker is starting or stopping")
 	if _, on := e.svc.Paused(); !on {
 		t.Error("not paused")
 	}
@@ -461,9 +469,7 @@ func TestPauseNotSaved(t *testing.T) {
 		})
 		e.svc.Pause(approverID)
 		waitLog(t, e.alerts, "But the audit log could not record the pause.")
-		if got := e.svc.Resume(approverID); !strings.HasPrefix(got, "Still paused: the audit log") {
-			t.Errorf("Resume = %q", got)
-		}
+		mustStayPaused(t, e.svc.Resume(approverID), "the audit log cannot be written")
 		if _, on := e.svc.Paused(); !on {
 			t.Error("not paused")
 		}
@@ -481,15 +487,16 @@ func TestResumeFails(t *testing.T) {
 		_ = pause.Clear(path)
 		return errors.New("made-up: cannot sync")
 	}
-	if got := e.svc.Resume(approverID); !strings.HasPrefix(got, "Still paused: the pause file could not be removed") {
-		t.Errorf("Resume = %q", got)
-	}
+	mustStayPaused(t, e.svc.Resume(approverID), "the pause file could not be removed")
 	mustEvents(t, e.audit.all()[before:], "requests_resumed requests_paused")
+	write := e.svc.pause.write
+	e.svc.pause.write = func(string, pause.State) error { return errors.New("made-up: no space left") }
+	mustStayPaused(t, e.svc.Resume(approverID), "the pause file could not be changed, and a RESTART MAY END THE PAUSE")
+	e.svc.pause.write = write
+	mustStayPaused(t, e.svc.Resume(approverID), "the pause file could not be removed") // it is back
 	e.audit.setFail(func(audit.Event) error { return errors.New("made-up") })
 	e.svc.pause.clear = pause.Clear
-	if got := e.svc.Resume(approverID); !strings.HasPrefix(got, "Still paused: the audit log could not record it") {
-		t.Errorf("Resume = %q", got)
-	}
+	mustStayPaused(t, e.svc.Resume(approverID), "the audit log could not record it")
 	if _, on := pause.Read(file); !on {
 		t.Error("the pause file is gone")
 	}

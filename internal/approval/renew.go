@@ -30,6 +30,9 @@ type Warning struct {
 	GrantID string
 	// End is when the grant ends, in the broker's local time.
 	End time.Time
+	// Last says that no other warning comes before the end. Else one more
+	// comes lastWarning before it, with a new button.
+	Last bool
 	// Approvers are who gets the warning: the approvers of the rows of
 	// the grant, or nil for every approver.
 	Approvers []int64
@@ -54,10 +57,23 @@ type EachWarner interface {
 	WarnedEach(m MessageID) map[int64]MessageID
 }
 
+// lastWarning is how long before the end of a standing grant its last
+// warning comes. Telegram shows a message to the bot for only about 48
+// hours, and a Renew does not count on a message that the broker cannot
+// check. So the button of a warning that came earlier no longer works then,
+// and this one works until about the end (issue #358).
+const lastWarning = 48 * time.Hour
+
 // warnItem is a queued warning and its grant.
 type warnItem struct {
 	g *grant
 	w Warning
+}
+
+// warnSent is the message of a warning, and that of each approver.
+type warnSent struct {
+	msg  MessageID
+	each map[int64]MessageID
 }
 
 // OnRenewed sets the function that writes the decision entry of a Renew.
@@ -81,7 +97,7 @@ func (c *Core) OnApproval(f func(audit.Approval) error) {
 	c.onApproval = f
 }
 
-// warnTime returns when the warning of the standing grant g comes, if g
+// warnTime returns when the first warning of the standing grant g comes, if g
 // was approved at now: warnDays before its end. A grant that is not longer
 // than that gets no warning (zero).
 func (c *Core) warnTime(g *grant, now time.Time) time.Time {
@@ -98,18 +114,27 @@ func (c *Core) warnTime(g *grant, now time.Time) time.Time {
 func (g *grant) pendingRenewal() bool { return g.renewOf != nil }
 
 // scanWarnings queues the warning of each standing grant whose warning
-// time came. Each grant gets one warning, also when the send fails.
+// time came. A grant that is not renewed gets at most two: the first
+// warnDays before its end, and the last lastWarning before it. When the
+// first is due only then, such as after a restart, it is the last too. A
+// warning that cannot be sent is not sent again.
 // Core.mu must be held.
 func (c *Core) scanWarnings(now moment) {
 	for _, g := range c.grants {
-		if !g.standing() || g.warned || g.warnAt.IsZero() || g.pendingRenewal() || g.next != nil ||
+		if !g.standing() || g.warnAt.IsZero() || g.pendingRenewal() || g.next != nil ||
 			now.wall.Before(g.warnAt) || !now.before(g.end) {
 			continue
 		}
 		g.warned = true
+		if last := g.end.wall.Add(-lastWarning); now.wall.Before(last) {
+			g.warnAt = last
+		} else {
+			g.warnAt = time.Time{}
+		}
 		loc := c.clock.Wall().Location()
 		w := Warning{RequestID: g.reqID, ShortCode: g.code, Client: g.client, Uses: g.perWindow,
-			GrantID: g.id, End: g.end.wall.In(loc), Approvers: g.audience(c.conf().Telegram.Approvers())}
+			GrantID: g.id, End: g.end.wall.In(loc), Approvers: g.audience(c.conf().Telegram.Approvers()),
+			Last: g.warnAt.IsZero()}
 		if g.need > 1 {
 			w.Need = g.need
 		}
@@ -128,7 +153,7 @@ func (c *Core) scanWarnings(now moment) {
 }
 
 // deliverWarnings sends the queued warnings. A send that fails is logged;
-// that grant gets no Renew button, and the person can make a new grant.
+// an earlier warning of that grant then keeps its Renew button.
 func (c *Core) deliverWarnings() {
 	c.mu.Lock()
 	q := c.warnQueue
@@ -139,12 +164,22 @@ func (c *Core) deliverWarnings() {
 		return
 	}
 	for _, it := range q {
+		c.mu.Lock()
+		gone := !slices.Contains(c.grants, it.g) || it.g.next != nil
+		it.g.warning = !gone
+		c.mu.Unlock()
+		if gone {
+			continue // ended, as by a pause, or renewed since
+		}
 		ctx, cancel := c.callContext(c.stopCtx, endTimeout)
 		m, err := wr.Warn(ctx, it.w)
 		cancel()
 		if err != nil || m == "" {
 			c.logger.LogAttrs(ctx, slog.LevelWarn, "approval: cannot send the warning before the end of a standing grant",
 				slog.String("grant_id", it.w.GrantID), slog.Any("error", err))
+			c.mu.Lock()
+			it.g.warning = false
+			c.mu.Unlock()
 			continue
 		}
 		var each map[int64]MessageID
@@ -152,11 +187,44 @@ func (c *Core) deliverWarnings() {
 			each = ew.WarnedEach(m)
 		}
 		c.mu.Lock()
-		if slices.Contains(c.grants, it.g) {
-			it.g.warnMsg, it.g.warnEach = m, each
+		it.g.newWarn = &warnSent{msg: m, each: each}
+		if !it.g.renewing {
+			c.takeWarning(it.g)
 		}
 		c.mu.Unlock()
+		c.deliverMessages(c.stopCtx) // an old button goes before the next, perhaps slow, send
 	}
+}
+
+// takeWarning makes the warning that went out for g the one whose Renew
+// button counts, and queues the update of the one before it, which loses
+// its button. When g ended or was renewed while the warning was sent, the
+// new warning loses its button instead. While the entry of a Renew is being
+// written (renewing), it must wait for the end of that write. Core.mu must
+// be held.
+func (c *Core) takeWarning(g *grant) {
+	w := g.newWarn
+	if w == nil {
+		return
+	}
+	g.newWarn, g.warning = nil, false
+	why := g.endedAs
+	if g.next != nil {
+		why = audit.EndRenewed
+	}
+	if why != "" {
+		x := *g
+		x.msg, x.each = w.msg, w.each
+		c.queueMessage(&x, why)
+		return
+	}
+	if g.warnMsg != "" {
+		c.msgQueue = append(c.msgQueue, msgUpdate{msg: g.warnMsg, prompt: g.prompt,
+			ending: g.allApprovers(Ending{Answer: audit.AnswerApproveOnce, At: g.approved.In(c.clock.Wall().Location()), Replaced: true,
+				By: c.shownIn(g.prompt.Chat, g.approvedBy)})})
+		c.wakeGrants()
+	}
+	g.warnMsg, g.warnEach = w.msg, w.each
 }
 
 // renew makes a new standing grant for the Renew button on the warning of
@@ -192,8 +260,8 @@ func (c *Core) renew(a Answer) error {
 	switch {
 	case g.next != nil || (g.renewing && g.need < 2):
 		return ErrUnknownRequest // renewed already
-	case g.warned && g.warnMsg == "":
-		return ErrTooEarly
+	case g.warned && g.warnMsg == "", g.warning && a.Message != g.warnMsg:
+		return ErrTooEarly // perhaps on a warning that is still being sent
 	case !g.mayRenew(a.UserID):
 		return ErrNotRowApprover
 	case g.warnMsg == "" || a.Message != g.warnMsg || !ownMessage(g.warnEach, a):
@@ -206,6 +274,9 @@ func (c *Core) renew(a Answer) error {
 	case c.onRenewed == nil:
 		return ErrNotAllowed
 	}
+	// Last, so that a warning that goes out during a write below takes its
+	// place only when it is known what became of g.
+	defer c.takeWarning(g)
 	if g.need > 1 {
 		// A Renew needs taps by g.need different approvers (issue #266).
 		if err := c.renewTap(g, a); err != nil {
@@ -303,6 +374,9 @@ func (c *Core) renew(a Answer) error {
 		return ErrUnknownRequest
 	}
 	n.renewOf, g.next = g, n
+	// A grant is renewed once: when the renewal is revoked, g gets no other
+	// warning, and the Renew taps of now count for no other renewal.
+	g.warnAt, g.renewBy, g.renewAt = time.Time{}, nil, moment{}
 	c.grants = append(c.grants, n)
 	// The warning becomes the message of the new grant, with its Revoke
 	// button.
