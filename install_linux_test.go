@@ -1622,7 +1622,7 @@ func skipOrFail(t *testing.T, format string, args ...any) {
 func writeFile(t *testing.T, path string, data []byte, mode os.FileMode) {
 	t.Helper()
 	syscall.ForkLock.RLock()
-	err := os.WriteFile(path, data, 0o600)
+	err := os.WriteFile(path, data, 0o600) //nolint:gosec // G703: a file of the test.
 	syscall.ForkLock.RUnlock()
 	if err != nil {
 		t.Fatal(err)
