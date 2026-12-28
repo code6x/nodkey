@@ -109,13 +109,6 @@ elif [ "$want" != "$inst" ] || [ "$prev" != "$inst" ] || [ "$unit" = new ] || [ 
 		echo "⚠ broker restart: $ends"
 	fi
 fi
-# A new version from the new name of nodkey on: its Apply will most likely
-# find no recipe, and the instance would pause. Not on a takeover: the
-# recipe of $want is here already.
-if [ -z "$takeover" ] && [ "$want" != "$inst" ]; then
-	newname=$(nkh_new_name "$want")
-	[ -z "$newname" ] || echo "⚠ $newname"
-fi
 printf '%s\n' "$unitdata" | sed -n '2,$p' | grep '^⚠' || :
 if [ "$unit" = new ] && [ "$want" = "$inst" ]; then
 	echo "$NKH_UNIT_FILE is not the unit of nodkey $want: Apply installs it."

@@ -112,15 +112,10 @@ func checkVersion(ctx context.Context, env ClientEnv) (string, *Problem) {
 	defer cancel()
 	info, err := env.Lookup(ctx, own)
 	if err != nil {
-		fix := "check the connection to github.com, or run nodkey doctor --offline"
-		if errors.Is(err, release.ErrMoved) {
-			// GitHub answered, so the connection is good.
-			fix = "read " + release.NewNameURL + ", or run nodkey doctor --offline"
-		}
 		return "", &Problem{
 			What: "cannot check for a newer release: " + err.Error(),
 			Why:  "a newer release can fix a security problem",
-			Fix:  fix,
+			Fix:  "check the connection to github.com, or run nodkey doctor --offline",
 			Docs: "docs/setup.md section 13",
 		}
 	}

@@ -374,10 +374,6 @@ of the installed nodkey, installs the unit of the new tag, and restarts
 the broker if it runs. Read the changes first: `nodkey update --notes`
 (setup.md section 13).
 
-From 0.16.0 on, nodkey has the new name sealtap, and there is no nodkey
-recipe for it. This role refuses such a `nodkey_version`, and the
-installed nodkey cannot update itself to it. See [sealtap.dev](https://sealtap.dev).
-
 ## Tests
 
 `contrib/ansible/test/ci.sh DIST NEW OLD NEXT` runs the recipe in a Debian

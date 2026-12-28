@@ -2,7 +2,6 @@ package release
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"strings"
 	"time"
@@ -36,10 +35,7 @@ const (
 // in a start of the broker: a notice counts as sent only when the notice
 // function reports no error. A release that is not newer than the broker,
 // or than a release that got its notice, gets none: the notice never
-// suggests a downgrade. A failed lookup sends no notice, but for one: when
-// GitHub says that the repository has moved (ErrMoved), the check cannot
-// see newer releases any more, so one notice in each start says so. Make a
-// Check with NewCheck, and call Run once.
+// suggests a downgrade. Make a Check with NewCheck, and call Run once.
 type Check struct {
 	own    version.Release
 	first  time.Duration // the wait before the first check
@@ -89,14 +85,13 @@ func (c *Check) Run(ctx context.Context) {
 	// noticed is the newest release that a notice went out for, or the
 	// broker's own version; logged is the same for the log line.
 	noticed, logged := c.own, c.own
-	told := false // whether the notice about ErrMoved went out
 	for next := c.first; c.wait(ctx, next) == nil; {
-		next = c.once(ctx, &noticed, &logged, &told)
+		next = c.once(ctx, &noticed, &logged)
 	}
 }
 
 // once makes one check, and returns the time until the next one.
-func (c *Check) once(ctx context.Context, noticed, logged *version.Release, told *bool) time.Duration {
+func (c *Check) once(ctx context.Context, noticed, logged *version.Release) time.Duration {
 	info, err := c.lookup(ctx)
 	if ctx.Err() != nil {
 		return 0 // the broker stops
@@ -104,9 +99,6 @@ func (c *Check) once(ctx context.Context, noticed, logged *version.Release, told
 	if err != nil {
 		c.log.Warn("release: cannot check for a newer release of nodkey; the next check is in 1 hour",
 			slog.String("error", err.Error()))
-		if errors.Is(err, ErrMoved) && !*told {
-			*told = c.moved(ctx)
-		}
 		return retry
 	}
 	if c.share != nil {
@@ -143,23 +135,6 @@ func (c *Check) once(ctx context.Context, noticed, logged *version.Release, told
 	*noticed = newest
 	c.log.Info("release: the notice about a newer release of nodkey went out", slog.String("newest", newest.String()))
 	return every
-}
-
-// moved sends the notice that the check cannot see newer releases, as the
-// repository has probably moved (ErrMoved). It reports whether the notice
-// went out; if not, the next check tries it again.
-func (c *Check) moved(ctx context.Context) bool {
-	nctx, cancel := context.WithTimeout(ctx, noticeTimeout)
-	defer cancel()
-	if err := c.notice(nctx, movedText(c.own)); err != nil {
-		if ctx.Err() == nil {
-			c.log.Warn("release: the notice about the new name of nodkey did not go out; the next check is in 1 hour",
-				slog.String("error", err.Error()))
-		}
-		return false
-	}
-	c.log.Info("release: the notice about the new name of nodkey went out")
-	return true
 }
 
 // security sends the loud notice about the security releases fixes, which
@@ -212,15 +187,6 @@ func noticeText(newest, own version.Release) string {
 		". To update the broker, run as root on the broker host: nodkey update. Then restart it: " +
 		"systemctl restart nodkey. The restart ends the grants of an Approve tap; standing and scheduled grants come back. Update the agent machines too: " +
 		"run nodkey update as root. What is new: nodkey update --notes. Release notes: " + PageURL(newest)
-}
-
-// movedText returns the text of the notice about ErrMoved, for a broker
-// that runs own. It holds fixed text and own, and nothing of the answer of
-// GitHub. The text ends with the link.
-func movedText(own version.Release) string {
-	return "Cannot check for a newer release: " + movedReason + ". The broker runs nodkey " + own.String() +
-		". While this lasts, no notice comes about a newer release or a security fix. This notice comes once in " +
-		"each start of the broker. " + NewName
 }
 
 // sleep waits for d, or until ctx ends. A ctx that has ended returns at

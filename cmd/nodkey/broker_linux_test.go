@@ -320,46 +320,6 @@ func TestBrokerReleaseNotice(t *testing.T) {
 	}
 }
 
-// TestBrokerMovedNotice: when GitHub answers with 301, as for a renamed
-// repository, the broker does not follow the redirect. The owner gets one
-// silent notice with the new name, and nothing of GitHub's answer. The
-// broker goes on.
-func TestBrokerMovedNotice(t *testing.T) {
-	t.Parallel()
-	e := startListening(t, brokerOptions{newestRelease: "v0.3.0", movedRepo: true}, seamReleaseVersion, seamFastReleaseCheck)
-	e.stderr.wait(t, lineListening)
-	var notice struct {
-		ChatID              int64  `json:"chat_id"`
-		Text                string `json:"text"`
-		DisableNotification bool   `json:"disable_notification"`
-		LinkPreviewOptions  struct {
-			IsDisabled bool `json:"is_disabled"`
-		} `json:"link_preview_options"`
-	}
-	if err := json.Unmarshal([]byte(e.tg.waitAlert("Cannot check for a newer release")), &notice); err != nil {
-		t.Fatal(err)
-	}
-	want := "ℹ️ nodkey: Cannot check for a newer release: GitHub answered with HTTP 301, so the repository of nodkey " +
-		"has probably moved. The broker runs nodkey 0.2.0. While this lasts, no notice comes about a newer release or " +
-		"a security fix. This notice comes once in each start of the broker. From 0.16.0 on, nodkey has the new name " +
-		"sealtap, and nodkey cannot update itself to it. See https://sealtap.dev"
-	if notice.ChatID != approverID || notice.Text != want || !notice.DisableNotification || !notice.LinkPreviewOptions.IsDisabled {
-		t.Errorf("the notice: %+v", notice)
-	}
-	e.stderr.wait(t, "release: the notice about the new name of nodkey went out")
-	e.signal(syscall.SIGTERM)
-	e.mustExit(exitOK)
-	if n := len(e.tg.githubCalls()); n != 1 {
-		t.Errorf("%d calls to GitHub, want 1: the broker followed the redirect", n)
-	}
-	if n := e.tg.alertCount("A newer release is out"); n != 0 {
-		t.Errorf("%d notices about a newer release, want none", n)
-	}
-	if strings.Contains(strings.ToLower(e.tg.bodies()+e.stderr.text()), "not this") || strings.Contains(e.tg.bodies()+e.stderr.text(), "not-this-link") {
-		t.Error("text or a link of GitHub's answer reached Telegram or the journal")
-	}
-}
-
 // TestBrokerSecurityClient: once the check found a security release, the
 // broker puts it in the answers to a client that claims an older
 // release, and not to one on that release. The older client gets one

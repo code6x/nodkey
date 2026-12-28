@@ -20,8 +20,6 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"github.com/code6x/nodkey/internal/release"
 )
 
 // The tests of install.sh run it with /bin/sh against fakes, and never use
@@ -866,14 +864,6 @@ func TestInstallDenies(t *testing.T) {
 		}, want: "in the form vX.Y.Z"},
 		{name: "no tarball", setup: func(in *installer) { in.unserve(releasePath + "0.2.0/" + tarball) },
 			want: "cannot download https://" + releasePath + "0.2.0/" + tarball},
-		// The new name: GitHub names 0.16.0 as the newest release, as after
-		// a redirect to the renamed repository, and has no nodkey_0.16.0.
-		{name: "a newest release with the new name", setup: latest("v0.16.0"),
-			want: "cannot download https://" + releasePath + "0.16.0/nodkey_0.16.0_linux_amd64.tar.gz. " + release.NewName + ";"},
-		{name: "a --version with the new name", args: []string{"--gh", "GH", "--version", "1.0.0"},
-			want: "cannot download https://" + releasePath + "1.0.0/nodkey_1.0.0_linux_amd64.tar.gz. " + release.NewName + ";"},
-		{name: "the last version before the new name", args: []string{"--gh", "GH", "--version", "0.15.99"},
-			want: "cannot download https://" + releasePath + "0.15.99/nodkey_0.15.99_linux_amd64.tar.gz; nothing"},
 		{name: "no SHA256SUMS", setup: func(in *installer) { in.unserve(releasePath + "0.2.0/SHA256SUMS") },
 			want: "cannot download https://" + releasePath + "0.2.0/SHA256SUMS"},
 		{name: "a SHA256SUMS that is too big", setup: func(in *installer) {
@@ -947,12 +937,8 @@ func TestInstallDenies(t *testing.T) {
 				if args == nil {
 					args = []string{"--gh", in.gh}
 				}
-				args = slices.Clone(args)
-				for i := range args {
-					args[i] = strings.Replace(args[i], "GH", in.gh, 1)
-				}
 				if notes {
-					args = append(args, "--notes")
+					args = append(slices.Clone(args), "--notes")
 				}
 				before := files(t, in.bin)
 				r := in.run(args...)
@@ -972,43 +958,6 @@ func TestInstallDenies(t *testing.T) {
 					t.Error("the new nodkey ran, but the attestation was not checked")
 				}
 			})
-		}
-	}
-}
-
-// TestInstallNewNameChecks: the new name changes only the text of a failed
-// download. A release 0.16.0 with files of nodkey goes through every check
-// as any other release, and one that the release workflow of nodkey did not
-// build is refused.
-func TestInstallNewNameChecks(t *testing.T) {
-	for _, exit := range []int{0, 1} {
-		in := newInstaller(t)
-		in.latest("v0.16.0")
-		in.release("0.16.0", says("nodkey 0.16.0"))
-		in.installed(fakeNodkey("installed", "nodkey 0.15.1"))
-		in.env = append(in.env, "FAKE_GH_EXIT="+strconv.Itoa(exit))
-		before := files(t, in.bin)
-		r := in.run("--gh", in.gh)
-		if exit != 0 {
-			in.checkFailed(r, 1, "gh attestation verify failed, so it is not proven", before)
-		} else if r.code != 0 {
-			t.Errorf("a good release: exit code %d, stderr:\n%s", r.code, r.stderr)
-		}
-		if !in.ghChecked() || !slices.Contains(in.log("gh-args"), certIdentity) {
-			t.Errorf("the attestation was not checked for %s: %q", certIdentity, in.log("gh-args"))
-		}
-		if strings.Contains(r.stdout+r.stderr, "sealtap") {
-			t.Errorf("the text about the new name came without a failed download:\n%s%s", r.stdout, r.stderr)
-		}
-	}
-}
-
-// TestNewNameText: install.sh, the pullgate recipe and the Ansible role
-// have the same text about the new name of nodkey as the binary, once.
-func TestNewNameText(t *testing.T) {
-	for _, file := range []string{"install.sh", "contrib/pullgate/host-lib.sh", "contrib/ansible/roles/nodkey/tasks/main.yml"} {
-		if n := strings.Count(string(readFile(t, filepath.FromSlash(file))), release.NewName); n != 1 {
-			t.Errorf("%s has the text %d times, want 1: %s", file, n, release.NewName)
 		}
 	}
 }

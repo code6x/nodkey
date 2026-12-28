@@ -19,8 +19,6 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
-
-	"github.com/code6x/nodkey/internal/release"
 )
 
 // The tests of the host instance of the pullgate recipe (contrib/pullgate,
@@ -357,8 +355,6 @@ func TestPullgateHostSummary(t *testing.T) {
 		{"a new version while a commit is held", e.tree(t, hostYML(hostNew)), old, failed,
 			[]string{"⚠ the last apply failed part way: a broker restart may be due", "⚠ broker restart: short grants end"},
 			"nodkey update --version " + hostNew},
-		{"a new version with the new name", e.tree(t, hostYML("1.3.0")), old, "",
-			[]string{"⚠ broker restart: short grants end", "⚠ " + release.NewName}, "  nodkey_version: " + hostOld + " → 1.3.0"},
 		{"an update from 0.14.0 that did not finish", e.tree(t, hostYML(hostOld)), e.tree(t, hostYML("0.14.0")), failed,
 			[]string{"⚠ the last apply failed part way: a broker restart may be due", "⚠ broker restart: all grants end"},
 			"The last apply did not finish after nodkey " + hostOld + " was installed"},
@@ -387,71 +383,6 @@ func TestPullgateHostSummary(t *testing.T) {
 			}
 			if !strings.Contains(out, c.has) {
 				t.Errorf("no %q in:\n%s", c.has, out)
-			}
-		})
-	}
-}
-
-// TestPullgateNewName: a nodkey_version from 0.16.0 on, which has the new
-// name of nodkey, gets the text about it in the question, and in the error
-// and the report of the apply, whose download finds no recipe. Nothing is
-// installed. A version below 0.16.0, or the installed version, gets no such
-// text.
-func TestPullgateNewName(t *testing.T) {
-	for _, c := range []struct {
-		inst, want string
-		text       bool
-	}{
-		{"0.15.1", "0.16.0", true},
-		{"0.15.1", "0.100.0", true},
-		{"0.15.1", "1.0.0", true},
-		{"0.15.1", "0.15.2", false},
-		{"0.9.0", "0.15.99", false},
-	} {
-		t.Run(c.inst+" to "+c.want, func(t *testing.T) {
-			e := newHostEnv(t)
-			pgWrite(t, filepath.Join(e.fake, "version"), c.inst+"\n")
-			e.recipe(t, c.inst)
-			for _, name := range []string{"nodkey-broker", "nodkey-host"} {
-				e.record(t, name, c.inst)
-			}
-			// The recipe with the scripts is the one of the installed nodkey.
-			dir := filepath.Join(e.dir, "recipe")
-			if out, err := exec.CommandContext(t.Context(), "cp", "-R", "contrib/pullgate", dir).CombinedOutput(); err != nil { //nolint:gosec // G204: the test's own folder.
-				t.Fatalf("cp: %v: %s", err, out)
-			}
-			pgWrite(t, filepath.Join(dir, "pullgate-recipe.toml"), "version = \""+c.inst+"\"\n")
-			tree, old := e.tree(t, hostYML(c.want)), e.tree(t, hostYML(c.inst))
-
-			code, out := e.run(t, "host-summary.sh", hostRun{dir: dir, tree: tree, old: old})
-			if code != 0 || strings.Contains(out, "⚠ "+release.NewName+"\n") != c.text || strings.Contains(out, "sealtap") != c.text {
-				t.Errorf("the question: exit %d, want the text: %v; output:\n%s", code, c.text, out)
-			}
-			code, out = e.run(t, "host-summary.sh", hostRun{dir: dir, tree: old, old: old})
-			if code != 0 || strings.Contains(out, "sealtap") {
-				t.Errorf("the question for the installed version: exit %d, output:\n%s", code, out)
-			}
-
-			report := filepath.Join(e.dir, "report")
-			code, out = e.run(t, "host-apply.sh", hostRun{dir: dir, tree: tree, old: old, env: []string{"PULLGATE_REPORT_FILE=" + report}})
-			want := "nodkey host apply failed: the recipes of nodkey " + c.want + " did not pass their checks; nothing was changed"
-			if c.text {
-				want += ". " + release.NewName
-			}
-			if got := string(readFile(t, report)); code != 1 || got != want+"\n" {
-				t.Errorf("the apply: exit %d, the report is %q, want %q", code, got, want)
-			}
-			get := "host-get-recipe.sh: cannot download nodkey_" + c.want + "_ansible.tar.gz of v" + c.want + "; is " + c.want +
-				" a release of nodkey?\n"
-			if !strings.Contains(out, get) || strings.Contains(out, get+release.NewName+"\n") != c.text ||
-				strings.Contains(out, "sealtap") != c.text {
-				t.Errorf("the apply prints, want the text: %v:\n%s", c.text, out)
-			}
-			if calls := e.calls(t); calls != "" {
-				t.Errorf("a refused apply made calls:\n%s", calls)
-			}
-			if _, err := os.Lstat(filepath.Join(e.opt, "nodkey-ansible-"+c.want)); !os.IsNotExist(err) {
-				t.Errorf("a failed download left a folder: %v", err)
 			}
 		})
 	}

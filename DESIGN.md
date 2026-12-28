@@ -1052,20 +1052,10 @@ Both versions are release versions: digits and dots. The broker makes
 the link from the version, and ends the text with it, so no dot follows
 it. It takes no text and no link from the answer of GitHub.
 
-A notice that the check cannot see newer releases any more (section 15,
-"The new name") has no buttons and no sound either. It goes to the
-notice chat once in each start of the broker, rarely more than once, not
-at each check. It holds only fixed text and the broker's own version:
-
-```
-ℹ️ nodkey: Cannot check for a newer release: GitHub answered with HTTP 301, so the repository of nodkey has probably moved. The broker runs nodkey 0.15.1. While this lasts, no notice comes about a newer release or a security fix. This notice comes once in each start of the broker. From 0.16.0 on, nodkey has the new name sealtap, and nodkey cannot update itself to it. See https://sealtap.dev
-```
-
 A notice about a security release (section 15) has no buttons either,
 but it makes a sound. It goes to the notice chat at each daily check,
-until the broker runs that release or a newer one. A check that fails
-sends none, so it does not come again after the repository has moved. It
-shares the limit of 3 notices a minute with the other notices. It starts with `SECURITY
+until the broker runs that release or a newer one. It shares the limit of
+3 notices a minute with the other notices. It starts with `SECURITY
 UPDATE`, names the security releases that are newer than the broker,
 lists at most 3 advisory IDs in the strict GHSA form, says that the flag
 comes from GitHub's answer and is not checked, and points to the checked
@@ -5061,11 +5051,7 @@ it started before.
     - Each failed lookup and each failed try of the notice gets one line
       in the log, with a fixed reason, such as a rate limit of GitHub, a
       network error or an answer that is not valid. A lookup that fails
-      sends no notice, but for one: the first time in a start that GitHub
-      answers with 301, the broker sends the notice about the new name
-      (section 7). A try of it that fails is tried again at the next
-      check. The check itself goes on every hour, as after any failed
-      lookup.
+      sends no notice.
 11. Only then does it read the connections on the `listen` address and
     take requests. Then it writes `reload-status.json`, and last it logs
     that it is ready (section 14, "Reload").
@@ -5523,7 +5509,6 @@ newest release, for at most 10 seconds, and prints one line on stderr:
 nodkey: a newer release is out: nodkey 0.3.0; to update, run nodkey update as root (docs/setup.md section 2); what is new: nodkey update --notes; release notes: https://github.com/code6x/nodkey/releases/tag/v0.3.0
 nodkey: this is the newest release
 nodkey: cannot check for a newer release: cannot reach GitHub: the lookup timed out
-nodkey: cannot check for a newer release: GitHub answered with HTTP 301, so the repository of nodkey has probably moved. From 0.16.0 on, nodkey has the new name sealtap, and nodkey cannot update itself to it. See https://sealtap.dev
 ```
 
 When a security release is newer than this nodkey, also one that is
@@ -5578,33 +5563,11 @@ The lookup, of `nodkey version` and of the broker (step 10 of the start):
   finds every security release newer than this nodkey among the last 20
   releases, so a skipped one is not lost. Nothing else of the notes is ever used.
 - 403 and 429 mean that GitHub limits the calls without a login from
-  this address for now. 301 means that the repository has probably
-  moved: the error says so, with the text about the new name (below).
-  Any other status but 200, also any other redirect, is an error with
-  only the status.
+  this address for now. Any other status but 200 is an error with only
+  the status.
 - An error has a fixed text, with at most the HTTP status. No text,
   header or link of the answer is ever shown or logged. The link to the
   page of the release is made from the version.
-
-**The new name.** From 0.16.0 on, the project has the name sealtap, and
-its repository is not `code6x/nodkey` any more. nodkey installs only what
-the release workflow of `code6x/nodkey` built, and that does not change:
-so nodkey can never update itself to 0.16.0. GitHub answers a call for a
-repository that was renamed with 301. nodkey does not follow it, and does
-not read where it goes, so it never says more than "probably moved". The
-places that meet the new name add one fixed text, with nothing of
-GitHub's answer in it:
-
-```
-From 0.16.0 on, nodkey has the new name sealtap, and nodkey cannot update itself to it. See https://sealtap.dev
-```
-
-These places are: the lookup above (`nodkey version`, `nodkey doctor` and
-the broker's check), the installer and `nodkey update` when they cannot
-download the tarball of a version from 0.16.0 on, and the pullgate and
-the Ansible recipe when `nodkey_version` is such a version (section 18).
-The text changes no check. As long as GitHub sends no 301, and nobody asks
-for a version from 0.16.0 on, every place prints what it printed before.
 
 `nodkey ssh-agent [--socket PATH]` serves the SSH agent protocol on a
 Unix socket until `SIGINT` or `SIGTERM` (section 6). It holds no SSH key.
@@ -5687,8 +5650,7 @@ user of the agent. It is read only: it changes nothing, and it reads no
 secret value. It runs these checks, in this order:
 
 1. `version`: the version of this nodkey, and a newer release. With
-   `--offline` it does not ask GitHub. When it cannot check, it fails: it
-   never says "the newest release" then.
+   `--offline` it does not ask GitHub.
 2. `config`: the client config and the TLS key load. The detail is the
    path, and what chose it: `(chosen by --config)` or `(chosen by
    NODKEY_CONFIG)`. For the default file, it is only the path, as before.
@@ -6533,8 +6495,7 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
   in any error or log line. A child process checks the HTTP client with
   `GODEBUG=http2debug=2` and a proxy. The lookup of a newer release runs
   against a fake GitHub server: every kind of answer that is not valid,
-  403 and 429, a redirect that is not followed and whose target is not
-  shown, a time-out, an answer over 1 MiB, and, in a
+  403 and 429, a redirect, a time-out, an answer over 1 MiB, and, in a
   child process, a proxy. The broker's check runs with a fake lookup, a
   fake notice and a fake clock. The SSH checks also use real data:
   from an in-process SSH server and client, and from the OpenSSH client
@@ -6995,9 +6956,6 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
   each instance whose record (`/etc/pullgate/NAME.recipe`) names this
   recipe. So a script of a new version never runs with an older nodkey,
   and a failed playbook leaves both instances on the recipe they had.
-  A new `nodkey_version` from 0.16.0 on gets the text about the new name
-  (section 15) in a `⚠` line of the question, and in the error and the
-  report when its recipes cannot be downloaded.
   Forward only: `check-data`, the role and `pullgate recipe use` refuse
   an older version. The host scripts take their paths from fixed
   defaults; pullgate runs them with only `PATH` and the `PULLGATE_`
@@ -7090,9 +7048,7 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
   release packs it as `nodkey_<version>_ansible.tar.gz`. The source in
   the repository has none of these files, and refuses to run. The rules:
   - The role of release X installs only nodkey X, with the `install.sh`
-    and the unit of the tag vX. `nodkey_version` must be X. For another
-    version from 0.16.0 on, the error has the text about the new name too
-    (section 15).
+    and the unit of the tag vX. `nodkey_version` must be X.
   - Before any change, the role checks the SHA-256 of its `install.sh`
     and its unit against the pins, and the SHA-256 of `install.sh` again
     after the copy to the host. Before it runs the installed nodkey
@@ -7245,10 +7201,7 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
      Sigstore bundle of the attestation, `nodkey_<version>.sigstore.json`,
      over HTTPS only, into a new private temporary directory. Each
      download has a size limit: 64 MiB for the tarballs (of nodkey and of
-     gh), 1 MiB for the other files. When it cannot download the tarball
-     of a version from 0.16.0 on, the last line also has the text about
-     the new name (section 15). The API of step 3 can name such a version,
-     because curl follows redirects;
+     gh), 1 MiB for the other files;
   6. checks the SHA-256 of the tarball against its own line in
      `SHA256SUMS`;
   7. gets `gh`: it downloads gh 2.102.0 and checks it against the SHA-256

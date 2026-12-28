@@ -101,25 +101,6 @@ func TestClientNewerRelease(t *testing.T) {
 	}
 }
 
-// TestClientMoved: when GitHub says that the repository has moved, the
-// version is a FAIL, never "the newest release", and the fix is the page
-// about the new name, not the connection. Any other failed lookup has the
-// fix about the connection.
-func TestClientMoved(t *testing.T) {
-	const page = "read https://sealtap.dev, or run nodkey doctor --offline"
-	for err, fix := range map[error]string{
-		release.ErrMoved: page,
-		errors.New("GitHub answered with HTTP 302"): "check the connection to github.com, or run nodkey doctor --offline",
-	} {
-		env := goodClient(t)
-		env.Lookup = func(context.Context, version.Release) (release.Info, error) { return release.Info{}, err }
-		res := result(t, Run(ClientChecks(t.Context(), env)), "version")
-		if res.Status != Fail || res.What != "cannot check for a newer release: "+err.Error() || res.Fix != fix || res.Detail != "" {
-			t.Errorf("%v: %+v, want FAIL with the fix %q", err, res, fix)
-		}
-	}
-}
-
 // TestClientPaused: a paused broker is a FAIL that says so, and not that
 // the pin or the network is wrong.
 func TestClientPaused(t *testing.T) {

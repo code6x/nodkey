@@ -48,12 +48,6 @@ gh_min_version=2.93.0
 
 repo=code6x/nodkey
 
-# The first version with the new name of nodkey. Its files have another
-# name, and another repository builds them, so this script cannot install
-# it. This only explains a failed download: no check uses it.
-new_name_version=0.16.0
-new_name_text="From 0.16.0 on, nodkey has the new name sealtap, and nodkey cannot update itself to it. See https://sealtap.dev"
-
 # Only the release workflow on main may have built the tarball. This is
 # the identity of docs/releasing.md, "Verify a download".
 cert_identity=https://github.com/code6x/nodkey/.github/workflows/release.yml@refs/heads/main
@@ -525,13 +519,7 @@ download_release() {
 	bundle=nodkey_${version}.sigstore.json
 	base=https://github.com/$repo/releases/download/v$version
 	say "Downloading $tarball, SHA256SUMS and $bundle."
-	if ! download "$base/$tarball" "$tmp/$tarball" "$max_big"; then
-		compare_versions "$version" "$new_name_version"
-		if [ "$cmp" != -1 ]; then
-			die "cannot download $base/$tarball. $new_name_text"
-		fi
-		die "cannot download $base/$tarball"
-	fi
+	download "$base/$tarball" "$tmp/$tarball" "$max_big" || die "cannot download $base/$tarball"
 	download "$base/SHA256SUMS" "$tmp/SHA256SUMS" "$max_small" || die "cannot download $base/SHA256SUMS"
 	download "$base/$bundle" "$tmp/$bundle" "$max_small" ||
 		die "cannot download $base/$bundle (0.1.0 has no such file; see docs/setup.md section 2)"

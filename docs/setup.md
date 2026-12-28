@@ -3519,10 +3519,6 @@ the setup: keep it in a drop-in, such as `local.conf`.
     cannot ask systemd (such as in pullgate's check sandbox), the
     question says that it cannot tell, with no `⚠`; the Apply still
     restarts a broker that runs an older binary.
-  - `⚠ From 0.16.0 on, nodkey has the new name sealtap, …`: this recipe
-    cannot get such a version. Do not tap Apply: it would fail, change
-    nothing, and pause the instance. Set `nodkey_version` back, and read
-    [sealtap.dev](https://sealtap.dev).
   - `⚠ SSH keys that the broker loses at the restart: NAMES (their files
     stay on the host)`: the drop-in `ssh-keys.conf` on the host loads them
     now, and nothing loads them after the Apply, also when no commit ever
@@ -4659,21 +4655,6 @@ notes before you decide. An agent machine that is older than a security
 release prints a `SECURITY UPDATE` line when it uses the broker, and you
 get a silent notice that names that client.
 
-From 0.16.0 on, nodkey has the new name sealtap, and another repository.
-nodkey installs only the releases of its own repository, so it cannot
-update itself to 0.16.0 or newer. When GitHub says that the repository has
-moved, the broker cannot see newer releases or security fixes any more.
-It sends one silent notice about this in each start, and the journal has
-a line every hour:
-
-```text
-ℹ️ nodkey: Cannot check for a newer release: GitHub answered with HTTP 301, so the repository of nodkey has probably moved. The broker runs nodkey 0.15.1. While this lasts, no notice comes about a newer release or a security fix. This notice comes once in each start of the broker. From 0.16.0 on, nodkey has the new name sealtap, and nodkey cannot update itself to it. See https://sealtap.dev
-```
-
-`nodkey version` on a terminal, `nodkey doctor`, and `nodkey update` to
-such a version say it too. It does not mean that nodkey is up to date. For
-what to do, see [sealtap.dev](https://sealtap.dev).
-
 1. Read the changes. `nodkey update --notes`, as root, downloads the
    release and checks it as `nodkey update` does, but installs nothing.
    Then it prints the changes since your version, security fixes first.
@@ -4915,7 +4896,6 @@ error names the file, the section or the key, never a secret value.
 | The broker stopped with exit code 76, and an alert says that another program reads the updates of the bot. | Another program polls with the bot token, or a webhook is set. The token may be stolen. Make a new token ([section 13](#a-new-bot-token)), then start the broker. Right after a restart, see [section 13](#a-new-version-of-nodkey). |
 | The broker stopped with exit code 77. | Telegram does not take the bot token, such as after `/revoke`. Make the credential with the new token, then start the broker. |
 | The installer or `nodkey update` ends with `nothing was installed (exit 1)`. | The last line says which step failed. After a network error, try again later. After a failed SHA-256, attestation or version check, do not install that release in another way: someone may have changed it. Report it ([SECURITY.md](../SECURITY.md)). |
-| A line or a notice says `From 0.16.0 on, nodkey has the new name sealtap`. | nodkey cannot update itself to 0.16.0 or newer, and it does not see newer releases any more once its repository has moved ([section 13](#a-new-version-of-nodkey)). Nothing was changed, and nodkey goes on as before. Read [sealtap.dev](https://sealtap.dev). |
 | The installer or `nodkey update` cannot download: a TLS or certificate error, behind a proxy. | The installer removes `SSL_CERT_FILE`, `SSL_CERT_DIR` and `CURL_CA_BUNDLE`, so curl and gh trust only the certificates of the system. If the proxy inspects TLS, put its CA into the system store: on Debian, copy it to `/usr/local/share/ca-certificates/NAME.crt` and run `update-ca-certificates`. Then every program on the host trusts the proxy with its TLS traffic: on the broker host, that includes the calls to Telegram, which hold the bot token. `nodkey update` passes on only `HTTPS_PROXY`, `https_proxy`, `NO_PROXY` and `no_proxy`, not `ALL_PROXY` or `all_proxy`: gh does not read these. Set `HTTPS_PROXY`. |
 | The installer says that `group or others can write to` a directory or a file, or that a path `is owned by user`. | As root, the installer runs programs from these places, so only root may be able to change them, and each directory above them. Fix the owner or the mode, such as with `chmod go-w /usr/local/bin`, or choose another place with `--bin-dir`, `--gh` or `TMPDIR`. `nodkey update` does not pass `TMPDIR` on and always uses `/tmp`: to use another `TMPDIR`, run `install.sh` as root. A Debian system that was set up long ago may still have `/usr/local/bin` writable by the group `staff`. |
 | systemd does not start the broker: `systemctl status nodkey` shows `status=243/CREDENTIALS`. | systemd cannot decrypt a credential, so the broker does not run, and nothing is handed out. Check that each file of a `LoadCredentialEncrypted=` line is there, and was made with that name. After a firmware update or a change of the Secure Boot settings, the TPM2 chip may refuse credentials that are bound to PCR 7 ([section 3](#encrypted-credentials)). If you did not update the firmware or change Secure Boot, find out why first: someone may have changed how the machine starts. Then make each credential again, as in [section 13](#13-upgrades-and-key-changes): a new TLS key (and its pin on each client), the bot token, a new `bws` token, the `bw` master password, and new SSH keys. |

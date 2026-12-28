@@ -104,7 +104,6 @@ elif [ -e "$d" ] || [ -L "$d" ]; then
 else
 	get "$ansible" 67108864 "$base/$ansible" || {
 		echo "host-get-recipe.sh: cannot download $ansible of v$v; is $v a release of nodkey?"
-		nkh_new_name "$v"
 		exit 1
 	}
 	get SHA256SUMS 1048576 "$base/SHA256SUMS" || {

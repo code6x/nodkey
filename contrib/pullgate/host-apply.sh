@@ -73,10 +73,8 @@ if [ "$want" != "$inst" ]; then
 fi
 if [ -n "$move" ]; then
 	echo "nodkey host apply: getting the recipes of nodkey $want"
-	"${0%/*}/host-get-recipe.sh" "$want" --with-pullgate || {
-		note=$(nkh_new_name "$want")
-		fail "the recipes of nodkey $want did not pass their checks; nothing was changed${note:+. $note}"
-	}
+	"${0%/*}/host-get-recipe.sh" "$want" --with-pullgate ||
+		fail "the recipes of nodkey $want did not pass their checks; nothing was changed"
 fi
 recipe=$(nkh_recipe "$want") || fail "$recipe"
 

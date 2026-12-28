@@ -33,10 +33,6 @@ NKH_VERSION_RE='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
 # host with an older nodkey").
 NKH_OLDEST=0.8.0
 
-# The first version with the new name of nodkey. Its files have another
-# name, and another repository builds them, so this recipe cannot get it.
-NKH_NEW_NAME_VERSION=0.16.0
-
 # The mark of a new host: setup.sh writes it before it installs nodkey on
 # a host with none, and host-apply.sh removes it after the first Apply
 # whose playbook passed with a broker that runs. One line: "installing
@@ -190,14 +186,6 @@ nkh_playbook() {
 # nkh_older A B: version A is older than version B (both X.Y.Z).
 nkh_older() {
 	[ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -t . -k 1,1n -k 2,2n -k 3,3n | head -n 1)" = "$1" ]
-}
-
-# nkh_new_name VERSION prints the text about the new name of nodkey for
-# NKH_NEW_NAME_VERSION and newer, and nothing for an older VERSION. It only
-# explains: no check uses it.
-nkh_new_name() {
-	nkh_older "$1" "$NKH_NEW_NAME_VERSION" ||
-		echo "From 0.16.0 on, nodkey has the new name sealtap, and nodkey cannot update itself to it. See https://sealtap.dev"
 }
 
 # NKH_NO_START_ENTRY is the last release whose audit log does not say which

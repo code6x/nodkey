@@ -82,10 +82,6 @@ func TestVersionCheck(t *testing.T) {
 				"try again later\n"},
 		{"a network error", nodkeyversion.Release{}, errors.New("cannot reach GitHub: the lookup timed out"),
 			"nodkey: cannot check for a newer release: cannot reach GitHub: the lookup timed out\n"},
-		{"the repository has moved", nodkeyversion.Release{}, release.ErrMoved,
-			"nodkey: cannot check for a newer release: GitHub answered with HTTP 301, so the repository of nodkey has " +
-				"probably moved. From 0.16.0 on, nodkey has the new name sealtap, and nodkey cannot update itself to it. " +
-				"See https://sealtap.dev\n"},
 	} {
 		f := &fakeVersionCheck{terminal: true, newest: tt.newest, err: tt.err}
 		var stdout, stderr bytes.Buffer
