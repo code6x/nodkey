@@ -61,7 +61,7 @@ move_pullgate_sha256=05222fbe8479926e8ff26af91b356361e478d740559d3656a51096a9162
 # The real release of nodkey, and the last version of nodkey: its last commit.
 move_old=0.14.0
 move_last=0.15.1
-move_last_commit=2e84a4f7898ef5c94dc608094896eb1e3e9b8e52
+move_last_commit=39015afb0113dbddfa993597821f1857a03a1769
 
 case $# in
 2 | 3 | 4) ;;

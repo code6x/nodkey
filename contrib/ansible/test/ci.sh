@@ -58,7 +58,7 @@ dist=$1
 new=$2
 old=$3
 last=0.15.1
-old_commit=2e84a4f7898ef5c94dc608094896eb1e3e9b8e52
+old_commit=39015afb0113dbddfa993597821f1857a03a1769
 older=0.16.0
 [ -f "$dist/sealtap_${new}_ansible.tar.gz" ] || {
 	echo "ci.sh: $dist has no sealtap_${new}_ansible.tar.gz; build it first: sh scripts/build-release.sh $new $dist" >&2
