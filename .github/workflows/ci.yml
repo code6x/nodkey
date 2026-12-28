@@ -226,6 +226,37 @@ jobs:
           sh scripts/build-release.sh "$version" "${RUNNER_TEMP}/dist"
           sh contrib/pullgate/test/ci.sh "${RUNNER_TEMP}/dist" "$version" move
 
+  move:
+    name: move from nodkey (${{ matrix.system }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        # The name of the base image. The one of Debian 13 is in
+        # test/move/Dockerfile, so ci.sh gets no argument for it.
+        include:
+          - { system: debian 13, image: "" }
+          - { system: debian 12, image: "debian:bookworm-slim" }
+          - { system: ubuntu 24.04, image: "ubuntu:24.04" }
+          - { system: ubuntu 26.04, image: "ubuntu:26.04" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The test builds nodkey 0.15 from its commit.
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: sealtap setup move in a container with systemd
+        # test/move/ci.sh: a real broker of nodkey 0.15 moves and goes back,
+        # with a kill and a restart of the machine after each step. It takes
+        # about 10 minutes, and removes the container and the image.
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: sh test/move/ci.sh ${IMAGE:+"$IMAGE"}
+
   pullgate-takeover:
     name: pullgate recipe takeover (${{ matrix.old }})
     # These legs do the real check of the build attestation, so they need a
