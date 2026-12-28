@@ -34,3 +34,4 @@ Changes behavior for existing callers: yes or no
 - [ ] The docs are updated: DESIGN.md and THREAT-MODEL.md if a message, a check or the path of a value changes; `docs/` if a command or the config changes.
 - [ ] The security review is done ([AGENTS.md](https://github.com/code6x/nodkey/blob/main/AGENTS.md#rules)).
 - [ ] No private data: no real host name, address, token, key or private name.
+- [ ] I wrote this change, or I may send it under this project's license.

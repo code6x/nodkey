@@ -106,4 +106,6 @@ go test -race -tags e2e ./test/e2e/...
 
 nodkey is under the [Apache License 2.0](LICENSE). By section 5 of the
 license, what you send in a pull request is under the same license. There
-is no contributor license agreement (CLA) to sign.
+is no contributor license agreement (CLA) to sign. The pull request form
+has one box about the license: tick it when you wrote the change, or may
+send it under this license.
