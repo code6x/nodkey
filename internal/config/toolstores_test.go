@@ -108,7 +108,7 @@ func TestLoadBrokerToolsErrors(t *testing.T) {
 		{"no age_key_file", toolEdits(edit{ageKey, ""}), `[store.files] age_key_file: is missing; type = "sops" needs it`},
 		{"relative file", toolEdits(edit{file, "file = \"secrets.yaml\"\n"}), `[store.files] file: must be an absolute path`},
 		{"file is a credential", toolEdits(edit{file, "file = \"${CREDENTIALS_DIRECTORY}/files-a\"\n"}), `[store.files] file: must not be a credential`},
-		{"file is a credential of systemd", toolEdits(edit{file, "file = \"//run/x/../credentials/nodkey.service/files-a\"\n"}),
+		{"file is a credential of systemd", toolEdits(edit{file, "file = \"//run/x/../credentials/sealtap.service/files-a\"\n"}),
 			`[store.files] file: must not be a credential`},
 		{"no sops program", toolEdits(edit{"program = \"{{dir}}/bin/sops\"\n", ""}), `[store.files] program: is missing`},
 		{"token_file on sops", toolEdits(edit{file, file + "token_file = \"/x\"\n"}), `[store.files] token_file: is not allowed with type = "sops"`},
@@ -148,7 +148,7 @@ func TestLoadBrokerToolsErrors(t *testing.T) {
 		{"no id", toolEdits(edit{id + "\n", ""}), `[secret.tool-token] id: is missing`},
 		{"id is an option", toolEdits(edit{id, `id = "--all"`}), `[secret.tool-token] id: must be`},
 		{"id with a space", toolEdits(edit{id, `id = "a b"`}), `[secret.tool-token] id: must be`},
-		{"id is a file for curl", toolEdits(edit{id, `id = "@/etc/nodkey/broker.toml"`}), `[secret.tool-token] id: must be`},
+		{"id is a file for curl", toolEdits(edit{id, `id = "@/etc/sealtap/broker.toml"`}), `[secret.tool-token] id: must be`},
 		{"id with an empty part", toolEdits(edit{id, `id = "infra//db"`}), `[secret.tool-token] id: must be`},
 		{"id with a . part", toolEdits(edit{id, `id = "infra/./db"`}), `[secret.tool-token] id: must be`},
 		{"id with a .. part", toolEdits(edit{id, `id = "infra/x/../db"`}), `[secret.tool-token] id: must be`},
@@ -201,7 +201,7 @@ func TestCommandID(t *testing.T) {
 			t.Errorf("%q is refused", id)
 		}
 	}
-	for _, id := range []string{"", "-a", "--all", "@a", "@/etc/nodkey/broker.toml", "@-", "=a", "a b", "a\n", "$(a)", strings.Repeat("a", 257),
+	for _, id := range []string{"", "-a", "--all", "@a", "@/etc/sealtap/broker.toml", "@-", "=a", "a b", "a\n", "$(a)", strings.Repeat("a", 257),
 		"/", "//", ".", "..", "/.", "/..", "//prod/db", "infra//db", "infra/./db", "infra/x/../db", "../db", "./db", "infra/db/", "infra/db/.", "infra/db/.."} {
 		if ValidCommandID(id) {
 			t.Errorf("%q is allowed", id)
@@ -386,7 +386,7 @@ func TestSOPSFileNoCredential(t *testing.T) {
 				t.Error("LoadBroker returned a config with the error")
 			}
 			checkError(t, err, "[store.files] file: must not be a credential", "")
-			checkError(t, err, "put it in /etc/nodkey/", "")
+			checkError(t, err, "put it in /etc/sealtap/", "")
 		})
 	}
 	if _, err := LoadBroker(e.write(t, toolEdits()...)); err != nil {

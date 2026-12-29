@@ -6,8 +6,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-
-	"github.com/code6x/nodkey/contrib/systemd"
 )
 
 // maxAgents is the most agent machines that the setup asks for.
@@ -35,7 +33,7 @@ func (h *Host) makeFirewall(say func(string)) error {
 			say("no firewall rules were made")
 			return nil
 		}
-		r.port = cfg.Listen.Port()
+		r.name, r.port = userName, cfg.Listen.Port()
 	case !fw.load && !fw.boot:
 		return nil
 	}
@@ -45,7 +43,7 @@ func (h *Host) makeFirewall(say func(string)) error {
 	}
 	next := "The setup loads the rules now."
 	if fw.ask || fw.boot {
-		next = "The setup loads the rules now, and makes and starts the unit " + firewallUnitName + ", which loads them at boot."
+		next = "The setup loads the rules now, and makes and starts the unit " + fw.unit.file() + ", which loads them at boot."
 	}
 	say("A machine that is not in this list cannot reach the broker any more, also an agent machine that works now. " + next)
 	if yes, err := h.yes("Load these rules? They let in " + r.say() + "."); err != nil || !yes {
@@ -60,7 +58,7 @@ func (h *Host) makeFirewall(say func(string)) error {
 	if now, _ := h.checkConfig(); now == nil || now.Sum != cfg.Sum {
 		return errors.New("firewall: the config of the broker" + meanwhile)
 	}
-	if now := h.lookFirewall(cfg); now.ask != fw.ask || now.load != fw.load || now.boot != fw.boot || !now.rules.equal(fw.rules) {
+	if now := h.lookFirewall(cfg); now.ask != fw.ask || now.load != fw.load || now.boot != fw.boot || now.unit != fw.unit || now.rules.name != fw.rules.name || !now.rules.equal(fw.rules) {
 		return errors.New("firewall: the rules on this machine, or the config of the running broker," + meanwhile)
 	}
 	if fw.ask {
@@ -83,7 +81,7 @@ func (h *Host) makeFirewall(say func(string)) error {
 	if !fw.ask && !fw.boot {
 		return nil
 	}
-	return h.enableFirewall(say)
+	return h.enableFirewall(fw.unit, say)
 }
 
 var broadcast = netip.AddrFrom4([4]byte{255, 255, 255, 255})
@@ -137,35 +135,35 @@ func (h *Host) loadFirewall(r rules) error {
 	if _, err := h.Run("nft", []string{"-f", firewallPath}, nil); err != nil {
 		return errors.New("firewall: nft did not load " + firewallPath + ", so the port of the broker has no rules" + see)
 	}
-	out, err := h.Run("nft", []string{"list", "table", "inet", "nodkey"}, nil)
-	if now, ok := parseTable(string(out)); err != nil || !ok || !now.equal(r) {
-		return errors.New("firewall: the loaded table inet nodkey is not as " + firewallPath + " says; fix: compare it as root with nft list table inet nodkey; see " + firewallDocs)
+	text, err := h.loadedTable(r.name)
+	if now, ok := parseTable(text); err != nil || !ok || !now.equal(r) {
+		return errors.New("firewall: the loaded table inet " + r.name + " is not as " + firewallPath + " says; fix: compare it as root with nft list table inet " + r.name + "; see " + firewallDocs)
 	}
 	return nil
 }
 
 // enableFirewall makes the unit that loads the rules at boot. A unit that is
-// there is the one of this version: lookFirewall checked it.
-func (h *Host) enableFirewall(say func(string)) error {
-	if _, err := readCapped(h.Root + firewallUnitPath); err != nil {
-		if err := h.writeFile(firewallUnitPath, []byte(systemd.FirewallUnit), 0o644, false); err != nil {
+// there is the one of this version, or that of nodkey: lookFirewall checked it.
+func (h *Host) enableFirewall(u firewallUnit, say func(string)) error {
+	if _, err := readCapped(h.Root + u.path()); err != nil {
+		if err := h.writeFile(u.path(), []byte(u.text()), 0o644, false); err != nil {
 			return err
 		}
-		say("wrote the unit " + firewallUnitPath)
+		say("wrote the unit " + u.path())
 	}
-	args := []string{"enable", "--", firewallUnitName}
+	args := []string{"enable", "--", u.file()}
 	if h.systemdRuns() {
 		if err := h.reloadSystemd(); err != nil {
 			return err
 		}
 		// Started, so that it loads the rules again when nftables.service
 		// starts again.
-		args = []string{"enable", "--now", "--", firewallUnitName}
+		args = []string{"enable", "--now", "--", u.file()}
 	}
 	if _, err := h.Run("systemctl", args, nil); err != nil {
-		return errors.New("firewall: the rules are loaded now, but systemctl cannot enable or start " + firewallUnitName +
+		return errors.New("firewall: the rules are loaded now, but systemctl cannot enable or start " + u.file() +
 			", so they may be gone after a restart; fix: see as root what this says: systemctl " + strings.Join(args, " ") + "; then run the setup again; see " + firewallDocs)
 	}
-	say("the unit " + firewallUnitName + " loads the rules at boot")
+	say("the unit " + u.file() + " loads the rules at boot")
 	return nil
 }

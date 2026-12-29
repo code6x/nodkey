@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/code6x/nodkey/internal/api"
+	"sealtap.dev/sealtap/internal/api"
 )
 
 const (
@@ -144,7 +144,7 @@ func TestPreapproveLoginUsage(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			code, stdout, stderr := preIn(t.Context(), g, args...)
 			lines := strings.Split(strings.TrimSuffix(stderr, "\n"), "\n")
-			if code != exitUsage || stdout != "" || len(lines) != 1 || !strings.HasPrefix(lines[0], "nodkey preapprove: ") ||
+			if code != exitUsage || stdout != "" || len(lines) != 1 || !strings.HasPrefix(lines[0], "sealtap preapprove: ") ||
 				!strings.HasSuffix(lines[0], "(exit 64)") {
 				t.Errorf("exit %d, stdout %q, stderr %q; want one usage line", code, stdout, stderr)
 			}

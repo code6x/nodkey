@@ -2,7 +2,7 @@
 
 The Release check workflow loads each config of `configs/` with the last
 release (N-1) and with the release candidate, with
-`nodkey broker check --files`, and the result must be the same
+`sealtap broker check --files`, and the result must be the same
 (docs/releasing.md, "Check a release candidate", check 4).
 
 - `ok-*.toml`: a config that N-1 accepts. Most come from the examples in

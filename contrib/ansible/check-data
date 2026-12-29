@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
-"""check-data checks a data file of the nodkey playbooks.
+"""check-data checks a data file of the sealtap playbooks.
 
     check-data --side broker|agent --installed X.Y.Z|none FILE
 
 The playbooks broker-host.yml and agent-host.yml run it before they read
 the file. Run it in CI or in a pullgate check too. The schema is in
 README.md, "The data file". It accepts only the keys of the side, each
-with its type, and a nodkey_version that is not older than the installed
-nodkey, which --installed names ("none": no nodkey is installed). It
-never runs nodkey itself.
+with its type, and a sealtap_version that is not older than the installed
+sealtap, which --installed names ("none": no sealtap is installed). It
+never runs sealtap itself.
+
+A key may also have its old name, from the time when sealtap was nodkey:
+nodkey_restart is sealtap_restart. The playbooks and the pullgate recipe
+read the file in the same way.
 
 It prints no value of the file, and the name of a key only if it is a
 plain name.
@@ -36,32 +40,35 @@ SSH_KEY_NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 SSH_KEY_TYPES = ("ed25519", "ecdsa-p256", "ecdsa-p384", "ecdsa-p521")
 SSH_KEY_WITH = ("auto", "host", "host+tpm2")
 MAX_SSH_KEYS = 64
-# nodkey_credentials: the names of the LoadCredentialEncrypted= lines of
-# the drop-in credentials.conf, each NAME from /etc/nodkey/credentials/NAME.cred.
+# sealtap_credentials: the names of the LoadCredentialEncrypted= lines of
+# the drop-in credentials.conf, each NAME from /etc/sealtap/credentials/NAME.cred.
 CREDENTIAL_NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 MAX_CREDENTIALS = 64
-# nodkey_memory_max: MemoryMax= of the drop-in, a whole number with K, M,
+# sealtap_memory_max: MemoryMax= of the drop-in, a whole number with K, M,
 # G or T, such as 512M or 2G.
 MEMORY_MAX_RE = re.compile(r"[1-9][0-9]{0,5}[KMGT]")
 
 # The keys of each side, with what they must be. README.md, "The data
 # file", lists the same keys; change both together.
 COMMON = {
-    "nodkey_version": "version",
-    "nodkey_restart": "bool",
+    "sealtap_version": "version",
+    "sealtap_restart": "bool",
 }
 SIDES = {
     "broker": dict(
         COMMON,
-        nodkey_broker_config="path",
-        nodkey_ssh_keys="ssh_keys",
-        nodkey_ssh_key_with_key="with_key",
-        nodkey_credentials="credentials",
-        nodkey_memory_max="memory_max",
+        sealtap_broker_config="path",
+        sealtap_ssh_keys="ssh_keys",
+        sealtap_ssh_key_with_key="with_key",
+        sealtap_credentials="credentials",
+        sealtap_memory_max="memory_max",
     ),
-    "agent": dict(COMMON, nodkey_ssh_agent_user="user", nodkey_ssh_agent_linger="bool"),
+    "agent": dict(COMMON, sealtap_ssh_agent_user="user", sealtap_ssh_agent_linger="bool"),
 }
-REQUIRED = ("nodkey_version",)
+REQUIRED = ("sealtap_version",)
+OLD_PREFIX = "nodkey_"
+# /etc/nodkey is a link to /etc/sealtap on a host that was moved.
+CONFIG_DIRS = ("/etc/sealtap/", "/etc/nodkey/")
 MAX_SIZE = 65536
 KEY_RE = re.compile(r"[a-z_][a-z0-9_]{0,63}")
 
@@ -122,7 +129,7 @@ def parse_args(argv):
     if len(files) != 1:
         usage_error("give one data file")
     if installed is None or (installed != "none" and not VERSION_RE.fullmatch(installed)):
-        usage_error("give --installed X.Y.Z, the version of the installed nodkey, or --installed none")
+        usage_error("give --installed X.Y.Z, the version of the installed sealtap, or --installed none")
     return side, installed, files[0]
 
 
@@ -131,6 +138,11 @@ def key_name(key, line=None):
     if isinstance(key, str) and KEY_RE.fullmatch(key):
         return key
     return "at line %d" % line if line else "with a name that is not plain"
+
+
+def new_name(key):
+    """The name of today of a key."""
+    return "sealtap_" + key[len(OLD_PREFIX):] if key.startswith(OLD_PREFIX) else key
 
 
 def as_tuple(version):
@@ -144,10 +156,10 @@ def check_value(key, kind, value):
             raise Bad("%s must be true or false; %s" % (key, fix))
     elif kind == "version":
         if not isinstance(value, str) or not VERSION_RE.fullmatch(value):
-            raise Bad('%s must be a version X.Y.Z in quotes, such as "0.8.0"; %s' % (key, fix))
+            raise Bad('%s must be a version X.Y.Z in quotes, such as "0.16.0"; %s' % (key, fix))
     elif kind == "path":
-        if not isinstance(value, str) or not (value == "" or (PATH_RE.fullmatch(value) and value.startswith("/etc/nodkey/"))):
-            raise Bad("%s must be the path of a file in /etc/nodkey/, or empty; %s" % (key, fix))
+        if not isinstance(value, str) or not (value == "" or (PATH_RE.fullmatch(value) and value.startswith(CONFIG_DIRS))):
+            raise Bad("%s must be the path of a file in /etc/sealtap/, or empty; %s" % (key, fix))
         if "/../" in value + "/" or "/./" in value + "/":
             raise Bad("%s must not have . or .. in it; %s" % (key, fix))
     elif kind == "ssh_keys":
@@ -219,14 +231,14 @@ def check_credentials(key, value, fix):
 
 
 def check_overlap(data):
-    """A name in nodkey_credentials that nodkey_ssh_keys loads already."""
-    creds = data.get("nodkey_credentials") or []
-    for item in data.get("nodkey_ssh_keys") or []:
+    """A name in sealtap_credentials that sealtap_ssh_keys loads already."""
+    creds = data.get("sealtap_credentials") or []
+    for item in data.get("sealtap_ssh_keys") or []:
         name = "ssh-" + item["name"]
         if name in creds:
             raise Bad(
-                "nodkey_credentials has %s, and nodkey_ssh_keys has %s, which loads it already;"
-                ' list it once: remove %s from nodkey_credentials; see README.md, "The data file"'
+                "sealtap_credentials has %s, and sealtap_ssh_keys has %s, which loads it already;"
+                ' list it once: remove %s from sealtap_credentials; see README.md, "The data file"'
                 % (name, item["name"], name)
             )
 
@@ -250,28 +262,34 @@ def check(side, installed, path):
         where = "line %d" % (mark.line + 1) if mark else "somewhere"
         raise Bad("it is not valid YAML (%s); fix that line" % where) from None
     if not isinstance(data, dict):
-        raise Bad('it must be a map of keys, such as nodkey_version: "0.8.0"; see README.md, "The data file"')
+        raise Bad('it must be a map of keys, such as sealtap_version: "0.16.0"; see README.md, "The data file"')
     schema = SIDES[side]
+    names = {}  # the name of today to the one in the file
     for key in data:
-        if key not in schema:
+        name = new_name(key)
+        if name in names:
+            raise Bad("it has both %s and %s, which are one key; remove %s" % (name, OLD_PREFIX + name[len("sealtap_"):], OLD_PREFIX + name[len("sealtap_"):]))
+        names[name] = key
+        if name not in schema:
             raise Bad(
                 'the key %s is not a key of the %s side; remove it (README.md, "The data file", lists the keys)'
                 % (key_name(key), side)
             )
     for key in REQUIRED:
-        if key not in data:
-            raise Bad('it has no %s; add it, such as nodkey_version: "0.8.0"' % key)
+        if key not in names:
+            raise Bad('it has no %s; add it, such as sealtap_version: "0.16.0"' % key)
     for key, value in data.items():
-        check_value(key, schema[key], value)
+        check_value(key, schema[new_name(key)], value)
+    data = {new_name(key): value for key, value in data.items()}
     if side == "broker":
         check_overlap(data)
     if installed == "none":
         installed = None
-    want = data["nodkey_version"]
+    want = data["sealtap_version"]
     if installed is not None and as_tuple(want) < as_tuple(installed):
         raise Bad(
-            "nodkey_version %s is older than the installed nodkey %s; the playbooks never go back:"
-            " set nodkey_version to %s or newer" % (want, installed, installed)
+            "%s %s is older than the installed sealtap %s; the playbooks never go back:"
+            " set it to %s or newer" % (names["sealtap_version"], want, installed, installed)
         )
 
 

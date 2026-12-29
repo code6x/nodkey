@@ -19,12 +19,12 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/code6x/nodkey/internal/api"
-	"github.com/code6x/nodkey/internal/audit"
-	"github.com/code6x/nodkey/internal/transport"
+	"sealtap.dev/sealtap/internal/api"
+	"sealtap.dev/sealtap/internal/audit"
+	"sealtap.dev/sealtap/internal/transport"
 )
 
-// These tests run the real OpenSSH ssh and ssh-add with nodkey ssh-agent,
+// These tests run the real OpenSSH ssh and ssh-add with sealtap ssh-agent,
 // so the session-bind, the data to sign and the refused requests are what
 // OpenSSH sends. Some also run the real sshd, without root. They skip
 // when a program is missing, too old, or cannot run here. When the CI
@@ -146,7 +146,7 @@ func TestOpenSSHLogin(t *testing.T) {
 			done := make(chan result, 1)
 			args := sshArgs(t, srv.addr, "deploy", host.PublicKey(), dir)
 			go func() {
-				out, err := runSSH(t, sshPath, args, sshEnv(au.socket, dir, "NODKEY_REASON=apply the nginx fix"))
+				out, err := runSSH(t, sshPath, args, sshEnv(au.socket, dir, "SEALTAP_REASON=apply the nginx fix"))
 				done <- result{out, err}
 			}()
 			asked := sb.waitAsked(t, 1)[0]
@@ -170,11 +170,11 @@ func TestOpenSSHLogin(t *testing.T) {
 				t.Errorf("the claimed part is %+v", p.Claim)
 			}
 			lines := au.lines()
-			if len(lines) == 0 || lines[0] != "nodkey: waiting for approval (request "+p.ShortCode+")" {
+			if len(lines) == 0 || lines[0] != "sealtap: waiting for approval (request "+p.ShortCode+")" {
 				t.Errorf("the agent wrote %q", lines)
 			}
 			if tt.answer != audit.AnswerApproveOnce &&
-				(len(lines) != 2 || lines[1] != "nodkey: no signature (request "+p.ShortCode+"): denied") {
+				(len(lines) != 2 || lines[1] != "sealtap: no signature (request "+p.ShortCode+"): denied") {
 				t.Errorf("the agent wrote %q", lines)
 			}
 		})
@@ -185,7 +185,7 @@ func TestOpenSSHLogin(t *testing.T) {
 // the real ssh, which a shell started: the exact key that the agent
 // listed, the data and flags of ssh, the one session-bind of ssh, which
 // holds the server's key exchange, the command lines of ssh and of 3 of
-// its parents, and NODKEY_REASON from the environment of ssh. Nothing
+// its parents, and SEALTAP_REASON from the environment of ssh. Nothing
 // else of the environment.
 func TestOpenSSHSignRequest(t *testing.T) {
 	t.Parallel()
@@ -210,11 +210,11 @@ func TestOpenSSHSignRequest(t *testing.T) {
 	canary := madeUp("canary")
 	args := sshArgs(t, srv.addr, "deploy", host.PublicKey(), dir)
 	// The shell stays as the parent of ssh: it has more to do after ssh.
-	script := `NODKEY_REASON="from ssh" "$0" "$@"; :`
+	script := `SEALTAP_REASON="from ssh" "$0" "$@"; :`
 	ctx, cancel := context.WithTimeout(t.Context(), waitLimit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, sh, append([]string{"-c", script, sshPath}, args...)...) //nolint:gosec // G204: the test runs ssh through sh.
-	cmd.Env = sshEnv(au.socket, dir, "NODKEY_REASON=from the shell", "SECRET_OF_THE_SHELL="+canary)
+	cmd.Env = sshEnv(au.socket, dir, "SEALTAP_REASON=from the shell", "SECRET_OF_THE_SHELL="+canary)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("sh: %v\n%s", err, out)
@@ -288,7 +288,7 @@ func TestOpenSSHAgentChecksTheSignature(t *testing.T) {
 			"the signature of the broker does not fit the key and the sign flags"},
 		{"503", func(w http.ResponseWriter, _ *api.SignRequest) {
 			transport.WriteError(w, http.StatusServiceUnavailable)
-		}, "the broker answered 503 Service Unavailable; the broker could not finish the request; its journal says why (journalctl -u nodkey)"},
+		}, "the broker answered 503 Service Unavailable; the broker could not finish the request; its journal says why (journalctl -u sealtap)"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -307,7 +307,7 @@ func TestOpenSSHAgentChecksTheSignature(t *testing.T) {
 			if err == nil || srv.loginsAfter(t, 1) != 0 {
 				t.Fatalf("ssh logged in\n%s", out)
 			}
-			if got := au.lines(); len(got) != 1 || got[0] != "nodkey: no signature: "+tt.want {
+			if got := au.lines(); len(got) != 1 || got[0] != "sealtap: no signature: "+tt.want {
 				t.Errorf("the agent wrote %q, want the line %q", got, tt.want)
 			}
 		})
@@ -334,7 +334,7 @@ func TestOpenSSHAgentChecksTheSignature(t *testing.T) {
 		}
 		// Another test may take the free port at once: then the TLS
 		// handshake fails instead.
-		want := "nodkey: no key list: cannot connect to the broker at " + addr + ": "
+		want := "sealtap: no key list: cannot connect to the broker at " + addr + ": "
 		if got := au.lines(); len(got) != 1 || !strings.HasPrefix(got[0], want) {
 			t.Errorf("the agent wrote %q, want a line that starts with %q", got, want)
 		}
@@ -383,7 +383,7 @@ func TestOpenSSHAdd(t *testing.T) {
 	if err := os.WriteFile(pubFile, ssh.MarshalAuthorizedKey(sb.user.PublicKey()), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	const refused = "nodkey: refused a request to add, remove, lock or unlock keys: the keys stay on the broker"
+	const refused = "sealtap: refused a request to add, remove, lock or unlock keys: the keys stay on the broker"
 	for _, tt := range []struct {
 		args     []string
 		requests int

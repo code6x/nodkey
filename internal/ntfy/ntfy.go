@@ -34,8 +34,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/code6x/nodkey/internal/approval"
-	"github.com/code6x/nodkey/internal/audit"
+	"sealtap.dev/sealtap/internal/approval"
+	"sealtap.dev/sealtap/internal/audit"
 )
 
 // NoticesPerMinute is the most notices that Notify sends in any 60
@@ -294,14 +294,14 @@ func (a *Approver) Notify(ctx context.Context, p approval.Prompt) error {
 // Alert publishes msg with a high priority, for a problem the person must
 // see. msg is the broker's own text. It takes at most alertTimeout.
 func (a *Approver) Alert(ctx context.Context, msg string) error {
-	return a.text(ctx, "⚠️ nodkey", msg, priorityHigh)
+	return a.text(ctx, "⚠️ sealtap", msg, priorityHigh)
 }
 
 // Inform publishes msg with a low priority, for a notice that needs no
 // action now, such as a newer release (DESIGN.md section 15). msg is the
 // broker's own text. It takes at most alertTimeout.
 func (a *Approver) Inform(ctx context.Context, msg string) error {
-	return a.text(ctx, "ℹ️ nodkey", msg, priorityLow)
+	return a.text(ctx, "ℹ️ sealtap", msg, priorityLow)
 }
 
 // text publishes the broker's own msg, for Alert and Inform.

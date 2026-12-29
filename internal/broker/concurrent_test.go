@@ -14,8 +14,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/code6x/nodkey/internal/api"
-	"github.com/code6x/nodkey/internal/audit"
+	"sealtap.dev/sealtap/internal/api"
+	"sealtap.dev/sealtap/internal/audit"
 )
 
 // TestTwoRequestsAtOnce: two requests of one client wait at the same

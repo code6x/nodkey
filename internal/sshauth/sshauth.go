@@ -2,7 +2,7 @@
 // signs only a real SSH login to a known host (DESIGN.md section 6,
 // THREAT-MODEL.md T12).
 //
-// The client, nodkey ssh-agent, forwards what ssh sent to the agent: the
+// The client, sealtap ssh-agent, forwards what ssh sent to the agent: the
 // key, the data to sign, the sign flags, and the session-bind@openssh.com
 // messages of that agent connection (a Request). The broker trusts none
 // of it. Key.Check returns a Login only when all of these hold:
@@ -56,7 +56,7 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // Limits on the data that Check reads. They are far above any valid
@@ -219,7 +219,7 @@ func NewKey(name string, private crypto.Signer, hosts []string) (Key, error) {
 
 // checkText is the text that NewKey signs to check a key. It is not an
 // SSH login, and the signatures over it never leave NewKey.
-const checkText = "nodkey: check that this key can sign"
+const checkText = "sealtap: check that this key can sign"
 
 // signatureAlgorithms returns the signature algorithms that Sign may use
 // for a key of this type.

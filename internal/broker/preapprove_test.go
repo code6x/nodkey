@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/code6x/nodkey/internal/api"
-	"github.com/code6x/nodkey/internal/audit"
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/api"
+	"sealtap.dev/sealtap/internal/audit"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // preapproveOn turns on preapprove for the secrets github-token and

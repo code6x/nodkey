@@ -1,6 +1,6 @@
-# Updating nodkey
+# Updating sealtap
 
-This page lists each change in nodkey that can break a program or a
+This page lists each change in sealtap that can break a program or a
 script that uses it: a new default, other output on stdout or stderr, a
 new exit code, other signals, another process that runs the command, a
 new meaning of a config key, or a new time limit. Before you update,
@@ -14,6 +14,87 @@ From 2026-11-17 on, the release notes list such a change under
 "⚠ BREAKING CHANGES", and its pull request adds a section here
 ([docs/releasing.md](releasing.md#changes-in-behavior-for-callers)).
 Older releases listed it as a normal feature.
+
+## Updating from 0.15.1 or older
+
+**What changed (#367, #385).**
+nodkey has the new name sealtap. The client knows the old
+names too, so your scripts keep working while you change them. When both
+the old and the new name are set, the new one wins:
+
+| old name | new name | how the old one works |
+|---|---|---|
+| the program `nodkey` | `sealtap` | It stays the old program until you run `sealtap setup move` as root. Then `nodkey` is a link to sealtap. |
+| `NODKEY_CONFIG`, `NODKEY_REASON` | `SEALTAP_CONFIG`, `SEALTAP_REASON` | They count when the new ones are not set or empty. If the two config variables name two files, a warning line on stderr says which one is used. |
+| `~/.config/nodkey/` | `~/.config/sealtap/` | sealtap uses the old folder as long as the new one has no `client.toml`. This one stays for good. |
+| `$XDG_RUNTIME_DIR/nodkey/agent.sock` | `$XDG_RUNTIME_DIR/sealtap/agent.sock` | Without `--socket`, `sealtap ssh-agent` listens on both, and says so in one more line on stderr. |
+| `nodkey.list`, `nodkey.totp` | `sealtap.list`, `sealtap.totp` | The agent-browser plugin takes both. |
+
+Except for the folder, the old names go away in a later release, but not
+before 0.18.0. A section of this page will say when. Some names never
+change, because old and new versions, or files that you signed, share them:
+the headers `Nodkey-*` between client and broker, the texts in the proof of a
+pairing, the start `nkg_` of a grant token, and `nodkey-credential:NAME`, the
+namespace of a signed credential. On a moved host, the links `/etc/nodkey` and
+`/var/lib/nodkey` and the mask of `nodkey.service` stay too. So does the
+firewall of `nodkey setup broker`: the table `inet nodkey` and the unit
+`nodkey-firewall.service`
+([docs/setup.md, section 9](setup.md#a-firewall-for-the-broker-port)).
+
+When the old names go away, `sealtap run` gives its command the config and the
+reason under the new names, `SEALTAP_CONFIG` and `SEALTAP_REASON`, and no
+longer under the old ones.
+
+Some things have no old form. Each line of sealtap on stderr starts with
+`sealtap: ` in place of `nodkey: `, also the last line with the exit code.
+The exit codes are the same. The parent of a masked command has the process
+name `sealtap`, or `nodkey` when the caller started it by the link.
+
+`sealtap run` gives its command the config and the reason only under the
+old names, `NODKEY_CONFIG` and `NODKEY_REASON`, as nodkey did, also when you
+set the new ones. A `sealtap` and an old `nodkey` in the command both read
+them. And a value that a script in the command sets for its own call wins,
+under either name. When it sets `SEALTAP_CONFIG` to another file, that call
+prints the warning line about two configs.
+
+**Who is affected.** A program that reads the lines on stderr, or that checks
+the name of its parent. A script that removes `NODKEY_CONFIG` or
+`NODKEY_REASON` for a command: it must remove the new ones too, because
+they win. A command of `sealtap run` that itself reads `$SEALTAP_CONFIG` or
+`$SEALTAP_REASON`: they are not there, so it must read the old names too.
+Each host: `nodkey update` cannot install sealtap, and a broker of nodkey
+no longer says that a newer release is out: it asks for the release at the old
+address on GitHub, and follows no redirect. A broker of 0.15.1 says so in one
+notice at each start; an older one says nothing. A play with the Ansible
+role, and a host with the pullgate recipe: the role and the recipe of sealtap
+stop on a host with nodkey, and change nothing, until the host is moved.
+
+**What to do.** Move one machine at a time, in any order: a nodkey and a
+sealtap work together. Begin with an agent machine. By hand, first
+[install sealtap next to nodkey](setup.md#first-on-each-machine): in a root
+shell that does not go through the agent's account, download the new
+`install.sh`, read it, and run it. Then find your kind of machine:
+
+| machine | the way |
+|---|---|
+| agent machine | After the install, as root: `sealtap setup move --check`, then `sealtap setup move` ([steps](setup.md#an-agent-machine)). |
+| broker host, by hand | First bring it to nodkey 0.15.1 (`nodkey update --version 0.15.1`) and start it once with it. After the install, as root: `sealtap setup move --check`, then `sealtap setup move` ([steps](setup.md#the-broker-host)). |
+| either one, with the Ansible role | A broker host first needs nodkey 0.15.1, started once. Then take the role of the new release, change the settings in your play from `nodkey_` to `sealtap_`, and run it once with `-e sealtap_move=true` ([README](../contrib/ansible/README.md#from-the-role-of-nodkey)). The keys of a data file, such as `host.yml`, work with both names. |
+| broker host with pullgate | Bring it to nodkey 0.15.1 with a commit and a tap. Then, as root, run the script of the new recipe, first with `--check` ([steps](setup.md#a-broker-host-with-pullgate)). |
+
+The move keeps the standing and the scheduled grants. It ends the ones of
+an "Approve N min" tap and the login pre-approvals. The step to 0.15.1 from a version before 0.15.0 ends
+all grants. `sealtap setup move --back` goes back, and on a broker host with
+pullgate, `move-host.sh --back` ([steps](setup.md#going-back)). Leave the paths with `/etc/nodkey` in `broker.toml`
+as they are: they work. When you change the path of a store file, a store
+program or an SSH key file there later, the standing and scheduled grants that
+use this store or this key end.
+Then find the old names in your scripts, units and configs, and change
+them. To call sealtap with the default config, whatever is set:
+
+```sh
+env -u SEALTAP_CONFIG -u NODKEY_CONFIG sealtap doctor
+```
 
 ## Updating from 0.14.0 or older: more variable names are refused
 

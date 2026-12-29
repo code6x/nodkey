@@ -1,14 +1,14 @@
-# Contributing to nodkey
+# Contributing to sealtap
 
-Thank you for your help. nodkey is a security tool, so the rules for a
+Thank you for your help. sealtap is a security tool, so the rules for a
 change are strict. This page says what they are and where to read more.
 
 Please read these first. They are the rules the code must follow:
 
 - [AGENTS.md](AGENTS.md): the layout of the code, the commands, and the
   rules for every change. They apply to people and to AI agents alike.
-- [DESIGN.md](DESIGN.md): how nodkey works.
-- [THREAT-MODEL.md](THREAT-MODEL.md): what nodkey promises, and what it
+- [DESIGN.md](DESIGN.md): how sealtap works.
+- [THREAT-MODEL.md](THREAT-MODEL.md): what sealtap promises, and what it
   does not.
 
 Everyone who takes part follows the
@@ -16,7 +16,7 @@ Everyone who takes part follows the
 
 ## How this project is made
 
-AI agents write most of the code of nodkey, and other agents review it. A
+AI agents write most of the code of sealtap, and other agents review it. A
 person decides what is built and released, and answers for it.
 
 You may use AI tools too. You answer for what you send:
@@ -28,7 +28,7 @@ You may use AI tools too. You answer for what you send:
 
 ## Report a bug or ask for a feature
 
-Open an [issue](https://github.com/code6x/nodkey/issues/new/choose) and
+Open an [issue](https://github.com/code6x/sealtap/issues/new/choose) and
 choose a form. Before work starts, an issue gets a **"Done when"** list:
 the checks that show the work is done. The issue closes when every box
 has evidence.
@@ -83,7 +83,7 @@ go test -race -tags e2e ./test/e2e/...
   for example `fix: deny an empty key name`. The allowed types are in
   [docs/releasing.md](docs/releasing.md#pull-request-titles). Pull
   requests are squash merged, so the title becomes the commit message.
-- **Tests cover the deny paths too**, not only the happy path. nodkey
+- **Tests cover the deny paths too**, not only the happy path. sealtap
   fails closed: every error, timeout or unclear case means deny.
 - **The docs change in the same pull request.** If a change alters what a
   message shows, what the broker checks, or where a value goes, update
@@ -104,7 +104,7 @@ go test -race -tags e2e ./test/e2e/...
 
 ## License of a contribution
 
-nodkey is under the [Apache License 2.0](LICENSE). By section 5 of the
+sealtap is under the [Apache License 2.0](LICENSE). By section 5 of the
 license, what you send in a pull request is under the same license. There
 is no contributor license agreement (CLA) to sign. The pull request form
 has one box about the license: tick it when you wrote the change, or may

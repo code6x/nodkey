@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/code6x/nodkey/internal/api"
-	"github.com/code6x/nodkey/internal/approval"
-	"github.com/code6x/nodkey/internal/approval/approvaltest"
-	"github.com/code6x/nodkey/internal/audit"
+	"sealtap.dev/sealtap/internal/api"
+	"sealtap.dev/sealtap/internal/approval"
+	"sealtap.dev/sealtap/internal/approval/approvaltest"
+	"sealtap.dev/sealtap/internal/audit"
 )
 
 // panicApprover is the fake approver, but Ask panics when askPanics is
@@ -58,7 +58,7 @@ func runWithPanicApprover(t *testing.T, e *env) (*panicApprover, chan any) {
 	t.Cleanup(cancel)
 	recovered := make(chan any, 1)
 	go func() {
-		defer func() { recovered <- recover() }() // as nodkey broker might
+		defer func() { recovered <- recover() }() // as sealtap broker might
 		_ = e.svc.Run(ctx, core, nil, nil)
 	}()
 	if err := e.approver.WaitRunning(waitLimit); err != nil {
@@ -104,7 +104,7 @@ func TestPanicInAsk(t *testing.T) {
 }
 
 // TestApproverRunPanics: the approver's Run panics. The core stops.
-// If nodkey broker recovers that panic, does the Service still deny every
+// If sealtap broker recovers that panic, does the Service still deny every
 // request, also one that a grant allows?
 func TestApproverRunPanics(t *testing.T) {
 	e := newEnv(t, envOptions{noRun: true})

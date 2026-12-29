@@ -9,9 +9,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/code6x/nodkey/internal/approval"
-	"github.com/code6x/nodkey/internal/audit"
-	"github.com/code6x/nodkey/internal/claim"
+	"sealtap.dev/sealtap/internal/approval"
+	"sealtap.dev/sealtap/internal/audit"
+	"sealtap.dev/sealtap/internal/claim"
 )
 
 // This file makes the plain text of each message, with the same lines as
@@ -283,7 +283,7 @@ func body(p approval.Prompt, notice bool, c caps) string {
 	switch p.Kind {
 	case audit.KindPair:
 		verified("pin of its key", p.ClientPin)
-		line("Approve only if the agent machine shows exactly this pin. If nodkey pair failed there, tap Deny.")
+		line("Approve only if the agent machine shows exactly this pin. If sealtap pair failed there, tap Deny.")
 	case audit.KindWebLogin:
 		verified("login", p.Login.Name)
 		verified("username", p.Login.Username)
@@ -438,7 +438,7 @@ func resultLine(p approval.Prompt, e approval.Ending) string {
 			return "👍 approved at " + at + ", for " + strconv.Itoa(p.Uses) + " use(s) until " +
 				p.Until.Format(dateTimeFormat)
 		case audit.KindPair:
-			return "👍 approved at " + at + "; nodkey broker pair on the broker host says if the client was added"
+			return "👍 approved at " + at + "; sealtap broker pair on the broker host says if the client was added"
 		}
 		return "👍 approved once at " + at
 	case audit.AnswerApproveWindow:

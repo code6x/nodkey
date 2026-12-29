@@ -19,8 +19,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/code6x/nodkey/internal/approval"
-	"github.com/code6x/nodkey/internal/audit"
+	"sealtap.dev/sealtap/internal/approval"
+	"sealtap.dev/sealtap/internal/audit"
 )
 
 // fakeServer is a small ntfy server: publish as JSON on "/", a POST of
@@ -74,8 +74,8 @@ func newFakeServer(t *testing.T) *fakeServer {
 		t:            t,
 		publishToken: randomToken(t),
 		readToken:    randomToken(t),
-		requestTopic: "nodkey-requests",
-		answer:       "nodkey-answers",
+		requestTopic: "sealtap-requests",
+		answer:       "sealtap-answers",
 		subs:         make(map[int]chan []byte),
 		connected:    make(chan struct{}, 100),
 	}

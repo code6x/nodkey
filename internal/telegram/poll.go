@@ -13,8 +13,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/code6x/nodkey/internal/approval"
-	"github.com/code6x/nodkey/internal/audit"
+	"sealtap.dev/sealtap/internal/approval"
+	"sealtap.dev/sealtap/internal/audit"
 )
 
 const (
@@ -63,8 +63,8 @@ const (
 	// (message.tooOld). tapAskAgain goes after it for a request, and
 	// tapRenewLater for a Renew.
 	tapTooOld     = "This message is too old. This tap does not count."
-	tapAskAgain   = " Ask again on the client, for a standing grant with nodkey preapprove."
-	tapRenewLater = " A new warning comes 2 days before the end. If none came, make a new grant with nodkey preapprove."
+	tapAskAgain   = " Ask again on the client, for a standing grant with sealtap preapprove."
+	tapRenewLater = " A new warning comes 2 days before the end. If none came, make a new grant with sealtap preapprove."
 	// tapReplaced: a Renew on a warning that a newer one replaced. The
 	// grant may have ended since, so it does not say to tap there.
 	tapReplaced      = "The broker sent a newer warning. Renew on this message no longer counts."

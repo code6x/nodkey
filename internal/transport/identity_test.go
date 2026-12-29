@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // TestPipelinedRequestsKeepTheName sends three requests in one write on

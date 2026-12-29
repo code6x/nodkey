@@ -7,16 +7,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/code6x/nodkey/internal/api"
-	"github.com/code6x/nodkey/internal/audit"
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/api"
+	"sealtap.dev/sealtap/internal/audit"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // Tests of the stop notice: one notice that lists the login pre-approvals
 // that a stop dropped (DESIGN.md sections 8 and 15). Scheduled and standing
 // grants are not dropped: the next start opens them again from the log.
 
-// stopAndWait stops Run, as nodkey broker does, and waits until it returned.
+// stopAndWait stops Run, as sealtap broker does, and waits until it returned.
 func (e *env) stopAndWait() {
 	e.t.Helper()
 	e.stopRun()

@@ -17,24 +17,24 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/code6x/nodkey/internal/api"
-	"github.com/code6x/nodkey/internal/approval"
-	"github.com/code6x/nodkey/internal/approval/approvaltest"
-	"github.com/code6x/nodkey/internal/audit"
-	"github.com/code6x/nodkey/internal/broker"
-	"github.com/code6x/nodkey/internal/config"
-	"github.com/code6x/nodkey/internal/sshauth"
+	"sealtap.dev/sealtap/internal/api"
+	"sealtap.dev/sealtap/internal/approval"
+	"sealtap.dev/sealtap/internal/approval/approvaltest"
+	"sealtap.dev/sealtap/internal/audit"
+	"sealtap.dev/sealtap/internal/broker"
+	"sealtap.dev/sealtap/internal/config"
+	"sealtap.dev/sealtap/internal/sshauth"
 )
 
-// The tests of nodkey ssh-grant run it against the real broker service
+// The tests of sealtap ssh-grant run it against the real broker service
 // (package broker) behind the real transport server, with mutual TLS on
 // the loopback address, the real approval core, the fake approver and the
 // fake clock of package approvaltest, and an audit log in memory, as the
-// tests of nodkey run do. After a grant, they ask the broker for
-// signatures as nodkey ssh-agent does (POST /v1/sign with Post), with
+// tests of sealtap run do. After a grant, they ask the broker for
+// signatures as sealtap ssh-agent does (POST /v1/sign with Post), with
 // valid session-binds of the hosts in the broker's known_hosts.
 
-// grantBroker is a running broker for one test of nodkey ssh-grant. Its
+// grantBroker is a running broker for one test of sealtap ssh-grant. Its
 // config has:
 //
 //   - the clients laptop and ci;
@@ -120,7 +120,7 @@ func newGrantBrokerWith(t *testing.T, opts grantBrokerOptions) *grantBroker {
 		KnownHosts: known,
 		Preapprove: config.DefaultPreapprove(),
 	}
-	// Scheduled grants (nodkey preapprove) are on for the keys deploy and
+	// Scheduled grants (sealtap preapprove) are on for the keys deploy and
 	// web only.
 	for _, name := range []string{"deploy", "web"} {
 		k := cfg.Keys[name]
@@ -228,7 +228,7 @@ func (gb *grantBroker) waitAsked(t testing.TB, n int) []approvaltest.Asked {
 }
 
 // signRequest returns a valid request to sign a login with the key to the
-// host as user, in a new session, as nodkey ssh-agent forwards it from
+// host as user, in a new session, as sealtap ssh-agent forwards it from
 // OpenSSH: a session-bind with the host key's signature over the session
 // identifier, and the data to sign of RFC 4252. hostKey picks one of the
 // host keys of the host, in the order of known_hosts.
@@ -267,7 +267,7 @@ func (gb *grantBroker) signRequest(t testing.TB, key, host string, hostKey int, 
 	}
 }
 
-// sign asks the broker for the signature of req as the client b, as nodkey
+// sign asks the broker for the signature of req as the client b, as sealtap
 // ssh-agent does, and checks the signature with the public key of the key.
 func (gb *grantBroker) sign(t testing.TB, b *Broker, key string, req api.SignRequest) error {
 	t.Helper()
@@ -420,7 +420,7 @@ func testGranter(b *Broker, env []string) granter {
 	}
 }
 
-// grantIn runs nodkey ssh-grant in the test, with g and ctx, and returns the
+// grantIn runs sealtap ssh-grant in the test, with g and ctx, and returns the
 // exit code and what it wrote to stderr.
 func grantIn(ctx context.Context, g granter, args ...string) (int, string) {
 	var stderr bytes.Buffer

@@ -1,5 +1,5 @@
 #!/bin/sh
-# build-release.sh builds the files of a release of nodkey: the tarballs
+# build-release.sh builds the files of a release of sealtap: the tarballs
 # of the binary for Linux amd64 and arm64, of the pullgate recipe and of
 # the Ansible recipe, and SHA256SUMS.
 #
@@ -32,8 +32,8 @@ esac
 if ! printf '%s\n' "$version" | grep -Eqx '(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)'; then
 	die "the version '$version' is not X.Y.Z; give the version without the v, for example 1.2.3"
 fi
-if [ ! -f go.mod ] || [ ! -d cmd/nodkey ]; then
-	die "run it at the root of the nodkey repository"
+if [ ! -f go.mod ] || [ ! -d cmd/sealtap ]; then
+	die "run it at the root of the sealtap repository"
 fi
 if [ -e "$out" ] || [ -L "$out" ]; then
 	die "$out exists already; remove it or give a new directory"
@@ -54,15 +54,15 @@ mtime="@$(git log -1 --format=%ct)"
 # -w drops the debug data. The symbol table stays (no -s): govulncheck
 # needs it to check the published binaries (see ci.yml).
 for arch in amd64 arm64; do
-	name="nodkey_${version}_linux_${arch}"
+	name="sealtap_${version}_linux_${arch}"
 	stage="${work}/${name}"
 	mkdir -p -- "$stage"
 	CGO_ENABLED=0 GOOS=linux GOARCH="$arch" \
 		go build -trimpath -ldflags "-w -X main.version=${version}" \
-		-o "${stage}/nodkey" ./cmd/nodkey
+		-o "${stage}/sealtap" ./cmd/sealtap
 	cp LICENSE README.md "$stage/"
 	tar --owner=0 --group=0 --numeric-owner --mode=go-w --mtime="$mtime" \
-		-C "$stage" -cf - nodkey LICENSE README.md | gzip -9n >"${out}/${name}.tar.gz"
+		-C "$stage" -cf - sealtap LICENSE README.md | gzip -9n >"${out}/${name}.tar.gz"
 done
 
 # The pullgate recipe (contrib/pullgate, docs/setup.md): the files of
@@ -71,8 +71,8 @@ done
 # --recipe and pullgate recipe fetch install it from here, checked by
 # SHA256SUMS and the attestation as the binaries are, never from a
 # config repo. The release also has the bundle under the name that
-# pullgate looks for, nodkey_VERSION_pullgate.sigstore.json (release.yml).
-name="nodkey_${version}_pullgate"
+# pullgate looks for, sealtap_VERSION_pullgate.sigstore.json (release.yml).
+name="sealtap_${version}_pullgate"
 stage="${work}/${name}"
 mkdir -p -- "$stage"
 find contrib/pullgate -maxdepth 1 -type f -exec cp -- {} "$stage/" \;
@@ -89,7 +89,7 @@ chmod 0644 "$stage/pullgate-recipe.toml"
 # check-data. build.sh puts the install.sh and the unit of this commit into
 # the role, and pins their SHA-256 in it. A host installs it from here,
 # checked as the binaries are.
-name="nodkey_${version}_ansible"
+name="sealtap_${version}_ansible"
 stage="${work}/${name}"
 sh contrib/ansible/build.sh "$version" . "$stage"
 (cd "$stage" && tar --sort=name --owner=0 --group=0 --numeric-owner --mode=go-w --mtime="$mtime" \

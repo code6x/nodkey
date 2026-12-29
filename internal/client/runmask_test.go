@@ -10,10 +10,10 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/code6x/nodkey/internal/audit"
+	"sealtap.dev/sealtap/internal/audit"
 )
 
-// TestRunMask: with --mask, nodkey run gives the command and the values
+// TestRunMask: with --mask, sealtap run gives the command and the values
 // to masked, and does not replace itself. It returns masked's code.
 func TestRunMask(t *testing.T) {
 	t.Parallel()
@@ -37,7 +37,7 @@ func TestRunMask(t *testing.T) {
 		t.Fatalf("exit code %d, want 7 (the command's); stderr %q", code, safe(stderr))
 	}
 	if len(fx.ran()) != 0 {
-		t.Error("with --mask, nodkey replaced itself with the command")
+		t.Error("with --mask, sealtap replaced itself with the command")
 	}
 	if !slices.Equal(gotArgv, []string{cmd, "x"}) {
 		t.Errorf("masked got the arguments %q", gotArgv)
@@ -84,7 +84,7 @@ func TestMaskedCommand(t *testing.T) {
 }
 
 // TestMaskedCommandSplit: the command writes the value in two writes, with
-// a pause between them, so nodkey reads it in two parts.
+// a pause between them, so sealtap reads it in two parts.
 func TestMaskedCommandSplit(t *testing.T) {
 	t.Parallel()
 	canary := madeUp("canary")
@@ -112,7 +112,7 @@ func TestMaskedCommandBinary(t *testing.T) {
 }
 
 // TestMaskedCommandSignal: a command that dies of a signal gives 128 and
-// its number, and the signal, which nodkey then raises.
+// its number, and the signal, which sealtap then raises.
 func TestMaskedCommandSignal(t *testing.T) {
 	t.Parallel()
 	code, sig, _, _ := masked(t, []string{"x"}, `kill -TERM $$`)
@@ -122,7 +122,7 @@ func TestMaskedCommandSignal(t *testing.T) {
 }
 
 // TestMaskedCommandCannotStart: a file that cannot be run gives an error
-// with its path, and nodkey run exits with 126.
+// with its path, and sealtap run exits with 126.
 func TestMaskedCommandCannotStart(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "not-a-program")
@@ -149,7 +149,7 @@ func TestMaskedCommandOutputFails(t *testing.T) {
 }
 
 // TestMaskedCommandOtherSignal: for a signal that Go would not die of,
-// such as SIGSEGV, nodkey run exits with 128 and its number, and does not
+// such as SIGSEGV, sealtap run exits with 128 and its number, and does not
 // raise it (that would end this test process).
 func TestMaskedCommandOtherSignal(t *testing.T) {
 	t.Parallel()
@@ -161,7 +161,7 @@ func TestMaskedCommandOtherSignal(t *testing.T) {
 }
 
 // TestMaskedCommandLeftBehind: a process that the command left behind
-// writes a value after the command ended. nodkey waits for it, and masks
+// writes a value after the command ended. sealtap waits for it, and masks
 // it.
 func TestMaskedCommandLeftBehind(t *testing.T) {
 	t.Parallel()

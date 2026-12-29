@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/code6x/nodkey/internal/approval"
-	"github.com/code6x/nodkey/internal/audit"
-	"github.com/code6x/nodkey/internal/claim"
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/approval"
+	"sealtap.dev/sealtap/internal/audit"
+	"sealtap.dev/sealtap/internal/claim"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 const strongWarning = `Can change <access> for the "whole" account & more`

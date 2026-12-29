@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // startTLSServer starts a plain HTTPS server with cfg, for tests that need
@@ -458,7 +458,7 @@ func TestClientNameComesOnlyFromThePin(t *testing.T) {
 		c := newTestClient(t, b, laptop, broker.pin)
 		for what, edit := range map[string]func(*http.Request){
 			"headers": func(r *http.Request) {
-				r.Header.Set("X-Nodkey-Client", "web-1")
+				r.Header.Set("X-Sealtap-Client", "web-1")
 				r.Header.Set("X-Client-Name", "web-1")
 				r.Header.Set("Forwarded", "for=web-1")
 			},

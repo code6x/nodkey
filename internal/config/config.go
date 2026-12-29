@@ -23,7 +23,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 
-	"github.com/code6x/nodkey/internal/version"
+	"sealtap.dev/sealtap/internal/version"
 )
 
 // namePattern is the form of every name a person chooses: clients, stores,
@@ -34,12 +34,12 @@ var namePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 // nameRule says what namePattern allows, for error messages.
 const nameRule = `must be 1 to 64 letters, digits, ".", "_" or "-", starting with a letter or digit`
 
-// keyPattern is the form of the keys that nodkey defines, such as tls_key.
+// keyPattern is the form of the keys that sealtap defines, such as tls_key.
 var keyPattern = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
 // shownKeyPattern is the form of each part of a key name that an error may
 // show, such as "telegram" and "user_id" in telegram.user_id: at most 16
-// characters. The longest key that nodkey defines, notice_chat_id, has 14.
+// characters. The longest key that sealtap defines, notice_chat_id, has 14.
 // Other text may have been pasted by mistake, such as a token.
 var shownKeyPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,15}$`)
 
@@ -90,7 +90,7 @@ func keyText(k toml.Key, nameSections []string) (string, bool) {
 // newerHint is the end of the unknown key error: a key may be from a newer
 // release than this one.
 func newerHint() string {
-	return "; this is nodkey " + version.Running + ", the key may be from a newer release"
+	return "; this is sealtap " + version.Running + ", the key may be from a newer release"
 }
 
 // unknownKeysError returns the error for the unknown keys, sorted. It
@@ -385,7 +385,7 @@ type Pin [sha256.Size]byte
 
 const pinPrefix = "sha256:"
 
-var errBadPin = errors.New(`must be "sha256:" and 43 base64 characters, as printed by nodkey keygen`)
+var errBadPin = errors.New(`must be "sha256:" and 43 base64 characters, as printed by sealtap keygen`)
 
 // ParsePin parses a pin in the form that String returns: "sha256:" and
 // the hash in standard base64 without padding. Only that exact form is

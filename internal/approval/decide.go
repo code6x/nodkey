@@ -12,8 +12,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/code6x/nodkey/internal/audit"
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/audit"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // state is where a request is on its way to the person.

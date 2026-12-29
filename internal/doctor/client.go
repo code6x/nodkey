@@ -3,6 +3,7 @@ package doctor
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"path/filepath"
 	"regexp"
@@ -10,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/code6x/nodkey/internal/release"
-	"github.com/code6x/nodkey/internal/version"
+	"sealtap.dev/sealtap/internal/release"
+	"sealtap.dev/sealtap/internal/version"
 )
 
 // probeTimeout bounds the call to the broker, and lookupTimeout the call
@@ -29,15 +30,23 @@ type Prober interface {
 // ClientEnv is what the client checks use. Tests use fakes, so that no
 // test needs the network, ssh or a home directory.
 type ClientEnv struct {
-	Version string // this nodkey's version
+	Version string // this sealtap's version
 	// Lookup asks GitHub for the newest release. Nil means --offline.
 	Lookup     func(ctx context.Context, own version.Release) (release.Info, error)
 	ConfigPath string // the client config; "" when the home directory is not known
-	// ConfigFrom says what chose ConfigPath: "--config", "NODKEY_CONFIG"
-	// or "the default file" (client.ConfigSource).
+	// ConfigFrom says what chose ConfigPath: "--config", "SEALTAP_CONFIG",
+	// its old name "NODKEY_CONFIG", or "the default file"
+	// (client.ConfigSource).
 	ConfigFrom string
-	// ConfigErr is set when --config or NODKEY_CONFIG gave a path that
-	// cannot be used, such as a relative path. ConfigPath is "" then.
+	// ConfigNote is one line about another client config that a variable
+	// names, and that sealtap does not use, or "". It holds only fixed text
+	// and paths.
+	ConfigNote string
+	// UnusedConfig is the path of the default client config in the old
+	// folder when sealtap does not use it, or "" (client.UnusedConfig).
+	UnusedConfig string
+	// ConfigErr is set when --config or a variable gave a path that cannot
+	// be used, such as a relative path. ConfigPath is "" then.
 	ConfigErr  error
 	Load       func(path string) (Prober, error) // client.Load
 	SSHVersion func() (string, error)            // the output of ssh -V
@@ -45,7 +54,7 @@ type ClientEnv struct {
 	Lstat      func(string) (fs.FileInfo, error)
 }
 
-// ClientChecks returns the checks of nodkey doctor on a client.
+// ClientChecks returns the checks of sealtap doctor on a client.
 func ClientChecks(ctx context.Context, env ClientEnv) []Check {
 	var broker Prober
 	var warnings []string
@@ -57,7 +66,7 @@ func ClientChecks(ctx context.Context, env ClientEnv) []Check {
 			if p != nil {
 				return "", p
 			}
-			return env.ConfigPath + configFrom(env), nil
+			return env.ConfigPath + configFrom(env, true), nil
 		}},
 		{Name: "broker", Needs: []string{"config"}, Run: func() (string, *Problem) {
 			ctx, cancel := context.WithTimeout(ctx, probeTimeout)
@@ -76,8 +85,9 @@ func ClientChecks(ctx context.Context, env ClientEnv) []Check {
 			if err != nil {
 				return "", &Problem{
 					What: err.Error(),
-					Why:  "nodkey run, ssh-agent, ssh-grant and preapprove need the broker",
-					Fix: "check that the broker runs (systemctl status nodkey on the broker host), " +
+					Why:  "sealtap run, ssh-agent, ssh-grant and preapprove need the broker",
+					Fix: "check that the broker runs (systemctl status sealtap on the broker host, or nodkey for a " +
+						"broker with the old name), " +
 						"broker and broker_pin in the client config, and that the pin of this client's " +
 						"TLS key is in the broker config",
 					Docs: "docs/setup.md section 14",
@@ -90,7 +100,10 @@ func ClientChecks(ctx context.Context, env ClientEnv) []Check {
 				return "", &Problem{
 					What: strings.TrimPrefix(strings.Join(warnings, "; "), "warning: "),
 					Why:  "a client and a broker of different versions can disagree on what a request means",
-					Fix:  "run nodkey update as root on the side with the older version, from a root shell that does not come from the agent's account (docs/setup.md section 2)",
+					Fix: "run sealtap update as root on the side with the older version, from a root shell that does " +
+						"not come from the agent's account (docs/setup.md section 2); a side that runs nodkey, the old " +
+						"name of sealtap, has no sealtap update: install sealtap there as docs/setup.md section 13, " +
+						"\"From nodkey to sealtap\", says",
 					Docs: "docs/setup.md section 13",
 				}
 			}
@@ -101,9 +114,9 @@ func ClientChecks(ctx context.Context, env ClientEnv) []Check {
 	}
 }
 
-// checkVersion is the check of this nodkey's version, as nodkey version.
+// checkVersion is the check of this sealtap's version, as sealtap version.
 func checkVersion(ctx context.Context, env ClientEnv) (string, *Problem) {
-	detail := "nodkey " + env.Version
+	detail := "sealtap " + env.Version
 	own, isRelease := version.ParseRelease(env.Version)
 	if env.Lookup == nil || !isRelease {
 		return detail + "; no check for a newer release", nil
@@ -112,28 +125,23 @@ func checkVersion(ctx context.Context, env ClientEnv) (string, *Problem) {
 	defer cancel()
 	info, err := env.Lookup(ctx, own)
 	if err != nil {
-		fix := "check the connection to github.com, or run nodkey doctor --offline"
-		if errors.Is(err, release.ErrMoved) {
-			// GitHub answered, so the connection is good.
-			fix = "read " + release.NewNameURL + ", or run nodkey doctor --offline"
-		}
 		return "", &Problem{
 			What: "cannot check for a newer release: " + err.Error(),
 			Why:  "a newer release can fix a security problem",
-			Fix:  fix,
+			Fix:  "check the connection to github.com, or run sealtap doctor --offline",
 			Docs: "docs/setup.md section 13",
 		}
 	}
 	if fixes, _ := info.SecurityNewer(own); len(fixes) > 0 {
 		return "", &Problem{
 			What: detail + "; " + release.SecurityFixes(fixes),
-			Why:  "this nodkey has a known security problem",
-			Fix:  "run nodkey update as root, from a root shell that does not come from the agent's account (docs/setup.md section 2)",
+			Why:  "this sealtap has a known security problem",
+			Fix:  "run sealtap update as root, from a root shell that does not come from the agent's account (docs/setup.md section 2)",
 			Docs: "docs/setup.md section 13",
 		}
 	}
 	if info.Newest.Compare(own) > 0 {
-		return detail + "; a newer release is out: nodkey " + info.Newest.String() + "; run nodkey update as root (docs/setup.md section 2)", nil
+		return detail + "; a newer release is out: sealtap " + info.Newest.String() + "; run sealtap update as root (docs/setup.md section 2)", nil
 	}
 	return detail + "; the newest release", nil
 }
@@ -141,7 +149,7 @@ func checkVersion(ctx context.Context, env ClientEnv) (string, *Problem) {
 // loadClient loads the client config and the client's TLS key.
 func loadClient(env ClientEnv) (Prober, *Problem) {
 	p := &Problem{
-		Why:  "every nodkey command on this machine needs the client config and the TLS key",
+		Why:  "every sealtap command on this machine needs the client config and the TLS key",
 		Docs: "docs/setup.md section 11",
 	}
 	if env.ConfigErr != nil {
@@ -151,16 +159,16 @@ func loadClient(env ClientEnv) (Prober, *Problem) {
 	}
 	if env.ConfigPath == "" {
 		p.What = "the home directory is not known, so the client config cannot be found"
-		p.Fix = "run nodkey doctor as the user of the agent, with HOME set"
+		p.Fix = "run sealtap doctor as the user of the agent, with HOME set"
 		return nil, p
 	}
 	b, err := env.Load(env.ConfigPath)
 	if err != nil {
 		// The errors of client.Load never hold a value from the files.
-		p.What = err.Error() + configFrom(env)
+		p.What = err.Error() + configFrom(env, false)
 		p.Fix = "fix the client config or the key file as the error says"
 		if errors.Is(err, fs.ErrNotExist) {
-			p.Fix = "make the client config and the key with nodkey keygen"
+			p.Fix = "make the client config and the key with sealtap keygen"
 		}
 		return nil, p
 	}
@@ -168,18 +176,32 @@ func loadClient(env ClientEnv) (Prober, *Problem) {
 }
 
 // configVar is client.ConfigVar; doctor does not import client.
-const configVar = "NODKEY_CONFIG"
+const configVar = "SEALTAP_CONFIG"
 
 // configFrom says where the choice of the client config came from, as
-// " (chosen by --config)" or " (chosen by NODKEY_CONFIG)". For the default
-// file it is "", so the detail stays the bare path, as before.
-func configFrom(env ClientEnv) string {
+// " (chosen by --config)" or " (chosen by SEALTAP_CONFIG)", and then names
+// a config that sealtap does not use. For the default file with no such
+// config it is "", so the detail stays the bare path, as before. loads
+// says that the chosen config loads: only then the text gives the advice
+// to remove the unused one, which may else be the only good one.
+func configFrom(env ClientEnv, loads bool) string {
+	text := ""
 	switch env.ConfigFrom {
 	case "", "the default file":
-		return ""
 	default:
-		return " (chosen by " + env.ConfigFrom + ")"
+		text = " (chosen by " + env.ConfigFrom + ")"
 	}
+	if env.ConfigNote != "" {
+		text += "; " + env.ConfigNote
+	}
+	if env.UnusedConfig != "" {
+		text += fmt.Sprintf("; sealtap does not use %.256q, the config in the old folder, "+
+			"but a nodkey that still runs on this machine does", env.UnusedConfig)
+		if loads {
+			text += "; when none runs here any more, remove it, or move what you need out of it"
+		}
+	}
+	return text
 }
 
 // sshVersionPattern finds the version of OpenSSH in the output of ssh -V.
@@ -189,7 +211,7 @@ var sshVersionPattern = regexp.MustCompile(`OpenSSH_([0-9]+)\.([0-9]+)`)
 // session-bind@openssh.com.
 func checkSSH(env ClientEnv) (string, *Problem) {
 	p := &Problem{
-		Why:  "nodkey ssh-agent signs only for an ssh that sends session-bind@openssh.com, which OpenSSH 8.9 added",
+		Why:  "sealtap ssh-agent signs only for an ssh that sends session-bind@openssh.com, which OpenSSH 8.9 added",
 		Fix:  "install OpenSSH 8.9 or newer",
 		Docs: "docs/setup.md section 1",
 	}
@@ -213,12 +235,13 @@ func checkSSH(env ClientEnv) (string, *Problem) {
 }
 
 // checkAgentSocket checks that SSH_AUTH_SOCK names a socket, and says
-// whether it is the default socket of nodkey ssh-agent.
+// whether it is the default socket of sealtap ssh-agent, or the one of its
+// old name, nodkey, which the agent also serves.
 func checkAgentSocket(env ClientEnv) (string, *Problem) {
 	p := &Problem{
-		Why: "ssh finds nodkey ssh-agent by SSH_AUTH_SOCK",
-		Fix: `start nodkey ssh-agent, and export SSH_AUTH_SOCK="$XDG_RUNTIME_DIR/nodkey/agent.sock"; ` +
-			"skip this when this machine uses no SSH keys of nodkey",
+		Why: "ssh finds sealtap ssh-agent by SSH_AUTH_SOCK",
+		Fix: `start sealtap ssh-agent, and export SSH_AUTH_SOCK="$XDG_RUNTIME_DIR/sealtap/agent.sock"; ` +
+			"skip this when this machine uses no SSH keys of sealtap",
 		Docs: "docs/setup.md section 11",
 	}
 	sock := env.Getenv("SSH_AUTH_SOCK")
@@ -231,8 +254,16 @@ func checkAgentSocket(env ClientEnv) (string, *Problem) {
 		p.What = "SSH_AUTH_SOCK is not a socket: " + strconv.Quote(sock)
 		return "", p
 	}
-	if dir := env.Getenv("XDG_RUNTIME_DIR"); dir != "" && sock == filepath.Join(dir, "nodkey", "agent.sock") {
-		return "the socket of nodkey ssh-agent", nil
+	if dir := env.Getenv("XDG_RUNTIME_DIR"); dir != "" {
+		main := filepath.Join(dir, "sealtap", "agent.sock")
+		switch sock {
+		case main:
+			return "the socket of sealtap ssh-agent", nil
+		case filepath.Join(dir, "nodkey", "agent.sock"):
+			// A nodkey ssh-agent that still runs may serve it instead.
+			return "the socket of nodkey, the old name of sealtap; sealtap ssh-agent serves it for a time " +
+				"(docs/updating.md, \"Updating from 0.15.1 or older\"); set SSH_AUTH_SOCK to " + strconv.Quote(main), nil
+		}
 	}
-	return "SSH_AUTH_SOCK is not the default socket of nodkey ssh-agent: " + strconv.Quote(sock), nil
+	return "SSH_AUTH_SOCK is not the default socket of sealtap ssh-agent: " + strconv.Quote(sock), nil
 }

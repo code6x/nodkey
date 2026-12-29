@@ -1,8 +1,8 @@
 # Release build output
 /dist/
 
-# Binary from "go build ./..." or "go build ./cmd/nodkey"
-/nodkey
+# Binary from "go build ./..." or "go build ./cmd/sealtap"
+/sealtap
 
 # Test coverage output
 *.out

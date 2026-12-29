@@ -4,8 +4,8 @@ import (
 	"errors"
 	"strconv"
 
-	"github.com/code6x/nodkey/internal/approval"
-	"github.com/code6x/nodkey/internal/audit"
+	"sealtap.dev/sealtap/internal/approval"
+	"sealtap.dev/sealtap/internal/audit"
 )
 
 // The message for more than one SSH login (merge_ssh_logins, DESIGN.md

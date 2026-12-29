@@ -11,10 +11,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/code6x/nodkey/internal/loginmatch"
+	"sealtap.dev/sealtap/internal/loginmatch"
 )
 
-// nodkey agent-browser-plugin: the credential plugin of agent-browser
+// sealtap agent-browser-plugin: the credential plugin of agent-browser
 // (DESIGN.md section 21.10, issue #104). agent-browser runs it once for
 // each request: it writes one JSON request to its stdin, and reads one
 // JSON answer from its stdout. The protocol is agent-browser.plugin.v1, as
@@ -35,56 +35,60 @@ const (
 	// broker. agent-browser stops the plugin after 15 seconds; the answer
 	// must come before that.
 	PluginResolveTime = 12 * time.Second
-	// PluginCommandTime is how long nodkey.list and nodkey.totp wait for
+	// PluginCommandTime is how long sealtap.list and sealtap.totp wait for
 	// the broker. agent-browser stops "plugin run" after 60 seconds.
 	PluginCommandTime = 50 * time.Second
 )
 
-// The request types and the capabilities of the plugin.
+// The request types and the capabilities of the plugin. The answers do not
+// hold the type, so the answer to an old type (pluginType) is the same as
+// to the new one.
 const (
 	pluginManifest = "plugin.manifest"
 	pluginResolve  = "credential.resolve"
-	pluginList     = "nodkey.list"
-	pluginTOTP     = "nodkey.totp"
+	pluginList     = "sealtap.list"
+	pluginTOTP     = "sealtap.totp"
 	capCredential  = "credential.read" //nolint:gosec // G101: a capability name of agent-browser, not a credential.
 	capCommand     = "command.run"
 )
 
-const pluginUsage = `Usage: nodkey agent-browser-plugin [--config FILE]
+const pluginUsage = `Usage: sealtap agent-browser-plugin [--config FILE]
 
 The credential plugin of agent-browser (` + PluginVersion + `). agent-browser runs
 it: it reads one request on stdin and writes one answer on stdout. Do not
 run it by hand. Set it up in ~/.agent-browser/config.json:
 
-  {"plugins": [{"name": "nodkey", "command": "/usr/local/bin/nodkey",
+  {"plugins": [{"name": "sealtap", "command": "/usr/local/bin/sealtap",
                 "args": ["agent-browser-plugin"],
                 "capabilities": ["credential.read", "command.run"]}]}
 
-Give the full path of nodkey. agent-browser does not split "command" at
+Give the full path of sealtap. agent-browser does not split "command" at
 spaces: the subcommand goes in "args".
 
   --config FILE  the client config, an absolute path, for a second broker:
                  "args": ["agent-browser-plugin", "--config", "FILE"].
-                 Without it, the config is ~/.config/nodkey/client.toml.
-                 The plugin does not read NODKEY_CONFIG. Give nodkey
-                 preapprove the same config.
+                 Without it, the config is ~/.config/sealtap/client.toml,
+                 or the same file in the old folder ~/.config/nodkey. The
+                 plugin does not read SEALTAP_CONFIG or NODKEY_CONFIG. Give
+                 sealtap preapprove the same config.
 
 First let the person approve the login on the phone, then log in at once:
 
-  nodkey preapprove --login ITEM --url https://example.com/sign-in
-  agent-browser auth login example --credential-provider nodkey \
+  sealtap preapprove --login ITEM --url https://example.com/sign-in
+  agent-browser auth login example --credential-provider sealtap \
     --item ITEM --url https://example.com/sign-in
 
 Requests:
   credential.resolve  the username and the password of the item --item, for
                       the page --url. It never asks for a tap: run
-                      nodkey preapprove --login first.
-  nodkey.list         agent-browser plugin run nodkey nodkey.list
+                      sealtap preapprove --login first.
+  sealtap.list        agent-browser plugin run sealtap sealtap.list
                       --payload '{"url":"https://example.com/"}'
                       the logins for the page: item IDs, names, usernames
-  nodkey.totp         agent-browser plugin run nodkey nodkey.totp
+  sealtap.totp        agent-browser plugin run sealtap sealtap.totp
                       --payload '{"itemRef":"ITEM","url":"https://example.com/"}'
                       the current TOTP code, once, after the login
+  The old names of the last two, nodkey.list and nodkey.totp, work too.
 
 Guide: docs/agent-browser.md.
 `
@@ -95,10 +99,11 @@ type pluginRunner struct {
 	configPath func() (string, error)
 	version    string
 	// configFlag is the file of --config in the plugin entry's args, or
-	// "". The plugin never reads NODKEY_CONFIG: agent-browser may run it
-	// with the environment of its daemon, not of the agent's shell.
+	// "". The plugin never reads SEALTAP_CONFIG or NODKEY_CONFIG:
+	// agent-browser may run it with the environment of its daemon, not of
+	// the agent's shell.
 	configFlag string
-	// notDumpable hides the memory of nodkey before it asks: notDumpable.
+	// notDumpable hides the memory of sealtap before it asks: notDumpable.
 	// Tests in the test process replace it.
 	notDumpable func() error
 }
@@ -130,7 +135,7 @@ func parsePluginArgs(args []string) (string, error) {
 	return value, configValue(value, false)
 }
 
-// AgentBrowserPlugin runs nodkey agent-browser-plugin, and returns the
+// AgentBrowserPlugin runs sealtap agent-browser-plugin, and returns the
 // exit code.
 func AgentBrowserPlugin(args []string, stdin io.Reader, stdout, stderr io.Writer, version string) int {
 	r := pluginRunner{load: Load, configPath: ConfigPath, version: version, notDumpable: notDumpable}
@@ -163,7 +168,7 @@ func (r pluginRunner) run(ctx context.Context, args []string, stdin io.Reader, s
 		// The exit code is 0 when the answer is written: agent-browser
 		// drops the answer of a plugin that exits with another code, and
 		// the agent would not see why.
-		_, _ = fmt.Fprintf(stderr, "nodkey agent-browser-plugin: %s\n", oneLine(perr.text))
+		_, _ = fmt.Fprintf(stderr, "sealtap agent-browser-plugin: %s\n", oneLine(perr.text))
 		if !writePluginError(stdout, perr.text) {
 			return exitUnavailable
 		}
@@ -184,7 +189,7 @@ type pluginRequest struct {
 	Request    json.RawMessage `json:"request"`
 }
 
-// loginRef is the request of credential.resolve and nodkey.totp. A field
+// loginRef is the request of credential.resolve and sealtap.totp. A field
 // that is missing or null stays nil.
 type loginRef struct {
 	ItemRef *string `json:"itemRef"`
@@ -206,10 +211,11 @@ func (r pluginRunner) serve(ctx context.Context, stdin io.Reader, stderr io.Writ
 	}
 	if req.Protocol != PluginProtocol {
 		return nil, &pluginError{exitUsage, "the request is not of the protocol " + PluginProtocol +
-			"; use agent-browser " + PluginVersion + ", the version that nodkey is tested with (docs/agent-browser.md)"}
+			"; use agent-browser " + PluginVersion + ", the version that sealtap is tested with (docs/agent-browser.md)"}
 	}
 	var want string
-	switch req.Type {
+	kind := pluginType(req.Type)
+	switch kind {
 	case pluginManifest:
 		return manifestAnswer(), nil
 	case pluginResolve:
@@ -217,7 +223,7 @@ func (r pluginRunner) serve(ctx context.Context, stdin io.Reader, stderr io.Writ
 	case pluginList, pluginTOTP:
 		want = capCommand
 	default:
-		return nil, &pluginError{exitUsage, "unknown request type: nodkey answers " + pluginResolve + ", " +
+		return nil, &pluginError{exitUsage, "unknown request type: sealtap answers " + pluginResolve + ", " +
 			pluginList + " and " + pluginTOTP}
 	}
 	if req.Capability != want {
@@ -227,11 +233,11 @@ func (r pluginRunner) serve(ctx context.Context, stdin io.Reader, stderr io.Writ
 		return nil, &pluginError{exitUsage, "the request has no \"request\" object"}
 	}
 	// From here on, the plugin may hold a password or a code. So it hides its
-	// memory as nodkey run does (DESIGN.md sections 16 and 22.3).
+	// memory as sealtap run does (DESIGN.md sections 16 and 22.3).
 	if err := r.notDumpable(); err != nil {
-		return nil, &pluginError{exitUnavailable, "cannot mark nodkey as not dumpable: " + err.Error()}
+		return nil, &pluginError{exitUnavailable, "cannot mark sealtap as not dumpable: " + err.Error()}
 	}
-	switch req.Type {
+	switch kind {
 	case pluginResolve:
 		return r.resolve(ctx, req.Request, stderr)
 	case pluginList:
@@ -242,7 +248,7 @@ func (r pluginRunner) serve(ctx context.Context, stdin io.Reader, stderr io.Writ
 }
 
 // checkRef checks the item and the page of credential.resolve and
-// nodkey.totp.
+// sealtap.totp.
 func checkRef(raw json.RawMessage) (item, page string, perr *pluginError) {
 	var ref loginRef
 	if err := json.Unmarshal(raw, &ref); err != nil {
@@ -250,7 +256,7 @@ func checkRef(raw json.RawMessage) (item, page string, perr *pluginError) {
 	}
 	if ref.ItemRef == nil || !itemIDPattern.MatchString(*ref.ItemRef) {
 		return "", "", &pluginError{exitUsage, "the item is not an item ID: give --item with the UUID that " +
-			"\"agent-browser plugin run nodkey nodkey.list\" lists for the page"}
+			"\"agent-browser plugin run sealtap sealtap.list\" lists for the page"}
 	}
 	if ref.URL == nil || *ref.URL == "" {
 		return "", "", &pluginError{exitUsage, "the request has no page URL: give agent-browser --url with the https page of the login"}
@@ -280,11 +286,12 @@ func (r pluginRunner) broker(stderr io.Writer) (*Broker, *pluginError) {
 	if err != nil {
 		return nil, &pluginError{exitUnavailable, err.Error()}
 	}
-	b, err := loadChosen(r.load, choice)
+	warn := func(text string) { warnLine(stderr, text) }
+	b, err := loadChosen(r.load, choice, warn)
 	if err != nil {
 		return nil, &pluginError{exitUnavailable, err.Error()}
 	}
-	b.warnVersions(r.version, func(text string) { warnLine(stderr, text) })
+	b.warnVersions(r.version, warn)
 	return b, nil
 }
 
@@ -293,7 +300,7 @@ func requestError(err error, what string) *pluginError {
 	var e *Error
 	switch {
 	case errors.As(err, &e) && e.NeedsTap():
-		return &pluginError{exitDenied, what + ": it needs a tap first: run \"nodkey preapprove --login ITEM --url URL\", " +
+		return &pluginError{exitDenied, what + ": it needs a tap first: run \"sealtap preapprove --login ITEM --url URL\", " +
 			"wait for the tap, then run agent-browser auth login within 60 seconds; " +
 			"if the pre-approval is refused, the item does not cover this page or this client"}
 	case errors.As(err, &e) && e.Denied():
@@ -377,7 +384,7 @@ func (r pluginRunner) totp(ctx context.Context, raw json.RawMessage, stderr io.W
 	if err != nil {
 		var e *Error
 		if errors.As(err, &e) && e.Status == http.StatusForbidden {
-			return nil, &pluginError{exitDenied, "totp: denied: there was no login through nodkey for this item " +
+			return nil, &pluginError{exitDenied, "totp: denied: there was no login through sealtap for this item " +
 				"and page in the last 2 minutes, the code of that login was already given, or this machine or " +
 				"page may not use the item; log in again with agent-browser auth login, then ask for the code"}
 		}
@@ -390,7 +397,7 @@ func (r pluginRunner) totp(ctx context.Context, raw json.RawMessage, stderr io.W
 
 // manifestAnswer is the answer to plugin.manifest.
 func manifestAnswer() []byte {
-	return []byte(`{"protocol":"` + PluginProtocol + `","success":true,"manifest":{"name":"nodkey",` +
+	return []byte(`{"protocol":"` + PluginProtocol + `","success":true,"manifest":{"name":"sealtap",` +
 		`"capabilities":["` + capCredential + `","` + capCommand + `"]}}` + "\n")
 }
 
@@ -408,7 +415,7 @@ func dataAnswer(data any) ([]byte, *pluginError) {
 // writePluginError writes the answer of a refusal, and reports whether
 // it could. text is a fixed text.
 func writePluginError(w io.Writer, text string) bool {
-	t, _ := json.Marshal("nodkey: " + oneLine(text))
+	t, _ := json.Marshal("sealtap: " + oneLine(text))
 	_, err := fmt.Fprintf(w, `{"protocol":"%s","success":false,"error":%s}`+"\n", PluginProtocol, t)
 	return err == nil
 }

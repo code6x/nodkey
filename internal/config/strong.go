@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/code6x/nodkey/internal/claim"
+	"sealtap.dev/sealtap/internal/claim"
 )
 
 // The key strong marks a secret, an SSH key, a project or a set of logins

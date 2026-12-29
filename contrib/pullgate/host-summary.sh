@@ -1,5 +1,5 @@
 #!/bin/sh
-# The summary of the host instance of the pullgate recipe of nodkey
+# The summary of the host instance of the pullgate recipe of sealtap
 # (docs/setup.md, "The host instance"). pullgate runs it as the check
 # user, after the check passed, and puts its output into the question.
 # The lines with ⚠ come first: read them before you tap. pullgate puts the
@@ -24,11 +24,11 @@ want=$(nkh_version "$data") || {
 	echo "$want"
 	exit 1
 }
-restart=$(nkh_value "$data" nodkey_restart) || exit 1
-# A takeover: nodkey A is installed, older than this recipe B, and the
-# check passed only with nodkey_version B.
+restart=$(nkh_value "$data" sealtap_restart) || exit 1
+# A takeover: sealtap A is installed, older than this recipe B, and the
+# check passed only with sealtap_version B.
 takeover=$(nkh_takeover "$inst") || takeover=
-# The broker started before the installed file changed (nodkey update or
+# The broker started before the installed file changed (sealtap update or
 # install.sh by hand, with no restart): it may run an older binary, and
 # the role restarts it. Only for the same version: a new one restarts
 # anyway.
@@ -42,7 +42,7 @@ if [ "$want" = "$inst" ]; then
 	esac
 fi
 # The version of the last applied commit. It differs from the installed
-# one when an apply with a new version failed after nodkey update: then
+# one when an apply with a new version failed after sealtap update: then
 # the role still has a restart due.
 prev=$inst
 if [ -n "$oldfile" ]; then
@@ -57,14 +57,14 @@ unit=same
 unitnote=
 recunit=-
 if rec=$(nkh_recipe "$want" 2>/dev/null); then
-	recunit=$rec/roles/nodkey/files/nodkey.service
+	recunit=$rec/roles/sealtap/files/sealtap.service
 	cmp -s "$recunit" "$NKH_UNIT_FILE" || unit=new
 elif rec=$(nkh_recipe "$inst" 2>/dev/null); then
 	# Only for the lines of the data: the recipe of the new version is
 	# not here yet.
-	recunit=$rec/roles/nodkey/files/nodkey.service
+	recunit=$rec/roles/sealtap/files/sealtap.service
 	if ! cmp -s "$recunit" "$NKH_UNIT_FILE"; then
-		unitnote="$NKH_UNIT_FILE was checked against the unit of nodkey $inst; the role of nodkey $want checks it again before any change."
+		unitnote="$NKH_UNIT_FILE was checked against the unit of sealtap $inst; the role of sealtap $want checks it again before any change."
 	fi
 fi
 
@@ -81,7 +81,7 @@ unitdata_changed=${unitdata%%
 # restarts the broker too.
 dropin=$NKH_UNIT_FILE.d/credentials.conf
 if [ -e "$dropin" ] && nkh_new_host_mark "$inst" >/dev/null &&
-	! grep -q '^# Written by the nodkey role' "$dropin" 2>/dev/null; then
+	! grep -q '^# Written by the sealtap role' "$dropin" 2>/dev/null; then
 	unitdata_changed=changed
 fi
 # A new host whose broker state cannot be seen here: host-apply.sh stops
@@ -97,64 +97,53 @@ if [ -n "${PULLGATE_FAILED_SHA:-}" ]; then
 fi
 if [ -n "$takeover" ]; then
 	if [ "$restart" = false ]; then
-		echo "⚠ nodkey $inst → $want: Apply updates nodkey"
-		echo "⚠ a broker restart is due, but nodkey_restart is false: the broker runs as before until you restart it by hand; then $(nkh_restart_ends "$inst")"
+		echo "⚠ sealtap $inst → $want: Apply updates sealtap"
+		echo "⚠ a broker restart is due, but sealtap_restart is false: the broker runs as before until you restart it by hand; then $(nkh_restart_ends "$inst")"
 	else
-		echo "⚠ nodkey $inst → $want: Apply updates nodkey and restarts the broker; $(nkh_restart_ends "$inst")"
+		echo "⚠ sealtap $inst → $want: Apply updates sealtap and restarts the broker; $(nkh_restart_ends "$inst")"
 	fi
 elif [ "$want" != "$inst" ] || [ "$prev" != "$inst" ] || [ "$unit" = new ] || [ "$unitdata_changed" = changed ] || [ -n "$stale" ]; then
 	if [ "$restart" = false ]; then
-		echo "⚠ a broker restart is due, but nodkey_restart is false: the broker runs as before until you restart it by hand; then $ends"
+		echo "⚠ a broker restart is due, but sealtap_restart is false: the broker runs as before until you restart it by hand; then $ends"
 	else
 		echo "⚠ broker restart: $ends"
 	fi
 fi
-# A new version from the new name of nodkey on: its Apply will most likely
-# find no recipe, and the instance would pause. Not on a takeover: the
-# recipe of $want is here already.
-if [ -z "$takeover" ] && [ "$want" != "$inst" ]; then
-	newname=$(nkh_new_name "$want")
-	[ -z "$newname" ] || echo "⚠ $newname"
-fi
 printf '%s\n' "$unitdata" | sed -n '2,$p' | grep '^⚠' || :
 if [ "$unit" = new ] && [ "$want" = "$inst" ]; then
-	echo "$NKH_UNIT_FILE is not the unit of nodkey $want: Apply installs it."
+	echo "$NKH_UNIT_FILE is not the unit of sealtap $want: Apply installs it."
 fi
 [ -z "$unitnote" ] || echo "$unitnote"
 if [ "$prev" != "$inst" ]; then
-	echo "The last apply did not finish after nodkey $inst was installed: a broker restart may be due."
+	echo "sealtap $inst was installed after the last apply that passed (by hand, or by an apply that did not finish): a broker restart may be due."
 fi
 if [ -n "$stale" ]; then
-	echo "The broker started before $NKH_NODKEY changed: it may run an older binary, so the restart is due."
+	echo "The broker started before $NKH_SEALTAP changed: it may run an older binary, so the restart is due."
 elif [ -n "$unsure" ]; then
 	if [ "$restart" = false ]; then
-		echo "This question cannot tell whether the broker runs $NKH_NODKEY: if it does not, a restart is due, but nodkey_restart is false: restart it by hand; then $ends."
+		echo "This question cannot tell whether the broker runs $NKH_SEALTAP: if it does not, a restart is due, but sealtap_restart is false: restart it by hand; then $ends."
 	else
-		echo "This question cannot tell whether the broker runs $NKH_NODKEY: if it does not, Apply restarts it ($ends)."
+		echo "This question cannot tell whether the broker runs $NKH_SEALTAP: if it does not, Apply restarts it ($ends)."
 	fi
 fi
 printf '%s\n' "$unitdata" | sed -n '2,$p' | grep -v '^⚠' || :
 if [ -n "$takeover" ]; then
-	echo "nodkey $inst → $want: this instance runs the recipe of $want already. Its playbook runs"
-	echo "nodkey update --version $want with the installed nodkey $inst, and installs the unit of $want;"
+	echo "sealtap $inst → $want: this instance runs the recipe of $want already. Its playbook runs"
+	echo "sealtap update --version $want with the installed sealtap $inst, and installs the unit of $want;"
 	echo "then any other pullgate instance of this recipe moves to the recipe of $want."
 elif [ "$want" != "$inst" ]; then
-	echo "nodkey $inst → $want: Apply gets the recipes of $want and checks them (SHA-256, build attestation),"
-	echo "then its playbook runs nodkey update --version $want with the installed nodkey,"
+	echo "sealtap $inst → $want: Apply gets the recipes of $want and checks them (SHA-256, build attestation),"
+	echo "then its playbook runs sealtap update --version $want with the installed sealtap,"
 	echo "and only then both pullgate instances move to the recipe of $want."
 fi
 
 # The changed keys and values. check-data allows only the characters of a
 # version, a path, a bool, a size or a name, so a value is safe to show.
 # A list of credentials shows the names that come and go.
-"$NKH_PYTHON" -I -c '
-import sys, yaml
-with open(sys.argv[1], encoding="utf-8") as f:
-    new = yaml.safe_load(f)
-old = None
-if sys.argv[2]:
-    with open(sys.argv[2], encoding="utf-8") as f:
-        old = yaml.safe_load(f)
+# The names of nodkey count as the names of today, on both sides.
+"$NKH_PYTHON" -I -c "$NKH_LOAD"'
+new = load(sys.argv[1])
+old = load(sys.argv[2]) if sys.argv[2] else None
 def show(v):
     if v is None:
         return "(not set)"
@@ -164,7 +153,7 @@ def show(v):
 if old is None or not isinstance(old, dict):
     print("First apply: the values in host.yml.")
     for k in sorted(new):
-        if k == "nodkey_credentials" and isinstance(new[k], list):
+        if k == "sealtap_credentials" and isinstance(new[k], list):
             print("  %s: %s" % (k, " ".join(new[k])))
             continue
         print("  %s: %s" % (k, show(new[k])))
@@ -173,7 +162,7 @@ changed = [k for k in sorted(set(old) | set(new)) if old.get(k) != new.get(k)]
 if not changed:
     print("host.yml: no key changed.")
 for k in changed:
-    if k == "nodkey_credentials":
+    if k == "sealtap_credentials":
         o, n = old.get(k) or [], new.get(k) or []
         add = [c for c in n if c not in o]
         gone = [c for c in o if c not in n]
@@ -182,4 +171,7 @@ for k in changed:
     print("  %s: %s → %s" % (k, show(old.get(k)), show(new.get(k))))
 ' "$data" "$oldfile" || exit 1
 
-echo "Apply runs broker-host.yml of the nodkey $want Ansible recipe as root, with --connection local."
+if grep -Eq "^[\"']?nodkey_" "$data"; then
+	echo "host.yml still has key names of nodkey (nodkey_...). They work. Rename them to sealtap_... when you will not go back to nodkey."
+fi
+echo "Apply runs broker-host.yml of the sealtap $want Ansible recipe as root, with --connection local."

@@ -10,8 +10,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/code6x/nodkey/internal/approval"
-	"github.com/code6x/nodkey/internal/audit"
+	"sealtap.dev/sealtap/internal/approval"
+	"sealtap.dev/sealtap/internal/audit"
 )
 
 // The Revoke all button of the answer to /grants (DESIGN.md section 8,
@@ -26,7 +26,7 @@ const (
 	revokeAllButton = "⛔ Revoke all"
 	// tapRevokeAllFailed is shown when the broker could not end the
 	// grants. The broker's log and alert say why.
-	tapRevokeAllFailed = "Cannot end the grants. Send /grants again and tap Revoke all, or run nodkey revoke --all " +
+	tapRevokeAllFailed = "Cannot end the grants. Send /grants again and tap Revoke all, or run sealtap revoke --all " +
 		"on the broker host, as root."
 	// tapRevokeAllNotRecorded is shown when the grants ended, but the
 	// audit log does not have it (approval.ErrNotRecorded).
@@ -36,7 +36,7 @@ const (
 	// with the Revoke all button.
 	changedGrantsAlert = "Someone else changed the answer to /grants with the Revoke all button. The bot token may be stolen. " +
 		"Make a new token with @BotFather, put it in the token file, and restart the broker. To end every grant, " +
-		"run nodkey revoke --all on the broker host, as root."
+		"run sealtap revoke --all on the broker host, as root."
 )
 
 // maxAnswerEdits is the most edits of answers with a button that are on

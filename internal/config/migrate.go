@@ -14,9 +14,9 @@ import (
 )
 
 // MigrateHeader is the first lines of the output of Migrate.
-const MigrateHeader = `# The broker config with [access.*] blocks, made by "nodkey broker config-migrate".
+const MigrateHeader = `# The broker config with [access.*] blocks, made by "sealtap broker config-migrate".
 # It gives the same rows (client, section, rule) as the old config. Check it with
-# "nodkey broker config-diff OLD NEW": it must list no line with a warning sign;
+# "sealtap broker config-diff OLD NEW": it must list no line with a warning sign;
 # each row only moves to a block ("now through access ...").
 # The comments and the order of the old file are not kept.
 `
@@ -155,7 +155,7 @@ func (m *migrator) oldForm(kind, name, item string) ([]string, Rule, error) {
 	}
 	if !found {
 		return nil, Rule{}, errors.New(sectionName(kind, name) + ": is not in the checked config; " +
-			"run nodkey broker check, and report a bug if it passes")
+			"run sealtap broker check, and report a bug if it passes")
 	}
 	if len(blocks) > 0 {
 		return nil, Rule{}, nil

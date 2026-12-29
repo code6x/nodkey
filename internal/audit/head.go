@@ -144,12 +144,12 @@ func isBroken(path string) bool {
 var ErrNoHead = errors.New("audit log: no head file")
 
 // ReadHead reads the head file of the log at path. It must be a regular
-// file, owned by the user that runs nodkey and private to it, with one
+// file, owned by the user that runs sealtap and private to it, with one
 // line in the form that Append writes. The error never holds text from
 // the file.
 func ReadHead(path string) (Head, error) {
 	if !supported {
-		return Head{}, fmt.Errorf("audit log: %w: nodkey version 1 runs on Linux only", errors.ErrUnsupported)
+		return Head{}, fmt.Errorf("audit log: %w: sealtap version 1 runs on Linux only", errors.ErrUnsupported)
 	}
 	name := path + HeadSuffix
 	self, err := currentUser(os.Geteuid())

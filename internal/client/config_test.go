@@ -7,15 +7,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/code6x/nodkey/internal/api"
-	"github.com/code6x/nodkey/internal/audit"
+	"sealtap.dev/sealtap/internal/api"
+	"sealtap.dev/sealtap/internal/audit"
 )
 
 const defaultConfig = "/nonexistent/client.toml"
 
 func defaultConfigPath() (string, error) { return defaultConfig, nil }
 
-// envOf returns a getenv with only NODKEY_CONFIG, set to value when it is
+// envOf returns a getenv with only SEALTAP_CONFIG, set to value when it is
 // not "".
 func envOf(value string) func(string) string {
 	return func(name string) string {
@@ -26,8 +26,8 @@ func envOf(value string) func(string) string {
 	}
 }
 
-// TestChooseConfig: --config wins over NODKEY_CONFIG, and NODKEY_CONFIG
-// wins over the default file. An empty NODKEY_CONFIG counts as not set. A
+// TestChooseConfig: --config wins over SEALTAP_CONFIG, and SEALTAP_CONFIG
+// wins over the default file. An empty SEALTAP_CONFIG counts as not set. A
 // relative path is an error that says the reason first, and names the
 // path and what gave it.
 func TestChooseConfig(t *testing.T) {
@@ -49,8 +49,8 @@ func TestChooseConfig(t *testing.T) {
 	for _, c := range []struct{ flag, env, from string }{
 		{"team.toml", "", "--config"},
 		{"./team.toml", "/etc/team.toml", "--config"},
-		{"", "team.toml", "NODKEY_CONFIG"},
-		{"", "~/team.toml", "NODKEY_CONFIG"},
+		{"", "team.toml", "SEALTAP_CONFIG"},
+		{"", "~/team.toml", "SEALTAP_CONFIG"},
 	} {
 		_, err := ChooseConfig(c.flag, envOf(c.env), func() (string, error) {
 			t.Fatal("the default was read")
@@ -166,8 +166,8 @@ func clientCommands(t *testing.T, env []string, args []string) map[string]struct
 	return out
 }
 
-// TestClientCommandsChooseTheConfig: nodkey run, ssh-grant, preapprove
-// and ssh-agent read the config of --config, else of NODKEY_CONFIG, else
+// TestClientCommandsChooseTheConfig: sealtap run, ssh-grant, preapprove
+// and ssh-agent read the config of --config, else of SEALTAP_CONFIG, else
 // the default file. An error of the config says what chose it.
 func TestClientCommandsChooseTheConfig(t *testing.T) {
 	for _, c := range configCases {
@@ -185,7 +185,7 @@ func TestClientCommandsChooseTheConfig(t *testing.T) {
 }
 
 // TestClientCommandsRefuseARelativeConfig: a relative path in --config or
-// NODKEY_CONFIG is refused before any file is read: exit 69, and the last
+// SEALTAP_CONFIG is refused before any file is read: exit 69, and the last
 // line says the reason first and names the path.
 func TestClientCommandsRefuseARelativeConfig(t *testing.T) {
 	for _, c := range []struct {
@@ -193,12 +193,12 @@ func TestClientCommandsRefuseARelativeConfig(t *testing.T) {
 		from      string
 	}{
 		{[]string{"--config", "team.toml"}, []string{"HOME=/home/dev"}, "--config"},
-		{nil, []string{"HOME=/home/dev", ConfigVar + "=team.toml"}, "NODKEY_CONFIG"},
+		{nil, []string{"HOME=/home/dev", ConfigVar + "=team.toml"}, "SEALTAP_CONFIG"},
 	} {
 		for name, got := range clientCommands(t, c.env, c.args) {
 			last := lastLine(got.stderr)
 			if got.code != exitUnavailable || len(got.paths) != 0 ||
-				!strings.HasPrefix(last, "nodkey: the client config must be an absolute path, not \"team.toml\" (from "+c.from+")") {
+				!strings.HasPrefix(last, "sealtap: the client config must be an absolute path, not \"team.toml\" (from "+c.from+")") {
 				t.Errorf("%s from %s: exit %d, loaded %q, last line %q", name, c.from, got.code, got.paths, last)
 			}
 		}
@@ -223,7 +223,7 @@ func TestClientCommandsConfigUsage(t *testing.T) {
 }
 
 // TestPluginConfig: the agent-browser plugin takes --config FILE in its
-// args, and never reads NODKEY_CONFIG: agent-browser may run it with the
+// args, and never reads SEALTAP_CONFIG: agent-browser may run it with the
 // environment of its daemon. Any other argument is refused.
 func TestPluginConfig(t *testing.T) {
 	t.Setenv(ConfigVar, "/etc/team.toml")
@@ -267,10 +267,10 @@ func TestPluginConfig(t *testing.T) {
 	}
 }
 
-// TestRunPassesTheConfigOn: the command that nodkey run starts gets
-// NODKEY_CONFIG with the path of the config only when --config or
-// NODKEY_CONFIG chose it. With the default file, its environment is as it
-// was.
+// TestRunPassesTheConfigOn: the command that sealtap run starts gets the
+// path of the config only when --config or SEALTAP_CONFIG chose it, in
+// NODKEY_CONFIG and never in SEALTAP_CONFIG (TestRunPassesTheOldNamesOn).
+// With the default file, its environment is as it was.
 func TestRunPassesTheConfigOn(t *testing.T) {
 	t.Parallel()
 	tb := newTestBroker(t)
@@ -281,14 +281,14 @@ func TestRunPassesTheConfigOn(t *testing.T) {
 		args  []string
 		env   []string
 		want  string // NODKEY_CONFIG of the command; "" for none
-		fixed bool   // nodkey try run
+		fixed bool   // sealtap try run
 	}{
-		{"try run", nil, []string{"HOME=/home/dev", "NODKEY_CONFIG=/etc/team.toml"}, "", true},
+		{"try run", nil, []string{"HOME=/home/dev", "SEALTAP_CONFIG=/etc/team.toml"}, "", true},
 		{"default", nil, []string{"HOME=/home/dev"}, "", false},
-		{"variable", nil, []string{"HOME=/home/dev", "NODKEY_CONFIG=/etc/team.toml"}, "/etc/team.toml", false},
+		{"variable", nil, []string{"HOME=/home/dev", "SEALTAP_CONFIG=/etc/team.toml"}, "/etc/team.toml", false},
 		{"flag", []string{"--config", "/srv/a.toml"}, []string{"HOME=/home/dev"}, "/srv/a.toml", false},
 		{"the flag wins", []string{"--config", "/srv/a.toml"},
-			[]string{"NODKEY_CONFIG=/etc/team.toml", "HOME=/home/dev", "NODKEY_CONFIG=/etc/other.toml"}, "/srv/a.toml", false},
+			[]string{"SEALTAP_CONFIG=/etc/team.toml", "HOME=/home/dev", "SEALTAP_CONFIG=/etc/other.toml"}, "/srv/a.toml", false},
 	} {
 		fx := &fakeExec{}
 		var loaded []string
@@ -303,8 +303,11 @@ func TestRunPassesTheConfigOn(t *testing.T) {
 		}
 		var got []string
 		for _, kv := range calls[0].envv {
-			if v, ok := strings.CutPrefix(kv, ConfigVar+"="); ok {
+			if v, ok := strings.CutPrefix(kv, OldConfigVar+"="); ok {
 				got = append(got, v)
+			}
+			if strings.HasPrefix(kv, ConfigVar+"=") {
+				t.Errorf("%s: the command got SEALTAP_CONFIG", c.name)
 			}
 		}
 		want := []string{c.want}
@@ -320,13 +323,13 @@ func TestRunPassesTheConfigOn(t *testing.T) {
 	}
 }
 
-// TestTryRunIgnoresTheConfigChoice: nodkey try run (RunWithConfig) uses
-// only the config of the trial: it does not read NODKEY_CONFIG, and it
+// TestTryRunIgnoresTheConfigChoice: sealtap try run (RunWithConfig) uses
+// only the config of the trial: it does not read SEALTAP_CONFIG, and it
 // refuses --config.
 func TestTryRunIgnoresTheConfigChoice(t *testing.T) {
 	t.Parallel()
 	var paths []string
-	r := testRunner(nil, []string{"HOME=/home/dev", "NODKEY_CONFIG=/etc/team.toml"}, &fakeExec{})
+	r := testRunner(nil, []string{"HOME=/home/dev", "SEALTAP_CONFIG=/etc/team.toml"}, &fakeExec{})
 	r.fixedConfig = true
 	r.configPath = func() (string, error) { return "/run/trial/client.toml", nil }
 	r.load = loadSpy(&paths)
@@ -342,13 +345,16 @@ func TestTryRunIgnoresTheConfigChoice(t *testing.T) {
 	}
 }
 
-// TestNodkeyVarsAreRefused: a secret can never go into a NODKEY_ variable,
-// in any case: a nodkey call inside the command would read it as its
-// config or its reason, and print it.
-func TestNodkeyVarsAreRefused(t *testing.T) {
+// TestSealtapVarsAreRefused: a secret can never go into a SEALTAP_ variable,
+// or into one of the old name, NODKEY_, in any case: a sealtap call inside
+// the command would read it as its config or its reason, and print it.
+func TestSealtapVarsAreRefused(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{"NODKEY_CONFIG", "NODKEY_REASON", "nodkey_config", "NODKEY_X"} {
-		if prefix, denied := api.DeniedVar(name); !denied || prefix != "NODKEY_" {
+	for name, want := range map[string]string{
+		"SEALTAP_CONFIG": "SEALTAP_", "SEALTAP_REASON": "SEALTAP_", "sealtap_config": "SEALTAP_", "SEALTAP_X": "SEALTAP_",
+		"NODKEY_CONFIG": "NODKEY_", "NODKEY_REASON": "NODKEY_", "nodkey_config": "NODKEY_", "NODKEY_X": "NODKEY_",
+	} {
+		if prefix, denied := api.DeniedVar(name); !denied || prefix != want {
 			t.Errorf("api.DeniedVar(%q) = %q, %v", name, prefix, denied)
 		}
 		for _, opt := range []string{"--secret", "--totp"} {
@@ -358,14 +364,16 @@ func TestNodkeyVarsAreRefused(t *testing.T) {
 			}
 		}
 	}
-	if _, denied := api.DeniedVar("NODKEYCONFIG"); denied {
-		t.Error("NODKEYCONFIG is refused; only the prefix NODKEY_ is")
+	for _, name := range []string{"SEALTAPCONFIG", "NODKEYCONFIG"} {
+		if _, denied := api.DeniedVar(name); denied {
+			t.Errorf("%s is refused; only the prefixes SEALTAP_ and NODKEY_ are", name)
+		}
 	}
 }
 
 // TestHelpNamesTheConfigChoice: the help of each client command lists
-// --config FILE and NODKEY_CONFIG, and none says that the config is
-// always ~/.config/nodkey/client.toml.
+// --config FILE and SEALTAP_CONFIG, and none says that the config is
+// always ~/.config/sealtap/client.toml.
 func TestHelpNamesTheConfigChoice(t *testing.T) {
 	t.Parallel()
 	for name, usage := range map[string]string{
@@ -373,10 +381,10 @@ func TestHelpNamesTheConfigChoice(t *testing.T) {
 		"preapprove": preapproveUsage, "agent-browser-plugin": pluginUsage,
 	} {
 		if !strings.Contains(usage, "--config FILE") || !strings.Contains(usage, ConfigVar) {
-			t.Errorf("nodkey %s --help does not list --config FILE and %s", name, ConfigVar)
+			t.Errorf("sealtap %s --help does not list --config FILE and %s", name, ConfigVar)
 		}
 		if strings.Contains(usage, "The client config is") || strings.Contains(usage, "client config is\n~/") {
-			t.Errorf("nodkey %s --help still says the config is always the default file", name)
+			t.Errorf("sealtap %s --help still says the config is always the default file", name)
 		}
 	}
 }

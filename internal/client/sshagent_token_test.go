@@ -1,6 +1,6 @@
 package client
 
-// Tests of nodkey ssh-agent --grant-token: each signature sends the token
+// Tests of sealtap ssh-agent --grant-token: each signature sends the token
 // of the standing grant and saves the new one before ssh gets the
 // signature (DESIGN.md section 8, "An SSH key").
 
@@ -15,9 +15,9 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/code6x/nodkey/internal/api"
-	"github.com/code6x/nodkey/internal/grantkey"
-	"github.com/code6x/nodkey/internal/transport"
+	"sealtap.dev/sealtap/internal/api"
+	"sealtap.dev/sealtap/internal/grantkey"
+	"sealtap.dev/sealtap/internal/transport"
 )
 
 // tokenBroker is a fake broker that signs with signer when the request

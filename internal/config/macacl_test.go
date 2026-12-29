@@ -42,7 +42,7 @@ func TestCheckMacACL(t *testing.T) {
 	none := append(set(macAnswer()[:macAttrHeader], 0, macAttrHeader), make([]byte, 100)...)
 	set(set(set(none, 4, macReturned), macRefOffset, 0), macRefOffset+4, 0)
 	noACL := set(macAnswer(), macAttrHeader+36, macNoACL)
-	const form, gives = "in a form nodkey does not know", "gives someone access"
+	const form, gives = "in a form sealtap does not know", "gives someone access"
 	many := make([]uint32, macMaxEntries+1)
 	for i := range many {
 		many[i] = deny

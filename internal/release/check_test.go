@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/code6x/nodkey/internal/version"
+	"sealtap.dev/sealtap/internal/version"
 )
 
 // lookup is what one lookup of a checkRun returns.
@@ -65,7 +65,7 @@ func (s *syncBuffer) String() string {
 }
 
 // startCheck runs the check of a broker of version own, with the first
-// wait of nodkey broker, and returns when the check waits for its first
+// wait of sealtap broker, and returns when the check waits for its first
 // check. That wait must be FirstWait, and no lookup may come before it.
 func startCheck(t *testing.T, own version.Release) *checkRun {
 	t.Helper()
@@ -267,16 +267,17 @@ func TestCheckNotices(t *testing.T) {
 	if strings.Join(tries, "\n") != strings.Join(want, "\n") || len(sent) != 2 {
 		t.Errorf("tries:\n%s\nwant:\n%s", strings.Join(tries, "\n"), strings.Join(want, "\n"))
 	}
-	if want := "A newer release is out: nodkey 0.3.0. The broker runs nodkey 0.2.0. To update the broker, run as " +
-		"root on the broker host: nodkey update. Then restart it: systemctl restart nodkey. The restart ends the " +
-		"grants of an Approve tap; standing and scheduled grants come back. Update the agent machines too: run nodkey update as root. What is new: nodkey update --notes. " +
-		"Release notes: " +
-		"https://github.com/code6x/nodkey/releases/tag/v0.3.0"; tries[0] != want {
+	if want := "A newer release is out: sealtap 0.3.0. The broker runs sealtap 0.2.0. To update the broker, run as " +
+		"root on the broker host: sealtap update. Then restart it: systemctl restart sealtap. The restart ends the " +
+		"grants of an Approve tap; standing and scheduled grants come back. Update the agent machines too: run sealtap update as root. " +
+		"A machine that still runs nodkey, the old name of sealtap, has no sealtap update: install sealtap there as " +
+		"docs/setup.md section 13, \"From nodkey to sealtap\", says. What is new: sealtap update --notes. Release notes: " +
+		"https://github.com/code6x/sealtap/releases/tag/v0.3.0"; tries[0] != want {
 		t.Errorf("the notice:\n%s\nwant:\n%s", tries[0], want)
 	}
 	logs := r.logs.String()
 	for _, v := range []string{"0.3.0", "0.10.0"} {
-		line := `msg="release: a newer release of nodkey is out; update the broker host and the agent machines" ` +
+		line := `msg="release: a newer release of sealtap is out; update the broker host and the agent machines" ` +
 			"newest=" + v + " broker_version=0.2.0"
 		if strings.Count(logs, line) != 1 {
 			t.Errorf("want one line %q; the log:\n%s", line, logs)
@@ -321,24 +322,24 @@ func TestCheckRetries(t *testing.T) {
 	}
 	logs := r.logs.String()
 	for _, err := range append(errs, errors.New("cannot reach GitHub: the connection failed")) {
-		line := `msg="release: cannot check for a newer release of nodkey; the next check is in 1 hour" error="` +
+		line := `msg="release: cannot check for a newer release of sealtap; the next check is in 1 hour" error="` +
 			err.Error() + `"`
 		if !strings.Contains(logs, line) {
 			t.Errorf("no line %q; the log:\n%s", line, logs)
 		}
 	}
 	for _, line := range []string{
-		`msg="release: the notice about a newer release of nodkey did not go out; the next check is in 1 hour" ` +
+		`msg="release: the notice about a newer release of sealtap did not go out; the next check is in 1 hour" ` +
 			`newest=0.3.0 error="telegram: sendMessage: Telegram has a server error (500)"`,
-		`msg="release: the notice about a newer release of nodkey did not go out; the next check is in 1 hour" ` +
+		`msg="release: the notice about a newer release of sealtap did not go out; the next check is in 1 hour" ` +
 			`newest=0.3.0 error="telegram: too many notices of the broker in the last minute"`,
-		`msg="release: the notice about a newer release of nodkey went out" newest=0.3.0`,
+		`msg="release: the notice about a newer release of sealtap went out" newest=0.3.0`,
 	} {
 		if strings.Count(logs, line) != 1 {
 			t.Errorf("want one line %q; the log:\n%s", line, logs)
 		}
 	}
-	if n := strings.Count(logs, "a newer release of nodkey is out"); n != 1 {
+	if n := strings.Count(logs, "a newer release of sealtap is out"); n != 1 {
 		t.Errorf("%d lines about the newer release, want 1:\n%s", n, logs)
 	}
 	r.mu.Lock()
@@ -350,79 +351,6 @@ func TestCheckRetries(t *testing.T) {
 	}
 	if len(r.deadlines) != 3 {
 		t.Errorf("%d tries had a deadline, want 3", len(r.deadlines))
-	}
-}
-
-// TestCheckMoved: when GitHub says that the repository has moved, the
-// check sends one silent notice in each start, not one in each check. A
-// try that fails is tried again at the next check. The check goes on: it
-// asks again after 1 hour, as after any failed lookup, and a release that
-// it then sees gets its notice as before. A failed lookup shares nothing.
-func TestCheckMoved(t *testing.T) {
-	r := startCheck(t, rel(0, 15, 1))
-	r.setNotice(errors.New("telegram: sendMessage: Telegram has a server error (500)"))
-	r.mustRound(version.Release{}, ErrMoved, time.Hour)
-	r.setNotice(nil)
-	for range 3 {
-		r.mustRound(version.Release{}, ErrMoved, time.Hour)
-	}
-	r.mustRound(version.Release{}, errors.New("GitHub answered with HTTP 302"), time.Hour)
-	r.mustRound(version.Release{}, ErrMoved, time.Hour)
-	want := "Cannot check for a newer release: GitHub answered with HTTP 301, so the repository of nodkey has probably " +
-		"moved. The broker runs nodkey 0.15.1. While this lasts, no notice comes about a newer release or a security " +
-		"fix. This notice comes once in each start of the broker. From 0.16.0 on, nodkey has the new name sealtap, and " +
-		"nodkey cannot update itself to it. See https://sealtap.dev"
-	if tries, sent := r.notices(); strings.Join(tries, "\n") != want+"\n"+want || len(sent) != 1 {
-		t.Errorf("%d notices went out; the tries:\n%s\nwant 1, and 2 tries of:\n%s", len(sent), strings.Join(tries, "\n"), want)
-	}
-	r.mu.Lock()
-	if len(r.shared) != 0 {
-		t.Errorf("a failed lookup shared %q", r.shared)
-	}
-	for _, d := range r.deadlines {
-		if d <= 0 || d > noticeTimeout {
-			t.Errorf("a try of the notice had %s left, want at most %s", d, noticeTimeout)
-		}
-	}
-	r.mu.Unlock()
-	r.mustRound(rel(0, 15, 2), nil, 24*time.Hour)
-	r.stop()
-	if _, sent := r.notices(); len(sent) != 2 || sent[1] != noticeText(rel(0, 15, 2), rel(0, 15, 1)) {
-		t.Errorf("the notices after a lookup that worked: %q", sent)
-	}
-	logs := r.logs.String()
-	for line, n := range map[string]int{
-		`msg="release: cannot check for a newer release of nodkey; the next check is in 1 hour" error="` + ErrMoved.Error() + `"`: 5,
-		`msg="release: the notice about the new name of nodkey did not go out; the next check is in 1 hour" ` +
-			`error="telegram: sendMessage: Telegram has a server error (500)"`: 1,
-		`msg="release: the notice about the new name of nodkey went out"`: 1,
-	} {
-		if got := strings.Count(logs, line); got != n {
-			t.Errorf("%d lines %q, want %d; the log:\n%s", got, line, n, logs)
-		}
-	}
-}
-
-// TestCheckMovedStops: a stop while the notice about the new name is
-// being sent cancels it, and Run ends without a line about a failure.
-func TestCheckMovedStops(t *testing.T) {
-	r := startCheck(t, rel(0, 15, 1))
-	r.mu.Lock()
-	r.gate = make(chan struct{})
-	r.mu.Unlock()
-	r.tick()
-	r.lookup(version.Release{}, ErrMoved)
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
-		if tries, _ := r.notices(); len(tries) == 1 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("no try of the notice")
-		}
-	}
-	r.stop()
-	if _, sent := r.notices(); len(sent) != 0 || strings.Contains(r.logs.String(), "did not go out") {
-		t.Errorf("%d notices went out; the log:\n%s", len(sent), r.logs.String())
 	}
 }
 
@@ -532,12 +460,14 @@ func TestCheckSecurity(t *testing.T) {
 	if len(tries) != 3 || len(sent) != 2 || tries[0] != want || tries[1] != want || tries[2] != want {
 		t.Fatalf("tries %q, %d sent; want 3 tries of %q, 2 sent", tries, len(sent), want)
 	}
-	if want := "LOUD SECURITY UPDATE: nodkey 0.3.1 fixes a security problem. The broker runs nodkey 0.3.0. " +
+	if want := "LOUD SECURITY UPDATE: sealtap 0.3.1 fixes a security problem. The broker runs sealtap 0.3.0. " +
 		"Advisories: " + id + ". This flag comes from GitHub's answer and is not checked: read the checked " +
-		"notes with nodkey update --notes. To update the broker, run as root on the broker host: nodkey update. " +
-		"Then restart it: systemctl restart nodkey. The restart ends the grants of an Approve tap; standing and scheduled grants come back. Update the agent machines too: " +
-		"run nodkey update as root. This notice comes again each day until the broker runs nodkey 0.3.1 or " +
-		"newer. Release notes: https://github.com/code6x/nodkey/releases/tag/v0.3.1"; tries[0] != want {
+		"notes with sealtap update --notes. To update the broker, run as root on the broker host: sealtap update. " +
+		"Then restart it: systemctl restart sealtap. The restart ends the grants of an Approve tap; standing and scheduled grants come back. Update the agent machines too: " +
+		"run sealtap update as root. A machine that still runs nodkey, the old name of sealtap, has no sealtap " +
+		"update: install sealtap there as docs/setup.md section 13, \"From nodkey to sealtap\", says. " +
+		"This notice comes again each day until the broker runs sealtap 0.3.1 or " +
+		"newer. Release notes: https://github.com/code6x/sealtap/releases/tag/v0.3.1"; tries[0] != want {
 		t.Errorf("the notice:\n%s\nwant:\n%s", tries[0], want)
 	}
 }

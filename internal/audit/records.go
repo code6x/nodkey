@@ -37,7 +37,7 @@ func LastBeforeRecovery(recs []Record) (time.Time, bool) {
 }
 
 // FormatError says that an entry passed the checks of the chain, but its
-// line is not as this version of nodkey writes it: an unknown event, an
+// line is not as this version of sealtap writes it: an unknown event, an
 // unknown field, or a field in another order or form. Like VerifyError, it
 // never holds text from the log.
 type FormatError struct {

@@ -1,7 +1,7 @@
-# Working on nodkey
+# Working on sealtap
 
-nodkey lets an AI coding agent use a secret or an SSH key only after a
-person approves that one request on a phone. nodkey never puts the
+sealtap lets an AI coding agent use a secret or an SSH key only after a
+person approves that one request on a phone. sealtap never puts the
 secret into the agent's chat: the value goes only into the environment
 of the one approved command, or with `--secret-file` into a private file
 in memory for it, on the agent machine, and an SSH private key never
@@ -18,8 +18,8 @@ Planned. Each v1 issue adds its part.
 
 - `install.sh` - the installer: it installs a release on a host, as root,
   after it checks the release (DESIGN.md section 18). `install.go`
-  (package `nodkey`, at the root of the module) builds it into the
-  binary with `go:embed`, for `nodkey update`. The tests of the script
+  (package `sealtap`, at the root of the module) builds it into the
+  binary with `go:embed`, for `sealtap update`. The tests of the script
   are in `install_linux_test.go`. CI checks it with shellcheck.
 - `scripts/build-release.sh` - the one build of the release files. The
   release workflow and the Release check workflow both run it.
@@ -29,20 +29,23 @@ Planned. Each v1 issue adds its part.
   root of the module. CI checks them with shellcheck.
   `scripts/release-check/facts.sh` has the facts about a release (its
   repository, the identity of its attestation, its file names) in one
-  place, by version. The other scripts there, `scripts/verify-release.sh` and
-  the workflows of both ask it (docs/releasing.md "The facts about a
-  release").
+  place, by version. The other scripts there, `scripts/verify-release.sh`,
+  the workflows of both and the weekly check of the newest release in
+  `ci.yml` ask it (docs/releasing.md "The facts about a release").
   `scripts/verify-release.sh` is the verify gate of a release: release.yml
   runs it through `.github/workflows/verify-release.yml` on the files of
   the draft, before it publishes (docs/releasing.md "The verify gate").
-- `cmd/nodkey/` - the one binary. Subcommands: `broker`, `try`, `run`,
+- `goinstall_linux_test.go` (at the root of the module) - the test of
+  `go install sealtap.dev/sealtap/cmd/sealtap@latest`, with no network
+  (docs/releasing.md "go install").
+- `cmd/sealtap/` - the one binary. Subcommands: `broker`, `try`, `run`,
   `ssh-agent`, `ssh-grant`, `preapprove`, `agent-browser-plugin`, `revoke`,
   `keygen`, `pair`, `audit verify`, `update`, `changes`, `version`, `doctor`,
   `setup`.
-  `nodkey broker` starts the broker's parts in a fixed order, and stops
+  `sealtap broker` starts the broker's parts in a fixed order, and stops
   them in a fixed order (DESIGN.md section 15). Its tests run it in a
   child process, with a fake Telegram server behind a fake HTTPS proxy.
-  `nodkey try` (`try.go`, `tryapprover.go`, `trystore.go`) is the trial
+  `sealtap try` (`try.go`, `tryapprover.go`, `trystore.go`) is the trial
   on one machine: the terminal approver and the test store live only
   there, and a test fails if any other file uses them (DESIGN.md section
   15, THREAT-MODEL.md T38).
@@ -51,13 +54,13 @@ Planned. Each v1 issue adds its part.
   `cmd/`.
   - `internal/api/` - the protocol between the clients and the broker:
     the paths, the headers, the request and answer types, and their caps.
-  - `internal/version/` - versions of nodkey: the rule of a version that
-    the other side sends, release versions, and how two compare (DESIGN.md
-    section 10).
+  - `internal/version/` - versions of sealtap: the rule of a version that
+    the other side sends, release versions, how two compare, and which name
+    (nodkey or sealtap) a version has (DESIGN.md section 10).
   - `internal/grantkey/` - the token of a standing grant: make, parse,
     hash, and hide it in every format (DESIGN.md section 8).
   - `internal/pair/` - the one-time code and the proofs of a pairing:
-    `nodkey broker pair` and `nodkey pair` (DESIGN.md section 10).
+    `sealtap broker pair` and `sealtap pair` (DESIGN.md section 10).
   - `internal/pause/` - the pause of the broker on disk: the file that
     `/pause` writes, and that goes only after `/resume` and a tap on its
     button. A file that cannot be read is a pause (DESIGN.md section 8,
@@ -66,29 +69,32 @@ Planned. Each v1 issue adds its part.
     `login.totp` field of a Bitwarden item (DESIGN.md section 21).
   - `internal/loginmatch/` - the page URL of a website login and
     Bitwarden's URI match types (DESIGN.md section 21).
-  - `internal/doctor/` - the checks of `nodkey doctor` (client) and
-    `nodkey doctor broker`: read only, with the text and JSON form of
+  - `internal/doctor/` - the checks of `sealtap doctor` (client) and
+    `sealtap doctor broker`: read only, with the text and JSON form of
     the result (DESIGN.md section 15).
-  - `internal/setup/` - `nodkey setup broker`: it makes what is missing on
-    a broker host, and `--check` only looks; and `nodkey setup key NAME`:
+  - `internal/setup/` - `sealtap setup broker`: it makes what is missing on
+    a broker host, and `--check` only looks; and `sealtap setup key NAME`:
     it makes an SSH key of the broker (DESIGN.md section 15,
-    THREAT-MODEL.md T62). Its tests use a fake root folder and fake
-    commands, also a fake `nft`; never run it as root on your own machine
-    to test it.
-  - `internal/release/` - the newest release of nodkey on GitHub: the
-    lookup for `nodkey version`, and the broker's check for a newer
+    THREAT-MODEL.md T62). Also `sealtap setup move`, which moves a host from
+    nodkey, the name up to 0.15.x (`move*.go`; DESIGN.md section 15, "The
+    move from nodkey", THREAT-MODEL.md T69). Its tests use a fake root
+    folder and fake commands, also a fake `nft`; never run it as root on
+    your own machine to test it.
+  - `internal/release/` - the newest release of sealtap on GitHub: the
+    lookup for `sealtap version`, and the broker's check for a newer
     release, with its notice (DESIGN.md section 15). Its tests use a fake
     GitHub server; no test reaches the real GitHub.
   - `internal/broker/` - the broker's service: it answers each request in
-    the order of DESIGN.md sections 5 and 6. `nodkey broker` makes its
+    the order of DESIGN.md sections 5 and 6. `sealtap broker` makes its
     parts and runs it.
   - `internal/client/` - the client side: the requests to the broker
     (config, TLS key, deadline, short code, strict answer),
-    `nodkey run` (DESIGN.md sections 5 and 15), `nodkey ssh-agent`
-    (sections 6 and 15), `nodkey ssh-grant` (sections 13 and 15) and
-    `nodkey preapprove` (sections 8 and 15), and `nodkey agent-browser-plugin`
+    `sealtap run` (DESIGN.md sections 5 and 15), `sealtap ssh-agent`
+    (sections 6 and 15), `sealtap ssh-grant` (sections 13 and 15) and
+    `sealtap preapprove` (sections 8 and 15), and `sealtap agent-browser-plugin`
     (section 21.10), with recorded requests of agent-browser in
-    `testdata/`.
+    `testdata/`. `oldnames.go` has the names from before 0.16.0 that the
+    client still knows (DESIGN.md section 14, "The old names").
 - `contrib/pullgate/` - the pullgate recipe: the broker host pulls its
   config from git, and the owner taps each change (docs/setup.md,
   "Change the config from git with pullgate"; THREAT-MODEL.md T52). It
@@ -96,27 +102,32 @@ Planned. Each v1 issue adds its part.
   `apply.sh`, `health.sh`, `lib.sh`) and the host instance (`host-*.sh`),
   with `setup.sh`, the templates `*.toml.in` and the manifest
   `pullgate-recipe.toml`, so `pullgate bootstrap --recipe` sets up both.
-  Its tests are in `contrib_pullgate_linux_test.go` and
-  `contrib_pullgate_host_linux_test.go`, at the root of the module, and
+  `moved-lib.sh` stops both on a host that still has nodkey, and
+  `move-host.sh` is what a person runs to move such a host, or back.
+  Its tests are in `contrib_pullgate_linux_test.go`,
+  `contrib_pullgate_host_linux_test.go` and
+  `contrib_pullgate_moved_linux_test.go`, at the root of the module, and
   `contrib/pullgate/test/ci.sh`, which runs `pullgate bootstrap --recipe`
-  in a container with systemd. The release packs it (not `test/`) as
-  `nodkey_VERSION_pullgate.tar.gz`; `scripts/release-check/recipe.sh`
-  checks it.
-- `contrib/ansible/` - the Ansible recipe: the role `roles/nodkey` (broker
+  in a container with systemd. With `move`, it runs `move-host.sh`, with
+  the commands of docs/setup.md, on a broker host of nodkey. The
+  release packs it (not `test/`) as `sealtap_VERSION_pullgate.tar.gz`;
+  `scripts/release-check/recipe.sh` checks it.
+- `contrib/ansible/` - the Ansible recipe: the role `roles/sealtap` (broker
   or agent side), the playbooks `broker-host.yml` and `agent-host.yml`
   for a data file, `check-data`, and `build.sh`, which makes the recipe
   of a release with the `install.sh` and the unit of the tag (DESIGN.md
   section 18, THREAT-MODEL.md T53). Its tests are in
   `contrib_ansible_linux_test.go`, at the root of the module, and
   `contrib/ansible/test/ci.sh`, which runs the role in a container with
-  systemd. The release packs it as `nodkey_VERSION_ansible.tar.gz`.
+  systemd, also on hosts of nodkey, the name up to 0.15.x. The release
+  packs it as `sealtap_VERSION_ansible.tar.gz`.
 - `contrib/systemd/` - the example systemd unit of the broker, with
   encrypted credentials and a sandbox (DESIGN.md section 16). `unit.go`
-  builds it into the binary, for `nodkey setup broker`. Also the unit
-  `nodkey-firewall.service`, which loads the firewall rules of the setup at
+  builds it into the binary, for `sealtap setup broker`. Also the unit
+  `sealtap-firewall.service`, which loads the firewall rules of the setup at
   boot (DESIGN.md section 15).
-- `contrib/seal/` - the seal recipe: `nodkey-seal`, a script for
-  `nodkey run` that puts one secret into an age or sops file
+- `contrib/seal/` - the seal recipe: `sealtap-seal`, a script for
+  `sealtap run` that puts one secret into an age or sops file
   (THREAT-MODEL.md T63). Its tests are in `contrib_seal_linux_test.go`, at
   the root of the module, and `test/e2e/seal_test.go`, with the real age
   and sops.
@@ -141,9 +152,17 @@ Planned. Each v1 issue adds its part.
     with a `#` comment: zsh does not treat it as a comment (#92).
 - `test/e2e/` - the end-to-end test with `sshd` in a container (DESIGN.md
   section 17). Build tag `e2e`. The image of the container is
-  `test/e2e/testdata/sshd`. `setup_test.go` runs `nodkey setup broker` in a
+  `test/e2e/testdata/sshd`. `setup_test.go` runs `sealtap setup broker` in a
   container (`test/e2e/testdata/setup`), also with the real `nft`, only in
   the CI of GitHub.
+- `test/move/` - the container test of `sealtap setup move`, with the real
+  systemd: `sh test/move/ci.sh [IMAGE]` moves a broker of nodkey 0.15.0,
+  built from its commit in this repository, kills both ways at each point of
+  `ci.sh` (`killat.py` fails when it missed one), changes files as a person
+  would, runs what the old Ansible role does, and goes back. IMAGE is
+  another base image than the Debian 13 of its Dockerfile. CI runs it on
+  Debian 12 and 13 and on Ubuntu 24.04 and 26.04. It needs Docker and Go,
+  and removes what it makes.
 - `test/compat/configs/` - broker configs that the last release accepts
   (`ok-*`) or refuses (`bad-*`). The Release check loads them with the
   candidate (docs/releasing.md).
@@ -151,7 +170,7 @@ Planned. Each v1 issue adds its part.
   runs from the base commit of the pull request (docs/releasing.md,
   "Changes in behavior for callers"). `.github/pull_request_template.md` has its line.
 - `test/contract/` - the contract tests (DESIGN.md section 17): what a
-  caller of `nodkey run` sees. A change to one of them is a change in
+  caller of `sealtap run` sees. A change to one of them is a change in
   behavior for callers; see `test/contract/README.md`. Only that README
   and `*_test.go` files go in this folder.
 - `.claude/agents/security-reviewer.md` - the security review every change
@@ -177,7 +196,7 @@ go test -race -tags e2e ./test/e2e/...
 ```
 
 The last one is the end-to-end test (DESIGN.md section 17). It builds
-nodkey and a Docker image, and removes every container, network and image
+sealtap and a Docker image, and removes every container, network and image
 that it makes.
 
 ## Rules
@@ -236,8 +255,8 @@ that it makes.
   weaken a check, such as to copy a new pin without checking it. It says "as
   root", never `sudo`. On a client, it says only what the client may know
   about a refusal (#106).
-- **A usage error is one line**, for example `nodkey run: give at least one
-  --secret VAR=NAME; see "nodkey run --help" (exit 64)`. No usage text comes
+- **A usage error is one line**, for example `sealtap run: give at least one
+  --secret VAR=NAME; see "sealtap run --help" (exit 64)`. No usage text comes
   after it, so the error is the first and the last line.
 - **Docs** use plain English and short sentences. Many readers are not
   native speakers. Dates are absolute (`2026-10-12`).

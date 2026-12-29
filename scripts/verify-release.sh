@@ -13,24 +13,27 @@
 #   2. SHA256SUMS names each tarball once, and each matches;
 #   3. the attestation in the bundle verifies, offline, with the identity
 #      of the release workflow on main, and names exactly these tarballs;
-#   4. each binary is built for its CPU and says this version (the build
-#      info, and amd64 also runs "nodkey version --offline");
-#   5. install.sh of this commit installs the draft's tarball in a clean
+#   4. each binary is built for its system and CPU and says this version (the build
+#      info, and amd64 also runs "sealtap version --offline");
+#   5. install.sh of this checkout installs the draft's tarball in a clean
 #      debian:trixie container, as root, with the same checks that a
 #      user runs: the real gh of install.sh and the real bundle. Only
 #      github.com and api.github.com are a local HTTPS server there,
 #      because the files of a draft are not public yet;
 #   6. the pullgate tarball is a pullgate recipe of this version
 #      (scripts/release-check/recipe.sh), and the release has the bundle
-#      also as nodkey_VERSION_pullgate.sigstore.json, the same bytes:
+#      also as sealtap_VERSION_pullgate.sigstore.json, the same bytes:
 #      pullgate looks for the bundle under that name.
 #
-# NODKEY_VERIFY_COMMIT (default: HEAD) is the commit that the binaries
+# SEALTAP_VERIFY_COMMIT (default: HEAD) is the commit that the binaries
 # must name.
-# NODKEY_VERIFY_KINDS (default "ansible linux_amd64 linux_arm64 pullgate
-# pullgate_recipe") names the tarballs that must be there; only the dry
-# run sets it. pullgate_recipe is not a tarball: it says that the
-# pullgate tarball is a recipe, with its own bundle name (check 6).
+# SEALTAP_VERIFY_KINDS (default: "ansible", the binaries of facts.sh,
+# "pullgate" and "pullgate_recipe") names the tarballs that must be there;
+# only the dry run sets it. pullgate_recipe is not a tarball: it says that
+# the pullgate tarball is a recipe, with its own bundle name (check 6).
+# SEALTAP_VERIFY_INSTALL_SH (default: install.sh) is the installer of check
+# 5. Only the dry run sets it, to the install.sh of the older release: the
+# one of this checkout installs no release with the name nodkey.
 #
 # The repository, the identity of the attestation and all names come from
 # scripts/release-check/facts.sh of this checkout, for VERSION, never from
@@ -57,7 +60,8 @@ printf '%s\n' "$version" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+' || die "'$version'
 version_re=$(printf '%s' "$version" | sed 's/\./\\./g')
 [ -d "$dir" ] || die "$dir is not a folder"
 [ -f "$gh_tarball" ] || die "$gh_tarball does not exist"
-[ -f install.sh ] || die "run it at the root of the repository"
+install_sh=${SEALTAP_VERIFY_INSTALL_SH:-install.sh}
+[ -f "$install_sh" ] || die "there is no $install_sh; run it at the root of the repository, and give SEALTAP_VERIFY_INSTALL_SH only the path of a file"
 # fact FACT prints a fact about this release. An unknown version stops the
 # script here (set -e): each fact is asked in an assignment of its own.
 fact() {
@@ -67,12 +71,18 @@ repo=$(fact repository)
 identity=$(fact identity)
 module=$(fact module)
 program=$(fact program)
+binaries=$(fact binaries)
 bundle=$(fact bundle)
 recipe_bundle=$(fact pullgate_bundle)
-# The commit of the release: this checkout, or NODKEY_VERIFY_COMMIT (only
+# The commit of the release: this checkout, or SEALTAP_VERIFY_COMMIT (only
 # the dry run sets it, for an older release).
-commit=${NODKEY_VERIFY_COMMIT:-$(git rev-parse HEAD)}
+commit=${SEALTAP_VERIFY_COMMIT:-$(git rev-parse HEAD)}
 printf '%s\n' "$commit" | grep -Eqx '[0-9a-f]{40}' || die "the commit '$commit' is not a full SHA-1"
+
+# A real release sets none of these, so its summary has none of these lines.
+[ -z "${SEALTAP_VERIFY_COMMIT:-}" ] || echo "note: a dry run: the commit is from SEALTAP_VERIFY_COMMIT"
+[ -z "${SEALTAP_VERIFY_INSTALL_SH:-}" ] || echo "note: a dry run: check 5 uses the installer of SEALTAP_VERIFY_INSTALL_SH"
+[ -z "${SEALTAP_VERIFY_KINDS:-}" ] || echo "note: a dry run: only these kinds of files must be there: $SEALTAP_VERIFY_KINDS"
 
 failed=0
 ok() { echo "ok: $*"; }
@@ -82,19 +92,23 @@ fail() {
 }
 
 # The kinds of tarballs. Only the dry run of verify-release.yml sets
-# NODKEY_VERIFY_KINDS, for an older release that has fewer kinds.
-kinds=${NODKEY_VERIFY_KINDS:-ansible linux_amd64 linux_arm64 pullgate pullgate_recipe}
+# SEALTAP_VERIFY_KINDS, for an older release that has fewer kinds.
+kinds=${SEALTAP_VERIFY_KINDS:-ansible $binaries pullgate pullgate_recipe}
 tarballs=
 recipe=
 for k in $kinds; do
-	case $k in
-	ansible | linux_amd64 | linux_arm64 | pullgate) tarballs="$tarballs $(fact "$k")" ;;
-	pullgate_recipe) recipe=1 ;;
-	*) die "NODKEY_VERIFY_KINDS: unknown kind '$k'" ;;
+	case " ansible pullgate $binaries " in
+	*" $k "*)
+		t=$(fact "$k")
+		tarballs="$tarballs $t"
+		continue
+		;;
 	esac
+	[ "$k" = pullgate_recipe ] || die "SEALTAP_VERIFY_KINDS: unknown kind '$k'"
+	recipe=1
 done
-case " $kinds " in *" linux_amd64 "*) ;; *) die "NODKEY_VERIFY_KINDS must have linux_amd64" ;; esac
-case " $kinds " in *" pullgate_recipe "*) case " $kinds " in *" pullgate "*) ;; *) die "NODKEY_VERIFY_KINDS: pullgate_recipe needs pullgate" ;; esac ;; esac
+case " $kinds " in *" linux_amd64 "*) ;; *) die "SEALTAP_VERIFY_KINDS must have linux_amd64" ;; esac
+case " $kinds " in *" pullgate_recipe "*) case " $kinds " in *" pullgate "*) ;; *) die "SEALTAP_VERIFY_KINDS: pullgate_recipe needs pullgate" ;; esac ;; esac
 
 # 1. The names.
 tarball_lines=$(for t in $tarballs; do echo "$t"; done | LC_ALL=C sort)
@@ -142,46 +156,48 @@ fi
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 module_re=$(printf '%s' "$module" | sed 's/\./\\./g')
-for arch in amd64 arm64; do
-	t=$(fact "linux_$arch")
-	case " $kinds " in *" linux_$arch "*) ;; *) continue ;; esac
-	mkdir -p "$work/$arch"
-	if ! tar -xzf "$dir/$t" -C "$work/$arch" "$program" 2>/dev/null; then
+for system in $binaries; do
+	case " $kinds " in *" $system "*) ;; *) continue ;; esac
+	t=$(fact "$system")
+	os=${system%_*}
+	arch=${system#*_}
+	mkdir -p "$work/$system"
+	if ! tar -xzf "$dir/$t" -C "$work/$system" "$program" 2>/dev/null; then
 		fail "4 $t has no file $program"
 		continue
 	fi
 	# With -trimpath the build info has no -ldflags, but Go puts in the
 	# version of the tag of a clean checkout, and the commit.
-	info=$(go version -m "$work/$arch/$program" 2>/dev/null) || info=
+	info=$(go version -m "$work/$system/$program" 2>/dev/null) || info=
 	if printf '%s\n' "$info" | grep -Eq "^[[:space:]]+mod[[:space:]]+${module_re}[[:space:]]+v${version_re}([[:space:]]|\$)" &&
+		printf '%s\n' "$info" | grep -Eq "^[[:space:]]+build[[:space:]]+GOOS=${os}\$" &&
 		printf '%s\n' "$info" | grep -Eq "^[[:space:]]+build[[:space:]]+GOARCH=${arch}\$" &&
 		printf '%s\n' "$info" | grep -Eq "^[[:space:]]+build[[:space:]]+vcs.revision=${commit}\$" &&
 		printf '%s\n' "$info" | grep -Eq "^[[:space:]]+build[[:space:]]+vcs.modified=false\$"; then
-		ok "4 $t: the build info says v$version, $arch, commit $commit, a clean checkout"
+		ok "4 $t: the build info says v$version, $os $arch, commit $commit, a clean checkout"
 	else
-		fail "4 $t: the build info does not say v$version, $arch, commit $commit and a clean checkout"
+		fail "4 $t: the build info does not say v$version, $os $arch, commit $commit and a clean checkout"
 	fi
 done
-got=$("$work/amd64/$program" version --offline 2>&1) || got="(it does not run)"
+got=$("$work/linux_amd64/$program" version --offline 2>&1) || got="(it does not run)"
 if [ "$got" = "$program $version" ]; then
 	ok "4 the amd64 binary says: $got"
 else
 	fail "4 the amd64 binary says '$got', want '$program $version'"
 fi
 
-# 5. install.sh in a clean container. install.sh of this commit knows the
-# repository and the files of its own release only. For an older release
-# with other facts (a dry run), it does not find the files, and this check
-# fails.
+# 5. install.sh in a clean container. An install.sh knows only the
+# repository and the files of releases with its own facts, so a dry run
+# gives the one of the older release.
 web=$work/web
 mkdir -p "$web/$repo/releases/download/v$version" "$web/repos/$repo/releases" \
 	"$web/cli/cli/releases/download/v2.102.0"
 cp "$dir"/* "$web/$repo/releases/download/v$version/"
 cp "$gh_tarball" "$web/cli/cli/releases/download/v2.102.0/"
 printf '{\n  "tag_name": "v%s"\n}\n' "$version" >"$web/repos/$repo/releases/latest"
-cp install.sh "$work/install.sh"
+cp "$install_sh" "$work/install.sh"
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 \
-	-subj "/CN=nodkey verify CA" -keyout "$work/ca.key" -out "$work/ca.crt" 2>/dev/null
+	-subj "/CN=sealtap verify CA" -keyout "$work/ca.key" -out "$work/ca.crt" 2>/dev/null
 openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=github.com" \
 	-keyout "$work/server.key" -out "$work/server.csr" 2>/dev/null
 printf 'subjectAltName=DNS:github.com,DNS:api.github.com\n' >"$work/ext"

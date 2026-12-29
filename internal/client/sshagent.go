@@ -20,13 +20,13 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 
-	"github.com/code6x/nodkey/internal/api"
-	"github.com/code6x/nodkey/internal/config"
-	"github.com/code6x/nodkey/internal/grantkey"
-	"github.com/code6x/nodkey/internal/transport"
+	"sealtap.dev/sealtap/internal/api"
+	"sealtap.dev/sealtap/internal/config"
+	"sealtap.dev/sealtap/internal/grantkey"
+	"sealtap.dev/sealtap/internal/transport"
 )
 
-// nodkey ssh-agent (DESIGN.md sections 6 and 15) serves the SSH agent
+// sealtap ssh-agent (DESIGN.md sections 6 and 15) serves the SSH agent
 // protocol on a Unix socket, so that plain ssh, git and Ansible work. It
 // holds no SSH key. For each list request it asks the broker for the keys
 // of this client (api.PathKeys), and for each sign request it asks the
@@ -35,7 +35,7 @@ import (
 // checks the real target host and asks the person. The agent refuses to
 // add, remove, lock or unlock keys, and every other extension.
 //
-// The requests to the broker follow the rules of nodkey run: one POST on
+// The requests to the broker follow the rules of sealtap run: one POST on
 // a connection of its own, with a deadline, and never again (Post). Only a
 // final 200 whose body passes api.ReadAnswer counts, and the short code
 // comes only from the 102 Processing answer. Before the agent hands a
@@ -52,7 +52,7 @@ import (
 // refused and failed requests, each have a limit per minute
 // (agentLogLines).
 
-// exitAgentFailed is the exit code of nodkey ssh-agent when it cannot make
+// exitAgentFailed is the exit code of sealtap ssh-agent when it cannot make
 // its socket, or the socket stops working.
 const exitAgentFailed = 1
 
@@ -104,46 +104,50 @@ const maxProcReads = 4
 // resort.
 const stopWait = 5 * time.Second
 
-// agentUsage is the help of nodkey ssh-agent.
-const agentUsage = `Usage: nodkey ssh-agent [--socket PATH] [--grant-token FILE] [--config FILE]
+// agentUsage is the help of sealtap ssh-agent.
+const agentUsage = `Usage: sealtap ssh-agent [--socket PATH] [--grant-token FILE] [--config FILE]
 
 Serve an SSH agent on a Unix socket, for ssh, git and Ansible. The SSH keys
 stay on the broker. For each login, the agent asks the broker for a
 signature, and the broker asks a person on the phone. Point ssh to the
 socket:
 
-  export SSH_AUTH_SOCK=$XDG_RUNTIME_DIR/nodkey/agent.sock
+  export SSH_AUTH_SOCK=$XDG_RUNTIME_DIR/sealtap/agent.sock
 
-  --socket PATH  the socket. The default is $XDG_RUNTIME_DIR/nodkey/agent.sock.
-                 Its directory must have mode 0700; nodkey makes it if it is
-                 missing.
+  --socket PATH  the socket. The default is $XDG_RUNTIME_DIR/sealtap/agent.sock.
+                 Its directory must have mode 0700; sealtap makes it if it is
+                 missing. Without --socket, the agent also listens on the
+                 old default, $XDG_RUNTIME_DIR/nodkey/agent.sock, when no
+                 other agent uses it.
   --grant-token FILE
                  use the standing grant of this token file for each
-                 login, and never ask for a tap (nodkey preapprove --key
+                 login, and never ask for a tap (sealtap preapprove --key
                  ... --daily or --weekly). One login is one use; the agent
                  saves the new token before ssh gets the signature. A
                  login that the grant does not cover is denied.
   --config FILE  the client config, an absolute path. Without it, the
                  config is the file in the environment variable
-                 NODKEY_CONFIG, or else ~/.config/nodkey/client.toml. For
-                 a second broker, run a second agent with its own
-                 --config and --socket.
+                 SEALTAP_CONFIG (or its old name NODKEY_CONFIG), or else
+                 ~/.config/sealtap/client.toml, or the same file in the
+                 old folder ~/.config/nodkey. For a second broker, run a
+                 second agent with its own --config and --socket.
 
-The message shows NODKEY_REASON from the environment of ssh as the reason.
-The agent cannot add, remove or lock keys. nodkey ssh-agent runs until
-SIGINT or SIGTERM, and then removes the socket. It exits with 64 (wrong
-usage, or a token file that is not safe), 69 (the client config or the TLS
-key cannot be read) or 1 (the socket cannot be made).
+The message shows SEALTAP_REASON (or its old name NODKEY_REASON) from the
+environment of ssh as the reason. The agent cannot add, remove or lock
+keys. sealtap ssh-agent runs until SIGINT or SIGTERM, and then removes its
+sockets. It exits with 64 (wrong usage, or a token file that is not safe),
+69 (the client config or the TLS key cannot be read) or 1 (the socket
+cannot be made).
 `
 
-// SSHAgent runs nodkey ssh-agent with args, the arguments after
+// SSHAgent runs sealtap ssh-agent with args, the arguments after
 // "ssh-agent", and writes its lines to stderr. version is the version of
-// nodkey, as for Run; the agent prints one warning for each version of
+// sealtap, as for Run; the agent prints one warning for each version of
 // the broker that differs from it. It serves the agent until
 // SIGINT or SIGTERM. Then it removes the socket, writes its last line,
-// such as "nodkey: stopped by SIGTERM (exit 143)", and ends nodkey with
-// the same signal, as nodkey run does. Otherwise it returns the exit code
-// of DESIGN.md section 15, and its last line is "nodkey: <reason> (exit
+// such as "sealtap: stopped by SIGTERM (exit 143)", and ends sealtap with
+// the same signal, as sealtap run does. Otherwise it returns the exit code
+// of DESIGN.md section 15, and its last line is "sealtap: <reason> (exit
 // <code>)".
 func SSHAgent(args []string, stderr io.Writer, version string) int {
 	r := agentRunner{
@@ -158,14 +162,14 @@ func SSHAgent(args []string, stderr io.Writer, version string) int {
 	return r.main(args, stderr)
 }
 
-// agentRunner runs nodkey ssh-agent. Tests replace its parts.
+// agentRunner runs sealtap ssh-agent. Tests replace its parts.
 type agentRunner struct {
 	// load reads the client config and the TLS key: Load.
 	load func(path string) (*Broker, error)
 	// configPath returns the path of the client config: ConfigPath.
 	configPath func() (string, error)
 	// getenv reads the agent's own environment, for XDG_RUNTIME_DIR and
-	// NODKEY_CONFIG.
+	// SEALTAP_CONFIG or NODKEY_CONFIG.
 	getenv func(string) string
 	// checkDirs checks the directories on the way to the socket:
 	// config.CheckParentDirs.
@@ -179,7 +183,7 @@ type agentRunner struct {
 	// tune, if set, changes the agent before it serves, such as its
 	// limits. Tests use it.
 	tune func(*sshAgent)
-	// version is the version of nodkey (warnVersions); "" sends none.
+	// version is the version of sealtap (warnVersions); "" sends none.
 	version string
 }
 
@@ -189,7 +193,7 @@ func (r agentRunner) main(args []string, stderr io.Writer) int {
 	defer cancel(nil)
 	in := watchInterrupts(cancel)
 	defer in.stop()
-	// After the first SIGINT or SIGTERM, nodkey no longer catches them: a
+	// After the first SIGINT or SIGTERM, sealtap no longer catches them: a
 	// second one ends it at once, even when it still waits for its
 	// connections.
 	stopCatching := context.AfterFunc(ctx, in.stop)
@@ -197,7 +201,7 @@ func (r agentRunner) main(args []string, stderr io.Writer) int {
 	code := r.run(ctx, args, stderr)
 	var sig interrupted
 	if errors.As(context.Cause(ctx), &sig) && code == sig.status() {
-		// As for nodkey run: a shell sees the signal, and systemd counts
+		// As for sealtap run: a shell sees the signal, and systemd counts
 		// SIGTERM as a clean stop.
 		in.stop()
 		raise(sig.sig)
@@ -205,7 +209,7 @@ func (r agentRunner) main(args []string, stderr io.Writer) int {
 	return code
 }
 
-// run runs nodkey ssh-agent until ctx ends, and returns its exit code.
+// run runs sealtap ssh-agent until ctx ends, and returns its exit code.
 func (r agentRunner) run(ctx context.Context, args []string, w io.Writer) int {
 	log := newAgentLog(w)
 	if len(args) == 1 && isHelp(args[0]) {
@@ -213,7 +217,8 @@ func (r agentRunner) run(ctx context.Context, args []string, w io.Writer) int {
 		return exitOK
 	}
 	path, tokenFile, configFlag, err := parseAgentArgs(args)
-	if err == nil && path == "" {
+	isDefault := err == nil && path == ""
+	if isDefault {
 		path, err = defaultSocket(r.getenv)
 	}
 	if err == nil {
@@ -222,7 +227,7 @@ func (r agentRunner) run(ctx context.Context, args []string, w io.Writer) int {
 	if err != nil {
 		return UsageError(log, "ssh-agent", err.Error())
 	}
-	// Check the token file before the agent serves, as nodkey run does.
+	// Check the token file before the agent serves, as sealtap run does.
 	if tokenFile != "" {
 		if _, err := readGrantToken(tokenFile); err != nil {
 			return fail(log, exitUsage, err.Error())
@@ -232,12 +237,14 @@ func (r agentRunner) run(ctx context.Context, args []string, w io.Writer) int {
 	if err != nil {
 		return fail(log, exitUnavailable, err.Error())
 	}
-	b, err := loadChosen(r.load, choice)
+	// At most one line about the config, and one for each version of the
+	// broker, so no budget.
+	warn := func(text string) { log.say("%s", text) }
+	b, err := loadChosen(r.load, choice, warn)
 	if err != nil {
 		return fail(log, exitUnavailable, err.Error())
 	}
-	// At most one line for each version of the broker, so no budget.
-	b.warnVersions(r.version, func(text string) { log.say("%s", text) })
+	b.warnVersions(r.version, warn)
 	self, err := currentUID()
 	if err != nil {
 		return fail(log, exitAgentFailed, err.Error())
@@ -255,11 +262,23 @@ func (r agentRunner) run(ctx context.Context, args []string, w io.Writer) int {
 		r.tune(a)
 	}
 	log.say("the SSH agent listens on %s; set SSH_AUTH_SOCK to this path for ssh", path)
+	var old *agentSocket
+	var more []*net.UnixListener
+	if isDefault {
+		// Only next to the default socket: an agent with --socket serves
+		// that one socket, such as the agent of a second broker.
+		if old = listenOld(ctx, oldSocket(path), path, self, r.checkDirs, log); old != nil {
+			more = append(more, old.ln)
+		}
+	}
 	if r.ready != nil {
 		r.ready(path)
 	}
-	a.serve(ctx, sock.ln)
+	a.serve(ctx, sock.ln, more...)
 	sock.close()
+	if old != nil {
+		old.close()
+	}
 	log.flush()
 	if code, ok := stoppedBySignal(ctx, log); ok {
 		return code
@@ -280,7 +299,7 @@ func stoppedBySignal(ctx context.Context, log io.Writer) (int, bool) {
 	return fail(log, sig.status(), "stopped by "+sig.name()), true
 }
 
-// parseAgentArgs reads the arguments of nodkey ssh-agent: at most one
+// parseAgentArgs reads the arguments of sealtap ssh-agent: at most one
 // --socket PATH, --grant-token FILE and --config FILE, also with one dash and with "="
 // before the value, as the flag package reads them. It returns "" for an
 // option that is not given.
@@ -323,7 +342,7 @@ func parseAgentArgs(args []string) (socket, tokenFile, configFile string, err er
 	return values["socket"], values["grant-token"], values["config"], nil
 }
 
-// currentUID returns the user ID that runs nodkey.
+// currentUID returns the user ID that runs sealtap.
 func currentUID() (uint32, error) {
 	euid := os.Geteuid()
 	if euid < 0 || uint64(euid) > math.MaxUint32 {
@@ -352,7 +371,7 @@ func (p peer) close() {
 	}
 }
 
-// checkPeer allows only the user that runs nodkey ssh-agent (DESIGN.md
+// checkPeer allows only the user that runs sealtap ssh-agent (DESIGN.md
 // section 15). Every other user is refused, also root: root can read the
 // client's TLS key anyway, and ask the broker with it.
 func checkPeer(p peer, self uint32) error {
@@ -405,11 +424,30 @@ func newSSHAgent(b *Broker, log *agentLog, proc procFS, peer func(*net.UnixConn)
 		stopWait: stopWait}
 }
 
-// serve serves the connections to ln until ctx ends or ln fails. Then it
-// closes ln and every connection, and waits until each has ended. A
-// request to the broker that still runs then ends too: the connection to
-// the broker closes, so the broker cancels the request.
-func (a *sshAgent) serve(ctx context.Context, ln *net.UnixListener) {
+// serve serves the connections to ln, and to each of more in the same way,
+// until ctx ends or ln fails. Then it closes the listeners and every
+// connection, and waits until each has ended. A request to the broker that
+// still runs then ends too: the connection to the broker closes, so the
+// broker cancels the request.
+func (a *sshAgent) serve(ctx context.Context, ln *net.UnixListener, more ...*net.UnixListener) {
+	var others sync.WaitGroup
+	for _, l := range more {
+		others.Go(func() { a.accept(ctx, l) })
+	}
+	a.accept(ctx, ln)
+	for _, l := range more {
+		_ = l.Close()
+	}
+	others.Wait()
+	a.closeAll()
+	a.waitConns()
+}
+
+// accept serves the connections to ln, each in a goroutine of its own,
+// until ctx ends or ln fails or is closed. All listeners share the limit
+// of the connections (track). When it returns, ln is closed or does not
+// work.
+func (a *sshAgent) accept(ctx context.Context, ln *net.UnixListener) {
 	stop := context.AfterFunc(ctx, func() { _ = ln.Close() })
 	defer stop()
 	var backoff time.Duration
@@ -440,8 +478,6 @@ func (a *sshAgent) serve(ctx context.Context, ln *net.UnixListener) {
 			a.serveConn(ctx, c)
 		})
 	}
-	a.closeAll()
-	a.waitConns()
 }
 
 // waitConns waits until every connection has ended, but at most
@@ -798,7 +834,7 @@ func (a *sshAgent) list(ctx context.Context) []byte {
 
 // newSignRequest makes the request for a signature (DESIGN.md sections 6
 // and 10). It keeps at most api.MaxCommands command lines, and makes each
-// claimed field as nodkey run does: a command line or a reason that is too
+// claimed field as sealtap run does: a command line or a reason that is too
 // long becomes "[hidden: too long]". So every request fits in the broker's
 // cap on its size (transport.MaxRequestBody).
 func newSignRequest(key, data []byte, flags uint32, binds [][]byte, commands [][]string, reason string) api.SignRequest {
@@ -971,8 +1007,8 @@ func (s *shortCode) label() string {
 	return " (request " + s.code + ")"
 }
 
-// agentLog writes the lines of nodkey ssh-agent. Each line starts with
-// "nodkey: ", is one line (oneLine), and goes out in one write, under a
+// agentLog writes the lines of sealtap ssh-agent. Each line starts with
+// "sealtap: ", is one line (oneLine), and goes out in one write, under a
 // lock: lines come from many connections.
 type agentLog struct {
 	mu      sync.Mutex
@@ -1062,9 +1098,9 @@ func (l *agentLog) flushLocked(b *lineBudget) {
 	}
 }
 
-// line writes "nodkey: " and text as one line. l.mu must be held.
+// line writes "sealtap: " and text as one line. l.mu must be held.
 func (l *agentLog) line(text string) {
-	_, _ = io.WriteString(l.w, "nodkey: "+oneLine(text)+"\n")
+	_, _ = io.WriteString(l.w, "sealtap: "+oneLine(text)+"\n")
 }
 
 // rotateToken saves raw, the new token of a sign answer, to the token

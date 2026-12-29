@@ -30,11 +30,11 @@ import (
 // what is left (removeStale).
 
 // runLabel is the label of every container and network of this run.
-var runLabel = "nodkey-e2e=" + runID
+var runLabel = "sealtap-e2e=" + runID
 
 // imageTag is the tag of the image of testdata/sshd that this run builds.
 // TestMain removes it after the tests.
-var imageTag = "nodkey-e2e-sshd:" + runID
+var imageTag = "sealtap-e2e-sshd:" + runID
 
 // containerLifetime is how long a container may run: it ends on its own
 // after this time.
@@ -223,7 +223,7 @@ type targets struct {
 // answers.
 func startTargets(t *testing.T, img, files string, names []string) *targets {
 	t.Helper()
-	network := "nodkey-e2e-" + runID
+	network := "sealtap-e2e-" + runID
 	mustDocker(t, dockerLimit, "network", "create", "--label", runLabel, network)
 	t.Cleanup(func() {
 		if _, stderr, err := runDocker(dockerLimit, "network", "rm", network); err != nil {
@@ -231,7 +231,7 @@ func startTargets(t *testing.T, img, files string, names []string) *targets {
 		}
 	})
 	// No --rm: when sshd stops at once, its log stays for the failure.
-	args := append([]string{"create", "--label", runLabel, "--name", "nodkey-e2e-" + runID, "--network", network,
+	args := append([]string{"create", "--label", runLabel, "--name", "sealtap-e2e-" + runID, "--network", network,
 		// sshd runs the part before the login as its own user in a chroot,
 		// and then changes to the remote user. Nothing else in the
 		// container needs a capability: the test passes without
@@ -322,7 +322,7 @@ func (tg *targets) logs(t *testing.T) string {
 // exit code.
 func runAsRoot(t *testing.T, img, bin string, args ...string) (string, int) {
 	t.Helper()
-	name := "nodkey-e2e-root-" + runID
+	name := "sealtap-e2e-root-" + runID
 	create := append([]string{"create", "--rm", "--label", runLabel, "--name", name, "--network", "none",
 		"--user", "0:0", "--entrypoint", "/e2e/" + filepath.Base(bin),
 		// The test starts a child as another user (65534).

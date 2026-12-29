@@ -1,5 +1,5 @@
-// Package release finds the newest release of nodkey on GitHub, and the
-// security releases (DESIGN.md section 15). nodkey version uses it on a
+// Package release finds the newest release of sealtap on GitHub, and the
+// security releases (DESIGN.md section 15). sealtap version uses it on a
 // terminal, and the broker uses it 10 minutes after its start, and then
 // once a day, to send a notice when a newer release is out (check.go).
 //
@@ -31,18 +31,18 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/code6x/nodkey/internal/version"
+	"sealtap.dev/sealtap/internal/version"
 )
 
 const (
 	// defaultBaseURL is the address of GitHub's API. Only tests change it.
 	defaultBaseURL = "https://api.github.com"
-	// listPath is the list of the last releases of nodkey, newest first,
+	// listPath is the list of the last releases of sealtap, newest first,
 	// with drafts and prereleases. GitHub sends at most maxList of them.
-	listPath = "/repos/code6x/nodkey/releases?per_page=20"
+	listPath = "/repos/code6x/sealtap/releases?per_page=20"
 	// pageURL is the start of the address of the page of a release. The
 	// tag follows it.
-	pageURL = "https://github.com/code6x/nodkey/releases/tag/v"
+	pageURL = "https://github.com/code6x/sealtap/releases/tag/v"
 	// apiVersion is the version of GitHub's API that the lookup asks for.
 	apiVersion = "2022-11-28"
 )
@@ -77,27 +77,6 @@ const (
 // 429. Without a login, GitHub allows only a few calls an hour from one
 // address. Try again later.
 var ErrRateLimit = errors.New("GitHub limits the calls from this address for now")
-
-// NewName says that nodkey has a new name from 0.16.0 on, and where to
-// read what to do. It is one fixed text, also in install.sh, the pullgate
-// recipe and the Ansible role (TestNewNameText, at the root of the
-// module). It ends with the link, so no dot follows it.
-const NewName = "From 0.16.0 on, nodkey has the new name sealtap, and nodkey cannot update itself to it. " +
-	"See " + NewNameURL
-
-// NewNameURL is the address of the page about the new name.
-const NewNameURL = "https://sealtap.dev"
-
-// movedReason says what a lookup knows when GitHub answers it with 301.
-// GitHub does so for a repository that has another name or another owner
-// now. The lookup does not read where the redirect goes, so the text says
-// no more than "probably".
-const movedReason = "GitHub answered with HTTP 301, so the repository of nodkey has probably moved"
-
-// ErrMoved is the error of a lookup that GitHub answered with 301. The
-// new name of nodkey is the likely reason. The lookup did not follow the
-// redirect, so it knows nothing about newer releases.
-var ErrMoved = errors.New(movedReason + ". " + NewName)
 
 // Info is what the lookup found.
 type Info struct {
@@ -146,7 +125,7 @@ func addIDs(ids, from []string) []string {
 	return ids
 }
 
-// Client asks GitHub for the releases of nodkey. Make it with New.
+// Client asks GitHub for the releases of sealtap. Make it with New.
 type Client struct {
 	// http and base are fields only so that a test can use a fake GitHub
 	// server. Neither the config nor the environment changes them.
@@ -156,11 +135,11 @@ type Client struct {
 	timeout   time.Duration // the whole lookup
 }
 
-// New returns a Client for this nodkey, whose version is own. It sends
+// New returns a Client for this sealtap, whose version is own. It sends
 // own in its User-Agent, as GitHub asks every client to: so GitHub learns
-// the version of nodkey (THREAT-MODEL.md T34).
+// the version of sealtap (THREAT-MODEL.md T34).
 func New(own version.Release) *Client {
-	return &Client{http: newHTTPClient(), base: defaultBaseURL, userAgent: "nodkey/" + own.String(), timeout: callTimeout}
+	return &Client{http: newHTTPClient(), base: defaultBaseURL, userAgent: "sealtap/" + own.String(), timeout: callTimeout}
 }
 
 // newHTTPClient returns the HTTP client of the lookup.
@@ -201,16 +180,15 @@ func newHTTPClient() *http.Client {
 // of GitHub.
 func PageURL(r version.Release) string { return pageURL + r.String() }
 
-// Lookup asks GitHub for the list of the last 20 releases of nodkey, and
+// Lookup asks GitHub for the list of the last 20 releases of sealtap, and
 // returns the newest release and the security releases in it. Drafts,
 // prereleases and releases without a tag "vX.Y.Z" do not count. It fails
 // on any answer but 200 with a list in the expected form that has a
-// release that counts. 403 and 429 give ErrRateLimit, and 301 gives
-// ErrMoved: Lookup follows no redirect. The error text is fixed, with at
-// most the HTTP status: it never holds text or a header of the answer, or
-// Go's error text, which can name the proxy. So the error may go to a
-// terminal, the journal or a notice as it is. When it returns, no dial of
-// it goes on.
+// release that counts. 403 and 429 give ErrRateLimit. The error text is
+// fixed, with at most the HTTP status: it never holds text or a header of
+// the answer, or Go's error text, which can name the proxy. So the error
+// may go to a terminal or the journal as it is. When it returns, no dial
+// of it goes on.
 func (c *Client) Lookup(ctx context.Context) (Info, error) {
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
@@ -243,11 +221,8 @@ func (c *Client) Lookup(ctx context.Context) (Info, error) {
 	case http.StatusOK:
 	case http.StatusForbidden, http.StatusTooManyRequests:
 		return Info{}, fmt.Errorf("%w (HTTP %d); try again later", ErrRateLimit, resp.StatusCode)
-	case http.StatusMovedPermanently:
-		// The client does not follow it, and no text says where it goes.
-		return Info{}, ErrMoved
 	default:
-		// Also any other redirect, which the client does not follow.
+		// Also a redirect, which the client does not follow.
 		return Info{}, fmt.Errorf("GitHub answered with HTTP %d", resp.StatusCode)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer+1))
@@ -313,7 +288,7 @@ func parseList(data []byte) (Info, error) {
 		return Info{}, errNotValid
 	}
 	if !found {
-		return Info{}, errors.New("GitHub lists no release of nodkey")
+		return Info{}, errors.New("GitHub lists no release of sealtap")
 	}
 	slices.SortFunc(info.Security, func(a, b Security) int { return a.Version.Compare(b.Version) })
 	return info, nil
@@ -469,7 +444,7 @@ func netReason(err error) string {
 }
 
 // SecurityFixes returns the text that names the security releases vs, such
-// as "nodkey 0.3.1 fixes a security problem" or "nodkey 0.3.1 and 0.3.4 fix
+// as "sealtap 0.3.1 fixes a security problem" or "sealtap 0.3.1 and 0.3.4 fix
 // security problems". vs holds release versions, so the text holds only
 // fixed words, digits and dots. vs must not be empty.
 func SecurityFixes(vs []version.Release) string {
@@ -478,8 +453,8 @@ func SecurityFixes(vs []version.Release) string {
 		names[i] = v.String()
 	}
 	if len(names) == 1 {
-		return "nodkey " + names[0] + " fixes a security problem"
+		return "sealtap " + names[0] + " fixes a security problem"
 	}
-	return "nodkey " + strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1] +
+	return "sealtap " + strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1] +
 		" fix security problems"
 }

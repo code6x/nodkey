@@ -5,7 +5,7 @@ import (
 	"fmt"
 )
 
-// The answers that nodkey reads from bws and bw. DESIGN.md section 16
+// The answers that sealtap reads from bws and bw. DESIGN.md section 16
 // lists the fields.
 
 // Limits of the keys that a store keeps in memory.
@@ -18,7 +18,7 @@ const (
 	maxSessionLen = 1024
 	// maxStatusLen is the longest status in the answer of bw status.
 	maxStatusLen = 64
-	// maxIDLen is the longest "id" in an answer that nodkey compares with
+	// maxIDLen is the longest "id" in an answer that sealtap compares with
 	// the asked ID. A UUID has 36 characters.
 	maxIDLen = 64
 )
@@ -170,7 +170,7 @@ func readDate(r *jsonReader, set *bool) error {
 }
 
 // keepValue returns b as a Value when err is nil and b is a value that
-// nodkey can hand out, and clears b otherwise. An empty value is
+// sealtap can hand out, and clears b otherwise. An empty value is
 // ErrNoValue. A value with a NUL byte is ErrBadValue: a command's
 // environment cannot hold it, because execve ends each variable at a NUL.
 func keepValue(b []byte, err error) (Value, error) {

@@ -43,7 +43,7 @@ var runIDPattern = regexp.MustCompile(`^([0-9]{10})-[0-9a-f]{8}$`)
 
 // The prefix of the names of the Docker objects, the private directories
 // and the lock files of the runs, before the run ID.
-const runPrefix = "nodkey-e2e-"
+const runPrefix = "sealtap-e2e-"
 
 // How long until the objects of an ended run count as left behind.
 const (
@@ -178,10 +178,10 @@ func removeStale(t *testing.T) {
 		list []string // a docker command that prints "ID RUNID" lines
 		rm   []string // the docker command that removes one of them
 	}{
-		{"container", []string{"ps", "--all", "--filter", "label=nodkey-e2e", "--format", `{{.ID}} {{.Label "nodkey-e2e"}}`}, nil},
-		{"network", []string{"network", "ls", "--filter", "label=nodkey-e2e", "--format", `{{.ID}} {{.Label "nodkey-e2e"}}`},
+		{"container", []string{"ps", "--all", "--filter", "label=sealtap-e2e", "--format", `{{.ID}} {{.Label "sealtap-e2e"}}`}, nil},
+		{"network", []string{"network", "ls", "--filter", "label=sealtap-e2e", "--format", `{{.ID}} {{.Label "sealtap-e2e"}}`},
 			[]string{"network", "rm"}},
-		{"image", []string{"image", "ls", "nodkey-e2e-sshd", "--format", `nodkey-e2e-sshd:{{.Tag}} {{.Tag}}`},
+		{"image", []string{"image", "ls", "sealtap-e2e-sshd", "--format", `sealtap-e2e-sshd:{{.Tag}} {{.Tag}}`},
 			[]string{"image", "rm"}},
 	} {
 		stdout, stderr, err := runDocker(dockerLimit, kind.list...)
@@ -239,28 +239,26 @@ func removeStale(t *testing.T) {
 // run holds the private directory of this run, made once.
 var run struct {
 	once   sync.Once
-	dir    string // the private directory, base/nodkey-e2e-<runID>
-	nodkey string // the nodkey binary of the clients in it
-	broker string // the nodkey binary of the broker in it
-	// The versions of the two binaries, from nodkey version: X.Y.Z or dev.
-	clientVersion, brokerVersion string
-	// first is the broker of the first case, with its version, when
-	// NODKEY_E2E_FIRST_BROKER_BIN is set; else both are "".
-	first, firstVersion string
-	err                 string
+	dir    string  // the private directory, base/sealtap-e2e-<runID>
+	client program // the program of the clients in it
+	broker program // the program of the broker in it
+	// first is the broker of the first case when
+	// SEALTAP_E2E_FIRST_BROKER_BIN is set; else its path is "".
+	first program
+	err   string
 }
 
-// runDirectory returns the private directory of this run, and the nodkey
-// binary in it. It holds every file of the test, also the throwaway keys,
-// and TestMain removes it at the end.
+// runDirectory returns the private directory of this run, and sets the
+// programs in it (run). It holds every file of the test, also the
+// throwaway keys, and TestMain removes it at the end.
 //
-// Every directory on the way to it passes the file checks of nodkey
+// Every directory on the way to it passes the file checks of sealtap
 // (DESIGN.md section 14): the system temporary directory fails them, so it
-// is in one of bases, as in the tests of nodkey broker. nodkey keygen
+// is in one of bases, as in the tests of sealtap broker. sealtap keygen
 // checks the directories on the way and its new file as the broker checks
 // a key file, so a key that it makes there is the probe. A program there
 // must run too: the fake store.
-func runDirectory(t *testing.T) (dir, nodkey, broker string) {
+func runDirectory(t *testing.T) string {
 	t.Helper()
 	run.once.Do(func() {
 		var tried []string
@@ -270,57 +268,48 @@ func runDirectory(t *testing.T) (dir, nodkey, broker string) {
 				tried = append(tried, fmt.Sprintf("%s: %v", base, err))
 				continue
 			}
-			bin, broker := filepath.Join(d, "nodkey"), filepath.Join(d, "nodkey-broker")
-			err := placeNodkey(bin, clientBinVar)
+			client, err := placeProgram(d, "", clientBinVar)
+			var broker, first program
 			if err == nil {
-				err = placeNodkey(broker, brokerBinVar)
-			}
-			if err == nil {
-				run.clientVersion, err = binVersion(bin)
-			}
-			if err == nil {
-				run.brokerVersion, err = binVersion(broker)
+				broker, err = placeProgram(d, "-broker", brokerBinVar)
 			}
 			if err == nil && os.Getenv(firstBrokerVar) != "" {
-				run.first = filepath.Join(d, "nodkey-broker-first")
-				if err = placeNodkey(run.first, firstBrokerVar); err == nil {
-					run.firstVersion, err = binVersion(run.first)
-				}
+				first, err = placeProgram(d, "-broker-first", firstBrokerVar)
 			}
 			if err != nil {
 				_ = os.RemoveAll(d)
 				run.err = err.Error()
 				return
 			}
-			if err := probeDir(d, bin); err != nil {
+			if err := probeDir(d, client); err != nil {
 				_ = os.RemoveAll(d)
 				tried = append(tried, fmt.Sprintf("%s: %v", base, err))
 				continue
 			}
-			run.dir, run.nodkey, run.broker = d, bin, broker
+			run.dir, run.client, run.broker, run.first = d, client, broker, first
 			return
 		}
-		run.err = fmt.Sprintf("no directory passes the file checks of nodkey: tried %q", tried)
+		run.err = fmt.Sprintf("no directory passes the file checks of sealtap: tried %q", tried)
 	})
 	if run.err != "" {
 		t.Fatal(run.err)
 	}
-	return run.dir, run.nodkey, run.broker
+	return run.dir
 }
 
 // probeDir reports whether dir passes the checks of a key file, and
 // whether a program there can run.
-func probeDir(dir, bin string) error {
+func probeDir(dir string, client program) error {
 	if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // G302: a directory, private to its owner.
 		return err
 	}
 	probe := filepath.Join(dir, "probe.key")
-	keygen := exec.CommandContext(context.Background(), bin, "keygen", "--out", probe) //nolint:gosec // G204: the nodkey binary of the test.
+	keygen := exec.CommandContext(context.Background(), client.path, "keygen", "--out", probe) //nolint:gosec // G204: the program of the test.
 	keygen.Env = append([]string{"PATH=" + clientPath}, quickExit()...)
 	out, err := keygen.CombinedOutput()
 	_ = os.Remove(probe)
 	if err != nil {
-		return fmt.Errorf("nodkey keygen: %w: %s", err, strings.TrimSpace(string(out)))
+		return fmt.Errorf("%s keygen: %w: %s", client.name(), err, strings.TrimSpace(string(out)))
 	}
 	script := filepath.Join(dir, "probe.sh")
 	if err := os.WriteFile(script, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil { //nolint:gosec // G306: a program of the test.
@@ -337,8 +326,7 @@ func probeDir(dir, bin string) error {
 // directory of this run, for one test, and removes it when the test ends.
 func subdirectory(t *testing.T, name string) string {
 	t.Helper()
-	parent, _, _ := runDirectory(t)
-	dir, err := os.MkdirTemp(parent, name)
+	dir, err := os.MkdirTemp(runDirectory(t), name)
 	if err != nil {
 		t.Fatal(err)
 	}

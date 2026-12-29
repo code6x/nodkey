@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/code6x/nodkey/internal/client"
+	"sealtap.dev/sealtap/internal/client"
 )
 
 // canaryValue returns a made-up token, made at run time.
@@ -98,7 +98,7 @@ tls_key = "`+dir+`/client.key"
 	}
 }
 
-// TestNoSecretCalls checks the code of nodkey doctor: it does not import
+// TestNoSecretCalls checks the code of sealtap doctor: it does not import
 // the parts that talk to Telegram, run a store or load a key, and it
 // names no call that decrypts a credential or polls Telegram.
 func TestNoSecretCalls(t *testing.T) {
@@ -106,14 +106,14 @@ func TestNoSecretCalls(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	files = append(files, filepath.Join("..", "..", "cmd", "nodkey", "doctor.go"))
+	files = append(files, filepath.Join("..", "..", "cmd", "sealtap", "doctor.go"))
 	n := 0
 	for _, f := range files {
 		if strings.HasSuffix(f, "_test.go") {
 			continue
 		}
 		n++
-		src, err := os.ReadFile(f) //nolint:gosec // G304: the test reads the Go files of nodkey doctor.
+		src, err := os.ReadFile(f) //nolint:gosec // G304: the test reads the Go files of sealtap doctor.
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -137,6 +137,6 @@ func TestNoSecretCalls(t *testing.T) {
 		}
 	}
 	if n < 4 {
-		t.Errorf("checked %d files, want the files of nodkey doctor", n)
+		t.Errorf("checked %d files, want the files of sealtap doctor", n)
 	}
 }

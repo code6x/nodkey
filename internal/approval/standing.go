@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // maxStandingWindows is the most windows of a standing grant.

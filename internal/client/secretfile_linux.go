@@ -10,7 +10,7 @@ import (
 	"syscall"
 	"unsafe"
 
-	"github.com/code6x/nodkey/internal/api"
+	"sealtap.dev/sealtap/internal/api"
 )
 
 // Linux numbers that the syscall package of Go does not have.
@@ -121,7 +121,7 @@ func (m *memFile) close() { _ = m.f.Close() }
 // memfdCreate makes the file in memory. The file is never executable where
 // the kernel knows that flag; an older kernel answers EINVAL.
 func memfdCreate() (uintptr, error) {
-	name := [...]byte{'n', 'o', 'd', 'k', 'e', 'y', 0}                                 // /proc shows it: never the name of a secret
+	name := [...]byte{'s', 'e', 'a', 'l', 't', 'a', 'p', 0}                            // /proc shows it: never the name of a secret
 	fd, _, errno := syscall.Syscall(sysMemfdCreate, uintptr(unsafe.Pointer(&name[0])), //nolint:gosec // G103: the C string of memfd_create(2).
 		mfdCloexec|mfdAllowSealing|mfdNoexecSeal, 0)
 	if errno == syscall.EINVAL {

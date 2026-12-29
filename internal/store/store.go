@@ -5,7 +5,7 @@
 // (command). See DESIGN.md sections 5, 11 and 16, and THREAT-MODEL.md
 // T18 and T29.
 //
-// nodkey does not link the Bitwarden SDK. A bws, bw, sops or command store
+// sealtap does not link the Bitwarden SDK. A bws, bw, sops or command store
 // runs the store's own program instead (a 1password store calls the 1Password SDK
 // in the process, see opStore; an infisical store calls Infisical's API,
 // see infStore):
@@ -35,7 +35,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // Store gets secret values from one [store.*] section of the broker
@@ -141,7 +141,7 @@ func realDeps() deps {
 // absolute paths. The config package already makes them absolute, but New
 // does not rely on it: bw reads the password file from its home directory,
 // and a relative path would name another file there than the one that
-// nodkey checked.
+// sealtap checked.
 //
 // New checks the home directory, and makes it if it is missing (see
 // prepareHome). For bws, it reads the token file with

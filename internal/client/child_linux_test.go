@@ -12,7 +12,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/code6x/nodkey/internal/audit"
+	"sealtap.dev/sealtap/internal/audit"
 )
 
 // dumpable returns the dumpable flag of the process (prctl
@@ -36,7 +36,7 @@ func memFDs(pid string) int {
 	n := 0
 	links, _ := filepath.Glob("/proc/" + pid + "/fd/*")
 	for _, l := range links {
-		if to, err := os.Readlink(l); err == nil && strings.HasPrefix(to, "/memfd:nodkey") {
+		if to, err := os.Readlink(l); err == nil && strings.HasPrefix(to, "/memfd:sealtap") {
 			n++
 		}
 	}
@@ -45,7 +45,7 @@ func memFDs(pid string) int {
 
 // TestRunKeepsSIGPIPE: the command starts with the default handling of
 // SIGPIPE: not ignored, not blocked. An ignored signal stays ignored
-// after execve, so nodkey run must never ignore it. cat shows the
+// after execve, so sealtap run must never ignore it. cat shows the
 // signals of its own process (/proc/self/status); a Go program would
 // install its own handler first.
 func TestRunKeepsSIGPIPE(t *testing.T) {
@@ -72,15 +72,15 @@ func TestRunKeepsSIGPIPE(t *testing.T) {
 }
 
 // TestRunInheritedSIGPIPE: the shell of the agent ignores SIGPIPE
-// (trap ” PIPE) before it starts nodkey run. The command still starts
+// (trap ” PIPE) before it starts sealtap run. The command still starts
 // with the default handling of SIGPIPE: Go installs its own handler in
-// nodkey, which execve resets, and nodkey never ignores SIGPIPE. (From
+// sealtap, which execve resets, and sealtap never ignores SIGPIPE. (From
 // the security review of issue #12.)
 func TestRunInheritedSIGPIPE(t *testing.T) {
 	t.Parallel()
 	cat, sh := needProgram(t, "cat"), needProgram(t, "sh")
 	pipe := uint64(1) << (uint(syscall.SIGPIPE) - 1)
-	// The trap works: without nodkey, cat starts with SIGPIPE ignored.
+	// The trap works: without sealtap, cat starts with SIGPIPE ignored.
 	plain := exec.CommandContext(t.Context(), sh, "-c", `trap '' PIPE; exec "$0" "$@"`, cat, "/proc/self/status") //nolint:gosec // G204: cat through sh, as the shell of an agent would start it.
 	if stdout, _, code := runChild(t, plain); code != 0 {
 		t.Fatalf("sh: exit code %d", code)
@@ -114,7 +114,7 @@ func statusMask(status, field string) (uint64, bool) {
 	return 0, false
 }
 
-// TestRunNotDumpable: nodkey run marks itself as not dumpable before it
+// TestRunNotDumpable: sealtap run marks itself as not dumpable before it
 // asks for the values (prctl PR_SET_DUMPABLE 0). While the request waits,
 // another process of the same user cannot read its /proc files. Right
 // before execve it is still not dumpable (checkedExec makes it exit with
@@ -132,12 +132,12 @@ func TestRunNotDumpable(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := tb.waitAsked(t, 1)[0].Prompt.RequestID
-	// nodkey waits for the person now. Only root may read the /proc files
+	// sealtap waits for the person now. Only root may read the /proc files
 	// of a process that is not dumpable.
 	if os.Getuid() != 0 {
 		environ := "/proc/" + strconv.Itoa(cmd.Process.Pid) + "/environ"
 		if _, err := os.ReadFile(environ); !errors.Is(err, fs.ErrPermission) { //nolint:gosec // G304: the file of the child process.
-			t.Errorf("reading %s while nodkey waits: %v; want permission denied", environ, err)
+			t.Errorf("reading %s while sealtap waits: %v; want permission denied", environ, err)
 		}
 	}
 	if err := tb.approver.Tap(id, audit.AnswerApproveOnce); err != nil {

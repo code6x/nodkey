@@ -16,7 +16,7 @@ import (
 	"golang.org/x/crypto/ssh/agent"
 )
 
-// testAgentRunner returns a runner of nodkey ssh-agent whose broker is b.
+// testAgentRunner returns a runner of sealtap ssh-agent whose broker is b.
 // It reads no config file, and its environment has only xdg as
 // XDG_RUNTIME_DIR.
 func testAgentRunner(b *Broker, xdg string) agentRunner {
@@ -49,7 +49,7 @@ func TestSSHAgentUsage(t *testing.T) {
 		name string
 		args []string
 		xdg  string
-		want string // the last line, without "nodkey: " and " (exit 64)"; "" for help
+		want string // the last line, without "sealtap: " and " (exit 64)"; "" for help
 	}{
 		{"-h", []string{"-h"}, "", ""},
 		{"--help", []string{"--help"}, "", ""},
@@ -79,7 +79,7 @@ func TestSSHAgentUsage(t *testing.T) {
 				return
 			}
 			if last := lastLine(out); code != exitUsage || last != strings.TrimSuffix(out, "\n") ||
-				!strings.HasPrefix(last, "nodkey ssh-agent: "+tt.want) || !strings.HasSuffix(last, `; see "nodkey ssh-agent --help" (exit 64)`) {
+				!strings.HasPrefix(last, "sealtap ssh-agent: "+tt.want) || !strings.HasSuffix(last, `; see "sealtap ssh-agent --help" (exit 64)`) {
 				t.Errorf("exit code %d, stderr %q; want 64 and %q", code, out, tt.want)
 			}
 		})
@@ -87,22 +87,22 @@ func TestSSHAgentUsage(t *testing.T) {
 }
 
 // TestSSHAgentStartFails: the agent exits with 69 when the client config
-// or the TLS key cannot be read, as nodkey run does, and with 1 when it
+// or the TLS key cannot be read, as sealtap run does, and with 1 when it
 // cannot make its socket.
 func TestSSHAgentStartFails(t *testing.T) {
 	t.Parallel()
-	path := filepath.Join(shortTempDir(t), "nodkey", socketName)
+	path := filepath.Join(shortTempDir(t), "sealtap", socketName)
 	r := testAgentRunner(nil, "")
 	r.configPath = func() (string, error) { return "", errors.New("the home directory is not known") }
 	var stderr syncBuffer
 	if code := r.run(t.Context(), []string{"--socket", path}, &stderr); code != exitUnavailable ||
-		stderr.String() != "nodkey: the home directory is not known (exit 69)\n" {
+		stderr.String() != "sealtap: the home directory is not known (exit 69)\n" {
 		t.Errorf("without a config path: exit code %d, stderr %q", code, stderr.String())
 	}
 	r = testAgentRunner(nil, "")
 	stderr = syncBuffer{}
 	if code := r.run(t.Context(), []string{"--socket", path}, &stderr); code != exitUnavailable ||
-		stderr.String() != "nodkey: this test must not connect to a broker (exit 69)\n" {
+		stderr.String() != "sealtap: this test must not connect to a broker (exit 69)\n" {
 		t.Errorf("a config that cannot be read: exit code %d, stderr %q", code, stderr.String())
 	}
 	fb := newFakeSSHBroker(t, nil, nil)
@@ -124,7 +124,7 @@ func TestSSHAgentStartFails(t *testing.T) {
 	}
 }
 
-// TestSSHAgentRun runs nodkey ssh-agent as SSHAgent does, on the default
+// TestSSHAgentRun runs sealtap ssh-agent as SSHAgent does, on the default
 // socket: it says where it listens, serves ssh, and on SIGTERM removes the
 // socket and prints its last line with the status that a shell shows.
 func TestSSHAgentRun(t *testing.T) {
@@ -132,7 +132,7 @@ func TestSSHAgentRun(t *testing.T) {
 	host, _ := newSSHKey(t)
 	sb := newSSHBroker(t, map[string]ssh.PublicKey{"web-1": host.PublicKey()})
 	xdg := shortTempDir(t)
-	path := filepath.Join(xdg, "nodkey", socketName)
+	path := filepath.Join(xdg, "sealtap", socketName)
 	r := testAgentRunner(sb.client(t), xdg)
 	ready := make(chan string, 1)
 	r.ready = func(p string) { ready <- p }
@@ -167,8 +167,10 @@ func TestSSHAgentRun(t *testing.T) {
 		t.Fatal("the agent did not stop")
 	}
 	want := []string{
-		"nodkey: the SSH agent listens on " + path + "; set SSH_AUTH_SOCK to this path for ssh",
-		"nodkey: stopped by SIGTERM (exit 143)",
+		"sealtap: the SSH agent listens on " + path + "; set SSH_AUTH_SOCK to this path for ssh",
+		"sealtap: the SSH agent also listens on " + filepath.Join(xdg, "nodkey", socketName) +
+			", the socket of nodkey, the old name of sealtap",
+		"sealtap: stopped by SIGTERM (exit 143)",
 	}
 	if got := linesOf(stderr.String()); !slices.Equal(got, want) {
 		t.Errorf("stderr %q, want %q", got, want)
@@ -183,7 +185,7 @@ func TestSSHAgentRun(t *testing.T) {
 	ctx2, cancel2 := context.WithCancel(context.Background())
 	cancel2()
 	stderr = syncBuffer{}
-	if code := r.run(ctx2, nil, &stderr); code != exitOK || lastLine(stderr.String()) != "nodkey: stopped (exit 0)" {
+	if code := r.run(ctx2, nil, &stderr); code != exitOK || lastLine(stderr.String()) != "sealtap: stopped (exit 0)" {
 		t.Errorf("a context that ended: exit code %d, stderr %q", code, stderr.String())
 	}
 }

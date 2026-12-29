@@ -397,7 +397,7 @@ func TestBrokenLogCannotBeMarked(t *testing.T) {
 	l.syncDir = func(string) error { return errIO }
 	ff.set(errDiskFull, 0, nil)
 	_, err := l.Append(GrantEnded{Subject: preapproveSubject(), Cause: EndRevoked})
-	if !errors.Is(err, ErrBroken) || !errors.Is(err, errDiskFull) || !strings.Contains(err.Error(), "nodkey revoke --all") {
+	if !errors.Is(err, ErrBroken) || !errors.Is(err, errDiskFull) || !strings.Contains(err.Error(), "sealtap revoke --all") {
 		t.Errorf("Append: %v; want ErrBroken, the cause and what to do", err)
 	}
 }

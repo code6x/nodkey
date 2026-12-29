@@ -1,5 +1,5 @@
 #!/bin/sh
-# The entrypoint of the SSH targets of the end-to-end test of nodkey.
+# The entrypoint of the SSH targets of the end-to-end test of sealtap.
 #
 # Before the container starts, the test copies these files to /e2e:
 #   authorized_keys  the public half of the broker's SSH key

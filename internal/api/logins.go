@@ -12,7 +12,7 @@ import (
 // The paths of website logins (DESIGN.md section 21). Each takes POST only.
 const (
 	// PathLoginList lists the logins that match a page (ListLoginsRequest,
-	// ListLoginsAnswer). There is no tap. nodkey asks it for the browser
+	// ListLoginsAnswer). There is no tap. sealtap asks it for the browser
 	// plugin of #104.
 	PathLoginList = "/v1/logins/list"
 	// PathLogin asks for the username and the password of one login

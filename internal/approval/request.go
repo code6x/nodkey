@@ -7,8 +7,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/code6x/nodkey/internal/audit"
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/audit"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // Request is one request, after the broker's own checks (DESIGN.md
@@ -41,7 +41,7 @@ type Request struct {
 	// once.
 	Hosts []string
 	// For is how long the grants of a KindSSHGrant request should last
-	// (nodkey ssh-grant --for). The core uses whole minutes.
+	// (sealtap ssh-grant --for). The core uses whole minutes.
 	For time.Duration
 
 	// Uses, NotBefore and NotAfter are the number of uses and the span

@@ -16,7 +16,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // noCheck is a file check that passes. Tests use it instead of the real

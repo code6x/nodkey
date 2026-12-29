@@ -7,12 +7,12 @@ import (
 	"slices"
 	"time"
 
-	"github.com/code6x/nodkey/internal/store"
+	"sealtap.dev/sealtap/internal/store"
 )
 
 // The login of a one-use login pre-approval (DESIGN.md section 21.3).
 //
-// When the person approves "nodkey preapprove --login", the broker
+// When the person approves "sealtap preapprove --login", the broker
 // fetches the item once, checks it, and keeps it in memory with the grant
 // of the pre-approval. The login that uses the pre-approval is answered
 // from memory, with no run of bw: on a slow host, bw cannot sync and get

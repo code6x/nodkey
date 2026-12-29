@@ -5,7 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // The steps of a project secret (DESIGN.md section 16).
@@ -19,7 +19,7 @@ const (
 // secret was renamed or moved between the two runs.
 var ErrOtherSecret = errors.New("the secret's key or project changed since it was listed")
 
-// ProjectSecret is what nodkey reads from one secret of a list: its ID in
+// ProjectSecret is what sealtap reads from one secret of a list: its ID in
 // lower case, its key, and its project's ID in lower case. Never a value.
 // Key is "" when the key in Bitwarden breaks the name rule: such a key is
 // never kept, only its SHA-256 in keySum, so that FetchListed can check
@@ -102,7 +102,7 @@ func (s *bwsStore) bws(ctx context.Context, step string, args ...string) ([]byte
 	return s.run.run(ctx, step, args, env)
 }
 
-// listedFields are the fields that nodkey reads from one secret.
+// listedFields are the fields that sealtap reads from one secret.
 type listedFields struct {
 	id, project       string
 	key               string

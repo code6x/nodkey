@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/code6x/nodkey/internal/release"
-	"github.com/code6x/nodkey/internal/version"
+	"sealtap.dev/sealtap/internal/release"
+	"sealtap.dev/sealtap/internal/version"
 )
 
 type fakeProber struct {
@@ -48,11 +48,11 @@ func goodClient(t *testing.T) ClientEnv {
 		Lookup: func(context.Context, version.Release) (release.Info, error) {
 			return release.Info{Newest: rel(t, "0.3.0")}, nil
 		},
-		ConfigPath: "/home/agent/.config/nodkey/client.toml",
+		ConfigPath: "/home/agent/.config/sealtap/client.toml",
 		Load:       func(string) (Prober, error) { return fakeProber{keys: 2}, nil },
 		SSHVersion: func() (string, error) { return "OpenSSH_9.6p1 Ubuntu-3ubuntu13, OpenSSL 3.0.13", nil },
 		Getenv: func(k string) string {
-			return map[string]string{"SSH_AUTH_SOCK": "/run/user/1000/nodkey/agent.sock", "XDG_RUNTIME_DIR": "/run/user/1000"}[k]
+			return map[string]string{"SSH_AUTH_SOCK": "/run/user/1000/sealtap/agent.sock", "XDG_RUNTIME_DIR": "/run/user/1000"}[k]
 		},
 		Lstat: func(string) (fs.FileInfo, error) { return fakeInfo{mode: fs.ModeSocket}, nil },
 	}
@@ -75,7 +75,7 @@ func TestClientAllPass(t *testing.T) {
 	if !r.OK() {
 		t.Fatalf("not OK: %+v", r.Checks)
 	}
-	if d := result(t, r, "ssh agent").Detail; d != "the socket of nodkey ssh-agent" {
+	if d := result(t, r, "ssh agent").Detail; d != "the socket of sealtap ssh-agent" {
 		t.Errorf("ssh agent detail %q", d)
 	}
 }
@@ -95,28 +95,9 @@ func TestClientNewerRelease(t *testing.T) {
 		return release.Info{Newest: rel(t, "0.4.0")}, nil
 	}
 	res := result(t, Run(ClientChecks(t.Context(), env)), "version")
-	if res.Status != OK || !strings.Contains(res.Detail, "nodkey 0.4.0") ||
-		!strings.Contains(res.Detail, "run nodkey update as root (docs/setup.md section 2)") {
+	if res.Status != OK || !strings.Contains(res.Detail, "sealtap 0.4.0") ||
+		!strings.Contains(res.Detail, "run sealtap update as root (docs/setup.md section 2)") {
 		t.Errorf("version %+v", res)
-	}
-}
-
-// TestClientMoved: when GitHub says that the repository has moved, the
-// version is a FAIL, never "the newest release", and the fix is the page
-// about the new name, not the connection. Any other failed lookup has the
-// fix about the connection.
-func TestClientMoved(t *testing.T) {
-	const page = "read https://sealtap.dev, or run nodkey doctor --offline"
-	for err, fix := range map[error]string{
-		release.ErrMoved: page,
-		errors.New("GitHub answered with HTTP 302"): "check the connection to github.com, or run nodkey doctor --offline",
-	} {
-		env := goodClient(t)
-		env.Lookup = func(context.Context, version.Release) (release.Info, error) { return release.Info{}, err }
-		res := result(t, Run(ClientChecks(t.Context(), env)), "version")
-		if res.Status != Fail || res.What != "cannot check for a newer release: "+err.Error() || res.Fix != fix || res.Detail != "" {
-			t.Errorf("%v: %+v, want FAIL with the fix %q", err, res, fix)
-		}
 	}
 }
 
@@ -178,9 +159,9 @@ func TestClientFails(t *testing.T) {
 		}, "cannot connect", []string{"broker version"}},
 		{"versions differ", "broker version", func(e *ClientEnv) {
 			e.Load = func(string) (Prober, error) {
-				return fakeProber{warnings: []string{"warning: the broker runs nodkey 0.2.0, which is older"}}, nil
+				return fakeProber{warnings: []string{"warning: the broker runs sealtap 0.2.0, which is older"}}, nil
 			}
-		}, "the broker runs nodkey 0.2.0", nil},
+		}, "the broker runs sealtap 0.2.0", nil},
 		{"no ssh", "ssh", func(e *ClientEnv) {
 			e.SSHVersion = func() (string, error) { return "", os.ErrNotExist }
 		}, "cannot run ssh", nil},
@@ -210,9 +191,9 @@ func TestClientFails(t *testing.T) {
 				t.Fatalf("check %q: %+v, want FAIL with %q", tt.check, res, tt.what)
 			}
 			checkProblem(t, &Problem{What: res.What, Why: res.Why, Fix: res.Fix, Docs: res.Docs})
-			// A fix that updates nodkey says "as root", never sudo, and
+			// A fix that updates sealtap says "as root", never sudo, and
 			// points to how to get a root shell (AGENTS.md).
-			if strings.Contains(res.Fix, "nodkey update") &&
+			if strings.Contains(res.Fix, "sealtap update") &&
 				(!strings.Contains(res.Fix, "as root") || !strings.Contains(res.Fix, "docs/setup.md section 2") || strings.Contains(res.Fix, "sudo")) {
 				t.Errorf("check %q: fix %q, want as root and docs/setup.md section 2, without sudo", tt.check, res.Fix)
 			}
@@ -230,6 +211,78 @@ func TestClientFails(t *testing.T) {
 				t.Error("OK() with a FAIL")
 			}
 		})
+	}
+}
+
+// TestClientOldSocket: the default socket of the old name, nodkey, is OK,
+// and the detail names the new path.
+func TestClientOldSocket(t *testing.T) {
+	env := goodClient(t)
+	env.Getenv = func(k string) string {
+		return map[string]string{"SSH_AUTH_SOCK": "/run/user/1000/nodkey/agent.sock", "XDG_RUNTIME_DIR": "/run/user/1000"}[k]
+	}
+	res := result(t, Run(ClientChecks(t.Context(), env)), "ssh agent")
+	if res.Status != OK || !strings.HasPrefix(res.Detail, "the socket of nodkey, the old name of sealtap") ||
+		!strings.Contains(res.Detail, `set SSH_AUTH_SOCK to "/run/user/1000/sealtap/agent.sock"`) {
+		t.Errorf("ssh agent %+v", res)
+	}
+	// It must be a socket, as any other.
+	env.Lstat = func(string) (fs.FileInfo, error) { return nil, fs.ErrNotExist }
+	if res := result(t, Run(ClientChecks(t.Context(), env)), "ssh agent"); res.Status != Fail {
+		t.Errorf("no socket there: %+v", res)
+	}
+}
+
+// TestClientConfigNote: the config check shows the note about a config
+// that no command uses, when the config loads and when it does not.
+func TestClientConfigNote(t *testing.T) {
+	env := goodClient(t)
+	env.ConfigNote = "warning: two client configs"
+	res := result(t, Run(ClientChecks(t.Context(), env)), "config")
+	if res.Status != OK || res.Detail != env.ConfigPath+"; "+env.ConfigNote {
+		t.Errorf("config %+v", res)
+	}
+	env.Load = func(string) (Prober, error) { return nil, fs.ErrNotExist }
+	res = result(t, Run(ClientChecks(t.Context(), env)), "config")
+	if res.Status != Fail || !strings.HasSuffix(res.What, "; "+env.ConfigNote) {
+		t.Errorf("a config that does not load: %+v", res)
+	}
+}
+
+// TestClientUnusedConfig: the config check names a config in the old
+// folder that sealtap does not use, and that a nodkey which still runs on
+// this machine uses it. It gives the advice to remove it only when the
+// config in the new folder loads: until then, the old one may be the only
+// good one.
+func TestClientUnusedConfig(t *testing.T) {
+	const old = "/home/agent/.config/nodkey/client.toml"
+	const what = `; sealtap does not use "` + old + `", the config in the old folder, but a nodkey that still runs on this machine does`
+	env := goodClient(t)
+	env.UnusedConfig = old
+	res := result(t, Run(ClientChecks(t.Context(), env)), "config")
+	if res.Status != OK || res.Detail != env.ConfigPath+what+"; when none runs here any more, remove it, or move what you need out of it" {
+		t.Errorf("config %+v", res)
+	}
+	for _, err := range []error{fs.ErrNotExist, errors.New("config x: broker_pin: is missing")} {
+		env.Load = func(string) (Prober, error) { return nil, err }
+		res = result(t, Run(ClientChecks(t.Context(), env)), "config")
+		if res.Status != Fail || !strings.HasSuffix(res.What, what) || strings.Contains(res.What+res.Fix, "remove") {
+			t.Errorf("a config that does not load: %+v", res)
+		}
+	}
+}
+
+// TestClientVersionFixKnowsNodkey: a side that runs nodkey has no sealtap
+// update, so the fix for two versions says what to do there too.
+func TestClientVersionFixKnowsNodkey(t *testing.T) {
+	env := goodClient(t)
+	env.Load = func(string) (Prober, error) {
+		return fakeProber{warnings: []string{"warning: the broker runs nodkey 0.15.0, which is older"}}, nil
+	}
+	res := result(t, Run(ClientChecks(t.Context(), env)), "broker version")
+	if res.Status != Fail || !strings.Contains(res.Fix, "a side that runs nodkey, the old name of sealtap, has no sealtap update") ||
+		!strings.Contains(res.Fix, `docs/setup.md section 13, "From nodkey to sealtap"`) {
+		t.Errorf("broker version %+v", res)
 	}
 }
 

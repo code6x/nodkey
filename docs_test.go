@@ -1,4 +1,4 @@
-package nodkey
+package sealtap
 
 import (
 	"os"

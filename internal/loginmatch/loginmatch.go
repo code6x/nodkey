@@ -43,7 +43,7 @@ const (
 // The errors of ParsePage. They never hold the URL: it is text the client chose.
 var (
 	ErrPageURL  = errors.New("the page URL is not a valid absolute URL; give the full URL of the login page, for example https://example.com/sign-in")
-	ErrHTTPS    = errors.New("the page URL is not https; nodkey hands out logins only for https pages (DESIGN.md section 21)")
+	ErrHTTPS    = errors.New("the page URL is not https; sealtap hands out logins only for https pages (DESIGN.md section 21)")
 	ErrHost     = errors.New("the page URL has no valid host name; give the host as plain ASCII (punycode for other letters), with no user name, password or trailing dot")
 	ErrTooLong  = errors.New("the page URL is longer than 2048 bytes; give the URL of the login page only")
 	ErrNoSuffix = errors.New("the host of the page URL is a public suffix; give the URL of the site itself")

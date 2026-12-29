@@ -8,14 +8,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/code6x/nodkey/internal/approval"
-	"github.com/code6x/nodkey/internal/audit"
+	"sealtap.dev/sealtap/internal/approval"
+	"sealtap.dev/sealtap/internal/audit"
 )
 
 // designPreapprove is the example of a scheduled grant in DESIGN.md
 // section 8, as the person sees it. It is the message of
 //
-//	nodkey preapprove --secret backup-token --from 2026-10-28T03:00 \
+//	sealtap preapprove --secret backup-token --from 2026-10-28T03:00 \
 //	                  --until 2026-10-28T04:00 --uses 1 --reason "job nightly-backup"
 const designPreapprove = `🗓 Pre-approval · request m4k2
 ✅ machine: laptop
@@ -46,7 +46,7 @@ func preapprovePrompt() approval.Prompt {
 	}
 }
 
-// TestPreapproveMessageAsInDesign: the message of nodkey preapprove is
+// TestPreapproveMessageAsInDesign: the message of sealtap preapprove is
 // exactly the example of DESIGN.md, which still shows it. It has only
 // "Approve" and "Deny".
 func TestPreapproveMessageAsInDesign(t *testing.T) {
@@ -157,7 +157,7 @@ func TestScheduledNotice(t *testing.T) {
 // designStanding is the example of a standing grant in DESIGN.md section
 // 8, as the person sees it. It is the message of
 //
-//	nodkey preapprove --secret backup-token --daily 03:00-05:00 \
+//	sealtap preapprove --secret backup-token --daily 03:00-05:00 \
 //	                  --until 2026-12-31 --uses 1 --reason "job nightly-backup"
 const designStanding = `🗓 Standing grant · request m4k2
 ✅ machine: laptop

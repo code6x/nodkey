@@ -14,15 +14,20 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/code6x/nodkey/internal/config"
-	"github.com/code6x/nodkey/internal/doctor"
-	"github.com/code6x/nodkey/internal/transport"
+	"sealtap.dev/sealtap/internal/config"
+	"sealtap.dev/sealtap/internal/doctor"
+	"sealtap.dev/sealtap/internal/transport"
 )
 
 // Check looks at every step of the setup and changes nothing. It opens
 // each credential in memory, to see that it opens on this machine, and
-// clears it.
+// clears it. On a machine with a nodkey broker, or in the middle of a move
+// from nodkey, it shows only that: any other fix would lead to a second
+// broker.
 func (h *Host) Check() []Step {
+	if s := h.MoveStep(); s != nil {
+		return []Step{*s}
+	}
 	cfg, cfgStep := h.checkConfig()
 	steps := []Step{h.checkBinary(), h.checkUser()}
 	steps = append(steps, h.checkFolders()...)
@@ -42,8 +47,8 @@ func (h *Host) Check() []Step {
 // checkBinary checks the installed binary, which the unit starts as the
 // broker and which root runs.
 func (h *Host) checkBinary() Step {
-	s := Step{Name: "nodkey", Docs: "docs/setup.md section 2",
-		Fix: "install nodkey as root with install.sh, so that only root can change " + binaryPath}
+	s := Step{Name: "sealtap", Docs: "docs/setup.md section 2",
+		Fix: "install sealtap as root with install.sh, so that only root can change " + binaryPath}
 	s.State, s.Detail = h.rootFile(binaryPath)
 	if s.State == Done {
 		s.Detail = binaryPath + "; this check is of version " + h.Version
@@ -122,7 +127,8 @@ func (h *Host) checkFolders() []Step {
 			s.State, s.Detail = Different, "cannot look at it"
 		case !fi.IsDir():
 			s.State, s.Detail = Different, "it is not a folder"
-			s.Fix = "look at what is there, move it away as root, then: " + strings.TrimPrefix(s.Fix, "as root: ")
+			s.Fix = "look at what is there: a link can lead to the live files of a broker. If it does, put that folder itself here. " +
+				"If nothing needs it, move it away as root, then: " + strings.TrimPrefix(s.Fix, "as root: ")
 		case fi.Mode().Perm() != f.mode:
 			s.State, s.Detail = Different, fmt.Sprintf("it has mode %04o, not %04o", fi.Mode().Perm(), f.mode)
 		default:
@@ -249,7 +255,7 @@ func (h *Host) checkCredential(name, path string) Step {
 	if name == tlsKeyName {
 		key, err := transport.ParseKeyFile(value)
 		if err != nil {
-			s.State, s.Detail = Different, path+" holds no key of nodkey keygen"
+			s.State, s.Detail = Different, path+" holds no key of sealtap keygen"
 			return s
 		}
 		s.Detail = "it opens on this machine; broker_pin for the clients: " + transport.PinOf(key.Leaf).String()
@@ -387,7 +393,7 @@ func placeholderLines(text string) []string {
 // checkUnit compares the unit file with the example unit of this version.
 func (h *Host) checkUnit() Step {
 	s := Step{Name: "unit", State: Different, Docs: "docs/setup.md section 8",
-		Fix: "compare it with contrib/systemd/nodkey.service of version " + h.Version +
+		Fix: "compare it with contrib/systemd/sealtap.service of version " + h.Version +
 			"; put your own settings into a drop-in: systemctl edit " + doctor.Unit}
 	if fi, err := os.Lstat(h.Root + unitPath); err == nil && !fi.Mode().IsRegular() {
 		s.Detail = unitPath + " is not a plain file; a link to /dev/null means that the unit is masked"
@@ -402,7 +408,7 @@ func (h *Host) checkUnit() Step {
 			return s
 		}
 		s.State, s.Detail = Missing, detail
-		s.Fix = "copy contrib/systemd/nodkey.service of version " + h.Version + " there as root"
+		s.Fix = "copy contrib/systemd/sealtap.service of version " + h.Version + " there as root"
 		return s
 	case Different:
 		s.Detail = detail
@@ -593,7 +599,7 @@ func unitSettings(text string) []setting {
 	return out
 }
 
-// checkDoctor takes the checks of nodkey doctor broker that are steps of
+// checkDoctor takes the checks of sealtap doctor broker that are steps of
 // the setup too.
 func (h *Host) checkDoctor() []Step {
 	env := h.Doctor

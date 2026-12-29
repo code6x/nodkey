@@ -26,7 +26,7 @@ const (
 	macKindDeny = 2   // KAUTH_ACE_DENY
 )
 
-var errMacACLForm = errors.New("has an access control list (ACL) in a form nodkey does not know; see it with " +
+var errMacACLForm = errors.New("has an access control list (ACL) in a form sealtap does not know; see it with " +
 	"ls -lde, and remove it with chmod -N")
 
 // checkMacACL checks the answer of getattrlist: the bytes of the whole

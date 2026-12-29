@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/code6x/nodkey/internal/config"
-	"github.com/code6x/nodkey/internal/doctor"
-	"github.com/code6x/nodkey/internal/transport"
+	"sealtap.dev/sealtap/internal/config"
+	"sealtap.dev/sealtap/internal/doctor"
+	"sealtap.dev/sealtap/internal/transport"
 )
 
 const (
@@ -59,8 +59,8 @@ func TestMakeTelegramAndConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v\n%s", err, said)
 	}
-	got := f.read("/etc/nodkey/broker.toml")
-	for _, want := range []string{"listen = \"10.0.0.5:7743\"\n", "user_id = 5550001\n", "# root: runuser -u nodkey -- nodkey broker check\n", "[client.\"laptop\"]\npin = \"" + pin + "\"\n"} {
+	got := f.read("/etc/sealtap/broker.toml")
+	for _, want := range []string{"listen = \"10.0.0.5:7743\"\n", "user_id = 5550001\n", "# root: runuser -u sealtap -- sealtap broker check\n", "[client.\"laptop\"]\npin = \"" + pin + "\"\n"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("no %q in:\n%s", want, got)
 		}
@@ -68,13 +68,13 @@ func TestMakeTelegramAndConfig(t *testing.T) {
 	if strings.Contains(got, "\n[store.") {
 		t.Error("the config has a store without a token")
 	}
-	if !strings.Contains(said, "run as root: runuser -u nodkey -- nodkey broker check") {
+	if !strings.Contains(said, "run as root: runuser -u sealtap -- sealtap broker check") {
 		t.Errorf("no command for the check in %q", said)
 	}
 	if fi, err := os.Stat(f.Root + stateDir); err != nil || fi.Mode().Perm() != 0o700 {
 		t.Errorf("the state directory: %v, %v", fi, err)
 	}
-	if f.read("/etc/nodkey/known_hosts") != "" {
+	if f.read("/etc/sealtap/known_hosts") != "" {
 		t.Error("known_hosts is not empty")
 	}
 	if q := strings.Join(f.questions, "\n"); !strings.Contains(q, "@my_bot (My") || !strings.Contains(q, "user ID 5550001") || strings.Contains(q, "\x1b") {
@@ -114,8 +114,8 @@ func TestNoConfig(t *testing.T) {
 		{"the code from two people", "two people", []string{""}, func(f *fakeHost) { f.updates = owner + "," + other }},
 		{"another program polls", "another program", []string{""}, func(f *fakeHost) { f.status = 409 }},
 		{"Telegram has a problem", "status 500", []string{""}, func(f *fakeHost) { f.status = 500 }},
-		{"the broker runs", "systemctl stop nodkey", nil, func(f *fakeHost) { f.state = "active" }},
-		{"the broker starts again and again", "systemctl stop nodkey", nil, func(f *fakeHost) { f.state = "activating" }},
+		{"the broker runs", "systemctl stop sealtap", nil, func(f *fakeHost) { f.state = "active" }},
+		{"the broker starts again and again", "systemctl stop sealtap", nil, func(f *fakeHost) { f.state = "activating" }},
 		{"no address", "no address for the broker", []string{"", "y", "0.0.0.0", "127.0.0.1", "x"}, nil},
 		{"a public address", "no more input", []string{"", "y", "203.0.113.7", ""}, nil},
 	} {
@@ -129,7 +129,7 @@ func TestNoConfig(t *testing.T) {
 			if tt.wantErr == "" && err != nil || tt.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantErr)) {
 				t.Errorf("%v, want %q", err, tt.wantErr)
 			}
-			if _, err := os.Lstat(f.Root + "/etc/nodkey/broker.toml"); err == nil {
+			if _, err := os.Lstat(f.Root + "/etc/sealtap/broker.toml"); err == nil {
 				t.Error("a config was written")
 			}
 			if err != nil {
@@ -157,7 +157,7 @@ func TestBrokerStartsDuringTheSetup(t *testing.T) {
 		}
 		return line(q)
 	}
-	if _, err := f.make(Options{}); err == nil || !strings.Contains(err.Error(), "systemctl stop nodkey") || strings.Contains(strings.Join(f.calls, "\n"), "getUpdates") {
+	if _, err := f.make(Options{}); err == nil || !strings.Contains(err.Error(), "systemctl stop sealtap") || strings.Contains(strings.Join(f.calls, "\n"), "getUpdates") {
 		t.Errorf("%v, calls %q", err, f.calls)
 	}
 }
@@ -175,7 +175,7 @@ func TestMakeTelegramStoresNothing(t *testing.T) {
 // TestNtfyNeedsNoBot: a config with ntfy is never asked for a bot.
 func TestNtfyNeedsNoBot(t *testing.T) {
 	f, _ := telegramHost(t)
-	f.write("/etc/nodkey/broker.toml", "x = 1\n", 0o644)
+	f.write("/etc/sealtap/broker.toml", "x = 1\n", 0o644)
 	f.Doctor.ReadConfig = func(string) (*config.Broker, error) {
 		return &config.Broker{TLSKey: f.Doctor.CredDir + "/broker-tls-key", Ntfy: &config.Ntfy{}}, nil
 	}

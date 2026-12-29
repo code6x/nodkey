@@ -40,8 +40,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/code6x/nodkey/internal/audit"
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/audit"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // Limits per client, so a broken or hostile agent cannot flood the phone
@@ -71,7 +71,7 @@ const (
 // variables of one run, DESIGN.md section 5).
 const MaxPreapproveSecrets = 32
 
-// MaxGrantHosts is the most hosts in one SSH grant (nodkey ssh-grant,
+// MaxGrantHosts is the most hosts in one SSH grant (sealtap ssh-grant,
 // DESIGN.md section 13).
 const MaxGrantHosts = 20
 

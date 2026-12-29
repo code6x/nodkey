@@ -5,17 +5,17 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/code6x/nodkey/internal/api"
+	"sealtap.dev/sealtap/internal/api"
 )
 
 // secretFiles are the files in memory for the --secret-file options of one
-// nodkey run, by the name of the variable (DESIGN.md section 5, "Secrets as
+// sealtap run, by the name of the variable (DESIGN.md section 5, "Secrets as
 // files"). A file has no name in any directory: it is there only while a
 // process holds it open.
 type secretFiles map[string]*memFile
 
 // newSecretFiles makes one empty file in memory for each secret of refs
-// with the kind api.KindFile. nodkey run calls it before it asks the
+// with the kind api.KindFile. sealtap run calls it before it asks the
 // broker, so a system that cannot make such a file never costs a tap.
 // There is no other place for the value: on an error, the command does not
 // run.
@@ -29,7 +29,7 @@ func newSecretFiles(refs []api.SecretRef) (secretFiles, error) {
 		if err != nil {
 			files.close()
 			return nil, fmt.Errorf("--secret-file %s=...: cannot make a private file in memory: %w; "+
-				"nodkey never writes a secret to the disk; --secret-file needs Linux with /proc, "+
+				"sealtap never writes a secret to the disk; --secret-file needs Linux with /proc, "+
 				"see docs/setup.md, section 11", r.Var, err)
 		}
 		files[r.Var] = f
@@ -69,7 +69,7 @@ func (fs secretFiles) inherit() error {
 	return nil
 }
 
-// close closes nodkey's side of the files. When the command has ended too,
+// close closes sealtap's side of the files. When the command has ended too,
 // the kernel frees them.
 func (fs secretFiles) close() {
 	for _, f := range fs {

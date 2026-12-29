@@ -11,7 +11,7 @@ var errNoMemFile = errors.New("this system has none")
 // that other programs of the user cannot open (DESIGN.md section 22).
 type memFile struct{ path string }
 
-// newMemFile always fails: nodkey never writes a secret to the disk in
+// newMemFile always fails: sealtap never writes a secret to the disk in
 // place of a file in memory.
 func newMemFile() (*memFile, error) { return nil, errNoMemFile }
 

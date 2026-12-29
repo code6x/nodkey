@@ -7,7 +7,7 @@ import (
 	"math"
 	"os"
 
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // homePerm is the mode of a store's home directory, and of the store
@@ -16,14 +16,14 @@ import (
 const homePerm fs.FileMode = 0o700
 
 // PrepareDir makes sure that dir, the store directory, is private: New
-// makes the home directory of each store in it. nodkey broker calls it
+// makes the home directory of each store in it. sealtap broker calls it
 // before New. The rules are those of a store's home directory:
 //
 //   - dir must be a clean absolute path.
 //   - Every directory on the way to dir must pass config.CheckParentDirs.
 //   - If dir is missing, it is made with mode 0700. Its parent must exist.
 //   - dir must be a directory, not a symbolic link, owned by the user that
-//     runs nodkey, with mode 0700.
+//     runs sealtap, with mode 0700.
 //
 // An error can name the path.
 func PrepareDir(dir string) error {
@@ -47,12 +47,12 @@ func prepareDir(dir string, checkParentDirs func(string) error) error {
 //
 //   - Every directory on the way to home must pass checkParentDirs
 //     (config.CheckParentDirs): owned by root or by the user that runs
-//     nodkey, and not writable by group or others. So nobody else can
+//     sealtap, and not writable by group or others. So nobody else can
 //     swap home.
 //   - If home is missing, it is made with mode 0700. Its parent must
 //     exist.
 //   - home must be a directory, not a symbolic link, owned by the user
-//     that runs nodkey, with mode 0700.
+//     that runs sealtap, with mode 0700.
 //
 // An error can name the path.
 func prepareHome(home string, checkParentDirs func(string) error) error {
@@ -89,7 +89,7 @@ func prepareHome(home string, checkParentDirs func(string) error) error {
 	}
 	euid := os.Geteuid()
 	if euid < 0 || uint64(euid) > math.MaxUint32 || owner != uint32(euid) {
-		return fmt.Errorf("%s: is owned by user ID %d; it must be owned by the user that runs nodkey (ID %d)",
+		return fmt.Errorf("%s: is owned by user ID %d; it must be owned by the user that runs sealtap (ID %d)",
 			home, owner, euid)
 	}
 	if perm := fi.Mode().Perm(); perm != homePerm {

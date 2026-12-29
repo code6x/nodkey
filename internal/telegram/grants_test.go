@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/code6x/nodkey/internal/approval"
+	"sealtap.dev/sealtap/internal/approval"
 )
 
 func testGrants() []approval.GrantInfo {

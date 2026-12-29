@@ -12,10 +12,10 @@ import (
 )
 
 // The canary search of DESIGN.md section 17. The first canary is the
-// value of the secret in the store: nodkey must never show it, log it or
-// send it anywhere but into the environment of the command of nodkey run.
+// value of the secret in the store: sealtap must never show it, log it or
+// send it anywhere but into the environment of the command of sealtap run.
 // The second canary is a word in the command line of a parent process of
-// ssh: nodkey ssh-agent sends it to the broker as claimed text, and the
+// ssh: sealtap ssh-agent sends it to the broker as claimed text, and the
 // broker masks it before it shows or logs it (DESIGN.md section 7).
 
 // canaryForm is one form of a canary, as the search looks for it.

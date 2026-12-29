@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/code6x/nodkey/internal/audit"
+	"sealtap.dev/sealtap/internal/audit"
 )
 
 // brokerRequest is what a broker might write by mistake: its own type,

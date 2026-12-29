@@ -20,22 +20,22 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-// childAgent makes the test binary run as nodkey ssh-agent, with the
+// childAgent makes the test binary run as sealtap ssh-agent, with the
 // broker of childAddr, childPin and childKey. With the value "stuck", the
 // agent's check of each connection writes stuckLine and never returns,
 // and the agent waits for its connections a minute when it stops.
-const childAgent = "NODKEY_TEST_CHILD_AGENT"
+const childAgent = "SEALTAP_TEST_CHILD_AGENT"
 
 // stuckLine is the line of a "stuck" child when its check of a connection
 // starts: then the agent has taken that connection.
 const stuckLine = "test: the check of a connection is stuck"
 
-// childSSHAgent runs nodkey ssh-agent as SSHAgent does, with the real
+// childSSHAgent runs sealtap ssh-agent as SSHAgent does, with the real
 // signals and /proc, but with the key file and the broker of the test
 // (childLoad), and without the checks of the directories on the way to
 // the socket, which refuse the system temporary directory.
 func childSSHAgent(args []string) int {
-	stderr := os.Stderr //nolint:forbidigo // the child is nodkey ssh-agent, which writes to stderr.
+	stderr := os.Stderr //nolint:forbidigo // the child is sealtap ssh-agent, which writes to stderr.
 	r := agentRunner{
 		load:       childLoad,
 		configPath: func() (string, error) { return "test", nil },
@@ -56,7 +56,7 @@ func childSSHAgent(args []string) int {
 
 // agentClientArg is the first argument of the test binary when it runs as
 // a client of an agent socket (agentClient).
-const agentClientArg = "nodkey-test-agent-client"
+const agentClientArg = "sealtap-test-agent-client"
 
 // agentClient connects to the agent socket args[0], asks for the keys,
 // and prints what came: "keys N", "closed" when the agent closed the
@@ -92,7 +92,7 @@ func agentClient(args []string) int {
 	return 0
 }
 
-// agentChild returns the command that runs nodkey ssh-agent with args in
+// agentChild returns the command that runs sealtap ssh-agent with args in
 // a child process, with the broker sb as the client laptop.
 func (sb *sshBroker) agentChild(t *testing.T, args ...string) *exec.Cmd {
 	t.Helper()
@@ -106,10 +106,10 @@ func (sb *sshBroker) agentChild(t *testing.T, args ...string) *exec.Cmd {
 	return cmd
 }
 
-// TestSSHAgentInAChild runs nodkey ssh-agent in a child process, with the
+// TestSSHAgentInAChild runs sealtap ssh-agent in a child process, with the
 // real signals. It serves ssh until SIGINT or SIGTERM. Then it removes its
 // socket, prints its last line with the status that a shell shows, and
-// ends with the same signal, as nodkey run does.
+// ends with the same signal, as sealtap run does.
 func TestSSHAgentInAChild(t *testing.T) {
 	t.Parallel()
 	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM} {
@@ -120,7 +120,7 @@ func TestSSHAgentInAChild(t *testing.T) {
 			}
 			host, _ := newSSHKey(t)
 			sb := newSSHBroker(t, map[string]ssh.PublicKey{"web-1": host.PublicKey()})
-			path := filepath.Join(shortTempDir(t), "nodkey", socketName)
+			path := filepath.Join(shortTempDir(t), "sealtap", socketName)
 			cmd := sb.agentChild(t, "--socket", path)
 			var stderr syncBuffer
 			cmd.Stderr = &stderr
@@ -153,7 +153,7 @@ func TestSSHAgentInAChild(t *testing.T) {
 			if !diedOf(err, sig) {
 				t.Errorf("the agent ended with %v; want it to die of %v", err, sig)
 			}
-			want := "nodkey: stopped by " + map[syscall.Signal]string{syscall.SIGINT: "SIGINT",
+			want := "sealtap: stopped by " + map[syscall.Signal]string{syscall.SIGINT: "SIGINT",
 				syscall.SIGTERM: "SIGTERM"}[sig] + " (exit " + strconv.Itoa(128+int(sig)) + ")"
 			if last := lastLine(stderr.String()); last != want {
 				t.Errorf("the last line is %q, want %q", last, want)
@@ -165,7 +165,7 @@ func TestSSHAgentInAChild(t *testing.T) {
 	}
 }
 
-// TestSSHAgentSecondSignal: after the first SIGTERM, nodkey ssh-agent no
+// TestSSHAgentSecondSignal: after the first SIGTERM, sealtap ssh-agent no
 // longer catches the signal. When it cannot stop, here because a
 // connection is stuck and it waits for it, a second SIGTERM ends it at
 // once.
@@ -173,7 +173,7 @@ func TestSSHAgentSecondSignal(t *testing.T) {
 	t.Parallel()
 	host, _ := newSSHKey(t)
 	sb := newSSHBroker(t, map[string]ssh.PublicKey{"web-1": host.PublicKey()})
-	path := filepath.Join(shortTempDir(t), "nodkey", socketName)
+	path := filepath.Join(shortTempDir(t), "sealtap", socketName)
 	cmd := sb.agentChild(t, "--socket", path)
 	cmd.Env = withEnv(cmd.Env, []string{childAgent + "=stuck"})
 	var stderr syncBuffer
@@ -244,7 +244,7 @@ func TestSSHAgentSecondSignal(t *testing.T) {
 func TestSSHAgentSignalWhileStarting(t *testing.T) {
 	t.Parallel()
 	for _, stale := range []bool{false, true} {
-		path := filepath.Join(shortTempDir(t), "nodkey", socketName)
+		path := filepath.Join(shortTempDir(t), "sealtap", socketName)
 		if stale {
 			if err := os.Mkdir(filepath.Dir(path), 0o700); err != nil {
 				t.Fatal(err)
@@ -266,7 +266,7 @@ func TestSSHAgentSignalWhileStarting(t *testing.T) {
 		fb := newFakeSSHBroker(t, nil, nil)
 		code := testAgentRunner(fb.b, "").run(ctx, []string{"--socket", path}, &stderr)
 		if last := lastLine(stderr.String()); code != 128+int(syscall.SIGTERM) ||
-			last != "nodkey: stopped by SIGTERM (exit 143)" {
+			last != "sealtap: stopped by SIGTERM (exit 143)" {
 			t.Errorf("a stale socket %v: exit code %d, stderr %q", stale, code, stderr.String())
 		}
 	}
@@ -282,7 +282,7 @@ func connectAs(t *testing.T, socket string, cred *syscall.Credential) string {
 	t.Helper()
 	bin := self(t)
 	if cred != nil {
-		dir, err := os.MkdirTemp("", "nodkey-bin-")
+		dir, err := os.MkdirTemp("", "sealtap-bin-")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -350,7 +350,7 @@ func TestAgentRefusesAnotherRealUser(t *testing.T) {
 	if got := connectAs(t, au.socket, &syscall.Credential{Uid: nobody, Gid: nobody}); got != "closed" {
 		t.Errorf("the other user got %q; want the connection closed", got)
 	}
-	want := fmt.Sprintf("nodkey: refused a connection of user ID %d: only user ID 0 may use this agent", nobody)
+	want := fmt.Sprintf("sealtap: refused a connection of user ID %d: only user ID 0 may use this agent", nobody)
 	waitFor(t, "the agent's line", func() bool { return strings.Contains(au.log.String(), want) })
 	if n := fb.requests.Load(); n != 0 {
 		t.Errorf("the broker got %d requests", n)

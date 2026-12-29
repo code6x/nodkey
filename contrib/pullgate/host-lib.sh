@@ -1,56 +1,53 @@
 # shellcheck shell=sh
-# The shared part of the host instance of the pullgate recipe of nodkey
+# The shared part of the host instance of the pullgate recipe of sealtap
 # (docs/setup.md, "The host instance"). host-check.sh, host-summary.sh,
 # host-apply.sh, host-get-recipe.sh and setup.sh source it from their own
 # directory. It is never run alone.
 #
 # The data repo of the host instance holds only data: host.yml. All code
-# that reads it comes from a checked nodkey release: this recipe, and the
+# that reads it comes from a checked sealtap release: this recipe, and the
 # Ansible recipe in /opt. pullgate runs each script with a fixed
 # environment (PATH and the PULLGATE_ values only), so the NKH_ values
 # below are the paths on a host. Only the tests set them.
 
-NKH_NODKEY=${NKH_NODKEY:-/usr/local/bin/nodkey}
+NKH_SEALTAP=${NKH_SEALTAP:-/usr/local/bin/sealtap}
 NKH_PULLGATE=${NKH_PULLGATE:-/usr/local/bin/pullgate}
 NKH_OPT=${NKH_OPT:-/opt}
 NKH_PGETC=${NKH_PGETC:-/etc/pullgate}
-NKH_WORK=${NKH_WORK:-/var/lib/nodkey-host}
+NKH_WORK=${NKH_WORK:-/var/lib/sealtap-host}
 NKH_PYTHON=${NKH_PYTHON:-/usr/bin/python3}
 NKH_ANSIBLE_PLAYBOOK=${NKH_ANSIBLE_PLAYBOOK:-ansible-playbook}
-NKH_UNIT_FILE=${NKH_UNIT_FILE:-/etc/systemd/system/nodkey.service}
-NKH_UNIT=${NKH_UNIT:-nodkey.service}
+NKH_UNIT_FILE=${NKH_UNIT_FILE:-/etc/systemd/system/sealtap.service}
+NKH_UNIT=${NKH_UNIT:-sealtap.service}
 # Every file of the code must be owned by root. Only the tests, which do
 # not run as root, set NKH_ROOT_UID: then their own user counts as root.
 NKH_ROOT_UID=${NKH_ROOT_UID:-0}
-# The releases of nodkey. The tests set a local server.
-NKH_RELEASES=${NKH_RELEASES:-https://github.com/code6x/nodkey/releases/download}
+# The releases of sealtap. The tests set a local server.
+NKH_RELEASES=${NKH_RELEASES:-https://github.com/code6x/sealtap/releases/download}
 NKH_VERSION_RE='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
 
-# The oldest installed nodkey that the host instance takes over: the
-# first release with an Ansible recipe (contrib/ansible/README.md). A
-# takeover runs the recipe of a newer release B with nodkey A installed,
-# until its first Apply updates nodkey to B (docs/setup.md, "Take over a
-# host with an older nodkey").
-NKH_OLDEST=0.8.0
+# The oldest installed sealtap that the host instance takes over: the
+# first release with this name. A takeover runs the recipe of a newer
+# release B with sealtap A installed, until its first Apply updates sealtap
+# to B (docs/setup.md, "Take over a host with an older sealtap"). A host
+# with nodkey, the name before 0.16.0, is never taken over: a person moves
+# it first (moved-lib.sh).
+NKH_OLDEST=0.16.0
 
-# The first version with the new name of nodkey. Its files have another
-# name, and another repository builds them, so this recipe cannot get it.
-NKH_NEW_NAME_VERSION=0.16.0
-
-# The mark of a new host: setup.sh writes it before it installs nodkey on
+# The mark of a new host: setup.sh writes it before it installs sealtap on
 # a host with none, and host-apply.sh removes it after the first Apply
 # whose playbook passed with a broker that runs. One line: "installing
 # X.Y.Z", then "installed X.Y.Z". The check user reads it. No other host
 # has it.
-NKH_NEW_HOST=${NKH_NEW_HOST:-/etc/pullgate-recipes/${PULLGATE_INSTANCE:-nodkey-host}/new-host}
+NKH_NEW_HOST=${NKH_NEW_HOST:-/etc/pullgate-recipes/${PULLGATE_INSTANCE:-sealtap-host}/new-host}
 
 # The state directory of the broker (StateDirectory= of the unit). systemd
 # makes it at the first start of the broker.
-NKH_STATE_DIR=${NKH_STATE_DIR:-/var/lib/nodkey}
+NKH_STATE_DIR=${NKH_STATE_DIR:-/var/lib/sealtap}
 
-# The only broker config of the host. The role checks it with nodkey
+# The only broker config of the host. The role checks it with sealtap
 # broker check of the new binary before a restart.
-NKH_BROKER_CONFIG=/etc/nodkey/broker.toml
+NKH_BROKER_CONFIG=/etc/sealtap/broker.toml
 
 # The only files that the data repo may hold (docs/setup.md, "The data
 # repo of the host instance"). Any other path fails the check: so a commit
@@ -94,26 +91,26 @@ nkh_dirs_of() {
 	done
 }
 
-# nkh_installed prints the version of the installed nodkey, X.Y.Z. It runs
+# nkh_installed prints the version of the installed sealtap, X.Y.Z. It runs
 # the binary only when only root can change it and each directory above it.
 nkh_installed() {
 	# shellcheck disable=SC2046 # the paths have no spaces: they are ours
-	nkh_root_only $(nkh_dirs_of "$NKH_NODKEY") || return 1
-	[ -f "$NKH_NODKEY" ] || {
-		echo "$NKH_NODKEY is not a plain file"
+	nkh_root_only $(nkh_dirs_of "$NKH_SEALTAP") || return 1
+	[ -f "$NKH_SEALTAP" ] || {
+		echo "$NKH_SEALTAP is not a plain file"
 		return 1
 	}
-	v=$("$NKH_NODKEY" version --offline 2>/dev/null | head -n 1) || v=
-	v=${v#nodkey }
+	v=$("$NKH_SEALTAP" version --offline 2>/dev/null | head -n 1) || v=
+	v=${v#sealtap }
 	if ! printf '%s\n' "$v" | grep -Eq "$NKH_VERSION_RE"; then
-		echo "$NKH_NODKEY version does not name a release; install a release as root (docs/setup.md section 2)"
+		echo "$NKH_SEALTAP version does not name a release; install a release as root (docs/setup.md section 2)"
 		return 1
 	fi
 	printf '%s\n' "$v"
 }
 
-# nkh_absent: there is no nodkey at all, also no broken link.
-nkh_absent() { [ ! -e "$NKH_NODKEY" ] && [ ! -L "$NKH_NODKEY" ]; }
+# nkh_absent: there is no sealtap at all, also no broken link.
+nkh_absent() { [ ! -e "$NKH_SEALTAP" ] && [ ! -L "$NKH_SEALTAP" ]; }
 
 # nkh_broker_state prints "running" when the broker runs, "stopped" when
 # it does not run and systemd does not try to start it, and "starting" in
@@ -151,18 +148,18 @@ nkh_new_host_write() {
 
 # nkh_new_host_creds DATA: on a new host, the owner wrote the drop-in
 # credentials.conf by hand. It fails when that file sets credentials, but
-# DATA has no nodkey_credentials: the role would remove the file, the lines
+# DATA has no sealtap_credentials: the role would remove the file, the lines
 # of the unit would count again, and the broker would not start when one of
 # their files is missing. A file that cannot be read counts as missing
 # here: host-apply.sh checks it again as root.
 nkh_new_host_creds() {
 	cc=$NKH_UNIT_FILE.d/credentials.conf
 	grep -q '^[[:space:]]*LoadCredentialEncrypted[[:space:]]*=' "$cc" 2>/dev/null || return 0
-	nc=$(nkh_value "$1" nodkey_credentials) || return 1
+	nc=$(nkh_value "$1" sealtap_credentials) || return 1
 	[ -z "$nc" ] || return 0
-	echo "This is a new host: $cc sets the credentials of the broker, but host.yml has no nodkey_credentials."
+	echo "This is a new host: $cc sets the credentials of the broker, but host.yml has no sealtap_credentials."
 	echo "Apply would remove that file, and the broker could fail to start."
-	echo "Fix: list the same credentials in nodkey_credentials of host.yml (docs/setup.md, \"Set up a new host\")."
+	echo "Fix: list the same credentials in sealtap_credentials of host.yml (docs/setup.md, \"Set up a new host\")."
 	return 1
 }
 
@@ -183,21 +180,13 @@ nkh_playbook() {
 			ANSIBLE_LOCAL_TEMP="$3/ansible/tmp" ANSIBLE_REMOTE_TEMP="$3/ansible/tmp" \
 			ANSIBLE_NOCOLOR=1 \
 			"$NKH_ANSIBLE_PLAYBOOK" -i localhost, --connection local --diff \
-			"$1/playbooks/broker-host.yml" -e "nodkey_data_file=$2"
+			"$1/playbooks/broker-host.yml" -e "sealtap_data_file=$2"
 	)
 }
 
 # nkh_older A B: version A is older than version B (both X.Y.Z).
 nkh_older() {
 	[ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -t . -k 1,1n -k 2,2n -k 3,3n | head -n 1)" = "$1" ]
-}
-
-# nkh_new_name VERSION prints the text about the new name of nodkey for
-# NKH_NEW_NAME_VERSION and newer, and nothing for an older VERSION. It only
-# explains: no check uses it.
-nkh_new_name() {
-	nkh_older "$1" "$NKH_NEW_NAME_VERSION" ||
-		echo "From 0.16.0 on, nodkey has the new name sealtap, and nodkey cannot update itself to it. See https://sealtap.dev"
 }
 
 # NKH_NO_START_ENTRY is the last release whose audit log does not say which
@@ -207,7 +196,7 @@ nkh_new_name() {
 NKH_NO_START_ENTRY=0.14.0
 
 # nkh_restart_ends A: which grants end at the restart that a person reads
-# about, when nodkey A is installed, or was at the last apply. The broker
+# about, when sealtap A is installed, or was at the last apply. The broker
 # may still run an older binary than A (nkh_started_before_binary).
 nkh_restart_ends() {
 	if ! nkh_older "$NKH_NO_START_ENTRY" "$1"; then
@@ -234,17 +223,17 @@ nkh_recipe_version() {
 }
 
 # nkh_takeover INSTALLED prints the version B of this recipe when a
-# takeover is going on: the installed nodkey is older than B, and not
+# takeover is going on: the installed sealtap is older than B, and not
 # older than NKH_OLDEST. Else it prints nothing and fails. Then the
 # scripts run the Ansible recipe of B, and the first Apply updates
-# nodkey to B.
+# sealtap to B.
 nkh_takeover() {
 	tb=$(nkh_recipe_version) || return 1
 	nkh_older "$1" "$tb" && ! nkh_older "$1" "$NKH_OLDEST" && printf '%s\n' "$tb"
 }
 
 # nkh_started_before_binary: the broker runs, and it started before the
-# installed nodkey file was last written (its mtime: nodkey update and
+# installed sealtap file was last written (its mtime: sealtap update and
 # install.sh write a new file; a chmod or chown does not count): it may
 # run an older binary. The check user cannot read /proc/PID/exe of the
 # broker, so this is the view of host-summary.sh; the role and health.sh
@@ -272,7 +261,7 @@ nkh_started_before_binary() {
 	esac
 	st=${st%%.*}
 	case $st in "" | *[!0-9]*) return 2 ;; esac
-	bt=$(stat -L -c %Y "$NKH_NODKEY" 2>/dev/null) || return 2
+	bt=$(stat -L -c %Y "$NKH_SEALTAP" 2>/dev/null) || return 2
 	[ "$bt" -gt "$st" ] || return 1
 }
 
@@ -280,10 +269,10 @@ nkh_started_before_binary() {
 # a release, made by host-get-recipe.sh. Only root may be able to change
 # it, any file in it, and the directories above it.
 nkh_recipe() {
-	d=$NKH_OPT/nodkey-ansible-$1
+	d=$NKH_OPT/sealtap-ansible-$1
 	# shellcheck disable=SC2046
 	nkh_root_only $(nkh_dirs_of "$d") >/dev/null || {
-		echo "the Ansible recipe of nodkey $1 is not in $d (or not safe); as root, run: ${0%/*}/host-get-recipe.sh $1"
+		echo "the Ansible recipe of sealtap $1 is not in $d (or not safe); as root, run: ${0%/*}/host-get-recipe.sh $1"
 		return 1
 	}
 	bad=$(find "$d" \( -type l -o \( ! -user 0 ! -user "$NKH_ROOT_UID" \) -o -perm /022 \) -print 2>/dev/null | head -n 1)
@@ -307,25 +296,40 @@ nkh_check_data() {
 	"$NKH_PYTHON" -I "$1/check-data" --side broker --installed "$2" "$3"
 }
 
+# NKH_LOAD is the start of each Python program here that reads a data file.
+# load() gives the keys the names of today: the data repo of a host that was
+# moved from nodkey still has the old ones, nodkey_NAME and a path in
+# /etc/nodkey, and check-data takes them. host-unit.py has the same rule.
+NKH_LOAD='
+import sys, yaml
+def load(path):
+    with open(path, encoding="utf-8") as f:
+        d = yaml.safe_load(f)
+    if not isinstance(d, dict):
+        return d
+    d = {"sealtap_" + k[7:] if isinstance(k, str) and k.startswith("nodkey_") else k: v for k, v in d.items()}
+    c = d.get("sealtap_broker_config")
+    if isinstance(c, str) and c.startswith("/etc/nodkey/"):
+        d["sealtap_broker_config"] = "/etc/sealtap/" + c[12:]
+    return d
+'
+
 # nkh_value FILE KEY prints the value of KEY of a data file that passed
 # check-data: true or false for a bool, the text for a text, and an empty
 # line when the key is not there.
 nkh_value() {
-	"$NKH_PYTHON" -I -c '
-import sys, yaml
-with open(sys.argv[1], encoding="utf-8") as f:
-    d = yaml.safe_load(f)
-v = d.get(sys.argv[2], "")
+	"$NKH_PYTHON" -I -c "$NKH_LOAD"'
+v = load(sys.argv[1]).get(sys.argv[2], "")
 print(("true" if v else "false") if isinstance(v, bool) else v)
 ' "$1" "$2"
 }
 
-# nkh_version FILE prints nodkey_version of a data file that passed
+# nkh_version FILE prints sealtap_version of a data file that passed
 # check-data, and fails when it is not X.Y.Z.
 nkh_version() {
-	v=$(nkh_value "$1" nodkey_version) || return 1
+	v=$(nkh_value "$1" sealtap_version) || return 1
 	printf '%s\n' "$v" | grep -Eq "$NKH_VERSION_RE" || {
-		echo "nodkey_version is not X.Y.Z"
+		echo "sealtap_version is not X.Y.Z"
 		return 1
 	}
 	printf '%s\n' "$v"
@@ -425,38 +429,36 @@ sys.exit(0 if ok else 1)
 }
 
 # nkh_rules NEW [INSTALLED OLD]: the rules of the host on a data file that
-# passed check-data. nodkey_broker_config must be NKH_BROKER_CONFIG. And
+# passed check-data. sealtap_broker_config must be NKH_BROKER_CONFIG. And
 # when NEW names another version than the INSTALLED one, no other key may
 # differ from OLD (the last applied file). Against the installed version,
 # so a fix after a failed update (installed already) may change other keys.
 nkh_rules() {
-	"$NKH_PYTHON" -I -c '
-import sys, yaml
-def load(p):
-    with open(p, encoding="utf-8") as f:
-        return yaml.safe_load(f)
+	"$NKH_PYTHON" -I -c "$NKH_LOAD"'
 new = load(sys.argv[2])
-if new.get("nodkey_broker_config") != sys.argv[1]:
-    print("nodkey_broker_config must be %s on the broker host, so the new nodkey checks the config before a restart" % sys.argv[1])
+if new.get("sealtap_broker_config") != sys.argv[1]:
+    print("sealtap_broker_config must be %s on the broker host, so the new sealtap checks the config before a restart" % sys.argv[1])
     sys.exit(1)
-if len(sys.argv) > 3 and new.get("nodkey_version") != sys.argv[3]:
+if len(sys.argv) > 3 and new.get("sealtap_version") != sys.argv[3]:
     try:
         old = load(sys.argv[4])
     except Exception:
-        print("the last applied host.yml cannot be read, so a new nodkey_version cannot be checked against it")
+        print("the last applied host.yml cannot be read, so a new sealtap_version cannot be checked against it")
         sys.exit(1)
     if isinstance(old, dict):
-        other = sorted(k for k in set(old) | set(new) if k != "nodkey_version" and old.get(k) != new.get(k))
+        other = sorted(k for k in set(old) | set(new) if k != "sealtap_version" and old.get(k) != new.get(k))
         if other:
-            print("nodkey_version changes, and so does %s: change nodkey_version alone, the other keys in a later commit" % ", ".join(other))
+            print("sealtap_version changes, and so does %s: change sealtap_version alone, the other keys in a later commit" % ", ".join(other))
             sys.exit(1)
 ' "$NKH_BROKER_CONFIG" "$@"
 }
 
 # nkh_our_instances prints "NAME VERSION" for each pullgate instance whose
 # record (NKH_PGETC/NAME.recipe, written by pullgate bootstrap --recipe and
-# pullgate recipe use) says that it runs this recipe: code6x/nodkey,
-# nodkey_X.Y.Z_pullgate.tar.gz. A record that cannot be read is an error.
+# pullgate recipe use) says that it runs this recipe: code6x/sealtap,
+# sealtap_X.Y.Z_pullgate.tar.gz. A record that cannot be read is an error,
+# and so is an instance that still has the recipe of nodkey: it would stay
+# on it for good, with scripts that look for nodkey.service.
 nkh_our_instances() {
 	"$NKH_PYTHON" -I -c '
 import glob, os, re, sys, tomllib
@@ -470,7 +472,11 @@ for p in sorted(glob.glob(os.path.join(sys.argv[1], "*.recipe"))):
     except (OSError, ValueError) as e:
         print("cannot read the pullgate record %s: %s; run pullgate status %s" % (p, e, name))
         sys.exit(1)
-    if r.get("repo") == "code6x/nodkey" and re.fullmatch(r"nodkey_[0-9]+\.[0-9]+\.[0-9]+_pullgate\.tar\.gz", str(r.get("file", ""))):
+    if r.get("repo") == "code6x/nodkey" and os.path.exists(p[: -len(".recipe")] + ".toml"):
+        print("the pullgate instance %s still has the recipe of nodkey, the old name of sealtap. Fix: as root, give it the recipe of sealtap,"
+              " as docs/setup.md section 13 says in \"A broker host with pullgate\"" % name)
+        sys.exit(1)
+    if r.get("repo") == "code6x/sealtap" and re.fullmatch(r"sealtap_[0-9]+\.[0-9]+\.[0-9]+_pullgate\.tar\.gz", str(r.get("file", ""))):
         v = str(r.get("version", ""))
         if not re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", v):
             print("the pullgate record %s has no version X.Y.Z; run pullgate status %s" % (p, name))

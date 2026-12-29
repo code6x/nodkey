@@ -1,8 +1,8 @@
-# nodkey threat model
+# sealtap threat model
 
 Status: accepted for version 1 on 2026-10-12.
 
-This file says what nodkey protects, from whom, and where it stops. Read
+This file says what sealtap protects, from whom, and where it stops. Read
 [DESIGN.md](DESIGN.md) first for the words and the flows.
 
 ## 1. The problem in one paragraph
@@ -11,7 +11,7 @@ An AI coding agent works on a machine where it can do almost anything. It
 can be wrong, it can be tricked by text it reads (prompt injection), and
 anything it prints may end up in its context and in the model provider's
 logs. If an SSH key or an API token sits on that machine, the agent can use
-it at any time, for anything. nodkey moves the keys and the secret-store
+it at any time, for anything. sealtap moves the keys and the secret-store
 access to another machine and asks a person before each use.
 
 ## 2. What we protect
@@ -31,8 +31,8 @@ access to another machine and asks a person before each use.
 |---|---|
 | the approver (the person) | Trusted. Their judgment is the security check. With `[telegram] user_ids`, each listed person is an approver, and each is trusted alike: any of them can approve any request of the broker. |
 | the approver's phone and Telegram account | Trusted. Anyone who can use this account can approve. So the account must not be logged in on any agent machine (see T7). With more than one approver, this holds for each account, and the weakest of them decides how safe the broker is (see T5). |
-| Telegram's servers | Trusted to deliver messages and to say truthfully who pressed a button. They see the message text, never a secret value that nodkey fetched. |
-| the ntfy server and its operator (only with `[ntfy]`) | Trusted to deliver messages and answers, and not to change them. Whoever runs the server can forge an answer, as Telegram could, and sees the message text, never a secret value that nodkey fetched. Use a server that you run yourself (see T40). |
+| Telegram's servers | Trusted to deliver messages and to say truthfully who pressed a button. They see the message text, never a secret value that sealtap fetched. |
+| the ntfy server and its operator (only with `[ntfy]`) | Trusted to deliver messages and answers, and not to change them. Whoever runs the server can forge an answer, as Telegram could, and sees the message text, never a secret value that sealtap fetched. Use a server that you run yourself (see T40). |
 | everyone who can read the ntfy request topic (only with `[ntfy]`) | Trusted as the approver. ntfy does not say who pressed a button, so anyone who can read the request topic can approve. So it must be read only on the approver's phone, never on an agent machine (see T40). |
 | the broker host | Fully trusted. Root on the broker host can read and change everything. |
 | the agent machine | **Not trusted.** The agent may be root there. |
@@ -45,7 +45,7 @@ access to another machine and asks a person before each use.
 | the Bitwarden accounts that can read the secrets of the stores | Trusted. Anyone who can use such an account can read these secrets in Bitwarden's own apps, with no tap. So these accounts must not be logged in on any agent machine (see T32). |
 | GitHub's API (`api.github.com`) | Trusted only to name the newest release. A false answer can only give a wrong notice or hide one; it cannot install anything (see T34). |
 
-## 4. What nodkey promises
+## 4. What sealtap promises
 
 1. **No use without a yes.** The agent cannot get a secret or an SSH
    signature unless the approver tapped Approve for that request, or a grant
@@ -62,14 +62,14 @@ access to another machine and asks a person before each use.
    `session-bind@openssh.com` against its own list, and refuses clients that
    do not send it. This holds when each host has its own host key; the
    broker refuses a list where two names share one key.
-5. **No value in the agent's output by accident.** nodkey has no command
+5. **No value in the agent's output by accident.** sealtap has no command
    that prints a secret. Values go only into the environment of the one
    command, or into a private file in memory for it (T65).
 6. **A record.** Every request and decision is in a hash-chained log, and
    nothing is approved unless its record is on disk first. A grant from an
    "Approve N min" tap starts only after its decision is on disk.
 
-## 5. What nodkey does not promise
+## 5. What sealtap does not promise
 
 Read this part carefully. These are real limits.
 
@@ -79,13 +79,13 @@ Read this part carefully. These are real limits.
    that process while it runs (for example from `/proc/PID/environ`); it
    needs no root. It can also ask for it with
    a command that prints it. The message shows the command, but the
-   command is claimed and a script can hide what it does. nodkey limits
+   command is claimed and a script can hide what it does. sealtap limits
    *when* and *which* secret; it does not stop a hostile agent from
    keeping a secret it was given.
 2. **After an approved SSH login, the agent has a shell on that host.** It
    can do anything that user can do there. It can keep the connection open
    and reuse it without new taps (`ControlMaster`, `ControlPersist`). It can
-   add its own key to `authorized_keys` and come back later without nodkey.
+   add its own key to `authorized_keys` and come back later without sealtap.
    Manage `authorized_keys` with configuration management, so unknown keys
    are removed.
 3. **The command and the reason are claims.** The agent can write anything
@@ -103,10 +103,10 @@ Read this part carefully. These are real limits.
    copy. Make a new key for the broker and remove the old one from the
    target hosts.
 9. **Anyone who can use a Bitwarden account that can read the secrets can
-   read them**, without nodkey and without a tap. That includes a login
+   read them**, without sealtap and without a tap. That includes a login
    on the agent machine: the web app in a browser, the browser extension,
    the desktop app or the CLI (see T32). The same holds for everyone who
-   can open the nodkey vault in 1Password's apps (see T39) and for everyone who can open the nodkey project in Infisical's
+   can open the sealtap vault in 1Password's apps (see T39) and for everyone who can open the sealtap project in Infisical's
    apps (see T41).
 10. **With ntfy, anyone who can read the request topic can approve.**
    That includes whoever runs the ntfy server, and an ntfy web app or
@@ -115,7 +115,7 @@ Read this part carefully. These are real limits.
 
 ## 6. Threats and answers
 
-Each item: what could go wrong, what nodkey does, and the risk that
+Each item: what could go wrong, what sealtap does, and the risk that
 remains.
 
 **T1. The agent asks for a secret it should not have.**
@@ -127,7 +127,7 @@ request, such as in the pause of 60 seconds after a Deny, a request with
 valid names gets `429`, and one with a name that does not exist, or that
 the client may not use, gets `403`, both without a message. So an agent
 can learn, without a message, which secret names it may use, and with
-`nodkey ssh-grant` which hosts are in the broker's `known_hosts` and in
+`sealtap ssh-grant` which hosts are in the broker's `known_hosts` and in
 the `hosts` of a key, and the rule and window of a key. For a grant that
 is longer than the window of a key that the client may use, the broker
 says the window outright (header `Nodkey-Window`, DESIGN.md section 13),
@@ -139,7 +139,7 @@ that it may use; nothing beyond the rules the approver wrote.
 
 **T2. The agent lies about the command or the reason.**
 These fields are marked as claimed, below the verified ones. For
-`nodkey run`, the program in the command line is the absolute path of
+`sealtap run`, the program in the command line is the absolute path of
 the file that the client runs, as `PATH` found it. So when a directory
 early in `PATH`, such as `node_modules/.bin` of a package or a directory
 that direnv adds, has its own `gh`, the person sees that path, not only
@@ -150,7 +150,7 @@ request waits, its new target runs. Whoever can change the link, its
 directory or the file already controls that program (for `/usr/bin`, only
 root). This helps against honest mistakes and tricks, not against a
 hostile agent: the client runs on the agent machine.
-For an SSH login, `nodkey ssh-agent` reads the command lines of `ssh` and
+For an SSH login, `sealtap ssh-agent` reads the command lines of `ssh` and
 its parents, and the reason, from `/proc` (DESIGN.md section 6). A
 process can change its own command line and environment. So these are
 claims too. A process ID can also be used again by a new process: if `ssh`
@@ -233,7 +233,7 @@ the last use and the end. It never has a token or a hash.
 `/pause` and `/resume` are for approvers only, in the private chat; T60
 has their rules. The last command is `/id`, and anyone may send it in their private chat
 with the bot. The answer is that person's own Telegram user ID: it says
-nothing about nodkey, the approvers or the grants. A stranger learns
+nothing about sealtap, the approvers or the grants. A stranger learns
 only that a program answers, and all people together get at most 3
 answers in any 60 seconds, one at a time and in the background, so no
 tap waits for them. Someone who sends `/id` again and again can keep a
@@ -266,7 +266,7 @@ approver of every part. A reload that changes a row's approvers denies
 its waiting requests, so a person who was just removed cannot decide
 one. The list of all approvers is still the list of who may decide for
 a block without `approvers`. List only people who need to approve,
-check each account as in T7, and read `nodkey broker config-diff`: it
+check each account as in T7, and read `sealtap broker config-diff`: it
 marks an added approver, and every change of a row's approvers, with
 ⚠. The audit log names who tapped (`user_id` in
 `decision`, `foreign_tap`, and `grant_ended` with cause `revoked`), so a
@@ -287,7 +287,7 @@ the request. Scheduled and standing grants and their Renew need N taps
 too; Revoke needs one, as ending a grant is always safe. N cannot be
 more than the block's approvers, and a reload that lowers N ends the
 row's grants, denies its waiting requests, and is marked with ⚠ by
-`nodkey broker config-diff`. Risk that remains: N accounts that are
+`sealtap broker config-diff`. Risk that remains: N accounts that are
 taken over together, or one person who holds two of the approvers'
 accounts, still approve. A Renew tap counts until the grant ends, so
 the N taps of a Renew may come days apart. With N equal to the number
@@ -331,7 +331,7 @@ the change. They gain no right.
 When another program polls with the same token, Telegram reports a
 conflict. The broker logs an alert, sends an alert message, and stops
 taking answers: every request that waits for the person is denied. Then
-`nodkey broker` stops with exit code 76, and the example systemd unit
+`sealtap broker` stops with exit code 76, and the example systemd unit
 does not start it again, so the alert does not come again at each
 restart. With the token, an attacker can stop the broker this way, but
 they can deny service anyway, by reading the updates. When the broker
@@ -376,7 +376,7 @@ What to do:
   each member's account and devices then see the requests, though only
   the block's approvers can tap.
 
-Risk that remains: real. nodkey cannot see which device pressed a button.
+Risk that remains: real. sealtap cannot see which device pressed a button.
 Each added approver is one more account that can be taken over.
 A passkey page is a possible later step.
 
@@ -472,21 +472,21 @@ result of the checks, not raw bytes, so the broker signs only data that
 it checked. The forwarding flag comes from the client, so refusing it
 stops honest mistakes, not a hostile agent; the host check above does not
 depend on that flag.
-`nodkey ssh-agent` sends the broker every session-bind of the agent
+`sealtap ssh-agent` sends the broker every session-bind of the agent
 connection, at most 2, with the exact bytes of the key, the data and the
 flags; it refuses a third session-bind, and then asks nothing for that
 connection. It gives `ssh` a signature only after it checked that the
 format fits the key and the flags, and that the signature is valid for
-the data. That is a check of the broker's answer, as for `nodkey run`
+the data. That is a check of the broker's answer, as for `sealtap run`
 (T10); the checks that matter are the broker's.
 Risk that remains: low.
 
 **T13. The agent keeps access after an approved login.** See section 5,
 item 2.
-Risk that remains: real; outside nodkey.
+Risk that remains: real; outside sealtap.
 
 **T14. The agent keeps a secret after approval.** See section 5, item 1.
-With `--no-mask` (and by default on a terminal), `nodkey run` itself
+With `--no-mask` (and by default on a terminal), `sealtap run` itself
 keeps no value: it replaces itself with the command (`execve`), so the
 value is only in the environment of the command, or in its file in memory
 (`--secret-file`, T65). When it masks the
@@ -500,9 +500,9 @@ Risk that remains: real.
 
 **T15. A secret leaks by accident into logs, messages or the agent's
 output.**
-No print command. Values that nodkey fetched are never logged, never in
+No print command. Values that sealtap fetched are never logged, never in
 errors, never in the audit log, never in Telegram. Store program output is
-never logged. `nodkey run` prints only its own fixed text, the short code
+never logged. `sealtap run` prints only its own fixed text, the short code
 of the `102 Processing` answer, the HTTP status, names from its
 arguments and its config, and in a warning the broker's version from
 the header `Nodkey-Version`, only when it is a release version: digits
@@ -536,13 +536,13 @@ A secret in another form is shown as it is, for example a plain word
 (`htpasswd -b users.txt dev SECRET`) or an option of a program the broker
 does not know. A hostile agent can always get a secret past masking. The
 claimed text stays a claim. The command itself may print a secret. By
-default, `nodkey run` replaces each fetched value in the command's
+default, `sealtap run` replaces each fetched value in the command's
 stdout and stderr with `***`, also when the value comes in more than one
 read (DESIGN.md section 5). This stops a mistake, not a hostile agent or
 command: a value in another form, such as in base64, reversed, split
 between stdout and stderr, or written to a file, is not masked. The
 output is not filtered with `--no-mask`, nor by default when stdout and
-stderr of `nodkey run` are both a terminal: then a person reads it, and
+stderr of `sealtap run` are both a terminal: then a person reads it, and
 the command owns the terminal. An agent that runs its commands in a
 pseudo-terminal of its own gets the values unmasked there; `--mask`
 masks also on a terminal. The deny list of variable names
@@ -555,7 +555,7 @@ the person sees.
 
 **T16. The broker host is broken into.** Everything is lost. Advice: a
 dedicated user, the systemd sandbox settings in the example unit
-(`contrib/systemd/nodkey.service`), secrets as encrypted credentials
+(`contrib/systemd/sealtap.service`), secrets as encrypted credentials
 sealed with the TPM, no agent running on that host, updates. The broker
 marks itself not dumpable, so other processes of its user cannot attach
 to it or read its memory. Swap and hibernation write memory to disk, with
@@ -577,7 +577,7 @@ broker's own user cannot change the journal, so a break-in as that user
 cannot hide its tracks there, if the journal is kept on disk long enough.
 Forward the journal to another machine, and not even root on the broker
 host can change the copies. Check the log with every anchor since it began
-(`nodkey audit verify --anchors`), not only with the newest one: after a
+(`sealtap audit verify --anchors`), not only with the newest one: after a
 restart, the broker builds on the log as it finds it, so its new anchors
 also cover a change made while it was stopped. With every anchor, a changed
 entry and a cut log are found, also when the broker wrote more entries
@@ -591,7 +591,7 @@ anchors of earlier logs do not fail the check of a newer log. Since issue 111 th
 rebuild standing and scheduled grants (T59). A torn line from a power cut is not part of the chain, but
 its `log_recovered` entry holds the torn line's length and hash, so a
 change to it or its removal is found too. The broker locks the log, so a
-second broker cannot write to it. `nodkey audit verify` never prints the
+second broker cannot write to it. `sealtap audit verify` never prints the
 text of a line, only line numbers, because a line can hold a secret that
 the masking missed (T15). On Linux, `chattr +a` makes the file append-only
 for everyone except root.
@@ -723,20 +723,20 @@ Release binaries come with `SHA256SUMS` and a build provenance attestation.
 The attestation proves which workflow built a file, not which version the
 file is: `gh attestation verify` compares only the SHA-256 of the file. An
 attested build of 0.1.0, renamed as 9.9.9, still passes. So a check must
-also run `nodkey version` of the new file, and compare it with the version
+also run `sealtap version` of the new file, and compare it with the version
 it wants (step 3 of
 [docs/releasing.md, "Verify a download"](docs/releasing.md#verify-a-download)).
 
-The installer, `install.sh`, and `nodkey update` do all these checks
+The installer, `install.sh`, and `sealtap update` do all these checks
 before they install anything (DESIGN.md section 18). What they trust:
 - The first install runs `install.sh` from `main`, as GitHub serves it.
   Whoever can change `main` can change the script. But they can also
   change the code of the next release, which the release workflow then
   builds and attests. So the script from `main` is as trusted as a build
   from `main`. A person can read the script before running it, or install
-  by hand ([docs/setup.md section 2](docs/setup.md#2-get-nodkey)).
-- An update with `nodkey update` runs the copy of the script that is
-  built into the installed nodkey. That build was checked when it was
+  by hand ([docs/setup.md section 2](docs/setup.md#2-get-sealtap)).
+- An update with `sealtap update` runs the copy of the script that is
+  built into the installed sealtap. That build was checked when it was
   installed. So nothing fresh from the network decides how a new release
   is checked.
 - Both trust the gh that checks the attestation: gh 2.102.0, downloaded
@@ -785,20 +785,20 @@ before they install anything (DESIGN.md section 18). What they trust:
   root. As root, the script runs only the programs of the system, removes
   the variables that change what they do (such as `TAR_OPTIONS`), and
   refuses a bin directory, an old file, a gh of `--gh` or a temporary
-  directory that another user can change. `nodkey update` gives the
+  directory that another user can change. `sealtap update` gives the
   script a fixed environment. But a root shell that comes through the
   account of the agent, such as `sudo` in the agent's terminal, trusts
   that account: the agent can put its own `sudo` first in `PATH`, or type
   into the terminal. So on an agent machine, get root on the console, or
   with SSH as an admin user from a trusted computer
-  ([docs/setup.md section 2](docs/setup.md#2-get-nodkey)). Never set up
+  ([docs/setup.md section 2](docs/setup.md#2-get-sealtap)). Never set up
   or update the broker host through an agent machine.
-- On an agent machine that the agent controls, nodkey cannot keep its
+- On an agent machine that the agent controls, sealtap cannot keep its
   own client safe (section 3: the agent may be root there). The broker
   trusts nothing from the client, so a changed client gets no more than
   what the person approves on the phone.
 
-The `bws` and `bw` programs are outside nodkey. They can be attacked too:
+The `bws` and `bw` programs are outside sealtap. They can be attacked too:
 a malicious `@bitwarden/cli` 2026.4.0 was on npm for about 90 minutes on
 2026-04-22
 ([Bitwarden's statement](https://community.bitwarden.com/t/bitwarden-statement-on-checkmarx-supply-chain-incident/96127)).
@@ -806,25 +806,25 @@ Risk that remains:
 - Normal open-source risk.
 - Accepted on 2026-10-14: the release App `code6x-release` is shared with
   other code6x repositories, and each of them holds one of its keys. With
-  any of these keys, someone can get a token that writes to nodkey:
+  any of these keys, someone can get a token that writes to sealtap:
   - They can create a new `v*` tag and publish a release with their own
     files and their own `SHA256SUMS`, with no pull request and no CI. Only
     the build attestation shows that the release workflow did not build
-    these files. The installer and `nodkey update` refuse such a release.
+    these files. The installer and `sealtap update` refuse such a release.
     A check by hand must run `gh attestation verify` (see
     [docs/releasing.md](docs/releasing.md#verify-a-download)).
   - They can publish a new tag with the attested files of an older
     release under new names, such as the files and the bundle of 0.2.0
     as 0.3.0. The checksum and the attestation pass, and an old build,
     maybe one with a known security bug, would be installed. The
-    installer and `nodkey update` refuse it: the new nodkey does not say
+    installer and `sealtap update` refuse it: the new sealtap does not say
     that it is the version of the tag. A check by hand must run
-    `nodkey version`.
+    `sealtap version`.
   - They can make an older release the newest one on GitHub. Then
-    `nodkey update` installs nothing, as it never installs an older
+    `sealtap update` installs nothing, as it never installs an older
     version without `--version`. But a first install gets that older
     release. The installer prints the version that it installs.
-  - A release that the installer refuses also stops `nodkey update`
+  - A release that the installer refuses also stops `sealtap update`
     without `--version`, until a good newer release comes.
   - They can open a pull request, merge it once CI passes (`main` needs no
     human approval), and get it released. Such a release even has a valid
@@ -835,7 +835,7 @@ Risk that remains:
   immutable releases stop changes to a published release.
 
 **T21. Telegram, the network or the phone is down.**
-Requests expire and are denied. The agent waits, then fails. `nodkey run`
+Requests expire and are denied. The agent waits, then fails. `sealtap run`
 waits at most 15 minutes for the broker's answer, then exits with 69, so
 a broker that hangs does not hold it for ever. A request whose message
 cannot be sent is denied. If the polling stops for good, the
@@ -868,8 +868,8 @@ Risk that remains: accepted. Choose names with this in mind.
 **T24. The `bw` master password is on the broker host.**
 The Password Manager CLI cannot unlock without it, so an unattended broker
 must keep it. A break-in on the broker host then gives the whole vault.
-nodkey supports `bw` only with a separate account that holds nothing but
-the items nodkey may hand out. Prefer `bws`, whose token sees only the
+sealtap supports `bw` only with a separate account that holds nothing but
+the items sealtap may hand out. Prefer `bws`, whose token sees only the
 projects you give it.
 Risk that remains: everything in that separate account.
 
@@ -888,9 +888,9 @@ lets them change the rules, the host names, or the program that gets the
 store token. So at start the broker checks these files (DESIGN.md section
 14). It refuses a key, token or password file that group or others can
 read, also through an ACL entry. It refuses such a file if it is a
-symbolic link, or if it is not on a local file system that nodkey knows
+symbolic link, or if it is not on a local file system that sealtap knows
 (such as ext4 or tmpfs); a network file system or FUSE is refused. On
-overlayfs and ecryptfs, nodkey checks the file you name. It refuses a
+overlayfs and ecryptfs, sealtap checks the file you name. It refuses a
 config file, `known_hosts` file or store program that group or others can
 write to. It refuses an audit log that is a symbolic link, that another
 user owns, whose mode gives more than read and write to its owner, or that
@@ -898,12 +898,12 @@ is another file the broker reads or runs, such as a key file or the config
 file (people read and copy the log, and the broker adds to it). It refuses
 all of these below a directory that group or others can write to, also a
 directory that holds a symbolic link on the way.
-nodkey opens each file once, checks the open file, and reads from that
+sealtap opens each file once, checks the open file, and reads from that
 same open file. So the file cannot be swapped between the check and the
 read. The client checks its own TLS key in the same way, and reads its
 config file as the broker reads its config file: other users must not be
 able to change `broker_pin`, the client's only trust in the broker.
-`nodkey keygen` writes a new key file with mode `0600`, never over a file
+`sealtap keygen` writes a new key file with mode `0600`, never over a file
 or a link that is there. It checks the directories and the new, empty file in the same
 way before it writes the key.
 Each store program keeps its state, such as bw's copy of the vault, in
@@ -923,7 +923,7 @@ program gets no token.
 Risk that remains: root and the broker user can still change everything
 (T16); for example, they can swap the bw password file between the check
 and bw's read. The libraries that a store program loads are not checked.
-On overlayfs, nodkey sees only the mode bits of the top copy of a file; a
+On overlayfs, sealtap sees only the mode bits of the top copy of a file; a
 lower copy of a key can be readable by others who can reach the lower
 layer (DESIGN.md section 14). Keep keys and tokens out of lower layers and
 image layers.
@@ -1054,7 +1054,7 @@ denies the request, with one alert a store an hour to the phone.
 
 **T30. Another user on the agent machine uses the agent socket.**
 With the socket, a user could ask for signatures in the name of this
-client, and the message would show this machine. `nodkey ssh-agent` puts
+client, and the message would show this machine. `sealtap ssh-agent` puts
 its socket in a directory of the user with mode `0700`, below directories
 that no other user can change, and gives the socket mode `0600`. It also
 asks the kernel who connected (`SO_PEERCRED`), and closes the connection
@@ -1062,6 +1062,12 @@ of any other user, also of root, before it reads a request. It never
 removes a file that is not a socket of the user, or a socket that a
 program serves, and it holds a lock while it runs, so a second agent on
 the same path does not start (DESIGN.md section 15).
+Without `--socket`, the agent also listens on the default socket of its
+old name, `$XDG_RUNTIME_DIR/nodkey/agent.sock`. That one is a second way
+to the same keys, for the same user only: it has every check of the first
+one. It gives a process of the user nothing that the first socket does
+not give, and each request needs the same tap. A nodkey ssh-agent that
+still runs there is never removed or replaced.
 Risk that remains: root on the agent machine can still act as the user,
 and so use the socket. Root can read the client's TLS key anyway (T11),
 and every request still needs the approver. Any process of the user can
@@ -1070,10 +1076,10 @@ time, and a message takes memory only as its bytes come. That is a
 denial of service, which a process of the user can cause anyway.
 
 **T31. A process on the agent machine writes into the agent's log.**
-Any process of the user can send `nodkey ssh-agent` requests, and the
+Any process of the user can send `sealtap ssh-agent` requests, and the
 agent's stderr may go to a terminal or to the journal. The agent server
 of `golang.org/x/crypto` writes the text of each error to Go's global
-logger, without escaping and without a limit. So `nodkey ssh-agent`
+logger, without escaping and without a limit. So `sealtap ssh-agent`
 serves the agent protocol itself, and sends Go's global logger nowhere.
 Its own lines hold fixed text, numbers, the short code, the broker's
 release version, the broker's address, the socket's path and errors of
@@ -1092,16 +1098,16 @@ user.
 
 **T32. A Bitwarden account that can read the secrets is logged in on an
 agent machine.**
-nodkey keeps the store token and the `bw` master password on the broker
+sealtap keeps the store token and the `bw` master password on the broker
 host, so the agent gets a secret only through the broker. But people can
 also read the secrets with their own Bitwarden accounts, in Bitwarden's
-own apps. Such a read needs no tap, and nodkey's audit log does not show
+own apps. Such a read needs no tap, and sealtap's audit log does not show
 it. A common setup keeps the main Bitwarden account logged in on the
 agent machine: in the web app in a browser, the browser extension, the
 desktop app or the CLI. The agent may be root there. It can read what
 these apps show, and it can record the master password when you type it.
 So if that account can read the secrets, the agent can read them too,
-without nodkey. The same holds for a device with such a login that the
+without sealtap. The same holds for a device with such a login that the
 agent machine can control, such as a phone through `adb` or KDE Connect
 (T7).
 These accounts can read the secrets:
@@ -1172,7 +1178,7 @@ and the owner uses them every day. The rule is:
 - The owner may keep the main vault unlocked in a browser that only the
   owner uses, on a machine with no agent.
 
-Risk that remains: real. nodkey cannot see a read in Bitwarden's own
+Risk that remains: real. sealtap cannot see a read in Bitwarden's own
 apps, and it cannot check where an account is logged in.
 
 **T33. A client claims a false version.**
@@ -1195,6 +1201,9 @@ versions, which are digits and dots, and has its own limit of 3 in a
 minute. So it does not take from the limits of the notices of "never
 ask" uses (T9), and it cannot fill the notice chat. The check is cheap,
 so it adds nothing to T28.
+For a claim up to 0.15.x, the texts say how to get from nodkey, the old
+name, to sealtap. A false claim can choose only between these fixed
+texts, and each of them points to steps that check the release.
 The other way, the client takes the broker's version only from the
 pinned connection (T10), and shows only release versions from it. So
 every pinned client, also a hostile agent with the client's key (T11),
@@ -1204,35 +1213,34 @@ TLS handshake fails before any answer. After a security release, update
 the broker first.
 Risk that remains: low. A false claim can only send the person to update
 a machine that is up to date (also the broker host), or hide that a
-client is old. To know what runs on a machine, run `nodkey version`
+client is old. To know what runs on a machine, run `sealtap version`
 there.
 
 **T34. The check for a newer release tells GitHub about the broker, or
 gets a false answer.**
 A release of the broker asks GitHub's API for the newest release of
-nodkey: 10 minutes after its start, and then once a day, unless
-`[updates]` says `check = false` (DESIGN.md section 15). `nodkey version`
+sealtap: 10 minutes after its start, and then once a day, unless
+`[updates]` says `check = false` (DESIGN.md section 15). `sealtap version`
 does the same on a terminal. The call has no login and holds no secret.
 GitHub learns the address of the host, or of its proxy, the time of each
-check, and the exact version of nodkey from the User-Agent: so it can
+check, and the exact version of sealtap from the User-Agent: so it can
 tell whether the broker misses a security fix. A proxy learns that the
 host talks to GitHub.
 A false answer can come from GitHub itself, from a proxy that inspects
 TLS, or from any CA that the host trusts: one in the system's store, or
 one in `SSL_CERT_FILE` or `SSL_CERT_DIR` (DESIGN.md section 7).
 - It can name a newer release that does not exist, hide one, or make
-  the check fail. The notice and the line of `nodkey version` show only
-  release versions, which are digits and dots, and a link that nodkey
+  the check fail. The notice and the line of `sealtap version` show only
+  release versions, which are digits and dots, and a link that sealtap
   makes from the version: never text or a link from the answer. A tag
   that is not `vX.Y.Z`, a draft or a prerelease does not count. A list
   without a release that counts, a redirect, or an answer over 1 MiB is
-  an error. From the notes, nodkey reads only the line `### Security`
+  an error. From the notes, sealtap reads only the line `### Security`
   and at most 3 IDs in the strict GHSA form, in the first 64 KiB. A
   false answer can mark a release as a security release, or hide the
   mark. A security release older than the last 20 releases is not
   found. Each error gives one line with a fixed text,
-  and no notice, but for a 301 (next point).
-  The flag is a claim from the answer, and the notice of a security release
+  and no notice. The flag is a claim from the answer, and the notice
   says so: "the flag is not checked". No notice, line or header shows
   text or a link from the answer, which can be fake and is cut by
   Telegram at 4,096 characters. The broker also puts the newest security
@@ -1241,20 +1249,11 @@ one in `SSL_CERT_FILE` or `SSL_CERT_DIR` (DESIGN.md section 7).
   that is a release version and newer than its own, and prints one fixed
   line. So a false answer can add a false flag, or hide a real one, but
   it cannot install anything.
-- A 301 gives one silent notice in each start, rarely more than one. Its
-  text and its link (`https://sealtap.dev`) are fixed. It says that the
-  repository has probably moved, and that no notice comes about a newer
-  release while this lasts (DESIGN.md section 15, "The new name"). nodkey
-  does not follow the redirect, and does not show where it goes. So a
-  false 301 can only show that text, and hide releases as any error can.
-  The link does not change in a nodkey that is installed. So whoever gets
-  the domain, its DNS or its web page can tell owners what to run as root.
-  nodkey itself reads nothing from that page.
 - It cannot install anything. The notice only says what to run. Only the
-  checked notes come from an attested release: `nodkey update --notes`
-  makes the same checks as `nodkey update` and installs nothing, and
-  `nodkey changes` reads the CHANGELOG.md that is built into the binary.
-  `nodkey update` checks the attestation of the release and the version
+  checked notes come from an attested release: `sealtap update --notes`
+  makes the same checks as `sealtap update` and installs nothing, and
+  `sealtap changes` reads the CHANGELOG.md that is built into the binary.
+  `sealtap update` checks the attestation of the release and the version
   of the new binary before it installs (T20). A release that does not
   exist, or a file that the release workflow did not build, fails there.
 - The check never touches a request, a secret, the audit log or an
@@ -1279,26 +1278,22 @@ one in `SSL_CERT_FILE` or `SSL_CERT_DIR` (DESIGN.md section 7).
 Two cases are worse than a wrong notice:
 - GitHub allows 60 calls an hour without a login from one address. An
   agent machine behind the same public address as the broker host can
-  use them up, such as with `nodkey version` on a terminal in a loop, or
+  use them up, such as with `sealtap version` on a terminal in a loop, or
   with `curl`. Then each check of the broker gets 403 or 429, and a
   security release gets no notice. Only the journal shows it: one line for each
   failed check.
 - A release that the release workflow built from a merged pull request
-  passes the attestation check of `nodkey update` (the risk that T20
+  passes the attestation check of `sealtap update` (the risk that T20
   accepts). Within a day of each release, the notice asks every owner to
   install it. So such a release reaches more brokers, and sooner.
 
 Risk that remains: low. A false answer, or calls that an agent uses up,
 can hide a security release for a while: also watch the releases of the
-repository on GitHub, and read the release notes before you update. After
-the repository has its new name, each check fails for good: a security
-release that the broker knew before gives no more notices either, until
-the host moves to sealtap. The one silent notice in each start says that
-no such notice comes. A
-false answer can send the person to run `nodkey update` for no reason,
+repository on GitHub, and read the release notes before you update. A
+false answer can send the person to run `sealtap update` for no reason,
 which then installs nothing. To keep the address and the version from
 GitHub, set `check = false` in `[updates]`, and use
-`nodkey version --offline`.
+`sealtap version --offline`.
 
 **T35. A planned grant is used by something else on the same client, or
 is asked for with a false reason.**
@@ -1367,7 +1362,7 @@ rule (DESIGN.md section 12, decision 3 B) again, but smaller.
   a cancel of the client. An answer that the client does not
   read (a signal, a connection that breaks after the flush, a timeout)
   leaves a live grant whose ID the client does not have (a small window,
-  as for `nodkey ssh-grant`, DESIGN.md section 13). The client says so,
+  as for `sealtap ssh-grant`, DESIGN.md section 13). The client says so,
   and the ID is in the `grant_id` of the audit entries of the request. The grant is bounded by its
   limits, and the person can cancel it.
 
@@ -1435,7 +1430,7 @@ each use. The token is in a file on the client.
   each SSH login is counted and a stolen token is found as for secrets.
   The private key never leaves the broker: a thief gets signatures for
   the covered logins only, inside the windows, at most `uses` in each.
-  `nodkey ssh-agent --grant-token` sends one request with the token at a
+  `sealtap ssh-agent --grant-token` sends one request with the token at a
   time and saves the new token before `ssh` gets the signature, so the
   job does not race with itself into an old-token alarm. It never asks
   for a tap, so a login outside the grant cannot turn into a message
@@ -1444,9 +1439,9 @@ each use. The token is in a file on the client.
 Risk that remains: the same as T35, for weeks. Choose few uses, short
 windows, narrow secrets and a near end date.
 
-**T37. `nodkey doctor` reads the broker host or calls the broker.**
-`nodkey doctor` and `nodkey doctor broker` (DESIGN.md section 15) are
-for the person who sets up nodkey, and they must not become a way to get
+**T37. `sealtap doctor` reads the broker host or calls the broker.**
+`sealtap doctor` and `sealtap doctor broker` (DESIGN.md section 15) are
+for the person who sets up sealtap, and they must not become a way to get
 a secret or to change a decision. They change nothing. The broker check
 does not decrypt a credential: it reads the unit with `systemctl cat`, and
 only checks that the credential files exist. It opens the private files
@@ -1463,45 +1458,45 @@ broker's own log lines, which hold no secret. It runs as root, so it
 runs `systemctl` and `journalctl` only from a fixed system `PATH`.
 
 **T38. Try mode becomes a way around the phone.**
-`nodkey try` (DESIGN.md section 15) runs the broker parts on the agent
+`sealtap try` (DESIGN.md section 15) runs the broker parts on the agent
 machine, and takes the answers in a terminal there. On that machine the
 agent can type, so an answer in this terminal proves nothing about a
-person. So try mode must never reach a real secret, and `nodkey broker`
+person. So try mode must never reach a real secret, and `sealtap broker`
 must never take answers from a terminal.
 
 - The terminal approver and the test store live only in the code of
-  `nodkey try`. `nodkey broker` has no flag, config key or variable that
+  `sealtap try`. `sealtap broker` has no flag, config key or variable that
   turns them on. Its only approval core takes the Telegram approver. A
   test reads the source of the command and fails if any other file uses
-  the parts of `nodkey try`.
+  the parts of `sealtap try`.
 - The trial reads no config file and no credential. Its broker config is
   made in memory, with one store that has no type, so no `[store.*]`
   section can name it, and `store.New` cannot make it. It never starts
   `bws` or `bw`. Its only values are random, made at the start, and start
   with `TRY-`. It has no SSH key and no bot token.
-- `nodkey try run` reads only the client config of the trial, never
-  `~/.config/nodkey/client.toml`, and it pins the trial's broker key. So
+- `sealtap try run` reads only the client config of the trial, never
+  `~/.config/sealtap/client.toml`, and it pins the trial's broker key. So
   it cannot send a request to a real broker by mistake, and a real
   client cannot reach the trial broker: the trial knows only its own
   client key.
 - Its files are in one directory, mode 0700, that it removes when it
   stops. It makes this directory only where group and others cannot
-  write, and otherwise does not start. Each message of `nodkey try` says `TRY MODE`, and each line that
-  `nodkey try run` prints starts with `TRY MODE`, so a person does not take
+  write, and otherwise does not start. Each message of `sealtap try` says `TRY MODE`, and each line that
+  `sealtap try run` prints starts with `TRY MODE`, so a person does not take
   the trial for a setup. The trial allows no scheduled and no standing grant.
 
 Risk that remains: the agent on the same machine can answer a request of
 the trial, or read its fake values. That is fine: they open nothing. A
 person who copies the trial's way of working to a real setup loses the
-phone. The last lines of `nodkey try` and the guides say what a real setup
+phone. The last lines of `sealtap try` and the guides say what a real setup
 adds: a separate broker host, a store, Telegram and the rules.
 
-**T39. Everyone who can open the nodkey vault in 1Password reads its items,
+**T39. Everyone who can open the sealtap vault in 1Password reads its items,
 with no tap.**
-nodkey keeps the service account token on the broker host, so the agent
+sealtap keeps the service account token on the broker host, so the agent
 gets a secret only through the broker. But a person who can open the vault
 in 1Password's own apps reads its items there. Such a read needs no tap,
-and nodkey's audit log does not show it. This is the same problem as T32,
+and sealtap's audit log does not show it. This is the same problem as T32,
 for 1Password. A common setup keeps the main 1Password account logged in
 on the agent machine, in a browser extension, the desktop app or the CLI.
 The agent may be root there, and it can read what these apps show.
@@ -1514,12 +1509,12 @@ These can read the items of the vault:
   its token. The token reads the whole vault with no tap.
 
 What to do:
-- Make a vault only for nodkey. 1Password does not let a service account
+- Make a vault only for sealtap. 1Password does not let a service account
   read the built-in Personal, Private or Employee vault, or the default
   Shared vault
   ([service accounts](https://www.1password.dev/service-accounts/get-started/),
   seen 2026-10-29), so a vault of its own is needed in any case.
-- Put into it only the items that nodkey may hand out.
+- Put into it only the items that sealtap may hand out.
 - Give the vault to no more people and groups than needed. Do not add your
   main account if it is logged in on an agent machine.
 - Make the service account with the permission `read_items` only, on that
@@ -1531,7 +1526,7 @@ What to do:
   accounts can read it.
 - Turn on two-step login for the accounts that can open the vault.
 
-Risk that remains: real. nodkey cannot see a read in 1Password's own apps
+Risk that remains: real. sealtap cannot see a read in 1Password's own apps
 or with the token, and it cannot check where an account is logged in. A
 leaked token reads the whole vault until it expires or is revoked.
 
@@ -1553,12 +1548,12 @@ This channel is weaker than Telegram in four ways:
   the labels of its buttons.
 - **The server sees the text:** machine names, host names, secret names,
   the claimed command and reason. This is T23, for the ntfy server. It
-  never sees a secret value that nodkey fetched.
+  never sees a secret value that sealtap fetched.
 - **A topic with no access rules is open to anyone who knows its name.**
   On such a server, anyone who guesses the request topic can read the
   messages and approve.
 
-What nodkey does:
+What sealtap does:
 - Each button of each request has its own value: 16 random bytes from
   `crypto/rand`. It is only in the message and in the broker's memory,
   never in the audit log or the journal, and it is not the request ID. An
@@ -1603,16 +1598,16 @@ request. Nobody in the middle can forge that.
 
 Risk that remains: real. Whoever runs the server, or can read the request
 topic, can approve, and the server can change what a waiting message
-shows. nodkey cannot see either. With a self-hosted server and strict
+shows. sealtap cannot see either. With a self-hosted server and strict
 access rules, this is the owner of the server and the phone.
 
-**T41. Everyone who can read the nodkey project in Infisical reads its
+**T41. Everyone who can read the sealtap project in Infisical reads its
 secrets, with no tap. Anyone who can write to it changes what a name
 holds.**
-nodkey keeps the client secret of the machine identity on the broker host,
+sealtap keeps the client secret of the machine identity on the broker host,
 so the agent gets a secret only through the broker. But the members and
 the admins of the Infisical project read its secrets in Infisical's own
-apps. Such a read needs no tap, and nodkey's audit log does not show it.
+apps. Such a read needs no tap, and sealtap's audit log does not show it.
 This is the same problem as T32 and T39, for Infisical. Also, a name picks
 the secret: a person with write access to the project can change what a
 name holds, and the next tap shows the same name with a new value.
@@ -1623,7 +1618,7 @@ These can read the project:
   its client secret.
 
 What to do:
-- Make a project only for nodkey. Put into it only the secrets that nodkey
+- Make a project only for sealtap. Put into it only the secrets that sealtap
   may hand out.
 - Give it to no more people than needed. Do not add your main account if
   it is logged in on an agent machine. Give write access to few people.
@@ -1639,7 +1634,7 @@ What to do:
   machine identities can read it.
 - Turn on two-step login for the accounts that can open the project.
 
-Risk that remains: real. nodkey cannot see a read in Infisical's own apps
+Risk that remains: real. sealtap cannot see a read in Infisical's own apps
 or with the client secret, and it cannot check where an account is logged
 in. A leaked client secret gets tokens until it ends or is revoked.
 
@@ -1649,7 +1644,7 @@ A reload (DESIGN.md section 14, "Reload") must end every grant that the
 new config takes away, at once, and a removed client must not go on with
 a connection that it opened before.
 
-What nodkey does:
+What sealtap does:
 - The broker checks the new config with the same code as a start. Any
   error refuses it, and the old config stays (fail closed). A change of a
   part that holds sockets, tokens or running stores is refused: it needs
@@ -1658,7 +1653,7 @@ What nodkey does:
   or key, with its store item, key file, public key and rule, is the same
   and still lists the client, and each host of a key grant is still
   allowed. Every other grant ends before the reload is done. A change
-  that nodkey does not know as harmless ends the grant.
+  that sealtap does not know as harmless ends the grant.
 - An open connection of a removed client, or of a client with a new pin,
   gets `403` at its next request and is closed; a new handshake checks
   the new pins.
@@ -1669,12 +1664,12 @@ What nodkey does:
   the request and from the config that the core decided with.
 - Each reload that the broker took has a `config_reloaded` entry. A
   refused one is in the journal.
-- `nodkey broker reload` runs as root. It sends SIGHUP only to the process
+- `sealtap broker reload` runs as root. It sends SIGHUP only to the process
   in the status file, and only when that process runs as the owner of
   the file (never root) and has the start time in the file. It does not
   follow a symbolic link to the file. So a stale file, or one that the
   broker's user wrote, cannot make root signal another user's process.
-  `nodkey revoke --all` sends SIGUSR1 with the same checks, and only when
+  `sealtap revoke --all` sends SIGUSR1 with the same checks, and only when
   the file says the broker takes it (`revoke_all`): SIGUSR1 would stop an
   older broker.
 
@@ -1682,12 +1677,12 @@ Risk that remains: low. An answer that passed the last check just before
 the reload ends can still go out. Whoever can
 write the config can widen access with a reload, as with a restart; the
 config file must stay writable by root only (section 14). The broker's
-user can write the status file, so it can make `nodkey broker reload`
+user can write the status file, so it can make `sealtap broker reload`
 signal another process of the broker's user, or report a false result;
 that user owns the broker already. The command cleans the text of the
 file before it prints it.
 
-`nodkey broker check` (issue #173) checks a config before it is applied.
+`sealtap broker check` (issue #173) checks a config before it is applied.
 It reads the config and `known_hosts`, from the paths in the config or
 from `--files DIR`, and runs as any user. It opens no credential and no
 key file: with `--credentials DIR` it only looks for the names. So a
@@ -1702,7 +1697,7 @@ config again when it loads it. All three paths (startup, reload and
 `broker check`) reject a `${CREDENTIALS_DIRECTORY}/` suffix that is
 empty, absolute or leaves the directory when cleaned.
 
-`nodkey broker config-diff` (issue #174) shows the owner what a config
+`sealtap broker config-diff` (issue #174) shows the owner what a config
 change means, before it is applied. Its risk is a change that widens
 access but is shown as harmless. So it marks each change that it does
 not know as narrowing, and a field of the config that it does not
@@ -1725,7 +1720,7 @@ It is no control of the broker: it only helps a person to decide.
 The client sends the page URL of a login (DESIGN.md section 21). The
 broker cannot check that the browser is on that page: the agent can
 claim `https://example.com` and paste the password into another site.
-What nodkey does:
+What sealtap does:
 - The message shows the page origin as claimed, and the item name and
   the username as read from Bitwarden. The tap is for that login, from
   that client.
@@ -1739,7 +1734,7 @@ What nodkey does:
   (DESIGN.md section 21.4). Where other people run other hosts of the
   same domain, set the URI's match type to "Host".
 - The page URL is checked strictly and is never in an error.
-What nodkey does not do: it cannot stop an agent that has the password
+What sealtap does not do: it cannot stop an agent that has the password
 from using it anywhere. This is the same as for every secret (section 5).
 Risk that remains: real, and the same as for a secret.
 
@@ -1749,7 +1744,7 @@ A list needs no tap (DESIGN.md section 21.3). It shows the item ID, the
 item name and the username of each item of the collection that matches
 the page. These are not secrets, but they tell the agent which accounts
 the owner has on a site.
-What nodkey does: a list shows only items that match an `https` page,
+What sealtap does: a list shows only items that match an `https` page,
 never a password or a TOTP seed. Each list is in the audit log, even an
 empty or refused one, and lists have a rate limit per client. The owner puts into the collection only
 the logins that agents may use.
@@ -1760,7 +1755,7 @@ The broker makes TOTP codes itself, so it reads the seed of each login
 it hands out. Anyone who controls the broker can make codes. And a login
 with its seed in the same item is one factor, not two, for anyone who
 can read the item.
-What nodkey does:
+What sealtap does:
 - The seed never leaves the broker: not in an answer, an error, a log or
   the audit log. Its type hides it in every format, and its buffer is
   cleared after use.
@@ -1776,9 +1771,9 @@ type the code yourself.
 
 **T46. The owner's vault is open in a browser that an agent drives.**
 An agent that drives a browser with an unlocked Bitwarden extension can
-open the extension's own page in a tab and read every item. Then nodkey
+open the extension's own page in a tab and read every item. Then sealtap
 gives no protection. See the rule for website logins in T32.
-What nodkey does: the setup guide says it, and the agent-browser how-to
+What sealtap does: the setup guide says it, and the agent-browser how-to
 (#104) uses a separate browser profile with no password manager.
 Risk that remains: real; it depends on the owner.
 
@@ -1787,7 +1782,7 @@ A `window` grant or a one-use pre-approval (DESIGN.md section 21.7)
 lets a login go out without a new tap. An agent could try to use it for
 another item of the same site, from another client, for another page, or
 later than the person meant.
-What nodkey does:
+What sealtap does:
 - A `window` grant covers (client, item ID), never a config section or a
   site. A pre-approval covers (client, item ID, page origin).
 - A pre-approval is used at most once, in one atomic step, and ends
@@ -1841,9 +1836,10 @@ still miss the time limit of agent-browser.
 
 **T48. The agent-browser plugin hands a login to the agent.**
 The credential plugin (DESIGN.md section 21.10) answers agent-browser
-with the username and the password, and `nodkey.totp` prints a TOTP
-code. agent-browser fills the form.
-What nodkey does:
+with the username and the password, and `sealtap.totp` (or its old name
+`nodkey.totp`, with the same checks) prints a TOTP code. agent-browser
+fills the form.
+What sealtap does:
 - The plugin never asks for a tap: its login request has the no-tap
   header. A login goes out only on a pre-approval that the person
   tapped for that client, item and page (T47), or a `window` grant of
@@ -1859,11 +1855,11 @@ What nodkey does:
 - A request with no page, an `http` page, or an item name in place of an
   item ID is refused.
 - The plugin writes the password only into its answer on stdout, in one
-  buffer that it clears after. Its errors are texts of nodkey (with
+  buffer that it clears after. Its errors are texts of sealtap (with
   at most the path of the client config or the broker's address), never
   a value, the item reference or the page. The audit log has no password, username,
   seed or code (DESIGN.md section 21.8).
-What nodkey does not do:
+What sealtap does not do:
 - The agent can read a filled field, and it gets the session cookies
   after the login. The tap is the guard; the password is not secret from
   the agent.
@@ -1872,7 +1868,7 @@ What nodkey does not do:
   on another page (T43).
 - A TOTP code passes through the agent's output. It is good for one
   period, and the broker gives one code for each login.
-- agent-browser's own code is not nodkey's: a bug in it could show the
+- agent-browser's own code is not sealtap's: a bug in it could show the
   password in its output. The tests pin version 0.38.1.
 - Chrome offers to save the filled password. With a lasting profile, a
   person who clicks Save leaves the password on the agent machine's
@@ -1887,7 +1883,7 @@ A `[project.*]` section allows every secret of one project (DESIGN.md
 section 14, "Projects"). A person or a machine account that can write to
 the project can add a secret, or give the key of a secret to another
 secret, with no change of the config.
-What nodkey does:
+What sealtap does:
 - `ask = "never"` is an error in a `[project.*]` section, so a secret that
   is added to the project always needs a tap or a grant from one.
 - Grants, pre-approvals and standing grants of a project secret are kept
@@ -1906,7 +1902,7 @@ What nodkey does:
   could both apply.
 - docs/setup.md says: the broker's machine account gets "Can read" on the
   project and nothing more, and only the owner may write to the project.
-What nodkey does not do:
+What sealtap does not do:
 - It cannot see who wrote to the project. A person with write access to
   the project can put any secret there, and a client of the section can
   then ask for it with a tap.
@@ -1916,7 +1912,7 @@ only the owner can.
 **T50. A key from Bitwarden is shown in the tap message.**
 The key of a project secret is typed by whoever can write to the project,
 and the message shows it.
-What nodkey does:
+What sealtap does:
 - Only a key that follows the name rule (letters, digits, `.`, `_` and
   `-`, at most 64) can be asked for by its key or shown. The broker never
   keeps or shows another key: only its SHA-256, to check the answer of
@@ -1936,7 +1932,7 @@ the name of another secret; the end of the ID in the message helps here.
 broker's memory.**
 The answer of `bws secret list` holds the values of all secrets of the
 project, also secrets that no request asks for.
-What nodkey does:
+What sealtap does:
 - The broker reads only `id`, `key` and `projectId` of each secret, never
   keeps a value or a note from the list, and clears the whole answer
   right after reading it.
@@ -1947,11 +1943,11 @@ What nodkey does:
   `bws` store, lists, and only once for each project of a request. The
   request keeps its place for a request body while the list runs, so the
   cap per client of bodies in progress also caps its lists.
-What nodkey does not do:
+What sealtap does not do:
 - A client that a section lists can make the broker list the project
   without a tap, as often as its caps allow. Each list is denied if the
   key is wrong, but it uses the machine account's API limits.
-- Go keeps copies that nodkey cannot clear, such as in the buffers of
+- Go keeps copies that sealtap cannot clear, such as in the buffers of
   the pipe from bws (section 5). For a short time, more values are in the
   broker's memory than for one `bws secret get`.
 Risk that remains: low, for a broker host that is safe (section 7).
@@ -1965,18 +1961,18 @@ after the owner taps Apply on its own Telegram bot. The new parties: who
 can write the repo, the read-only deploy key, the git host, pullgate's
 bot token, and the scripts that run as root.
 A second instance of the same recipe, the **host instance**, pulls
-`host.yml` from a private data repo: the version of nodkey and the
+`host.yml` from a private data repo: the version of sealtap and the
 settings of the Ansible role (T53), applied as root by
 `playbooks/broker-host.yml`. Its new parties: who can write the data
 repo, and the downloads of a new release.
-What nodkey does:
+What sealtap does:
 - **The gate is the tap on the host, not CI.** A writer of the repo,
   or of its CI, can push any commit, also one that widens access. CI
   can check a config, but it runs where the writer has power, so it is
   only a help. The broker host applies nothing without the owner's tap
   on the exact commit that pullgate shows, and pullgate refuses an older
   commit or a rewritten branch.
-- The question shows `nodkey broker config-diff` (T42 and DESIGN.md
+- The question shows `sealtap broker config-diff` (T42 and DESIGN.md
   section 15): each change that widens access starts with `⚠`, and
   these lines come first in the summary. A line about a secret names its store item by
   the last 8 characters of its ID, so a commit cannot point a trusted
@@ -2060,20 +2056,20 @@ What nodkey does:
   it to the owner's keys.
 - **The scripts are installed on the host, never run from the repo
   tree.** They come from the release asset
-  `nodkey_VERSION_pullgate.tar.gz`, which is in `SHA256SUMS` and
+  `sealtap_VERSION_pullgate.tar.gz`, which is in `SHA256SUMS` and
   covered by the build attestation of the release, as the binaries are.
   The guide installs them only after both checks, owned by root. A
   commit cannot change the scripts, the instance config or the units:
   they are not in the repo.
 - `check.sh` and `summary.sh` run as an unprivileged check user and read
-  the commit only as data, with nodkey's own parser. Both files must be
+  the commit only as data, with sealtap's own parser. Both files must be
   plain files, not symlinks, and pullgate refuses a symlink out of the
   tree and a large tree (`refuse_symlinks`, `max_files`,
   `max_tree_bytes`). A commit may not change the paths of `known_hosts`
   and `audit_log`, a store's program or files, or the channel's token
   file (see below). It can still name another SSH key file: that is a
   `⚠` line and a restart, and the gate is the owner's tap.
-- `apply.sh` checks the files again as root with `nodkey broker check`,
+- `apply.sh` checks the files again as root with `sealtap broker check`,
   with the names of the credentials, before it installs them. The broker
   checks the config a third time when it loads it (fail closed). On a
   failed reload or restart, the old files go back, and pullgate rolls
@@ -2093,19 +2089,23 @@ What nodkey does:
   still a step on the host, as root.
 - **The recipe is checked like an install.** `pullgate bootstrap
   --recipe` and `pullgate recipe fetch` take it only from a GitHub
-  release of `code6x/nodkey`, after the SHA-256 in `SHA256SUMS` and `gh
+  release of `code6x/sealtap`, after the SHA-256 in `SHA256SUMS` and `gh
   attestation verify` with the identity of the release workflow on
   `main`; its manifest must name the version of the tag. The templates
   set no mode, deploy key, host key or check user: pullgate sets `ask`
   mode and those itself, so a recipe cannot turn the tap off. The
   recipe's setup checks the host before any config is written.
+- **A host with nodkey is not a new host.** The scripts of this recipe
+  stop before any change on a host that still has nodkey, the old name of
+  sealtap, or whose move stopped in the middle. So a commit and a tap can
+  neither set up a second broker next to it, nor move it (T69).
 - **The host instance runs only checked code, and moves forward
   only.** `host.yml` is data: `check-data` of the Ansible recipe of the
-  installed nodkey allows only its keys, each with its type, and no
-  older `nodkey_version`; the data repo may hold only five known files
+  installed sealtap allows only its keys, each with its type, and no
+  older `sealtap_version`; the data repo may hold only five known files
   (a submodule counts too, so a commit cannot push the summary out of
-  the question); `nodkey_broker_config` must be `/etc/nodkey/broker.toml`,
-  so the new nodkey checks the live config before a restart; a new
+  the question); `sealtap_broker_config` must be `/etc/sealtap/broker.toml`,
+  so the new sealtap checks the live config before a restart; a new
   version comes alone in its commit. The question says
   `⚠ broker restart: short grants end` (`all grants end` when the last
   applied version is 0.14.0 or older) first for every change that makes
@@ -2117,29 +2117,29 @@ What nodkey does:
   checks the Ansible recipe (SHA-256 and attestation, with a gh pinned
   by SHA-256) and the pullgate recipe before any change, and moves both
   instances to the new recipe only after the playbook passed: a script
-  of a new version never runs with an older nodkey. One exception, the
-  **takeover** of a host with an older nodkey (from 0.8.0 on, never a
-  newer one): the scripts of the host instance of B run with nodkey A
-  until the first Apply. They run nodkey only for `nodkey version
-  --offline`; the playbook of B runs `nodkey update --version B` with A,
+  of a new version never runs with an older sealtap. One exception, the
+  **takeover** of a host with an older sealtap (from 0.16.0 on, never a
+  newer one): the scripts of the host instance of B run with sealtap A
+  until the first Apply. They run sealtap only for `sealtap version
+  --offline`; the playbook of B runs `sealtap update --version B` with A,
   as any update does, and checks the config with the new binary before a
-  restart. Until then `nodkey_version` must be B, and the first question
-  says `⚠ nodkey A → B: Apply updates nodkey and restarts the broker;
-  all grants end` (`short grants end` when A is newer than 0.14.0). A broker that runs an older binary than the file on
+  restart. Until then `sealtap_version` must be B, and the first question
+  says `⚠ sealtap A → B: Apply updates sealtap and restarts the broker;
+  short grants end`. A broker that runs an older binary than the file on
   disk (an update by hand with no restart) is restarted by the role,
   and fails `health.sh --binary`; the role never restarts a broker that
   runs the file on disk with no other change. On a **new host** with no
-  nodkey, the setup of the host instance installs nodkey with no tap:
+  sealtap, the setup of the host instance installs sealtap with no tap:
   root runs the bootstrap on the host, as with `install.sh` by hand. The
   code is the checked Ansible recipe of the same version, and its
   `install.sh` checks the release. No value from the data repo is used.
   The setup writes no broker config and no credential, starts no broker,
-  and installs nothing on a host where `nodkey.service` runs, or where a
+  and installs nothing on a host where `sealtap.service` runs, or where a
   broker config, broker state or another unit is there: so it cannot put
-  an older nodkey under a broker that lost its binary. The playbook runs
+  an older sealtap under a broker that lost its binary. The playbook runs
   outside the tree, with its own `ansible.cfg`. Both applies take one
   lock, so they never restart the broker at the same time.
-What nodkey does not do:
+What sealtap does not do:
 - It cannot protect the owner who taps Apply without reading the `⚠`
   lines. A careless tap applies what a writer of the repo wrote.
 - pullgate puts the summary after the commits and the changed files, and
@@ -2153,9 +2153,9 @@ What nodkey does not do:
   hosts and item IDs, and the approver's Telegram user ID. Keep the repo
   private, and give the deploy key read access only.
 - pullgate's bot token, the deploy key and pullgate itself are outside
-  nodkey: pullgate's own THREAT-MODEL.md covers them.
+  sealtap: pullgate's own THREAT-MODEL.md covers them.
 - The git host is one more outbound connection of the broker host.
-- A writer of the data repo can ask for any newer release of nodkey,
+- A writer of the data repo can ask for any newer release of sealtap,
   and for any value of the keys of the broker side. The gate is the
   owner's tap on the question that names the change; the downloads are
   checked, but a newer release is not always one that the owner wants.
@@ -2165,31 +2165,31 @@ What nodkey does not do:
   commit fixes it forward.
 Risk that remains: low, when the owner reads every `⚠` line.
 
-**T53. The Ansible role installs a changed nodkey or unit, as root.**
+**T53. The Ansible role installs a changed sealtap or unit, as root.**
 The role in `contrib/ansible/` (DESIGN.md section 18) runs as root on
 the broker host or an agent machine, and downloads a release. The new
 parties: the copy of the role on the machine that runs Ansible, and,
 with the playbooks, the data file of the host and who can write it.
-What nodkey does:
+What sealtap does:
 - **The same checks as `install.sh`, and no way to skip them.** The
   first install runs the `install.sh` of the tag, which checks the
   SHA-256 in `SHA256SUMS`, the attestation with `gh attestation verify`
   and the version of the new binary (T20). An update runs only
-  `nodkey update --version X` of the installed nodkey, so its checks
+  `sealtap update --version X` of the installed sealtap, so its checks
   come from the checked binary on the host, not from the role, a play or
   a repo. The role has no setting to skip the attestation or any other
   check.
 - **The role comes checked, from the release.** The release file
-  `nodkey_VERSION_ansible.tar.gz` holds the role, the playbooks and
+  `sealtap_VERSION_ansible.tar.gz` holds the role, the playbooks and
   `check-data`, with the `install.sh` and the unit of the tag in the
-  role, and their SHA-256 pinned in `roles/nodkey/vars/main.yml`. It is
+  role, and their SHA-256 pinned in `roles/sealtap/vars/main.yml`. It is
   in `SHA256SUMS` and covered by the build attestation of the release,
   as the binaries are. The guide (`contrib/ansible/README.md`) checks it
   with both, and unpacks it into a directory that only root can change.
   The role checks the pinned SHA-256 of its `install.sh` and unit before
   any change, and the source in the repository refuses to run.
 - **It runs no file that someone else can change.** Before it runs the
-  installed `/usr/local/bin/nodkey` as root, the role and the playbooks
+  installed `/usr/local/bin/sealtap` as root, the role and the playbooks
   check that it is a plain file, no link, and that only root can change
   it and each directory above it, as `install.sh` does. On an agent
   machine, the agent may be able to change such a file.
@@ -2197,6 +2197,11 @@ What nodkey does:
   one, so a change of the version cannot take a host back to an older
   release with a known bug. It installs only the version of its own
   release, with the unit of the same tag.
+- **It never moves a host from nodkey by accident.** On a host that still
+  has nodkey, the old name of sealtap, the role stops before any change, also
+  before the install. Only `sealtap_move: true` in the play or on the command
+  line lets it run `sealtap setup move`, after its `--check`. The data file
+  cannot set it. A move that stopped in the middle always stops the role (T69).
 - **The data file is only data.** The playbooks copy the file to a
   private directory, run `check-data` on the copy, and read the same
   copy with `include_vars name:` into one variable: only known keys,
@@ -2204,13 +2209,13 @@ What nodkey does:
   setting of the role. Ansible renders a text value with `{{` as a
   template; `check-data` allows only the characters of a path or an
   account name, so no value of the file is a template. A config path of
-  the file must be in `/etc/nodkey/`, so a failed check shows no line of
-  a file elsewhere. Keep no secret in `/etc/nodkey/` that the user
-  `nodkey` can read: the credentials are in `credentials/`, which only
+  the file must be in `/etc/sealtap/`, so a failed check shows no line of
+  a file elsewhere. Keep no secret in `/etc/sealtap/` that the user
+  `sealtap` can read: the credentials are in `credentials/`, which only
   root can enter. The role writes no
   `broker.toml` and no credential from outside.
 - **SSH keys that the role makes stay on the host.** With
-  `nodkey_ssh_keys`, the role makes each missing SSH key of the broker
+  `sealtap_ssh_keys`, the role makes each missing SSH key of the broker
   on the broker host, never on an agent machine (section 5, item 8). The
   private key is made in a private directory on tmpfs, encrypted with
   `systemd-creds` at once, and the plain file is removed, also when the
@@ -2225,12 +2230,12 @@ What nodkey does:
   (a lock), so a run that stops leaves no half key. The drop-ins that
   the role writes are `ssh-keys.conf`, with one line per listed key in a
   fixed form, and `credentials.conf` (below).
-- **Credentials and `MemoryMax` as data.** With `nodkey_credentials`,
+- **Credentials and `MemoryMax` as data.** With `sealtap_credentials`,
   the drop-in `credentials.conf` loads only the listed credentials, each
-  `NAME` from `/etc/nodkey/credentials/NAME.cred`: a fixed directory and
+  `NAME` from `/etc/sealtap/credentials/NAME.cred`: a fixed directory and
   a name of `[a-z0-9-]`, so the data cannot point a credential at
   another file, and one name loads one file. The size of
-  `nodkey_memory_max` is a number and a unit letter. So no value adds a
+  `sealtap_memory_max` is a number and a unit letter. So no value adds a
   line to the unit. The role writes no credential: the files stay a
   step as root, encrypted with `systemd-creds`, and no value is in the
   data, a log or the summary. Before any change, the role checks that
@@ -2244,7 +2249,7 @@ What nodkey does:
 - On an agent machine, the role writes no file in the home directory of
   the account, which the agent controls: a link there would turn a
   write as root into a write anywhere.
-What nodkey does not do:
+What sealtap does not do:
 - It cannot protect a role that is run from a place that someone else
   can change: then that person can change any task, which runs as root.
   Run it only from the checked release file, from a directory that only
@@ -2255,12 +2260,12 @@ What nodkey does not do:
   broker host, approved host data can also make new SSH keys, choose
   their `--with-key` (`host` is weaker than `host+tpm2`, setup.md
   section 3), take a key out of the drop-in, and with that restart the
-  broker, which ends the short grants (`nodkey_restart: false` turns the
+  broker, which ends the short grants (`sealtap_restart: false` turns the
   restart off). A new key is no use until the owner adds `[key.NAME]`
   to the config and its public key to the target hosts; a key that
   leaves the drop-in makes the broker fail to start if the config still
   names it, which fails closed. Approved host data can also choose
-  which of the credential files in `/etc/nodkey/credentials/` the broker
+  which of the credential files in `/etc/sealtap/credentials/` the broker
   loads, and its memory limit: a credential that leaves the list, or a
   size that is too small, makes the broker fail to start or stop, which
   fails closed (no request is approved). The summary shows each
@@ -2271,12 +2276,12 @@ What nodkey does not do:
 - A version that the role pins was checked only by its build; a bad
   release is a bad release (T20).
 - When a play fails after an update, the old binary may still run until
-  the next run that passes: the mark `/var/lib/nodkey-ansible/restart-due`
+  the next run that passes: the mark `/var/lib/sealtap-ansible/restart-due`
   makes that run restart it.
 Risk that remains: low, when the role comes from a checked release file.
 
 **T54. A TOTP code for a CLI command is used for another write.**
-`nodkey run --totp` (DESIGN.md section 5, "TOTP codes") hands the
+`sealtap run --totp` (DESIGN.md section 5, "TOTP codes") hands the
 current TOTP code of a Bitwarden login item to one command, for example
 `npm publish --otp`. A code is a second factor for **any** write of that
 account, not only for the command in the message, for as long as the
@@ -2285,12 +2290,12 @@ command line in the message is claimed by the client: an agent can show
 `npm publish pkg.tgz` and run something else with the code, or read it
 from the command's environment, and the agent's session with the site
 then has both factors (section 5, item 1).
-What nodkey does:
+What sealtap does:
 - **Closed by default.** Only a `[secret.*]` section with `totp = true`
   hands out a code, for the clients in its list. An item that is allowed
   for website logins (`[logins.*]`) is not allowed for CLI codes.
 - **One tap per code.** Such a secret needs `ask = "always"`: no window
-  grant and no standing grant. A scheduled grant (`nodkey preapprove`)
+  grant and no standing grant. A scheduled grant (`sealtap preapprove`)
   has a time span and a number of uses that the owner approved with one
   tap, and each use has a silent notice.
 - **The seed never leaves the broker.** The broker makes the code and
@@ -2300,7 +2305,7 @@ What nodkey does:
   is not a TOTP code, and `--secret` for one that is, before any
   message. At most one code per request.
 - **One `secret_sent` entry per code**, with no code and no seed.
-What nodkey does not do:
+What sealtap does not do:
 - It cannot bind a code to the command in the message, or to one write.
   The approver reads the command as a claim and taps only when the agent
   should have one write with that account in the next 30 s.
@@ -2311,11 +2316,13 @@ Risk that remains: medium for one approved code (any write of that
 account for about 30 s), and the number of uses for a scheduled grant.
 
 **T55. The agent chooses another broker, or a secret goes into
-`NODKEY_CONFIG`.**
+`SEALTAP_CONFIG`.**
 A client machine can be a client of two brokers: `--config FILE` or
-`NODKEY_CONFIG` chooses the client config (DESIGN.md section 14). The
-agent can choose either broker for each command.
-What nodkey does:
+`SEALTAP_CONFIG` chooses the client config (DESIGN.md section 14). The
+agent can choose either broker for each command. The old names of
+sealtap give more places for a config: `NODKEY_CONFIG` and
+`~/.config/nodkey/client.toml`.
+What sealtap does:
 - **No gain from the choice.** The agent could already choose with
   another `HOME`. Each broker trusts only the pins in its own config,
   checks each request as before, and asks its own approver. The message
@@ -2325,16 +2332,32 @@ What nodkey does:
   variable is an error, so the working directory cannot change the
   config. The file gets the checks of the default file: owner and modes,
   and strict keys.
-- **The plugin does not read the variable.** agent-browser may start
-  `nodkey agent-browser-plugin` with the environment of its daemon; only
+- **No other config wins silently.** The order is fixed: the flag,
+  `SEALTAP_CONFIG`, `NODKEY_CONFIG`, then the default file. When the two
+  variables name two files, a warning line says which one is used. The
+  first config that is there is the one: when it cannot be used, such as
+  with a wrong owner or mode, the command stops with its path, and no
+  other config takes its place. The same holds between the new and the old
+  folder, also when the new one is a link that leads nowhere, and the files
+  of both folders get the same checks.
+  `sealtap doctor` names the file that is used and one that is not.
+  `sealtap run` gives its command the chosen path only under the old name,
+  `NODKEY_CONFIG`, so a nested call, also of an old nodkey, asks the same
+  broker. A config that a script in the command sets for its own call wins,
+  under either name: an inherited `SEALTAP_CONFIG` would win over its
+  `NODKEY_CONFIG` and send the request to the outer broker. The reason goes
+  on in the same way, so the phone shows the reason of the call that asks.
+- **The plugin does not read the variables.** agent-browser may start
+  `sealtap agent-browser-plugin` with the environment of its daemon; only
   `--config` in its plugin entry chooses its config.
-- **The broker commands never read it.** `nodkey broker`, `broker check`,
-  `broker reload`, `doctor broker` and `nodkey try` use only their own
+- **The broker commands never read them.** `sealtap broker`, `broker check`,
+  `broker reload`, `doctor broker` and `sealtap try` use only their own
   config, so a variable in root's shell cannot change them.
-- **No secret in a `NODKEY_` variable.** `NODKEY_*` is a refused VAR, on
-  the client and in `api.DeniedVar`. Else `--secret NODKEY_CONFIG=NAME`
-  would put a value where a nested `nodkey` call prints it in an error,
-  and `NODKEY_REASON` would put it into the approval message.
+- **No secret in a `SEALTAP_` variable.** `SEALTAP_*` is a refused VAR, on
+  the client and in `api.DeniedVar`, and so is `NODKEY_*`, the old name,
+  which sealtap still reads. Else `--secret SEALTAP_CONFIG=NAME`
+  would put a value where a nested `sealtap` call prints it in an error,
+  and `SEALTAP_REASON` would put it into the approval message.
 Risk that remains: none beyond T11. A person who taps for the wrong
 broker still reads the client and the command in the message.
 
@@ -2347,9 +2370,9 @@ the broker host (docs/setup.md, "Credentials from the config repo").
 (DESIGN.md section 18). The new parties: everyone who can write the repo
 or get a commit applied, everyone who can read the repo or its history,
 and the age identity on the host.
-What nodkey does:
+What sealtap does:
 - **The value is never plain outside memory and the `.cred` store.** It
-  is encrypted on the owner's own device. `nodkey broker age-to-cred`
+  is encrypted on the owner's own device. `sealtap broker age-to-cred`
   decrypts it in memory, checks all of it (age checks each chunk and the
   end), and gives it to `systemd-creds encrypt` on a pipe. It is never
   in a file, an argument, the environment, a log line, the report or the
@@ -2373,7 +2396,7 @@ What nodkey does:
   a `⚠` line by name, never by value (`⚠ credential "telegram-token"
   (the approval bot): changed`), and a new value needs a restart, which
   the question says first. The name must be one that the unit already
-  loads from `/etc/nodkey/credentials/NAME.cred`, so a commit cannot add
+  loads from `/etc/sealtap/credentials/NAME.cred`, so a commit cannot add
   a credential, write another file, or replace the identity.
 - **A copy of another credential.** A `NAME.age` is encrypted to the host,
   not for its name. So with no signers (below), a commit can put a copy of
@@ -2386,7 +2409,7 @@ What nodkey does:
   - **The token of a `command` store: it can hide this**, when the token
     chooses the account, such as one token for prod and one for dev, with the
     same `id` in both. A copy of the prod token in place of the dev token
-    then gives the prod secret under the rule of the dev secret, and nodkey
+    then gives the prod secret under the rule of the dev secret, and sealtap
     cannot know it. Use the signers option (below), or keep such a token out
     of the repo.
   - An SSH key: two `[key.*]` sections with one public key are refused at the
@@ -2418,7 +2441,7 @@ What nodkey does:
   restart or a failed health check puts them back, removes the `.cred`
   of a new name, and restarts. A copy that could not be put back is
   never removed by a script: the next apply stops until root looks.
-What nodkey does not do:
+What sealtap does not do:
 - It cannot tell who wrote a value without the signers option, and it
   cannot stop a replay of a value that was once good: only the tap and
   the revoke at the service can.
@@ -2452,7 +2475,7 @@ Answer:
   again. A hand-made config with a client in two blocks of a section, a
   section with both forms, or a block without a name gives no row, and
   the request is denied.
-- `nodkey broker config-diff` compares the rows, not the text: it lists
+- `sealtap broker config-diff` compares the rows, not the text: it lists
   each row that a block change adds, removes or loosens, marked with `⚠`,
   and a row that goes to `"never"` gets its own NO tap line. Read it
   before a reload, or tap it with pullgate (T52).
@@ -2493,7 +2516,7 @@ Answer:
 - At start and at reload, the broker checks each `request_chat_id` with
   Telegram (`getChat`): it must be a supergroup that the bot can open. A
   config with a wrong ID is refused, so requests never go to an
-  unexpected chat. `nodkey broker config-diff` marks a new or changed
+  unexpected chat. `sealtap broker config-diff` marks a new or changed
   request chat with `⚠`, and a reload that changes it denies the waiting
   requests of the row and ends its grants.
 - The bot keeps privacy mode on and is no admin: it needs only the right
@@ -2539,11 +2562,11 @@ would be open again.
 - **An end that is not in the log.** When a write to the log fails, a
   Revoke, a Deny or an alarm still ends its grants in the running broker,
   but the log does not have it. So the broker marks the log
-  (`audit.jsonl.broken`), and the next start rebuilds nothing. `nodkey
+  (`audit.jsonl.broken`), and the next start rebuilds nothing. `sealtap
   revoke --all` and **Revoke all** then report a failure. When the disk
   refuses the mark too, such as one that is read-only, a grant can come
   back: the command, and the alert that the log cannot be written, say to
-  run `nodkey revoke --all` after the restart.
+  run `sealtap revoke --all` after the restart.
 - **A grant that never started.** A crash between the tap and the start of
   the grant leaves an approving `decision` with no end, also when a Deny
   or the emergency stop came between them. So a grant opens again only
@@ -2576,7 +2599,7 @@ would be open again.
   to the log and the head file can name another message: then the button
   fails, and the broker writes the end of the grant on that other message
   of its own, over its buttons. That takes no right from the person:
-  `nodkey revoke --all` still ends every grant.
+  `sealtap revoke --all` still ends every grant.
 - **A name that means something else now.** The log holds names, and the
   config can give a name another store item, key file, host key or client
   TLS key while the broker is stopped. The person did not approve that.
@@ -2588,7 +2611,7 @@ would be open again.
 - **Strict decoder.** An entry after the last `grants_reset` that does not
   decode drops every grant.
   Claimed text never changes what is rebuilt.
-- **Emergency stop.** A restart no longer ends all grants. `nodkey revoke
+- **Emergency stop.** A restart no longer ends all grants. `sealtap revoke
   --all` and the **Revoke all** button end every grant, each with a
   `grant_ended` entry of cause `revoked`, and write a `grants_reset` entry,
   so no grant from before it opens again, also one that was approved but
@@ -2614,7 +2637,7 @@ would be open again.
   lists it.
 Risk that remains: root or the broker user can rewrite the log and the
 head file together so that they agree, or put both back from a backup. Root
-is the root of trust (section 5). `nodkey audit verify --anchors` against
+is the root of trust (section 5). `sealtap audit verify --anchors` against
 the journal still shows such a change. Low, with a copy of the journal on
 another machine.
 
@@ -2659,7 +2682,7 @@ may not reach the broker: no alert `PAUSED` comes then, so stop the
 broker on its host. Root or the broker user can remove the file; root is
 the root of trust (section 5). What a client got before the pause it
 keeps, and an open SSH session goes on: change the secret, and end the
-session on its host. A config with another `audit_log`, and a nodkey from
+session on its host. A config with another `audit_log`, and a sealtap from
 before the pause, do not see the file.
 
 **T61. The person approves a very strong key by habit.**
@@ -2711,7 +2734,7 @@ What it does not stop:
   false text only for less than a second.
 
 **T62. The setup command shows, loses or changes a secret.**
-`nodkey setup broker` (DESIGN.md section 15) runs as root on the broker
+`sealtap setup broker` (DESIGN.md section 15) runs as root on the broker
 host. It trusts root, the system programs (`systemd-creds`, `systemctl`,
 `systemd-analyze`, `journalctl`, `nft`) from a fixed `PATH`, and the binary itself, which the
 installer checked. It never runs on an agent machine.
@@ -2726,7 +2749,7 @@ installer checked. It never runs on an agent machine.
   encrypt` on stdin. The plain key is never in a file, an argument, the
   environment or the output. The setup refuses to make it while the
   machine has swap on a disk that is not encrypted.
-- `nodkey setup key` makes an SSH key of the broker in the same way (#339):
+- `sealtap setup key` makes an SSH key of the broker in the same way (#339):
   in memory, then only on the stdin of `systemd-creds encrypt`. With
   `ssh-keygen`, the plain key was in a file in `/run` for a moment. To print
   the public key it opens the credential, as `--check` does, and prints
@@ -2739,11 +2762,11 @@ installer checked. It never runs on an agent machine.
   into memory, and from there only to `systemd-creds encrypt` on stdin
   and, for the check, to `bws`. `bws` takes a token only from its
   environment or an argument, so it gets it in its environment, as in the
-  broker: it runs as the user `nodkey`, whose processes only root and that
+  broker: it runs as the user `sealtap`, whose processes only root and that
   user can look into. The setup refuses to ask while the machine has swap
   on a disk that is not encrypted.
 - The check of a `bws` token asks for the list of the secrets. The answer
-  holds their values too. nodkey reads only the IDs and the names, and
+  holds their values too. sealtap reads only the IDs and the names, and
   clears the answer. A name comes from Bitwarden, so it is cleaned before
   it is shown.
 - The approver decides everything later (T6), so a wrong user ID would be
@@ -2758,7 +2781,7 @@ installer checked. It never runs on an agent machine.
   it is not the second reader that T6 warns of. A broker with the same bot
   on another machine would stop with exit code 76, which fails closed.
 - The setup installs `bws` only after a yes, only from the release with
-  the version and the SHA-256 written in nodkey (T20), and never over a
+  the version and the SHA-256 written in sealtap (T20), and never over a
   file that is there.
 - It never replaces a key, a credential, the config or a folder. It
   replaces a unit with other settings only with `--replace-unit`, and
@@ -2776,7 +2799,12 @@ installer checked. It never runs on an agent machine.
   running broker can use another config, so rules for a new port do not hide
   that the old one is open.
   A file, table or unit with something else is never replaced, and
-  `/etc/nftables.conf`, ufw and firewalld are never changed.
+  `/etc/nftables.conf`, ufw and firewalld are never changed. The table and the
+  unit of nodkey on a moved host get the same checks (T69), so there are never
+  two sets of rules that a person has to keep the same.
+- On a host with a broker of nodkey, the name up to 0.15.x, it makes
+  nothing: a second broker next to the first one would have another key,
+  another audit log and no grants. It names the move (T69).
 - It names the settings of a unit that differ, never their values: a
   proxy in `Environment=` can hold a password.
 - It starts `bws` only for its version, with no token, and only when
@@ -2787,7 +2815,7 @@ Risk that remains: the firewall is a second wall, after the pinned keys. When
 its unit fails at boot, when someone runs `nft flush ruleset`, or when
 `nftables.service` flushes the rules as it stops, or as it starts while the
 unit of the setup is active already, the port is open to the network again,
-and only `nodkey setup broker` and its `--check` say so. It is also open
+and only `sealtap setup broker` and its `--check` say so. It is also open
 for a moment at each restart or reload of `nftables.service` that flushes
 the rules, until the unit loads them again: about a second in our test.
 When the rules get a new port while the broker runs, the old port is open
@@ -2795,18 +2823,18 @@ until the broker stops. `--check` says then that the running broker does not
 use the saved config, and docs/setup.md section 9 has the order that avoids
 it. A broker that starts before the rules have its new port is open too: so
 `--check` has the step `firewall` before the step `service`. `--check` trusts
-the status file, which the user `nodkey` writes, about the config that the
+the status file, which the user `sealtap` writes, about the config that the
 broker uses: so a broker that somebody took over can make this step say
 `done`. An address can be faked by a machine in the same network; it still
 needs a pinned key.
-`--check` opens every credential, where `nodkey doctor
+`--check` opens every credential, where `sealtap doctor
 broker` opens none (T37). Root can do that in any case. The output holds
 names, paths, versions, lengths, the pin, errors of the config, which hold
 no value, and, when the service does not run, its last error lines, as in
 T37. Read it before you show it to others: it says a lot about the host.
 
 **T63. The seal recipe gives the value to the agent, or to a wrong key.**
-`contrib/seal/nodkey-seal` runs under `nodkey run` on the agent machine. It
+`contrib/seal/sealtap-seal` runs under `sealtap run` on the agent machine. It
 encrypts one value to age public keys, with `age` or `sops`.
 
 - It takes the value only from its environment, and removes it from there
@@ -2861,14 +2889,14 @@ their own.
 
 **T65. A secret in a file is read by another program, or stays on the
 machine.**
-`nodkey run --secret-file` gives the command a file with the value
+`sealtap run --secret-file` gives the command a file with the value
 (DESIGN.md section 5, "Secrets as files"). A usual temporary file would be
 open to each process of the user, would survive a crash, and could reach a
 backup.
-What nodkey does:
+What sealtap does:
 - **The file is in memory and has no name** (`memfd`). No process finds it
   in a directory. It is sealed, so no process can change what the command
-  reads. nodkey makes it only after it marked itself as not dumpable, so no
+  reads. sealtap makes it only after it marked itself as not dumpable, so no
   other process can open it early and wait for the value.
 - **Nothing is left** after a crash or `kill -9`: the kernel frees the file
   when the last process that holds it ends.
@@ -2877,7 +2905,7 @@ What nodkey does:
 - **The message says it**: `as: KUBECONFIG (file)`. It is claimed, as the
   command line is: a client can say one and do the other. The value and the
   client are the same in both cases.
-What nodkey does not do:
+What sealtap does not do:
 - Keep the open file in the command. Every program that the command starts
   gets it, also with an empty environment (`env -i`), where a variable does
   not go, or as another user (`setpriv --reuid`), until a program closes its
@@ -2921,14 +2949,14 @@ machine. The real machine shows an error, because the code is used up, and
 says to tap Deny. If you approved a wrong pin: remove the section, and the
 name from every `clients` list (the broker refuses a config that names a
 client without a section, and goes on with the old one), then check that
-`nodkey broker reload` says that the config is loaded. A pause that comes
+`sealtap broker reload` says that the config is loaded. A pause that comes
 after the pairing is done does not remove the client: it gets nothing while
 the broker is paused, but its section stays. An agent on the same
 machine gains little: it can copy the key of the client anyway (T11).
 Someone who has the code and is on the network path can also answer the real
 machine: it then writes the pin of a false broker, which would see its
-requests and could give it false values. `nodkey pair` says to delete that
-config when `nodkey broker pair` does not say that it is done, or when you
+requests and could give it false values. `sealtap pair` says to delete that
+config when `sealtap broker pair` does not say that it is done, or when you
 did not tap Approve.
 A stranger on the network can keep the places for new keys full, so that no
 pairing works. Pair again later, or copy the pins by hand.
@@ -2955,7 +2983,7 @@ What stops it:
 - **sops answers are strict.** The broker takes one text at one key, and
   sops refuses a file whose MAC is wrong. The file itself must be safe from
   other users too: anyone who has the public key can encrypt a new file.
-What nodkey does not do:
+What sealtap does not do:
 - Check that a `command` program gives the value that belongs to the `id`,
   or what else it does with the `id`. A commit of a config repo (T52) may
   change an `id`, not the store: the question has a `⚠` line with the whole
@@ -2964,10 +2992,10 @@ What nodkey does not do:
   the name of a secret, and tap Skip on an `id` that you do not know.
 - See that two items are the same secret, when a value is in two files, or
   when two programs (or two paths of one program) give it. A program can also
-  have other names for one secret, such as a name and a UUID, which nodkey
+  have other names for one secret, such as a name and a UUID, which sealtap
   cannot know. Then a `strong` or "never" rule of one says nothing about the
   other. So the owner must mark both: `strong` on each of them, and
-  `ask = "never"` on at most one. nodkey stops only the other spellings of
+  `ask = "never"` on at most one. sealtap stops only the other spellings of
   one `id`: `infra//db`, `infra/./db`, `infra/x/../db` and `infra/db/` are
   refused, and `/infra/db` and `Infra/DB` count as `infra/db`.
 - Know which account the token of a `command` store opens. With the config
@@ -2987,7 +3015,7 @@ What nodkey does not do:
   store never shows there, as for `bws`.
 Risk that remains: the program is trusted as `bws` is. Each `sops` fetch
 brings every value of the file into the memory of the broker for a moment,
-as `bws secret list` does (T51). Put only secrets for nodkey into the file.
+as `bws secret list` does (T51). Put only secrets for sealtap into the file.
 
 **T68. The client runs on a Mac.**
 This is being built (issue #35, DESIGN.md section 22), and no release has
@@ -3003,22 +3031,22 @@ What stops it:
   and directory, because on macOS the mode does not show an ACL. A volume
   that ignores owners, and any file system but `apfs` and `hfs`, is refused.
   This does not hold for files and directories of the user `_unknown` (ID
-  99): macOS shows them to every user as their own, so nodkey cannot refuse
-  them. nodkey never makes one. Root can, and so can a disk that was used
+  99): macOS shows them to every user as their own, so sealtap cannot refuse
+  them. sealtap never makes one. Root can, and so can a disk that was used
   with "Ignore ownership on this volume".
 - **What cannot be checked is refused.** The client stops when it cannot
   read an owner, an ACL or a file system, or cannot take the lock.
-- **nodkey writes no value into a file.** macOS has no safe private file in
+- **sealtap writes no value into a file.** macOS has no safe private file in
   memory, so `--secret-file` stops before it asks. macOS can still move
   memory to its swap, which it encrypts.
-- **Files that nodkey makes** are checked for an ACL that they inherited,
+- **Files that sealtap makes** are checked for an ACL that they inherited,
   before a secret goes in.
 What is weaker than on Linux:
-- **Another program of the same user can get at the memory of nodkey.** Who
-  starts nodkey with `DYLD_INSERT_LIBRARIES` runs code inside it, as the
+- **Another program of the same user can get at the memory of sealtap.** Who
+  starts sealtap with `DYLD_INSERT_LIBRARIES` runs code inside it, as the
   binary is not static as on Linux. `PT_DENY_ATTACH` stops only a debugger
   that uses `ptrace`. A program that is signed as a debugger, and that the
-  user allowed, can still get in, and so can root. nodkey holds a value only
+  user allowed, can still get in, and so can root. sealtap holds a value only
   from the answer until the command starts, and with the mask on, until the
   command has ended and its output is closed (DESIGN.md section 22.3).
 - **The claimed lines of an SSH login can be those of another process**,
@@ -3031,11 +3059,173 @@ What is weaker than on Linux:
   `install.sh` checks, is the only proof of where it comes from (T20).
 Risk that remains: a hostile program of the user can get each value that
 the user's commands get after an approval, as on Linux (section 5, item 1).
-It gets none without one. So use nodkey on
+It gets none without one. So use sealtap on
 a Mac as on every agent machine: the values are short-lived or narrow, and
 the approver's Telegram account is not logged in there (T7). A Mac is often
 also the computer where that person uses Telegram: then the agent can
 approve its own requests.
+
+**T69. The move from nodkey loses data, runs two brokers, or weakens the
+protection.**
+`sealtap setup move` (DESIGN.md section 15, "The move from nodkey") runs as
+root, once, on a host that has nodkey. It stops the broker, renames its
+folders, its user and its unit, and starts the broker of sealtap. It can be
+killed, and the machine can lose its power, at any moment.
+What could go wrong, and what stops it:
+- **Two brokers run.** Both would answer clients and count grants, and both
+  would write to one log. The old unit is masked before anything moves, and
+  the new unit is written after everything moved, so systemd never knows two
+  units that it could start. `Conflicts=` and `After=` in the new unit stop
+  one before the other starts, also when an old Ansible role or a person puts
+  the old unit back. A drop-in that stays with the mask, `sealtap-move.conf`,
+  keeps such a unit off while `/var/lib/nodkey` is a link. The lock on the
+  audit log is the last guard: both names of the folder lead to one file.
+- **A stop or a power cut leaves half of a step, and nobody knows, or nobody
+  can go on.** Before each mark, all changes so far go to the disks, and a
+  disk that did not take one is an error. The mark file has what each file is
+  before and after the move, so the next run knows which half is done. No
+  check refuses a state that the move itself can leave, also when the run that
+  goes on stops again: such as a renamed folder without its link, or the half
+  of the four account files that a killed `usermod` wrote. Only the last step
+  of `--back` must finish first: the copies can be gone then.
+- **A broker that works is stopped, and the move or the way back cannot go
+  on.** Everything that a step which is left needs is checked before the
+  first change of each run, also for `--back`. One example is a new user
+  `nodkey` with another ID, from an old Ansible role.
+- **A change of a person is lost, or gets into the other unit unseen.** The
+  move knows the content, the mode, the owner and the group of each file,
+  link and folder of units that it replaces or removes. It refuses when one
+  of them is another one, or when a file is new, before it stops the broker,
+  and looks once more right before the change. It merges nothing: the person
+  puts the edit aside.
+- **A fix text does harm in another state.** After a move, `/etc/sealtap` and
+  `/var/lib/sealtap` are the live folders, and `/var/lib/nodkey` is a link to
+  one of them. No text tells a person to remove these folders, or to run
+  `userdel -r`. When a user cannot read the mark file, the text only says to
+  run the command as root: it does not name `--back`, which would undo a good
+  move.
+- **The audit log is lost, or a change of it is hidden.** The move never
+  copies, writes or removes a file in the two folders: each folder gets its
+  new name in one rename, on one file system. The log must pass its check
+  with the whole journal before the move, again when the old broker is off
+  (then also its last entry must have an anchor), and at the end with the
+  journal of both units. A missing part of the journal is an error. Only
+  the person can accept a known gap, with `--accept-open`, as in `sealtap
+  audit verify`. A head gets into the mark file only after it passed the
+  check. So a move is no moment at which a changed log looks new.
+- **A folder or a file opens to others.** The user ID stays, so no owner and
+  no mode changes in the folders. The copies of the units, of the drop-ins and
+  of the program are in a folder that only root can enter (a drop-in can hold a
+  proxy with a password), and each new file has only root as a reader until it
+  is complete; then it gets the group and the mode of the old one, and no
+  access control list from the folder around it. An old file with such a list
+  is refused before the move. The mark file holds hashes and names, never a
+  line of a unit, and no output shows a value.
+- **The new broker is less protected, or the old one after the way back.** The
+  move changes only names in the unit and the drop-ins. Right before each
+  start, of sealtap or of nodkey, also on a retry, and once more after the unit
+  was enabled, it checks the files byte for byte, the list of the drop-ins that
+  systemd loaded, the config with its audit log, and each setting that protects
+  the broker, as systemd shows it: the sandbox, the commands with their
+  privileges, core dumps and swap, and what journald gets of the anchors. They
+  must be as those of the old unit before the move. On a difference, nothing
+  starts, and the unit is not enabled. After the start, the broker must have
+  loaded exactly the config that was checked. A broker that runs already, from
+  an earlier try or from a person, starts again after these checks: it can
+  have begun with a weaker drop-in that is gone now. After an update of
+  systemd, its settings show nothing, so each drop-in counts byte for byte,
+  also one for all services that does not come with systemd itself. Refused
+  before anything changes: a drop-in of the old unit in another folder, which
+  would not move; a file for the new unit in another folder; the links and
+  folders with which systemd starts other units with nodkey, which would be
+  lost; and a name in a form that the move would change only in half.
+- **A repair weakens the broker.** When a start failed, a person has to repair
+  the unit. The next run then takes other files than those that the move wrote,
+  but only files that only root can change, and only when systemd shows each
+  setting of the sandbox as before. A credential that was encrypted cannot
+  become a plain one this way. No option skips this check, or the one of the
+  audit log.
+- **Someone uses the links.** `/etc/nodkey`, `/var/lib/nodkey` and
+  `/usr/local/bin/nodkey` are links of root in folders that only root can
+  change; the move refuses when that is not so. They are relative and lead
+  to the folder next to them.
+- **The port of the broker opens.** The firewall rules of nodkey (T62) stay
+  loaded in both ways: the move loads, unloads and replaces none. Their unit
+  goes on to load them at boot, through the link `/etc/nodkey`, and the unit
+  of the new broker waits for it: the move starts none that does not, such as
+  one that a person has repaired. When the file of the rules is there, the
+  move and `--back` start no broker unless `nft` shows that a table of the
+  setup is loaded, whatever was before: after a power cut without the link,
+  the rules are gone at the next boot. A file that is a link is refused too,
+  because it can lead nowhere after the rename. `--back` refuses when something
+  loads the rules from `/etc/sealtap` at boot, which is gone then, or when the
+  file that `nftables.service` loads cannot be found or read.
+- **A grant gets wider.** The broker rebuilds a grant only for the scope that
+  the person approved (T59). The scope of a `command` store names the path of
+  its token, and the name of the unit is in this path
+  (`/run/credentials/nodkey.service/NAME`). A grant from before the move
+  matches when everything is the same but this one folder. Both folders are
+  made by systemd, only for the unit of the broker, from the credential with
+  this name. A config that names such a folder itself does not get this rule
+  for any other path.
+- **The script that moves a host with pullgate is another one than the
+  release has.** A person pastes only the address of the recipe and the path
+  of `move-host.sh`. pullgate checks the SHA-256 and the attestation of the
+  recipe before the script is on the host. The script then compares each
+  file of its folder with the record of pullgate, so a folder that was
+  changed later, or only in part, runs nothing. This finds faults, not an
+  attacker who is root already. The other code that it runs is the checked
+  release. It takes no instance that it is not sure about.
+- **The connection of the person ends in the middle.** `move-host.sh` runs
+  as a unit of systemd, so it ends also when the shell is gone. The same
+  command shows its lines then, and no second one runs next to it. It
+  resumes pullgate only when nothing began, or when both instances have the
+  recipe of the broker that runs. It stops when an instance is broken or an
+  apply was cut off, because a resume would remove this state without a look
+  at the host. It looks for this before the pause, after it, and again right
+  before each resume.
+- **The way back brings an old state back.** `--back` renames the same
+  folders again, so the broker of nodkey goes on with the log as it is now,
+  not with an old copy. Grants that were used up or revoked after the move
+  stay so, and so does a pause of the broker. It checks the hash of each kept
+  file, and refuses when sealtap wrote entries that nodkey may not know. With
+  pullgate, `move-host.sh --back` runs it. The recipe of nodkey that the
+  instances get is a release that pullgate checked again, before anything
+  stopped. Its version comes from the state of the move, or from the installed
+  nodkey, which only root can write.
+- **An apply of the config repo runs in the middle.** The move refuses
+  active instances of pullgate and unfinished applies, and holds the lock of
+  the applies, with the old and the new name, until it ends.
+Risk that remains: from the stop of the old broker to the start of the new
+one, every request is refused. After a stop in the middle, that lasts until
+a person runs the command again. An old Ansible role, or an old recipe of
+pullgate, that runs after the move can put `nodkey.service` back and start
+it, and that stops sealtap. The old unit then does not start: the guard next
+to the mask keeps it off, with each version of systemd. So it fails closed, but
+someone has to start sealtap again. If something removes the guard too, and
+makes a new user `nodkey`, most versions of systemd refuse the link
+`/var/lib/nodkey` for its `StateDirectory=` (exit code 238). But systemd 255
+(Ubuntu 24.04) follows the link: then this unit runs the only broker, with the
+settings that the role gave it and without the owner's drop-ins, and the audit
+log and the files of the stores belong to the new user until sealtap starts
+again. The credentials stay only for root. After a finished
+move, the role of 0.15.0 stops before that, at the link that is in place of
+the old program; in the middle of a move, or with another role, it can happen.
+Run no role and no recipe of nodkey after the move (docs/setup.md section 13).
+When systemd is updated between the begin and the end of a move, its settings
+cannot be compared: then only the files of the unit and its drop-ins count,
+which must be byte for byte as before. A power cut in the first seconds after the stop can
+take the last lines of the journal, and the move then stops at its check of the
+audit log: the owner has to go back, and accept the open line as a known gap.
+The copies in `/var/lib/sealtap-move` stay until the owner removes them. Root
+can always start a unit by hand, also one that the move refuses to start. The
+move looks at the firewall only in the places of the setup. It does not compare
+the rules with the port of the config, does not find rules in a file with
+another name, and does not read the files that the file of `nftables.service`
+includes. When someone removes the link `/etc/nodkey` after the move, the
+firewall unit of nodkey loads no rules at the next boot, and the broker starts
+with an open port, as when this unit fails (T62): `sealtap setup broker
+--check` says so before.
 
 ## 7. Assumptions
 
@@ -3047,15 +3237,15 @@ approve its own requests.
   there or on the phone, never through an agent machine. No agent
   machine holds a way to get root on the broker host, such as an SSH
   key, an SSH agent or a `ControlMaster` socket.
-- Root installs the nodkey binary on each host, from a root shell that
+- Root installs the sealtap binary on each host, from a root shell that
   does not come through the account of the agent, and the user of the
   agent never downloads, builds or copies it. Root runs `install.sh` or
-  `nodkey update` on the host itself, which check the release (T20). Or
+  `sealtap update` on the host itself, which check the release (T20). Or
   the binary comes straight from a trusted machine where it was built or
   downloaded and checked, and its SHA-256 is checked on the broker host
   ([docs/setup.md section 1](docs/setup.md#where-you-do-the-setup)).
-- Only root can change the nodkey binary and its directory, such as
-  `/usr/local/bin`. `nodkey update` runs, as root, the script that is
+- Only root can change the sealtap binary and its directory, such as
+  `/usr/local/bin`. `sealtap update` runs, as root, the script that is
   built into that binary.
 - The approver's Telegram account is not logged in on any agent machine.
 - With ntfy: the ntfy server is run by the owner, with

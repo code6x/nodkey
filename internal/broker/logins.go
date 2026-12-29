@@ -14,15 +14,15 @@ import (
 	"sync"
 	"time"
 
-	"github.com/code6x/nodkey/internal/api"
-	"github.com/code6x/nodkey/internal/approval"
-	"github.com/code6x/nodkey/internal/audit"
-	"github.com/code6x/nodkey/internal/config"
-	"github.com/code6x/nodkey/internal/grantkey"
-	"github.com/code6x/nodkey/internal/loginmatch"
-	"github.com/code6x/nodkey/internal/store"
-	"github.com/code6x/nodkey/internal/totp"
-	"github.com/code6x/nodkey/internal/transport"
+	"sealtap.dev/sealtap/internal/api"
+	"sealtap.dev/sealtap/internal/approval"
+	"sealtap.dev/sealtap/internal/audit"
+	"sealtap.dev/sealtap/internal/config"
+	"sealtap.dev/sealtap/internal/grantkey"
+	"sealtap.dev/sealtap/internal/loginmatch"
+	"sealtap.dev/sealtap/internal/store"
+	"sealtap.dev/sealtap/internal/totp"
+	"sealtap.dev/sealtap/internal/transport"
 )
 
 // Website logins (DESIGN.md section 21).
@@ -874,7 +874,7 @@ func (rq *request) loginTOTP(ctx context.Context, r *http.Request) {
 	}
 	key, err := totp.Parse(l.TOTP.Bytes())
 	if err != nil {
-		rq.s.log.Warn("broker: the TOTP seed of a login item is not in a form nodkey knows; see DESIGN.md section 21.5",
+		rq.s.log.Warn("broker: the TOTP seed of a login item is not in a form sealtap knows; see DESIGN.md section 21.5",
 			slog.String("client", rq.client))
 		deny(audit.TOTPBadSeed, http.StatusForbidden, sub)
 		return

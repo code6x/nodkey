@@ -10,10 +10,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
-	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -21,7 +19,7 @@ import (
 
 // wrapperArg is the first argument of the test binary when it runs as the
 // wrapper of a client program (wrapper).
-const wrapperArg = "nodkey-e2e-wrapper"
+const wrapperArg = "sealtap-e2e-wrapper"
 
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == wrapperArg {
@@ -68,7 +66,7 @@ func TestMain(m *testing.M) {
 // wrapper runs the command after "--" as its child, with the same stdin,
 // stdout and stderr, and returns its exit code. The arguments before "--"
 // do nothing: they are there to be seen in /proc/PID/cmdline of a parent
-// of ssh, where nodkey ssh-agent reads them as claimed text. The test puts
+// of ssh, where sealtap ssh-agent reads them as claimed text. The test puts
 // the second canary there.
 func wrapper(args []string) int {
 	i := slices.Index(args, "--")
@@ -92,7 +90,7 @@ func wrapper(args []string) int {
 }
 
 // goTool returns the go command of the Go version that built this test,
-// so that nodkey is built with the same version: such as when the test
+// so that sealtap is built with the same version: such as when the test
 // runs with another Go than the one first in PATH.
 func goTool() string {
 	//nolint:staticcheck // SA1019: the root of the toolchain that built this test binary is what is wanted here.
@@ -125,7 +123,7 @@ func goBuild(env []string, args ...string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), goBuildLimit)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, goTool(), args...) //nolint:gosec // G204: the test builds nodkey with its own arguments.
+	cmd := exec.CommandContext(ctx, goTool(), args...) //nolint:gosec // G204: the test builds sealtap with its own arguments.
 	cmd.Dir = root
 	cmd.Env = append(os.Environ(), env...)
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -134,66 +132,59 @@ func goBuild(env []string, args ...string) error {
 	return nil
 }
 
-// The variables that give the test a nodkey binary instead of a build
-// from the source: for the broker, and for the clients. The Release check
-// workflow runs the test with a release candidate and the last release,
-// in each mix (docs/releasing.md). Each must be the absolute path of a
-// nodkey binary.
+// The variables that give the test a binary instead of a build from the
+// source: for the broker, and for the clients. The Release check workflow
+// runs the test with a release candidate and the last release, in each mix
+// (docs/releasing.md). Each must be the absolute path of a sealtap binary,
+// or of one of nodkey, its old name (readProgram).
 const (
-	brokerBinVar = "NODKEY_E2E_BROKER_BIN"
-	clientBinVar = "NODKEY_E2E_CLIENT_BIN"
+	brokerBinVar = "SEALTAP_E2E_BROKER_BIN"
+	clientBinVar = "SEALTAP_E2E_CLIENT_BIN"
 	// firstBrokerVar, when set, names the broker of the first case. Then
 	// that broker stops, and the broker of brokerBinVar goes on with the
 	// same audit log: the update of a broker host (docs/releasing.md).
-	firstBrokerVar = "NODKEY_E2E_FIRST_BROKER_BIN"
+	firstBrokerVar = "SEALTAP_E2E_FIRST_BROKER_BIN"
 )
 
-// placeNodkey makes the nodkey binary bin: a copy of the file that the
-// variable names, or else a build from this repository.
-func placeNodkey(bin, variable string) error {
-	src := os.Getenv(variable)
-	if src == "" {
-		return buildNodkey(bin)
+// placeProgram makes a program in dir: a copy of the file that the
+// variable names, or else a build from this repository. Its file has the
+// name of the program, and then suffix.
+func placeProgram(dir, suffix, variable string) (program, error) {
+	path := filepath.Join(dir, "new-program")
+	if src := os.Getenv(variable); src == "" {
+		if err := buildSealtap(path); err != nil {
+			return program{}, err
+		}
+	} else {
+		const fix = "give the absolute path of a sealtap or nodkey binary, or unset it to build from the source"
+		if !filepath.IsAbs(src) {
+			return program{}, fmt.Errorf("%s=%q is not an absolute path; %s", variable, src, fix)
+		}
+		data, err := os.ReadFile(src) //nolint:gosec // G304: the binary that the person who runs the test named.
+		if err != nil {
+			return program{}, fmt.Errorf("%s: %w; %s", variable, err, fix)
+		}
+		if err := os.WriteFile(path, data, 0o700); err != nil { //nolint:gosec // G306: a program of the test, private to its owner.
+			return program{}, err
+		}
 	}
-	if !filepath.IsAbs(src) {
-		return fmt.Errorf("%s=%q is not an absolute path; give the absolute path of a nodkey binary, or unset it to build from the source",
-			variable, src)
-	}
-	data, err := os.ReadFile(src) //nolint:gosec // G304: the binary that the person who runs the test named.
+	p, err := readProgram(path)
 	if err != nil {
-		return fmt.Errorf("%s: %w; give the absolute path of a nodkey binary, or unset it to build from the source", variable, err)
+		return program{}, fmt.Errorf("%s: %w", variable, err)
 	}
-	return os.WriteFile(bin, data, 0o700) //nolint:gosec // G306: a program of the test, private to its owner.
+	p.path = filepath.Join(dir, p.name()+suffix)
+	return p, os.Rename(path, p.path)
 }
 
-// releasePattern matches a release version of nodkey: X.Y.Z.
-var releasePattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
-
-// binVersion returns the version that "nodkey version --offline" prints:
-// X.Y.Z for a release build, dev for a build from the source.
-func binVersion(bin string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, bin, "version", "--offline").Output()
-	if err != nil {
-		return "", fmt.Errorf("%s version --offline: %w", bin, err)
-	}
-	v, ok := strings.CutPrefix(strings.TrimSpace(string(out)), "nodkey ")
-	if !ok || v == "" || strings.ContainsAny(v, " \n") {
-		return "", fmt.Errorf("%s version --offline printed %q, not \"nodkey VERSION\"", bin, out)
-	}
-	return v, nil
-}
-
-// buildNodkey builds the nodkey binary from this repository as bin. When
-// the test runs with the race detector, so does nodkey: the broker and the
+// buildSealtap builds the sealtap binary from this repository as bin. When
+// the test runs with the race detector, so does sealtap: the broker and the
 // clients then report data races too.
-func buildNodkey(bin string) error {
+func buildSealtap(bin string) error {
 	args := []string{"build", "-o", bin}
 	if raceEnabled {
 		args = append(args, "-race")
 	}
-	if err := goBuild(nil, append(args, "./cmd/nodkey")...); err != nil {
+	if err := goBuild(nil, append(args, "./cmd/sealtap")...); err != nil {
 		return err
 	}
 	info, err := buildinfo.ReadFile(bin)
@@ -201,7 +192,7 @@ func buildNodkey(bin string) error {
 		return err
 	}
 	if info.GoVersion != runtime.Version() {
-		return fmt.Errorf("nodkey was built with %s, the test with %s", info.GoVersion, runtime.Version())
+		return fmt.Errorf("sealtap was built with %s, the test with %s", info.GoVersion, runtime.Version())
 	}
 	return nil
 }

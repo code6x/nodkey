@@ -1,8 +1,8 @@
 # Contract tests
 
 These tests pin what a program or a script sees when it calls
-`nodkey run`. They test the behavior that callers rely on, not the code
-inside nodkey. They came after #191: the change to masking in #171 passed
+`sealtap run`. They test the behavior that callers rely on, not the code
+inside sealtap. They came after #191: the change to masking in #171 passed
 every unit test, but it broke two kinds of callers.
 
 **A change to a file here is a change in behavior for callers.** A pull
@@ -21,10 +21,10 @@ change in behavior.
 
 ## How they work
 
-- `TestMain` builds `./cmd/nodkey` and starts a trial broker with
-  `nodkey try` in a private directory. The tests answer its requests on
+- `TestMain` builds `./cmd/sealtap` and starts a trial broker with
+  `sealtap try` in a private directory. The tests answer its requests on
   its stdin: "Approve N min" for `demo-token`, and Deny for every other
-  request. They run the real `nodkey run` with the client config of the
+  request. They run the real `sealtap run` with the client config of the
   trial.
 - The command is the test binary itself (the helper), or `/bin/sh`. The
   helper writes facts to a report file: its process IDs, the name of its
@@ -45,22 +45,22 @@ The documented behavior is in DESIGN.md section 5 ("What the command
 gets") and in docs/setup.md section 11 ("Keep the mask on: password
 commands and wrappers").
 
-1. A password command: a program reads the output of `nodkey run` through
+1. A password command: a program reads the output of `sealtap run` through
    a pipe, and gets `***`: `TestPasswordCommandThroughPipeGetsMask`. The
-   documented way, where the program runs inside `nodkey run` and its
+   documented way, where the program runs inside `sealtap run` and its
    password command reads the program's own environment, gets the value:
    `TestPasswordCommandInsideRunGetsValue`.
-2. The parent of the command. Masked: a process named `nodkey`, whose
+2. The parent of the command. Masked: a process named `sealtap`, whose
    parent is the caller; its `/proc/PID/stat` can be read and its
    `/proc/PID/exe` cannot (as root, that one check is left out). With
-   `execve`: the command has the process ID of `nodkey run`, and its
+   `execve`: the command has the process ID of `sealtap run`, and its
    parent is the caller: `TestParentProcess`.
 3. Exit codes and signals. The exit code of the command:
    `TestExitCode`. A command that dies of a signal: `TestDeathBySignal`.
    `SIGTERM` and `SIGHUP` reach the command; masked, `SIGINT` and
    `SIGUSR1` do not; with `execve`, they do: `TestSignalsReachCommand`.
 4. stdin and inherited file descriptors: the command reads the stdin of
-   `nodkey run`, and fd 3 that the caller passed reaches it. Masked, its
+   `sealtap run`, and fd 3 that the caller passed reaches it. Masked, its
    stdout and stderr are pipes: `TestStdinAndFileDescriptors`.
 5. Each test above, on pipes and on a pseudo-terminal (see "How they
    work").

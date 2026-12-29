@@ -1,0 +1,395 @@
+---
+# The sealtap role: it installs sealtap on the broker host or on an agent
+# machine, as docs/setup.md says, with the checks of install.sh. How it
+# works, and why: contrib/ansible/README.md and DESIGN.md section 18.
+
+- name: Check that this is a role from a release
+  ansible.builtin.assert:
+    that:
+      - sealtap_role_version is defined
+      - sealtap_install_sh_sha256 is defined
+      - sealtap_unit_sha256 is defined
+    fail_msg: >-
+      sealtap role: this is the source of the role, without the install.sh
+      and the unit of a release. Use the role from the release file
+      sealtap_X.Y.Z_ansible.tar.gz, or build it with contrib/ansible/build.sh
+      (contrib/ansible/README.md, "Get the role").
+    quiet: true
+
+# A play that was written for the role of nodkey. A setting that nobody
+# reads is dangerous: nodkey_restart: false would not hold the restart, and
+# nodkey_side: broker would set up an agent. The same value under both names
+# is fine: such a play can serve hosts before and after the move.
+- name: Refuse a setting that has only the old name
+  ansible.builtin.assert:
+    that:
+      - lookup('ansible.builtin.vars', 'nodkey_' ~ item, default=omit) | string | regex_replace('^/etc/nodkey/', '/etc/sealtap/')
+        == lookup('ansible.builtin.vars', 'sealtap_' ~ item) | string | regex_replace('^/etc/nodkey/', '/etc/sealtap/')
+    fail_msg: >-
+      sealtap role: the setting nodkey_{{ item }} has the old name, and
+      sealtap_{{ item }} does not have the same value. Nothing was changed.
+      Set sealtap_{{ item }} in place of nodkey_{{ item }}
+      (contrib/ansible/README.md, "From the role of nodkey").
+    quiet: true
+  loop: "{{ sealtap_settings_of_nodkey | select('in', nodkey_names) | list }}"
+  vars:
+    nodkey_names: "{{ lookup('ansible.builtin.varnames', '^nodkey_', wantlist=True) | map('regex_replace', '^nodkey_', '') | list }}"
+    sealtap_settings_of_nodkey:
+      - side
+      - restart
+      - broker_config
+      - ssh_agent_user
+      - ssh_agent_linger
+      - ssh_keys
+      - ssh_key_with_key
+      - credentials
+      - memory_max
+
+- name: Check sealtap_side
+  ansible.builtin.assert:
+    that:
+      - sealtap_side in ['broker', 'agent']
+    fail_msg: >-
+      sealtap role: sealtap_side is "{{ sealtap_side }}"; set it to broker or
+      agent (contrib/ansible/README.md, "Settings").
+    quiet: true
+
+- name: Check sealtap_version
+  ansible.builtin.assert:
+    that:
+      - sealtap_version is string
+      - sealtap_version is match('^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$')
+      - sealtap_version == sealtap_role_version
+    fail_msg: >-
+      sealtap role: sealtap_version is "{{ sealtap_version }}", but this is the
+      role of sealtap {{ sealtap_role_version }}, and it installs only that
+      release, with the install.sh and the unit of its tag. Set
+      sealtap_version to {{ sealtap_role_version }}, or get the role of the
+      release you want (contrib/ansible/README.md, "Update").
+    quiet: true
+
+- name: Check the other settings
+  ansible.builtin.assert:
+    that:
+      - sealtap_restart is boolean
+      - sealtap_move | string | lower in ['true', 'false']
+      - sealtap_ssh_agent_linger is boolean
+      - sealtap_broker_config is string
+      - sealtap_broker_config == '' or sealtap_broker_config is match('^/[^\n]*$')
+      - sealtap_ssh_agent_user is string
+      - sealtap_ssh_agent_user == '' or sealtap_ssh_agent_user is match('^[a-z_][a-z0-9_-]{0,31}$')
+      - sealtap_ssh_agent_user != 'root'
+    fail_msg: >-
+      sealtap role: a setting has a wrong value. sealtap_restart, sealtap_move
+      and sealtap_ssh_agent_linger are true or false; sealtap_broker_config is
+      empty or an absolute path; sealtap_ssh_agent_user is empty or the name
+      of an account other than root. See contrib/ansible/README.md,
+      "Settings".
+    quiet: true
+
+- name: Check sealtap_ssh_keys
+  ansible.builtin.assert:
+    that:
+      - sealtap_ssh_keys is sequence
+      - sealtap_ssh_keys is not string
+      - sealtap_ssh_keys is not mapping
+      - sealtap_ssh_keys | length <= 64
+      - sealtap_ssh_keys | select('mapping') | list | length == sealtap_ssh_keys | length
+      - sealtap_ssh_keys | map('list') | flatten | difference(['name', 'type']) | length == 0
+      - sealtap_ssh_keys | selectattr('name', 'undefined') | list | length == 0
+      - sealtap_ssh_keys | map(attribute='name') | select('string') | select('match', '^[a-z0-9][a-z0-9-]{0,31}\\Z') | list | length
+        == sealtap_ssh_keys | length
+      - sealtap_ssh_keys | map(attribute='name') | unique | list | length == sealtap_ssh_keys | length
+      - sealtap_ssh_keys | map(attribute='type', default='ed25519') | difference(['ed25519', 'ecdsa-p256', 'ecdsa-p384', 'ecdsa-p521']) | length == 0
+      - sealtap_ssh_key_with_key in ['auto', 'host', 'host+tpm2']
+    fail_msg: >-
+      sealtap role: sealtap_ssh_keys must be a list of at most 64 maps with
+      a name and an optional type, such as [{name: deploy, type: ed25519}].
+      A name has 1 to 32 characters: a-z, 0-9 and "-", and does not start
+      with "-"; each name is there once. The type is ed25519, ecdsa-p256,
+      ecdsa-p384 or ecdsa-p521. sealtap_ssh_key_with_key is auto, host or
+      host+tpm2. See contrib/ansible/README.md, "SSH keys".
+    quiet: true
+
+- name: Check the host
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['system'] == 'Linux'
+      - ansible_facts['service_mgr'] == 'systemd'
+    fail_msg: >-
+      sealtap role: the host must run Linux with systemd. Gather the facts
+      (gather_facts: true) and run the role on such a host.
+    quiet: true
+
+# The pins: the SHA-256 of install.sh and of the unit, which build.sh
+# wrote into vars/main.yml from the tag. This runs before any change.
+- name: Check the SHA-256 of install.sh in the role
+  ansible.builtin.assert:
+    that:
+      - lookup('ansible.builtin.file', 'install.sh', rstrip=false) | hash('sha256') == sealtap_install_sh_sha256
+    fail_msg: >-
+      sealtap role: files/install.sh of the role does not have the SHA-256 of
+      vars/main.yml. Nothing was installed. Get the role again from the
+      release and check it (contrib/ansible/README.md, "Get the role").
+    quiet: true
+
+- name: Check the SHA-256 of the unit in the role
+  ansible.builtin.assert:
+    that:
+      - lookup('ansible.builtin.file', 'sealtap.service', rstrip=false) | hash('sha256') == sealtap_unit_sha256
+    fail_msg: >-
+      sealtap role: files/sealtap.service of the role does not have the
+      SHA-256 of vars/main.yml. Nothing was installed. Get the role again
+      from the release and check it (contrib/ansible/README.md, "Get the
+      role").
+    quiet: true
+
+# Before any change: a host with nodkey is moved only when sealtap_move says
+# so, and never when a move stopped in the middle.
+- name: Look for nodkey
+  ansible.builtin.include_tasks: nodkey.yml
+
+- name: Read the installed sealtap
+  ansible.builtin.include_tasks: installed.yml
+
+- name: Check the installed sealtap
+  ansible.builtin.assert:
+    that:
+      - sealtap_installed == '' or sealtap_installed is match('^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$')
+    fail_msg: >-
+      sealtap role: /usr/local/bin/sealtap is there, but "sealtap version" does
+      not name a release (exit {{ sealtap_installed_out.rc | default('-') }}).
+      The role updates only a release. As root, install a release by hand
+      (docs/setup.md section 2), or remove the file; then run the role
+      again.
+    quiet: true
+
+# Forward only: a host never goes back to an older release through the
+# role. To go back, a person does it by hand (docs/setup.md section 13).
+- name: Refuse a version older than the installed one
+  ansible.builtin.assert:
+    that:
+      - sealtap_installed == '' or sealtap_installed is version(sealtap_version, '<=')
+    fail_msg: >-
+      sealtap role: sealtap {{ sealtap_installed }} is installed, which is newer
+      than sealtap_version {{ sealtap_version }}. The role never goes back to
+      an older release. Use the role of sealtap {{ sealtap_installed }} or
+      newer, or go back by hand as root (docs/setup.md section 13).
+    quiet: true
+
+- name: Set what to do
+  ansible.builtin.set_fact:
+    sealtap_action: >-
+      {{ 'install' if sealtap_installed == ''
+         else ('update' if sealtap_installed is version(sealtap_version, '<') else 'none') }}
+
+# The rest of the role needs a moved host, so check mode ends here.
+- name: Say in check mode that the host would be moved
+  ansible.builtin.debug:
+    msg: >-
+      sealtap: would install sealtap {{ sealtap_version }} and move this host
+      from nodkey with "sealtap setup move". The changes after that cannot be
+      shown before the move.
+  changed_when: true
+  when:
+    - ansible_check_mode
+    - sealtap_move_due
+
+- name: End the check mode before the move
+  ansible.builtin.meta: end_role
+  when:
+    - ansible_check_mode
+    - sealtap_move_due
+
+# sealtap_credentials and sealtap_memory_max: every check before any
+# change. Without them, the role does what it did before. On a host with
+# nodkey, the files are in /etc/sealtap only after the move.
+- name: Check the credentials and MemoryMax of the data
+  ansible.builtin.include_tasks: unit-data.yml
+  when:
+    - sealtap_side == 'broker'
+    - not sealtap_move_due
+    - sealtap_credentials | length > 0 or sealtap_memory_max != ''
+
+- name: Show the change in check mode
+  ansible.builtin.debug:
+    msg: >-
+      sealtap: would {{ sealtap_action }} sealtap {{ sealtap_version }}
+      {{ '(installed: ' ~ sealtap_installed ~ ')' if sealtap_installed else '' }}
+  changed_when: true
+  when:
+    - ansible_check_mode
+    - sealtap_action != 'none'
+
+# The first install: the install.sh of the tag, checked above and again
+# on the host. It checks the SHA-256 of the release, its attestation and
+# the version of the new binary, and installs nothing if a check fails.
+- name: Install sealtap with the install.sh of the tag
+  when:
+    - sealtap_action == 'install'
+    - not ansible_check_mode
+  block:
+    - name: Make a temporary directory
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: sealtap-role.
+      register: sealtap_tmp
+
+    - name: Copy install.sh to the host
+      ansible.builtin.copy:
+        src: install.sh
+        dest: "{{ sealtap_tmp.path }}/install.sh"
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: Read the SHA-256 of install.sh on the host
+      ansible.builtin.stat:
+        path: "{{ sealtap_tmp.path }}/install.sh"
+        checksum_algorithm: sha256
+      register: sealtap_install_sh
+
+    - name: Check the SHA-256 of install.sh on the host
+      ansible.builtin.assert:
+        that:
+          - sealtap_install_sh.stat.checksum == sealtap_install_sh_sha256
+        fail_msg: >-
+          sealtap role: install.sh on the host does not have the pinned
+          SHA-256. Nothing was installed. Run the role again.
+        quiet: true
+
+    - name: Run install.sh
+      ansible.builtin.command:
+        argv:
+          - /bin/sh
+          - "{{ sealtap_tmp.path }}/install.sh"
+          - --version
+          - "{{ sealtap_version }}"
+      changed_when: true
+      register: sealtap_install_run
+  always:
+    - name: Remove the temporary directory
+      ansible.builtin.file:
+        path: "{{ sealtap_tmp.path }}"
+        state: absent
+      when: sealtap_tmp.path is defined
+
+# An update: only the installed, checked binary, with the installer that
+# is built into it. The role brings no check of its own for an update.
+- name: Update sealtap with the installed sealtap
+  ansible.builtin.command:
+    argv:
+      - /usr/local/bin/sealtap
+      - update
+      - --version
+      - "{{ sealtap_version }}"
+  changed_when: true
+  register: sealtap_update_run
+  when:
+    - sealtap_action == 'update'
+    - not ansible_check_mode
+
+# The broker must run the file on disk. A sealtap update or install.sh by
+# hand, with no restart, leaves the old code running: then the restart
+# is due too. Read only; a broker that does not run needs no restart.
+# When systemd runs, but cannot be asked, the task fails: fail closed.
+- name: Check that the broker runs the installed sealtap
+  ansible.builtin.shell: |
+    set -eu
+    if ! pid=$(systemctl show -P MainPID sealtap.service); then
+      # No systemd (a chroot, an image build): no broker runs. With
+      # systemd, a failed call fails the task.
+      if [ -d /run/systemd/system ]; then
+        echo "sealtap role: cannot ask systemd for the MainPID of sealtap.service;" \
+          "check it as root with systemctl status sealtap.service, then run the play again" >&2
+        exit 1
+      fi
+      echo none; exit 0
+    fi
+    case $pid in *[!0-9]*) echo none; exit 0 ;; esac
+    if [ -z "$pid" ] || [ "$pid" = 0 ]; then echo none; exit 0; fi
+    if ! exe=$(readlink "/proc/$pid/exe"); then echo none; exit 0; fi
+    case $exe in *" (deleted)") echo old; exit 0 ;; esac
+    if ! a=$(stat -L -c %d:%i "/proc/$pid/exe"); then echo none; exit 0; fi
+    if ! b=$(stat -L -c %d:%i /usr/local/bin/sealtap); then b=; fi
+    if [ "$a" = "$b" ]; then echo same; else echo old; fi
+  register: sealtap_running_exe
+  changed_when: false
+  check_mode: false
+  when: sealtap_side == 'broker'
+
+- name: Say that the broker runs an older sealtap
+  ansible.builtin.debug:
+    msg: >-
+      sealtap: the broker does not run /usr/local/bin/sealtap (it was
+      replaced since the broker started), so a restart is due.
+  when:
+    - sealtap_side == 'broker'
+    - sealtap_running_exe.stdout | default('') == 'old'
+
+# Not before a move of the broker: no broker of sealtap runs yet, and the
+# move starts it.
+- name: Note that a restart is due
+  ansible.builtin.include_tasks: restart-due.yml
+  when:
+    - not (sealtap_move_due and sealtap_side == 'broker')
+    - >-
+      sealtap_install_run is changed or sealtap_update_run is changed
+      or sealtap_running_exe.stdout | default('') == 'old'
+
+- name: Read the version of the new sealtap
+  ansible.builtin.command: /usr/local/bin/sealtap version
+  register: sealtap_new_out
+  changed_when: false
+  check_mode: false
+  when: not (ansible_check_mode and sealtap_action == 'install')
+
+- name: Check that sealtap is the pinned version
+  ansible.builtin.assert:
+    that:
+      - (sealtap_new_out.stdout_lines + [''])[0] == 'sealtap ' ~ sealtap_version
+    fail_msg: >-
+      sealtap role: /usr/local/bin/sealtap says "{{ (sealtap_new_out.stdout_lines + [''])[0] }}",
+      not "sealtap {{ sealtap_version }}". Check the host as root with
+      "sealtap version" (docs/setup.md section 2).
+    quiet: true
+  when:
+    - not ansible_check_mode or sealtap_action == 'none'
+
+- name: Move the host from nodkey to sealtap
+  ansible.builtin.include_tasks: move.yml
+  when: sealtap_move_due
+
+# The state of the role of nodkey: only its mark of a restart. The move
+# started the broker again, and the agent side restarts the agent below.
+- name: Remove the state of the role of nodkey
+  ansible.builtin.file:
+    path: /var/lib/nodkey-ansible
+    state: absent
+
+- name: Set up the broker side
+  ansible.builtin.include_tasks: broker.yml
+  when: sealtap_side == 'broker'
+
+- name: Set up the agent side
+  ansible.builtin.include_tasks: agent.yml
+  when: sealtap_side == 'agent'
+
+# A restart is due until a handler did it. The mark stays when the play
+# fails before the handlers, so the next run restarts. Else a failed
+# config check after an update would leave the old binary running.
+- name: Look for a restart that is due
+  ansible.builtin.stat:
+    path: /var/lib/sealtap-ansible/restart-due
+  register: sealtap_restart_due
+
+- name: Restart at the end of the play
+  ansible.builtin.debug:
+    msg: "sealtap: a restart is due; it runs at the end of the play."
+  changed_when: true
+  notify: sealtap restart due
+  when: >-
+    sealtap_restart_due.stat.exists
+    or (ansible_check_mode and (sealtap_action != 'none' or sealtap_ssh_keys_changed | default(false)
+                             or sealtap_unit_data_changed | default(false)
+                             or sealtap_running_exe.stdout | default('') == 'old'))

@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // bwsScenario returns a scenario where bws knows one item with value.

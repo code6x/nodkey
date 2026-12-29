@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/code6x/nodkey/internal/audit"
+	"sealtap.dev/sealtap/internal/audit"
 )
 
 // DropReason says why Restore did not open a grant again (DESIGN.md

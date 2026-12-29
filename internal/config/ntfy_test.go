@@ -11,8 +11,8 @@ import (
 const telegramSectionText = "[telegram]\ntoken_file = \"${CREDENTIALS_DIRECTORY}/telegram-token\"\nuser_id = 123456789\n"
 
 func ntfySectionText(extra string) string {
-	return "[ntfy]\nserver = \"https://ntfy.example.com\"\nrequest_topic = \"nodkey-req\"\n" +
-		"answer_topic = \"nodkey-ans\"\ntoken_file = \"${CREDENTIALS_DIRECTORY}/telegram-token\"\n" + extra
+	return "[ntfy]\nserver = \"https://ntfy.example.com\"\nrequest_topic = \"sealtap-req\"\n" +
+		"answer_topic = \"sealtap-ans\"\ntoken_file = \"${CREDENTIALS_DIRECTORY}/telegram-token\"\n" + extra
 }
 
 func TestLoadBrokerNtfy(t *testing.T) {
@@ -25,7 +25,7 @@ func TestLoadBrokerNtfy(t *testing.T) {
 	if n == nil {
 		t.Fatal("Ntfy is nil")
 	}
-	if n.Server != "https://ntfy.example.com" || n.RequestTopic != "nodkey-req" || n.AnswerTopic != "nodkey-ans" {
+	if n.Server != "https://ntfy.example.com" || n.RequestTopic != "sealtap-req" || n.AnswerTopic != "sealtap-ans" {
 		t.Errorf("Ntfy = %+v", n)
 	}
 	if n.TokenFile != filepath.Join(e.creds, "telegram-token") {
@@ -99,16 +99,16 @@ func TestLoadBrokerNtfyErrors(t *testing.T) {
 			return []edit{{telegramSectionText, strings.Replace(ntfySectionText(""), "com\"", "com/"+strings.Repeat("a", 233)+"\"", 1)}}
 		}, "[ntfy] server: has 258 bytes; at most 256 are allowed: write only the base URL"},
 		{"bad topic", func() []edit {
-			return []edit{{telegramSectionText, strings.Replace(ntfySectionText(""), "nodkey-req", "bad/topic", 1)}}
+			return []edit{{telegramSectionText, strings.Replace(ntfySectionText(""), "sealtap-req", "bad/topic", 1)}}
 		}, "[ntfy] request_topic: must be 1 to 64"},
 		{"long topic", func() []edit {
-			return []edit{{telegramSectionText, strings.Replace(ntfySectionText(""), "nodkey-ans", strings.Repeat("a", 65), 1)}}
+			return []edit{{telegramSectionText, strings.Replace(ntfySectionText(""), "sealtap-ans", strings.Repeat("a", 65), 1)}}
 		}, "[ntfy] answer_topic: must be 1 to 64"},
 		{"no topic", func() []edit {
-			return []edit{{telegramSectionText, strings.Replace(ntfySectionText(""), "request_topic = \"nodkey-req\"\n", "", 1)}}
+			return []edit{{telegramSectionText, strings.Replace(ntfySectionText(""), "request_topic = \"sealtap-req\"\n", "", 1)}}
 		}, "[ntfy] request_topic: is missing"},
 		{"same topics", func() []edit {
-			return []edit{{telegramSectionText, strings.Replace(ntfySectionText(""), "nodkey-ans", "nodkey-req", 1)}}
+			return []edit{{telegramSectionText, strings.Replace(ntfySectionText(""), "sealtap-ans", "sealtap-req", 1)}}
 		}, "[ntfy] answer_topic: must not be the same"},
 		{"no token file", func() []edit {
 			return []edit{{telegramSectionText, strings.Replace(ntfySectionText(""), "token_file = \"${CREDENTIALS_DIRECTORY}/telegram-token\"\n", "", 1)}}

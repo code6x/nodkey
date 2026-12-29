@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/code6x/nodkey/internal/approval"
-	"github.com/code6x/nodkey/internal/audit"
+	"sealtap.dev/sealtap/internal/approval"
+	"sealtap.dev/sealtap/internal/audit"
 )
 
 func TestAskPayload(t *testing.T) {
@@ -294,10 +294,10 @@ func TestOtherLinesAreSkipped(t *testing.T) {
 	_, m := h.ask(p)
 	value := valueOf(t, m)
 	body, _ := json.Marshal(answerBody{Request: p.RequestID, Action: "once", Value: value})
-	h.f.addLine([]byte(strings.Repeat("x", 3*maxLine)))                                                          // too long
-	h.f.addLine([]byte(`{"id":"abc","event":"message","topic":"other","message":` + quote(body) + `}`))          // another topic
-	h.f.addLine([]byte(`{"id":"a-b","event":"message","topic":"nodkey-answers","message":` + quote(body) + `}`)) // a bad ID
-	h.f.addLine([]byte(`{"id":"abc","event":"keepalive","topic":"nodkey-answers"}`))
+	h.f.addLine([]byte(strings.Repeat("x", 3*maxLine)))                                                           // too long
+	h.f.addLine([]byte(`{"id":"abc","event":"message","topic":"other","message":` + quote(body) + `}`))           // another topic
+	h.f.addLine([]byte(`{"id":"a-b","event":"message","topic":"sealtap-answers","message":` + quote(body) + `}`)) // a bad ID
+	h.f.addLine([]byte(`{"id":"abc","event":"keepalive","topic":"sealtap-answers"}`))
 	h.f.addLine([]byte(`not json`))
 	h.core.none(t)
 	if h.core.callCount() != 0 {

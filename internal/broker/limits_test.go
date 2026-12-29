@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/code6x/nodkey/internal/api"
+	"sealtap.dev/sealtap/internal/api"
 )
 
 // TestBodyPlaces: the broker reads and decodes at most maxBodiesPerClient

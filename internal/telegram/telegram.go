@@ -50,9 +50,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/code6x/nodkey/internal/approval"
-	"github.com/code6x/nodkey/internal/audit"
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/approval"
+	"sealtap.dev/sealtap/internal/audit"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // NoticesPerMinute is the most notices of "never ask" uses that Notify
@@ -63,7 +63,7 @@ const NoticesPerMinute = 20
 
 // InformsPerMinute is the most notices of the broker itself that Inform
 // sends in any 60 seconds, such as a notice about a client that runs
-// another version of nodkey. They have their own count, apart from
+// another version of sealtap. They have their own count, apart from
 // NoticesPerMinute, so they never take the place of a notice of a "never
 // ask" use. The number is small, so they take little of what Telegram
 // allows in the notice chat.
@@ -123,7 +123,7 @@ var (
 	// ErrTokenRefused: Telegram answered a call with 401 or 404: it does
 	// not accept the bot token, or does not know the bot, such as after
 	// the token was revoked or the bot deleted. Only a new token helps.
-	// When Run returns it, nodkey broker exits with its own code, so that
+	// When Run returns it, sealtap broker exits with its own code, so that
 	// systemd does not start it again and again with the same token.
 	ErrTokenRefused = errors.New("telegram: Telegram does not accept the bot token")
 )
@@ -365,11 +365,11 @@ func newApprover(cfg config.Telegram, opts Options, read func(string) ([]byte, e
 	}
 	approvers := slices.Clone(cfg.Approvers())
 	if len(approvers) == 0 || len(approvers) > config.MaxApprovers || approvers[0] != cfg.UserID {
-		return nil, errors.New("telegram: the list of approvers is not valid; check the config with nodkey broker check")
+		return nil, errors.New("telegram: the list of approvers is not valid; check the config with sealtap broker check")
 	}
 	for i, id := range approvers {
 		if id <= 0 || slices.Index(approvers, id) != i {
-			return nil, errors.New("telegram: the list of approvers is not valid; check the config with nodkey broker check")
+			return nil, errors.New("telegram: the list of approvers is not valid; check the config with sealtap broker check")
 		}
 	}
 	if cfg.NoticeChatID == 0 {
@@ -906,7 +906,7 @@ func (a *Approver) Alert(ctx context.Context, msg string) error {
 	ctx, cancel := context.WithTimeout(ctx, alertTimeout)
 	defer cancel()
 	var t text
-	t.write("⚠️ nodkey: " + cutUnits(strings.ToValidUTF8(msg, "�"), maxAlertUnits))
+	t.write("⚠️ sealtap: " + cutUnits(strings.ToValidUTF8(msg, "�"), maxAlertUnits))
 	params := func(user int64) sendMessageParams {
 		return sendMessageParams{ChatID: user, Text: t.html.String(), ParseMode: "HTML", LinkPreviewOptions: noPreview}
 	}
@@ -937,7 +937,7 @@ func (a *Approver) Alert(ctx context.Context, msg string) error {
 
 // Inform sends msg to the notice chat, without a sound: a notice of the
 // broker itself that needs no answer, such as a client that runs another
-// version of nodkey. msg is the broker's own text, with names from the
+// version of sealtap. msg is the broker's own text, with names from the
 // config and checked values only. It is HTML-escaped and cut to
 // maxAlertUnits.
 //
@@ -948,11 +948,11 @@ func (a *Approver) Alert(ctx context.Context, msg string) error {
 // the caller logs a notice that did not go out, and decides when to try
 // again.
 func (a *Approver) Inform(ctx context.Context, msg string) error {
-	return a.inform(ctx, "ℹ️ nodkey: "+msg, true)
+	return a.inform(ctx, "ℹ️ sealtap: "+msg, true)
 }
 
 // InformLoud is Inform with a sound, for the notice about a security
-// release of nodkey (DESIGN.md section 7). It shares the count of Inform.
+// release of sealtap (DESIGN.md section 7). It shares the count of Inform.
 // msg must start with the broker's own fixed words, such as "SECURITY
 // UPDATE".
 func (a *Approver) InformLoud(ctx context.Context, msg string) error {

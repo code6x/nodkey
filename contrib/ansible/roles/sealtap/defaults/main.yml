@@ -1,0 +1,62 @@
+---
+# The defaults of the sealtap role. README.md (next to the playbooks)
+# explains each one.
+
+# broker: the broker host. agent: an agent machine (a client).
+sealtap_side: agent
+
+# The release to install, X.Y.Z. It must be the version of this role:
+# the role of release X.Y.Z installs sealtap X.Y.Z, with the install.sh
+# and the unit of the same tag. The release tarball sets
+# sealtap_role_version in vars/main.yml.
+sealtap_version: "{{ sealtap_role_version | default('') }}"
+
+# A changed binary or unit restarts the broker (only if it runs), and the
+# sealtap ssh-agent user unit. A restart of the broker ends the grants of an Approve tap:
+# set false to restart it yourself.
+sealtap_restart: true
+
+# A host that still has nodkey, the name of sealtap up to 0.15.x: false
+# stops the role before any change. true lets it run "sealtap setup move",
+# which stops the old broker and starts the new one. Set it for one run,
+# with -e sealtap_move=true; a data file cannot set it. README.md, "From
+# the role of nodkey".
+sealtap_move: false
+
+# Broker side: the config file that the host provides. The role never
+# writes it. When set, the role checks it with sealtap broker check, as
+# the user sealtap. Empty: no check.
+sealtap_broker_config: ""
+
+# Agent side: the account that runs sealtap ssh-agent as a user unit.
+# Empty: no user unit.
+sealtap_ssh_agent_user: ""
+
+# Agent side: turn on linger for that account, so its user manager, and
+# the agent, start at boot and not only at a login.
+sealtap_ssh_agent_linger: true
+
+# Broker side: the SSH keys of the broker that the role makes on the
+# host, when their credential is not there yet. A list of maps, such as
+#   - name: deploy
+#     type: ed25519
+# type is ed25519 (the default), ecdsa-p256, ecdsa-p384 or ecdsa-p521.
+# The role never replaces or removes a key. README.md, "SSH keys".
+sealtap_ssh_keys: []
+
+# Broker side: the --with-key of systemd-creds encrypt for a new key.
+# auto: host+tpm2 when "systemd-creds has-tpm2" says yes, else host
+# (docs/setup.md section 3).
+sealtap_ssh_key_with_key: auto
+
+# Broker side: the credentials that the broker loads, a list of names,
+# such as [broker-tls-key, telegram-token]. Each NAME loads
+# /etc/sealtap/credentials/NAME.cred. Empty: the lines of the unit stay.
+# When set, the drop-in credentials.conf removes the lines of the unit
+# (also ssh-deploy) and loads only these, and the keys of
+# sealtap_ssh_keys. README.md, "Credentials and MemoryMax".
+sealtap_credentials: []
+
+# Broker side: MemoryMax= of the broker, such as "512M" or "2G". Empty:
+# the 1G of the unit stays.
+sealtap_memory_max: ""

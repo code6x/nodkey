@@ -10,8 +10,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/code6x/nodkey/internal/approval"
-	"github.com/code6x/nodkey/internal/audit"
+	"sealtap.dev/sealtap/internal/approval"
+	"sealtap.dev/sealtap/internal/audit"
 )
 
 // tapPatience is how long Tap waits for the core to take an answer. The

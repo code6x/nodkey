@@ -1,5 +1,5 @@
 name: Feature request
-description: An idea to make nodkey better.
+description: An idea to make sealtap better.
 labels: ["enhancement"]
 body:
   - type: markdown
@@ -18,7 +18,7 @@ body:
     id: idea
     attributes:
       label: The idea
-      description: How could nodkey solve it? Say what it changes in DESIGN.md or THREAT-MODEL.md, if you know.
+      description: How could sealtap solve it? Say what it changes in DESIGN.md or THREAT-MODEL.md, if you know.
     validations:
       required: true
   - type: textarea

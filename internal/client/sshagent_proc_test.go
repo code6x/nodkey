@@ -13,8 +13,8 @@ import (
 	"testing"
 	"testing/iotest"
 
-	"github.com/code6x/nodkey/internal/api"
-	"github.com/code6x/nodkey/internal/transport"
+	"sealtap.dev/sealtap/internal/api"
+	"sealtap.dev/sealtap/internal/transport"
 )
 
 // fakeProc is a /proc tree of a test.
@@ -57,7 +57,7 @@ func commandLineOf(p *procFS, pid int) ([]string, bool) {
 	return pr.commandLine()
 }
 
-// reasonOf reads NODKEY_REASON of process pid of the tree p.
+// reasonOf reads SEALTAP_REASON of process pid of the tree p.
 func reasonOf(p *procFS, pid int) string {
 	pr, err := p.openProcess(pid)
 	if err != nil {
@@ -78,13 +78,13 @@ func nulList(list []string) []byte {
 
 // TestClaimedContextParents: the command lines of the process that
 // connected and of at most 3 of its parents (DESIGN.md section 6), that
-// process first, and NODKEY_REASON from the environment of that process
+// process first, and SEALTAP_REASON from the environment of that process
 // only.
 func TestClaimedContextParents(t *testing.T) {
 	t.Parallel()
 	p := newFakeProc(t)
-	p.add(t, 100, 99, []string{"ssh", "deploy@web-1"}, []string{"A=1", "NODKEY_REASON=apply the nginx fix", "B=2"})
-	p.add(t, 99, 98, []string{"ansible-playbook", "site.yml"}, []string{"NODKEY_REASON=from the parent"})
+	p.add(t, 100, 99, []string{"ssh", "deploy@web-1"}, []string{"A=1", "SEALTAP_REASON=apply the nginx fix", "B=2"})
+	p.add(t, 99, 98, []string{"ansible-playbook", "site.yml"}, []string{"SEALTAP_REASON=from the parent"})
 	p.add(t, 98, 97, []string{"/bin/bash", "-c", "make deploy"}, nil)
 	p.add(t, 97, 96, []string{"node", "agent.js"}, nil)
 	p.add(t, 96, 1, []string{"sshd: dev@pts/0"}, nil)
@@ -110,7 +110,7 @@ func TestClaimedContextParents(t *testing.T) {
 func TestClaimedContextNotRunning(t *testing.T) {
 	t.Parallel()
 	p := newFakeProc(t)
-	p.add(t, 100, 99, []string{"new-process"}, []string{"NODKEY_REASON=from the new process"})
+	p.add(t, 100, 99, []string{"new-process"}, []string{"SEALTAP_REASON=from the new process"})
 	p.add(t, 99, 1, []string{"bash"}, nil)
 	asked := 0
 	commands, reason := p.fs().claimedContext(100, func() bool { asked++; return false })
@@ -151,7 +151,7 @@ func TestClaimedContextParentChanged(t *testing.T) {
 func TestClaimedContextStops(t *testing.T) {
 	t.Parallel()
 	p := newFakeProc(t)
-	p.add(t, 10, 11, []string{"ssh", "web-1"}, []string{"NODKEY_REASON=r"}) // 11 is not there
+	p.add(t, 10, 11, []string{"ssh", "web-1"}, []string{"SEALTAP_REASON=r"}) // 11 is not there
 	p.add(t, 20, 21, []string{"ssh", "web-1"}, nil)
 	p.add(t, 21, 2, []string{"x"}, nil)
 	p.write(t, 21, "cmdline", nil) // a kernel thread
@@ -162,7 +162,7 @@ func TestClaimedContextStops(t *testing.T) {
 	p.add(t, 50, 51, []string{"ssh"}, nil)
 	p.write(t, 50, "stat", []byte("50 (a) b (c) d) S 51 1 1"))
 	p.add(t, 51, 0, []string{"parent of a strange name"}, nil)
-	p.write(t, 60, "environ", nulList([]string{"NODKEY_REASON=only an environment"}))
+	p.write(t, 60, "environ", nulList([]string{"SEALTAP_REASON=only an environment"}))
 	tests := []struct {
 		pid    int32
 		want   [][]string
@@ -186,7 +186,7 @@ func TestClaimedContextStops(t *testing.T) {
 	}
 }
 
-// TestCommandLine: a command line is as nodkey run sends one: more than
+// TestCommandLine: a command line is as sealtap run sends one: more than
 // api.MaxArgs arguments, or more than api.MaxText bytes in all, become
 // "[hidden: too long]".
 func TestCommandLine(t *testing.T) {
@@ -222,7 +222,7 @@ func TestCommandLine(t *testing.T) {
 	}
 }
 
-// TestEnvValue: the first NODKEY_REASON of an environment, exactly that
+// TestEnvValue: the first SEALTAP_REASON of an environment, exactly that
 // name, also without a NUL byte at the end; a value over the limit is
 // "too long".
 func TestEnvValue(t *testing.T) {
@@ -235,18 +235,18 @@ func TestEnvValue(t *testing.T) {
 		found bool
 		long  bool
 	}{
-		{"one", "A=1\x00NODKEY_REASON=apply the fix\x00B=2\x00", "apply the fix", true, false},
-		{"first", "NODKEY_REASON=first\x00NODKEY_REASON=second\x00", "first", true, false},
-		{"empty", "NODKEY_REASON=\x00", "", true, false},
-		{"no NUL at the end", "A=1\x00NODKEY_REASON=last", "last", true, false},
-		{"a longer name", "NODKEY_REASONS=x\x00NODKEY_REASON_2=y\x00", "", false, false},
-		{"a name that ends with it", "X_NODKEY_REASON=x\x00", "", false, false},
-		{"the name in a value", "A=NODKEY_REASON=x\x00", "", false, false},
-		{"without =", "NODKEY_REASON\x00NODKEY_REASON=after\x00", "after", true, false},
-		{"a short entry first", "NODKEY\x00NODKEY_REASON=after\x00", "after", true, false},
-		{"a line break in the value", "NODKEY_REASON=a\nb\x00", "a\nb", true, false},
-		{"at the limit", "NODKEY_REASON=" + long + "\x00", long, true, false},
-		{"too long", "NODKEY_REASON=" + long + "r\x00", "", true, true},
+		{"one", "A=1\x00SEALTAP_REASON=apply the fix\x00B=2\x00", "apply the fix", true, false},
+		{"first", "SEALTAP_REASON=first\x00SEALTAP_REASON=second\x00", "first", true, false},
+		{"empty", "SEALTAP_REASON=\x00", "", true, false},
+		{"no NUL at the end", "A=1\x00SEALTAP_REASON=last", "last", true, false},
+		{"a longer name", "SEALTAP_REASONS=x\x00SEALTAP_REASON_2=y\x00", "", false, false},
+		{"a name that ends with it", "X_SEALTAP_REASON=x\x00", "", false, false},
+		{"the name in a value", "A=SEALTAP_REASON=x\x00", "", false, false},
+		{"without =", "SEALTAP_REASON\x00SEALTAP_REASON=after\x00", "after", true, false},
+		{"a short entry first", "SEALTAP\x00SEALTAP_REASON=after\x00", "after", true, false},
+		{"a line break in the value", "SEALTAP_REASON=a\nb\x00", "a\nb", true, false},
+		{"at the limit", "SEALTAP_REASON=" + long + "\x00", long, true, false},
+		{"too long", "SEALTAP_REASON=" + long + "r\x00", "", true, true},
 		{"not set", "A=1\x00B=2\x00", "", false, false},
 		{"empty environment", "", "", false, false},
 	}
@@ -264,7 +264,7 @@ func TestEnvValue(t *testing.T) {
 		}
 	}
 	p := newFakeProc(t)
-	p.write(t, 5, "environ", []byte("NODKEY_REASON="+long+"r\x00"))
+	p.write(t, 5, "environ", []byte("SEALTAP_REASON="+long+"r\x00"))
 	if got := reasonOf(p.fs(), 5); got != tooLong {
 		t.Errorf("a reason over api.MaxText is %d bytes", len(got))
 	}
@@ -276,13 +276,13 @@ func TestEnvValue(t *testing.T) {
 // TestAgentSendsClaimedContext: the sign request holds the command lines
 // and the reason of the process that connected, from /proc, and nothing
 // from the agent's own environment.
-func TestAgentSendsClaimedContext(t *testing.T) { // not parallel: it sets NODKEY_REASON
+func TestAgentSendsClaimedContext(t *testing.T) { // not parallel: it sets SEALTAP_REASON
 	t.Setenv(reasonVar, "the reason of the agent itself")
 	canary := madeUp("canary")
 	p := newFakeProc(t)
 	p.add(t, 4242, 4241, []string{"ssh", "-o", "Password=" + canary, "web-1"},
-		[]string{"SECRET=" + canary, "NODKEY_REASON=apply the nginx fix", "TOKEN=" + canary})
-	p.add(t, 4241, 4240, []string{"ansible-playbook", "site.yml"}, []string{"NODKEY_REASON=from ansible"})
+		[]string{"SECRET=" + canary, "SEALTAP_REASON=apply the nginx fix", "TOKEN=" + canary})
+	p.add(t, 4241, 4240, []string{"ansible-playbook", "site.yml"}, []string{"SEALTAP_REASON=from ansible"})
 	self, err := currentUID()
 	if err != nil {
 		t.Fatal(err)

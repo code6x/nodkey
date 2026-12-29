@@ -7,8 +7,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/code6x/nodkey/internal/audit"
-	"github.com/code6x/nodkey/internal/pause"
+	"sealtap.dev/sealtap/internal/audit"
+	"sealtap.dev/sealtap/internal/pause"
 )
 
 // The pause is the kill switch on the phone (DESIGN.md section 8, "The
@@ -77,7 +77,7 @@ func (s *Service) Paused() (pause.State, bool) {
 }
 
 // PauseChanged gets a value after the broker was paused or resumed, for
-// the status file of nodkey broker.
+// the status file of sealtap broker.
 func (s *Service) PauseChanged() <-chan struct{} { return s.pause.changed }
 
 // Pause pauses the broker for the approver user (telegram.Options.Pause).
@@ -139,7 +139,7 @@ func (s *Service) Pause(user int64) string {
 	switch {
 	case werr != nil:
 		msg += " But the pause could not be saved on the disk: a RESTART WOULD END IT, and may open grants again. " +
-			"Stop the broker on its host, as root (systemctl stop nodkey), or free some space there and send /pause again."
+			"Stop the broker on its host, as root (systemctl stop sealtap), or free some space there and send /pause again."
 	case aerr != nil:
 		msg += " It stays paused after a restart. But the audit log could not record the pause. Check the disk of the broker host, " +
 			"then restart the broker."

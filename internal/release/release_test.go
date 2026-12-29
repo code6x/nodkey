@@ -20,10 +20,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/code6x/nodkey/internal/version"
+	"sealtap.dev/sealtap/internal/version"
 )
 
-// own is the version of the nodkey of the tests.
+// own is the version of the sealtap of the tests.
 var own = rel(0, 2, 0)
 
 // canary is text in the answers of the fake GitHub that no error may
@@ -301,7 +301,7 @@ func TestSecurityNewer(t *testing.T) {
 }
 
 // TestLookupRequest: one GET to the list of releases, with the headers
-// that GitHub asks for, the version of nodkey in the User-Agent, and no
+// that GitHub asks for, the version of sealtap in the User-Agent, and no
 // login, no cookie and no body.
 func TestLookupRequest(t *testing.T) {
 	f, c := newFakeGitHub(t, answer(http.StatusOK, listJSON(releaseJSON("v0.3.0"))))
@@ -313,14 +313,14 @@ func TestLookupRequest(t *testing.T) {
 		t.Fatalf("%d requests, want 1", len(reqs))
 	}
 	r := reqs[0]
-	if r.Method != http.MethodGet || r.URL.Path != "/repos/code6x/nodkey/releases" || r.URL.RawQuery != "per_page=20" ||
+	if r.Method != http.MethodGet || r.URL.Path != "/repos/code6x/sealtap/releases" || r.URL.RawQuery != "per_page=20" ||
 		r.Proto != "HTTP/1.1" || r.ContentLength != 0 {
 		t.Errorf("the request: %s %s?%s %s, %d bytes", r.Method, r.URL.Path, r.URL.RawQuery, r.Proto, r.ContentLength)
 	}
 	for name, want := range map[string]string{
 		"Accept":               "application/vnd.github+json",
 		"X-Github-Api-Version": "2022-11-28",
-		"User-Agent":           "nodkey/0.2.0",
+		"User-Agent":           "sealtap/0.2.0",
 		"Authorization":        "",
 		"Cookie":               "",
 	} {
@@ -340,7 +340,7 @@ func TestLookupRequest(t *testing.T) {
 // status.
 func TestLookupRefusesAnswers(t *testing.T) {
 	const (
-		noRelease = "GitHub lists no release of nodkey"
+		noRelease = "GitHub lists no release of sealtap"
 		notValid  = "the answer of GitHub is not a valid release"
 	)
 	good := releaseJSON("v0.3.0")
@@ -406,7 +406,7 @@ func TestLookupRefusesAnswers(t *testing.T) {
 	for _, tag := range []string{
 		"0.3.0", "v", "", "v01.2.3", "v1.02.3", "v1.2.03", "v00.1.2", "vjunk", "v1.2", "v1.2.3.4", "v1..3",
 		"v1.2.3-rc.1", "v1.2.3+build", "V1.2.3", " v1.2.3", "v1.2.3 ", "v1.2.3\n", "vv1.2.3", "v-1.2.3",
-		"v1000000.0.0", "v1.2.x", "v١.٢.٣", "v<b>" + canary + "</b>", "refs/tags/v1.2.3", "nodkey-v1.2.3",
+		"v1000000.0.0", "v1.2.x", "v١.٢.٣", "v<b>" + canary + "</b>", "refs/tags/v1.2.3", "sealtap-v1.2.3",
 		"v999999.999999.9999990", "v1.2.3" + strings.Repeat(" ", 100),
 	} {
 		tests = append(tests, struct {
@@ -445,7 +445,7 @@ func TestLookupLongTag(t *testing.T) {
 	runtime.ReadMemStats(&before)
 	_, err := parseList(body)
 	runtime.ReadMemStats(&after)
-	checkErr(t, "a tag of 1 MiB of dots", err, "GitHub lists no release of nodkey")
+	checkErr(t, "a tag of 1 MiB of dots", err, "GitHub lists no release of sealtap")
 	if n := after.TotalAlloc - before.TotalAlloc; n > 8<<20 {
 		t.Errorf("a tag of 1 MiB of dots took %d MiB, want at most 8", n>>20)
 	}
@@ -490,45 +490,6 @@ func TestLookupSize(t *testing.T) {
 
 // errOf returns only the error.
 func errOf(_ Info, err error) error { return err }
-
-// TestLookupMoved: 301, the answer of GitHub for a repository that was
-// renamed, is ErrMoved, with one fixed text. The client does not follow
-// the redirect, also not to the same server, and the error shows neither
-// the Location nor the body, which name another repository. No other
-// answer is ErrMoved, also no other redirect and no 404.
-func TestLookupMoved(t *testing.T) {
-	const text = "GitHub answered with HTTP 301, so the repository of nodkey has probably moved. From 0.16.0 on, nodkey " +
-		"has the new name sealtap, and nodkey cannot update itself to it. See https://sealtap.dev"
-	moved := func(status int) http.HandlerFunc {
-		return func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path+"?"+r.URL.RawQuery != listPath {
-				answer(http.StatusOK, listJSON(releaseJSON("v9.0.0")))(w, r)
-				return
-			}
-			w.Header().Set("Location", "/repos/example/"+canary+"/releases")
-			answer(status, `{"message":"Moved Permanently","url":"https://example.com/`+canary+`"}`)(w, r)
-		}
-	}
-	f, c := newFakeGitHub(t, moved(http.StatusMovedPermanently))
-	info, err := c.Lookup(t.Context())
-	if !errors.Is(err, ErrMoved) || err.Error() != text {
-		t.Errorf("301: the error is %v, want ErrMoved with the text %q", err, text)
-	}
-	if !reflect.DeepEqual(info, Info{}) {
-		t.Errorf("301: a result with the error: %+v", info)
-	}
-	if n := len(f.requests()); n != 1 {
-		t.Errorf("301: %d requests, want 1: the client followed the redirect", n)
-	}
-	for _, status := range []int{http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect,
-		http.StatusPermanentRedirect, http.StatusNotFound, http.StatusGone} {
-		_, c := newFakeGitHub(t, moved(status))
-		err := errOf(c.Lookup(t.Context()))
-		if want := fmt.Sprintf("GitHub answered with HTTP %d", status); err == nil || err.Error() != want || errors.Is(err, ErrMoved) {
-			t.Errorf("%d: the error is %v, want only %q", status, err, want)
-		}
-	}
-}
 
 // TestLookupFollowsNoRedirect: a redirect is an error with its status.
 // The client does not follow it, also not to the same server.
@@ -793,7 +754,7 @@ func TestNetReason(t *testing.T) {
 
 // TestPageURL: the link to a release is made from its version.
 func TestPageURL(t *testing.T) {
-	if got := PageURL(rel(1, 10, 2)); got != "https://github.com/code6x/nodkey/releases/tag/v1.10.2" {
+	if got := PageURL(rel(1, 10, 2)); got != "https://github.com/code6x/sealtap/releases/tag/v1.10.2" {
 		t.Errorf("PageURL = %q", got)
 	}
 }
@@ -805,7 +766,7 @@ func TestNewClient(t *testing.T) {
 	c := New(rel(1, 2, 3))
 	tr, ok := c.http.Transport.(*http.Transport)
 	switch {
-	case c.base != "https://api.github.com", c.userAgent != "nodkey/1.2.3", c.timeout != 30*time.Second:
+	case c.base != "https://api.github.com", c.userAgent != "sealtap/1.2.3", c.timeout != 30*time.Second:
 		t.Errorf("base %q, User-Agent %q, timeout %s", c.base, c.userAgent, c.timeout)
 	case !ok || tr.Proxy == nil || tr.TLSClientConfig.MinVersion != tls.VersionTLS12 || tr.TLSClientConfig.InsecureSkipVerify ||
 		tr.TLSClientConfig.RootCAs != nil || !tr.DisableKeepAlives || tr.TLSHandshakeTimeout != 10*time.Second ||

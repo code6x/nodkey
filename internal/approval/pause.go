@@ -1,6 +1,6 @@
 package approval
 
-import "github.com/code6x/nodkey/internal/audit"
+import "sealtap.dev/sealtap/internal/audit"
 
 // Pause is the kill switch (DESIGN.md section 8, "The pause"): it ends
 // every grant, as RevokeAll does, and denies every request that is in
