@@ -23,15 +23,10 @@ setup=/run/nodkey-test
 install -d -m 0700 "$setup"
 
 # The test CA and the certificate of the fake ntfy server.
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 \
-	-subj /CN=nodkey-test-ca -keyout "$setup/ca.key" -out /etc/nodkey/test-ca.pem 2>/dev/null
-openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=localhost \
-	-keyout "$setup/ntfy.key" -out "$setup/ntfy.csr" 2>/dev/null
-printf 'subjectAltName=DNS:localhost\n' >"$setup/ext"
-openssl x509 -req -in "$setup/ntfy.csr" -CA /etc/nodkey/test-ca.pem -CAkey "$setup/ca.key" \
-	-CAcreateserial -days 2 -extfile "$setup/ext" -out "$setup/ntfy.pem" 2>/dev/null
+sh /opt/test-cert.sh "$setup" localhost
+install -m 0644 "$setup/ca.pem" /etc/nodkey/test-ca.pem
 systemd-run --quiet --unit fake-ntfy python3 /opt/fake-ntfy.py \
-	"$setup/ntfy.pem" "$setup/ntfy.key" 8443 nodkey-answers
+	"$setup/server.pem" "$setup/server.key" 8443 nodkey-answers
 
 # sshd and the account deploy.
 ssh-keygen -A >/dev/null

@@ -11,7 +11,7 @@
 #     of each data repo is asked, tapped and applied; the playbook of the
 #     host instance with changed=0; pullgate doctor finds no problem.
 #
-#   sh contrib/pullgate/test/ci.sh DIST VERSION [OLD | new-host]
+#   sh contrib/pullgate/test/ci.sh DIST VERSION [OLD | new-host] [fake-attestation]
 #
 # DIST holds the files of a test build of VERSION:
 #   sh scripts/build-release.sh VERSION DIST
@@ -21,11 +21,21 @@
 # OLD was installed by hand, and its first Apply updates nodkey to
 # VERSION. Then VERSION must be a published release, newer than OLD: the
 # first Apply gets it from GitHub with "nodkey update" of OLD. It needs
-# network access to GitHub.
+# network access to GitHub, and the tag vOLD in the checkout.
 #
 # With new-host, it tests a host with no nodkey (newhost.sh): the setup of
 # the host instance installs nodkey VERSION. Then VERSION must be a
 # published release too: install.sh gets it from GitHub.
+#
+# With fake-attestation after OLD or new-host, VERSION is a build of this
+# commit that is not published: CI tests this commit, and does not depend
+# on which releases are published. A local server gives it to install.sh
+# and nodkey update, which do not change. Nobody signed it, so the real gh
+# must refuse it first. Then a person gives a fake gh with --gh, and the
+# test goes on. So in this mode THE ATTESTATION CHECK OF nodkey VERSION
+# THAT PASSES IS A FAKE ONE. OLD and new-host without it do the real check.
+# The recipe itself is a test build in every mode, and gets a fake gh.
+#
 # It runs from the root of the repository, needs Docker, curl and network
 # access (for the image and pullgate), and removes the container and the
 # image that it makes.
@@ -37,13 +47,21 @@ set -eu
 pullgate_version=0.4.0
 pullgate_sha256=3ec1f734771cad4c0622879a2623e14340164e903d05d6006361b0a3b95350f4
 
-[ "$#" -eq 2 ] || [ "$#" -eq 3 ] || {
-	echo 'ci.sh: give DIST, VERSION and maybe OLD, such as: sh contrib/pullgate/test/ci.sh dist 1.2.3 (exit 64)' >&2
+case $# in
+2 | 3 | 4) ;;
+*)
+	echo 'ci.sh: give DIST, VERSION, then maybe OLD or new-host, then maybe fake-attestation, such as: sh contrib/pullgate/test/ci.sh dist 1.2.3 (exit 64)' >&2
 	exit 64
-}
+	;;
+esac
 dist=$1
 v=$2
 old=${3:-}
+fake=${4:-}
+[ -z "$fake" ] || [ "$fake" = fake-attestation ] || {
+	echo "ci.sh: the last argument '$fake' is not fake-attestation (exit 64)" >&2
+	exit 64
+}
 [ -z "$old" ] || [ "$old" = new-host ] || printf '%s\n' "$old" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+' || {
 	echo "ci.sh: the version OLD '$old' is not X.Y.Z or new-host (exit 64)" >&2
 	exit 64
@@ -69,6 +87,12 @@ fail() {
 	printf 'FAIL: %s\n' "$*" >&2
 	exit 1
 }
+
+# The install.sh of the old release, from its tag.
+if [ -n "$old" ] && [ "$old" != new-host ]; then
+	git show "v$old:install.sh" >"$work/install-old.sh" ||
+		fail "the checkout has no tag v$old; get the tags with: git fetch --tags"
+fi
 
 tarball=pullgate_${pullgate_version}_linux_amd64.tar.gz
 curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$work/$tarball" \
@@ -96,18 +120,21 @@ esac
 docker exec "$ct" mount --make-rshared /
 docker exec "$ct" install -d -o root -g root -m 0755 /opt/test
 docker cp "$dist" "$ct:/opt/test/dist"
-docker cp contrib/pullgate/test/inside.sh "$ct:/opt/test/inside.sh"
-docker cp contrib/pullgate/test/takeover.sh "$ct:/opt/test/takeover.sh"
-docker cp contrib/pullgate/test/newhost.sh "$ct:/opt/test/newhost.sh"
+for f in inside.sh takeover.sh newhost.sh faketg.py fake-gh.sh fake-gh-setup.sh; do
+	docker cp "contrib/pullgate/test/$f" "$ct:/opt/test/$f"
+done
+for f in local-github.sh test-cert.sh; do
+	docker cp "contrib/ansible/test/$f" "$ct:/opt/test/$f"
+done
 docker cp install.sh "$ct:/opt/test/install.sh"
-docker cp contrib/pullgate/test/faketg.py "$ct:/opt/test/faketg.py"
+[ ! -f "$work/install-old.sh" ] || docker cp "$work/install-old.sh" "$ct:/opt/test/install-old.sh"
 docker cp "$work/pullgate" "$ct:/usr/local/bin/pullgate"
 docker exec "$ct" sh -c 'chown -R root:root /opt/test /usr/local/bin/pullgate && chmod -R go-w /opt/test && chmod 0755 /usr/local/bin/pullgate'
 docker exec "$ct" pullgate --version
 if [ "$old" = new-host ]; then
-	docker exec "$ct" sh /opt/test/newhost.sh "$v"
+	docker exec "$ct" sh /opt/test/newhost.sh "$v" "$fake"
 elif [ -n "$old" ]; then
-	docker exec "$ct" sh /opt/test/takeover.sh "$old" "$v"
+	docker exec "$ct" sh /opt/test/takeover.sh "$old" "$v" "$fake"
 else
 	docker exec "$ct" sh /opt/test/inside.sh "$v"
 fi

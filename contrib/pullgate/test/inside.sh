@@ -2,7 +2,7 @@
 # inside.sh VERSION: the part of contrib/pullgate/test/ci.sh that runs as
 # root inside the container with systemd. ci.sh put there:
 #   /opt/test/dist      the files of the test build (build-release.sh)
-#   /opt/test/*         this script and faketg.py
+#   /opt/test/*         this script, faketg.py and the fake gh
 #   /usr/local/bin/pullgate   pullgate of the pinned release
 #
 # A broker host as the owner has it before the setup: nodkey VERSION
@@ -143,29 +143,9 @@ d=/srv/releases/code6x/nodkey/releases/download/v$v
 install -d -m 0755 "$d"
 cp "$dist/nodkey_${v}_pullgate.tar.gz" "$dist/SHA256SUMS" "$d/"
 printf '{}\n' >"$d/nodkey_${v}_pullgate.sigstore.json"
-install -d -o root -g root -m 0755 /usr/local/lib/nodkey-test
-cat >/usr/local/lib/nodkey-test/gh <<'EOF'
-#!/bin/sh
-# A fake gh: it checks the flags as the real one would, and prints the
-# signed statement with the name and SHA-256 of the file.
-set -eu
-if [ "$1" = --version ]; then echo "gh version 2.102.0 (2026-01-01)"; exit 0; fi
-[ "$1 $2" = "attestation verify" ] || exit 9
-f=$3
-shift 3
-self=0
-while [ $# -gt 0 ]; do
-	case $1 in
-	--repo) [ "$2" = code6x/nodkey ] || exit 1; shift 2 ;;
-	--cert-identity) [ "$2" = https://github.com/code6x/nodkey/.github/workflows/release.yml@refs/heads/main ] || exit 1; shift 2 ;;
-	--deny-self-hosted-runners) self=1; shift ;;
-	*) shift 2 ;;
-	esac
-done
-[ "$self" = 1 ] || exit 1
-printf '[{"verificationResult":{"statement":{"subject":[{"name":"%s","digest":{"sha256":"%s"}}]}}}]' "$(basename "$f")" "$(sha256sum "$f" | cut -d ' ' -f 1)"
-EOF
-chmod 0755 /usr/local/lib/nodkey-test/gh
+sh "$t/fake-gh-setup.sh" /usr/local/lib/nodkey-test code6x/nodkey \
+	https://github.com/code6x/nodkey/.github/workflows/release.yml@refs/heads/main \
+	"$d/nodkey_${v}_pullgate.tar.gz"
 texts=/srv/work/texts
 python3 -I "$t/faketg.py" "$tg" /srv/work/tg.log --tap "$texts" &
 python3 -I -m http.server --bind 127.0.0.1 --directory /srv/releases "$rel" >/dev/null 2>&1 &

@@ -95,3 +95,15 @@ setup installs it from GitHub.
 sh scripts/build-release.sh 0.14.0 /tmp/dist
 sh contrib/pullgate/test/ci.sh /tmp/dist 0.14.0 new-host
 ```
+
+With `fake-attestation` as the last argument, after OLD or `new-host`,
+the version needs no published release: a local server in the container
+plays GitHub. The real gh must refuse this build, as nobody signed it.
+Then the test gives a fake gh with `--gh`, and goes on. So the check of
+the attestation that passes there is a fake one; the two runs above do
+the real one.
+
+```sh
+sh scripts/build-release.sh 9.9.9 /tmp/dist
+sh contrib/pullgate/test/ci.sh /tmp/dist 9.9.9 0.12.0 fake-attestation
+```

@@ -376,7 +376,8 @@ the broker if it runs. Read the changes first: `nodkey update --notes`
 
 ## Tests
 
-`contrib/ansible/test/ci.sh OLD NEW` runs the recipe in a Debian stable
-container with systemd, for both sides, against two real releases. CI
-runs it. `contrib_ansible_linux_test.go`, at the root of the module,
-tests `check-data` and `build.sh`.
+`contrib/ansible/test/ci.sh DIST NEW OLD NEXT` runs the recipe in a Debian
+stable container with systemd, for both sides: with NEW, a build of the
+commit (`scripts/build-release.sh NEW DIST`), and with two real releases,
+OLD and NEXT. CI runs it. `contrib_ansible_linux_test.go`, at the root of
+the module, tests `check-data` and `build.sh`.
