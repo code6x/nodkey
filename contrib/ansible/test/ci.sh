@@ -687,6 +687,25 @@ unit_is "$ct" contrib/systemd/nodkey.service "this commit"
 no_change "$ct" "$new" broker broker-new.yml
 pass "the role of nodkey $new takes a host that the real release $next set up"
 
+# A version with the new name of nodkey: the role refuses it, as any other
+# version, and its error has the text about the new name. The error for a
+# version before it has no such text.
+for v in 0.15.999 0.16.0; do
+	sed -e "s|/opt/recipe-$old|/opt/recipe-$new|" "$work/role-old.yml" >"$work/role-name.yml"
+	printf '        nodkey_version: "%s"\n' "$v" >>"$work/role-name.yml"
+	docker cp "$work/role-name.yml" "$ct:/opt/role-name.yml"
+	docker exec "$ct" ansible-playbook -i localhost, --connection local /opt/role-name.yml >"$work/out" 2>&1 &&
+		{ show; fail "the role of nodkey $new took nodkey_version $v"; }
+	grep -q "but this is the role of nodkey $new" "$work/out" || { show; fail "no error of the role for nodkey_version $v"; }
+	got=no
+	! grep -q 'From 0.16.0 on, nodkey has the new name sealtap' "$work/out" || got=yes
+	want=no
+	[ "$v" != 0.16.0 ] || want=yes
+	[ "$got" = "$want" ] || { show; fail "nodkey_version $v: the text about the new name: $got, want $want"; }
+done
+[ "$(installed "$ct")" = "nodkey $new" ] || fail "a refused version changed nodkey"
+pass "the role refuses a version with the new name, and says so"
+
 # --- The agent side.
 start agent
 ct="nodkey-ansible-agent-$$"

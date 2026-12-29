@@ -59,6 +59,7 @@ type fakeTelegram struct {
 	unreached   []int64                   // the users to whom the bot cannot write
 	holdReach   bool                      // sendChatAction gets no answer until the client goes away
 	security    bool                      // the newest release at the fake GitHub is a security release
+	moved       bool                      // the fake GitHub answers the list of the releases with 301
 	github      []http.Header             // the headers of each call to the fake GitHub
 }
 
@@ -103,6 +104,7 @@ func newFakeTelegram(t *testing.T, opts brokerOptions) *fakeTelegram {
 		changed:     make(chan struct{}),
 		newestTag:   opts.newestRelease,
 		security:    opts.securityRelease,
+		moved:       opts.movedRepo,
 	}
 	if f.newestTag == "" {
 		f.newestTag = "v0.2.0" // the version of seamReleaseVersion
@@ -379,6 +381,7 @@ func (f *fakeTelegram) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // serveGitHub answers like GitHub's API: the list of releases of nodkey,
 // with one release, newestTag. The other fields hold text and a link that the broker
 // must never show. With security, its notes have the line "### Security".
+// With moved, it answers with 301 to another path, where the list is.
 func (f *fakeTelegram) serveGitHub(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.github = append(f.github, r.Header.Clone())
@@ -387,10 +390,19 @@ func (f *fakeTelegram) serveGitHub(w http.ResponseWriter, r *http.Request) {
 	if f.security {
 		notes = "### Security\n\n* <b>not this text</b>\n"
 	}
+	path := "/repos/code6x/nodkey/releases"
+	moved := f.moved && r.URL.Path == path
+	if f.moved {
+		path = "/repositories/not-this-link/releases"
+	}
 	f.notifyLocked()
 	f.mu.Unlock()
-	if r.Method != http.MethodGet || r.URL.Path != "/repos/code6x/nodkey/releases" ||
-		r.URL.RawQuery != "per_page=20" {
+	if moved {
+		w.Header().Set("Location", "https://"+githubHost+path+"?per_page=20")
+		writeTelegram(w, http.StatusMovedPermanently, `{"message":"not this text","url":"https://example.com/not-this-link"}`)
+		return
+	}
+	if r.Method != http.MethodGet || r.URL.Path != path || r.URL.RawQuery != "per_page=20" {
 		writeTelegram(w, http.StatusNotFound, `{"message":"Not Found"}`)
 		return
 	}

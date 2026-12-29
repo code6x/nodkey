@@ -491,6 +491,45 @@ func TestLookupSize(t *testing.T) {
 // errOf returns only the error.
 func errOf(_ Info, err error) error { return err }
 
+// TestLookupMoved: 301, the answer of GitHub for a repository that was
+// renamed, is ErrMoved, with one fixed text. The client does not follow
+// the redirect, also not to the same server, and the error shows neither
+// the Location nor the body, which name another repository. No other
+// answer is ErrMoved, also no other redirect and no 404.
+func TestLookupMoved(t *testing.T) {
+	const text = "GitHub answered with HTTP 301, so the repository of nodkey has probably moved. From 0.16.0 on, nodkey " +
+		"has the new name sealtap, and nodkey cannot update itself to it. See https://sealtap.dev"
+	moved := func(status int) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path+"?"+r.URL.RawQuery != listPath {
+				answer(http.StatusOK, listJSON(releaseJSON("v9.0.0")))(w, r)
+				return
+			}
+			w.Header().Set("Location", "/repos/example/"+canary+"/releases")
+			answer(status, `{"message":"Moved Permanently","url":"https://example.com/`+canary+`"}`)(w, r)
+		}
+	}
+	f, c := newFakeGitHub(t, moved(http.StatusMovedPermanently))
+	info, err := c.Lookup(t.Context())
+	if !errors.Is(err, ErrMoved) || err.Error() != text {
+		t.Errorf("301: the error is %v, want ErrMoved with the text %q", err, text)
+	}
+	if !reflect.DeepEqual(info, Info{}) {
+		t.Errorf("301: a result with the error: %+v", info)
+	}
+	if n := len(f.requests()); n != 1 {
+		t.Errorf("301: %d requests, want 1: the client followed the redirect", n)
+	}
+	for _, status := range []int{http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect,
+		http.StatusPermanentRedirect, http.StatusNotFound, http.StatusGone} {
+		_, c := newFakeGitHub(t, moved(status))
+		err := errOf(c.Lookup(t.Context()))
+		if want := fmt.Sprintf("GitHub answered with HTTP %d", status); err == nil || err.Error() != want || errors.Is(err, ErrMoved) {
+			t.Errorf("%d: the error is %v, want only %q", status, err, want)
+		}
+	}
+}
+
 // TestLookupFollowsNoRedirect: a redirect is an error with its status.
 // The client does not follow it, also not to the same server.
 func TestLookupFollowsNoRedirect(t *testing.T) {

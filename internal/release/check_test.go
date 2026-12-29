@@ -353,6 +353,79 @@ func TestCheckRetries(t *testing.T) {
 	}
 }
 
+// TestCheckMoved: when GitHub says that the repository has moved, the
+// check sends one silent notice in each start, not one in each check. A
+// try that fails is tried again at the next check. The check goes on: it
+// asks again after 1 hour, as after any failed lookup, and a release that
+// it then sees gets its notice as before. A failed lookup shares nothing.
+func TestCheckMoved(t *testing.T) {
+	r := startCheck(t, rel(0, 15, 1))
+	r.setNotice(errors.New("telegram: sendMessage: Telegram has a server error (500)"))
+	r.mustRound(version.Release{}, ErrMoved, time.Hour)
+	r.setNotice(nil)
+	for range 3 {
+		r.mustRound(version.Release{}, ErrMoved, time.Hour)
+	}
+	r.mustRound(version.Release{}, errors.New("GitHub answered with HTTP 302"), time.Hour)
+	r.mustRound(version.Release{}, ErrMoved, time.Hour)
+	want := "Cannot check for a newer release: GitHub answered with HTTP 301, so the repository of nodkey has probably " +
+		"moved. The broker runs nodkey 0.15.1. While this lasts, no notice comes about a newer release or a security " +
+		"fix. This notice comes once in each start of the broker. From 0.16.0 on, nodkey has the new name sealtap, and " +
+		"nodkey cannot update itself to it. See https://sealtap.dev"
+	if tries, sent := r.notices(); strings.Join(tries, "\n") != want+"\n"+want || len(sent) != 1 {
+		t.Errorf("%d notices went out; the tries:\n%s\nwant 1, and 2 tries of:\n%s", len(sent), strings.Join(tries, "\n"), want)
+	}
+	r.mu.Lock()
+	if len(r.shared) != 0 {
+		t.Errorf("a failed lookup shared %q", r.shared)
+	}
+	for _, d := range r.deadlines {
+		if d <= 0 || d > noticeTimeout {
+			t.Errorf("a try of the notice had %s left, want at most %s", d, noticeTimeout)
+		}
+	}
+	r.mu.Unlock()
+	r.mustRound(rel(0, 15, 2), nil, 24*time.Hour)
+	r.stop()
+	if _, sent := r.notices(); len(sent) != 2 || sent[1] != noticeText(rel(0, 15, 2), rel(0, 15, 1)) {
+		t.Errorf("the notices after a lookup that worked: %q", sent)
+	}
+	logs := r.logs.String()
+	for line, n := range map[string]int{
+		`msg="release: cannot check for a newer release of nodkey; the next check is in 1 hour" error="` + ErrMoved.Error() + `"`: 5,
+		`msg="release: the notice about the new name of nodkey did not go out; the next check is in 1 hour" ` +
+			`error="telegram: sendMessage: Telegram has a server error (500)"`: 1,
+		`msg="release: the notice about the new name of nodkey went out"`: 1,
+	} {
+		if got := strings.Count(logs, line); got != n {
+			t.Errorf("%d lines %q, want %d; the log:\n%s", got, line, n, logs)
+		}
+	}
+}
+
+// TestCheckMovedStops: a stop while the notice about the new name is
+// being sent cancels it, and Run ends without a line about a failure.
+func TestCheckMovedStops(t *testing.T) {
+	r := startCheck(t, rel(0, 15, 1))
+	r.mu.Lock()
+	r.gate = make(chan struct{})
+	r.mu.Unlock()
+	r.tick()
+	r.lookup(version.Release{}, ErrMoved)
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+		if tries, _ := r.notices(); len(tries) == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no try of the notice")
+		}
+	}
+	r.stop()
+	if _, sent := r.notices(); len(sent) != 0 || strings.Contains(r.logs.String(), "did not go out") {
+		t.Errorf("%d notices went out; the log:\n%s", len(sent), r.logs.String())
+	}
+}
+
 // TestCheckWaitsFirst: the first check comes 10 minutes after the start
 // (startCheck checks the wait), with no lookup before. A stop during that
 // wait ends Run at once, without a lookup, a notice or a log line. So a

@@ -36,8 +36,14 @@
       role of nodkey {{ nodkey_role_version }}, and it installs only that
       release, with the install.sh and the unit of its tag. Set
       nodkey_version to {{ nodkey_role_version }}, or get the role of the
-      release you want (contrib/ansible/README.md, "Update").
+      release you want (contrib/ansible/README.md, "Update").{{ nodkey_new_name_text }}
     quiet: true
+  vars:
+    # Only a text for the error above. The text is fixed, as in install.sh.
+    nodkey_new_name_text: >-
+      {{ ' From 0.16.0 on, nodkey has the new name sealtap, and nodkey cannot update itself to it. See https://sealtap.dev'
+         if nodkey_version is string and nodkey_version is match('^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$')
+         and nodkey_version is version('0.16.0', '>=') else '' }}
 
 - name: Check the other settings
   ansible.builtin.assert:

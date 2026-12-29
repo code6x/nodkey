@@ -1231,7 +1231,8 @@ one in `SSL_CERT_FILE` or `SSL_CERT_DIR` (DESIGN.md section 7).
   false answer can mark a release as a security release, or hide the
   mark. A security release older than the last 20 releases is not
   found. Each error gives one line with a fixed text,
-  and no notice. The flag is a claim from the answer, and the notice
+  and no notice, but for a 301 (next point).
+  The flag is a claim from the answer, and the notice of a security release
   says so: "the flag is not checked". No notice, line or header shows
   text or a link from the answer, which can be fake and is cut by
   Telegram at 4,096 characters. The broker also puts the newest security
@@ -1240,6 +1241,15 @@ one in `SSL_CERT_FILE` or `SSL_CERT_DIR` (DESIGN.md section 7).
   that is a release version and newer than its own, and prints one fixed
   line. So a false answer can add a false flag, or hide a real one, but
   it cannot install anything.
+- A 301 gives one silent notice in each start, rarely more than one. Its
+  text and its link (`https://sealtap.dev`) are fixed. It says that the
+  repository has probably moved, and that no notice comes about a newer
+  release while this lasts (DESIGN.md section 15, "The new name"). nodkey
+  does not follow the redirect, and does not show where it goes. So a
+  false 301 can only show that text, and hide releases as any error can.
+  The link does not change in a nodkey that is installed. So whoever gets
+  the domain, its DNS or its web page can tell owners what to run as root.
+  nodkey itself reads nothing from that page.
 - It cannot install anything. The notice only says what to run. Only the
   checked notes come from an attested release: `nodkey update --notes`
   makes the same checks as `nodkey update` and installs nothing, and
@@ -1280,7 +1290,11 @@ Two cases are worse than a wrong notice:
 
 Risk that remains: low. A false answer, or calls that an agent uses up,
 can hide a security release for a while: also watch the releases of the
-repository on GitHub, and read the release notes before you update. A
+repository on GitHub, and read the release notes before you update. After
+the repository has its new name, each check fails for good: a security
+release that the broker knew before gives no more notices either, until
+the host moves to sealtap. The one silent notice in each start says that
+no such notice comes. A
 false answer can send the person to run `nodkey update` for no reason,
 which then installs nothing. To keep the address and the version from
 GitHub, set `check = false` in `[updates]`, and use
