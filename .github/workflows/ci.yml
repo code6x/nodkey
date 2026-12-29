@@ -312,9 +312,7 @@ jobs:
     # false here. Then no leg shows that the setup of a new host installs
     # sealtap by itself: open an issue to turn it on again. See
     # pullgate-takeover for what is lost with both off.
-    # Off since the rename: this needs a published release with the name
-    # sealtap. Turn it on after the release of 0.16.0.
-    if: false
+    if: true
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -353,35 +351,29 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The old side is a build of this commit too, put there by hand:
-          # no release has the name sealtap yet. After the release of
-          # 0.16.0, write mode: 0.16.0, for a real old side.
-          - leg: takeover from a build
-            mode: old-dist
+          # The old side is a real release, with the real check.
+          - leg: takeover from 0.16.0
+            mode: 0.16.0
           - leg: new host
             mode: new-host
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The test takes the install.sh of the old release from its tag.
+          fetch-depth: 0
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - name: Build two test releases
-        # Versions that are never published.
-        run: |
-          set -euo pipefail
-          sh scripts/build-release.sh 9.9.8 "${RUNNER_TEMP}/old-dist"
-          sh scripts/build-release.sh 9.9.9 "${RUNNER_TEMP}/dist"
+      - name: Build a test release
+        # A version that is never published.
+        run: sh scripts/build-release.sh 9.9.9 "${RUNNER_TEMP}/dist"
       - name: The recipe in a Debian container with systemd
         # contrib/pullgate/test/ci.sh with fake-attestation (takeover.sh and
         # newhost.sh).
         env:
           MODE: ${{ matrix.mode }}
-        run: |
-          set -euo pipefail
-          if [ "$MODE" = old-dist ]; then MODE=${RUNNER_TEMP}/old-dist; fi
-          sh contrib/pullgate/test/ci.sh "${RUNNER_TEMP}/dist" 9.9.9 "$MODE" fake-attestation
+        run: sh contrib/pullgate/test/ci.sh "${RUNNER_TEMP}/dist" 9.9.9 "$MODE" fake-attestation
 
   vuln:
     runs-on: ubuntu-latest
@@ -425,8 +417,8 @@ jobs:
             echo "::error::gh lists no release of ${GITHUB_REPOSITORY}, so nothing was checked. Look at the release page: when it has a release, run this job again."
             exit 1
           fi
-          # The newest release has the name nodkey until 0.16.0 is out, so
-          # its names come from the facts about it, by version. Each binary
+          # The file names come from the facts about the release, by
+          # version, as releases up to 0.15.x have the name nodkey. Each binary
           # is asked for by its full name: a missing one fails the job.
           version="${tag#v}"
           fact() { sh scripts/release-check/facts.sh "$version" "$1"; }
