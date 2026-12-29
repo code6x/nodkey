@@ -52,9 +52,11 @@ func goodClient(t *testing.T) ClientEnv {
 		Load:       func(string) (Prober, error) { return fakeProber{keys: 2}, nil },
 		SSHVersion: func() (string, error) { return "OpenSSH_9.6p1 Ubuntu-3ubuntu13, OpenSSL 3.0.13", nil },
 		Getenv: func(k string) string {
-			return map[string]string{"SSH_AUTH_SOCK": "/run/user/1000/sealtap/agent.sock", "XDG_RUNTIME_DIR": "/run/user/1000"}[k]
+			return map[string]string{"SSH_AUTH_SOCK": "/run/user/1000/sealtap/agent.sock"}[k]
 		},
-		Lstat: func(string) (fs.FileInfo, error) { return fakeInfo{mode: fs.ModeSocket}, nil },
+		Socket:     "/run/user/1000/sealtap/agent.sock",
+		SocketText: "$XDG_RUNTIME_DIR/sealtap/agent.sock",
+		Lstat:      func(string) (fs.FileInfo, error) { return fakeInfo{mode: fs.ModeSocket}, nil },
 	}
 }
 
@@ -215,16 +217,21 @@ func TestClientFails(t *testing.T) {
 }
 
 // TestClientOldSocket: the default socket of the old name, nodkey, is OK,
-// and the detail names the new path.
+// and the detail names the new path. Where sealtap ssh-agent does not serve
+// it, as on macOS, it is a socket as any other.
 func TestClientOldSocket(t *testing.T) {
 	env := goodClient(t)
-	env.Getenv = func(k string) string {
-		return map[string]string{"SSH_AUTH_SOCK": "/run/user/1000/nodkey/agent.sock", "XDG_RUNTIME_DIR": "/run/user/1000"}[k]
-	}
+	env.OldSocket = "/run/user/1000/nodkey/agent.sock"
+	env.Getenv = func(k string) string { return map[string]string{"SSH_AUTH_SOCK": env.OldSocket}[k] }
 	res := result(t, Run(ClientChecks(t.Context(), env)), "ssh agent")
 	if res.Status != OK || !strings.HasPrefix(res.Detail, "the socket of nodkey, the old name of sealtap") ||
 		!strings.Contains(res.Detail, `set SSH_AUTH_SOCK to "/run/user/1000/sealtap/agent.sock"`) {
 		t.Errorf("ssh agent %+v", res)
+	}
+	none := env
+	none.OldSocket = ""
+	if res := result(t, Run(ClientChecks(t.Context(), none)), "ssh agent"); !strings.HasPrefix(res.Detail, "SSH_AUTH_SOCK is not the default socket") {
+		t.Errorf("no old socket: %+v", res)
 	}
 	// It must be a socket, as any other.
 	env.Lstat = func(string) (fs.FileInfo, error) { return nil, fs.ErrNotExist }

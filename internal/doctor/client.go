@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -52,6 +51,13 @@ type ClientEnv struct {
 	SSHVersion func() (string, error)            // the output of ssh -V
 	Getenv     func(string) string
 	Lstat      func(string) (fs.FileInfo, error)
+	// Socket is the default socket of sealtap ssh-agent; "" when it is not
+	// known. SocketText is how a person writes it in a shell.
+	Socket     string
+	SocketText string
+	// OldSocket is the default socket of the old name, nodkey; "" when
+	// sealtap ssh-agent does not serve one.
+	OldSocket string
 }
 
 // ClientChecks returns the checks of sealtap doctor on a client.
@@ -240,7 +246,7 @@ func checkSSH(env ClientEnv) (string, *Problem) {
 func checkAgentSocket(env ClientEnv) (string, *Problem) {
 	p := &Problem{
 		Why: "ssh finds sealtap ssh-agent by SSH_AUTH_SOCK",
-		Fix: `start sealtap ssh-agent, and export SSH_AUTH_SOCK="$XDG_RUNTIME_DIR/sealtap/agent.sock"; ` +
+		Fix: `start sealtap ssh-agent, and export SSH_AUTH_SOCK="` + env.SocketText + `"; ` +
 			"skip this when this machine uses no SSH keys of sealtap",
 		Docs: "docs/setup.md section 11",
 	}
@@ -254,16 +260,13 @@ func checkAgentSocket(env ClientEnv) (string, *Problem) {
 		p.What = "SSH_AUTH_SOCK is not a socket: " + strconv.Quote(sock)
 		return "", p
 	}
-	if dir := env.Getenv("XDG_RUNTIME_DIR"); dir != "" {
-		main := filepath.Join(dir, "sealtap", "agent.sock")
-		switch sock {
-		case main:
-			return "the socket of sealtap ssh-agent", nil
-		case filepath.Join(dir, "nodkey", "agent.sock"):
-			// A nodkey ssh-agent that still runs may serve it instead.
-			return "the socket of nodkey, the old name of sealtap; sealtap ssh-agent serves it for a time " +
-				"(docs/updating.md, \"Updating from 0.15.1 or older\"); set SSH_AUTH_SOCK to " + strconv.Quote(main), nil
-		}
+	switch sock {
+	case env.Socket:
+		return "the socket of sealtap ssh-agent", nil
+	case env.OldSocket:
+		// A nodkey ssh-agent that still runs may serve it instead.
+		return "the socket of nodkey, the old name of sealtap; sealtap ssh-agent serves it for a time " +
+			"(docs/updating.md, \"Updating from 0.15.1 or older\"); set SSH_AUTH_SOCK to " + strconv.Quote(env.Socket), nil
 	}
 	return "SSH_AUTH_SOCK is not the default socket of sealtap ssh-agent: " + strconv.Quote(sock), nil
 }
