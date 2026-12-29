@@ -134,14 +134,18 @@ func startGoImportProxy(t *testing.T) string {
 			return
 		}
 		defer func() { _ = up.Close() }()
-		w.WriteHeader(http.StatusOK)
-		down, _, err := http.NewResponseController(w).Hijack()
+		// The answer comes after Hijack: until then, the server reads ahead,
+		// and would take the first byte of the client.
+		down, buf, err := http.NewResponseController(w).Hijack()
 		if err != nil {
 			t.Errorf("hijack: %v", err)
 			return
 		}
 		defer func() { _ = down.Close() }()
-		go func() { _, _ = io.Copy(up, down) }()
+		if _, err := io.WriteString(down, "HTTP/1.1 200 Connection established\r\n\r\n"); err != nil {
+			return
+		}
+		go func() { _, _ = io.Copy(up, buf) }()
 		_, _ = io.Copy(down, up)
 	}))
 	t.Cleanup(proxy.Close)
