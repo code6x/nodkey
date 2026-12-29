@@ -364,6 +364,8 @@ func moveHost(t *testing.T, dir string) string {
 		// second, and a second one with the same unit is refused.
 		"bin/systemd-run": "#!/bin/sh\necho \"$*\" >\"$DIR/unit\"\n[ ! -e \"$DIR/no-systemd\" ] && [ ! -e \"$DIR/loaded\" ] && [ ! -e \"$DIR/loaded.last\" ] || exit 1\n" +
 			"if [ -e \"$DIR/slow\" ]; then mkdir \"$DIR/starting\" || exit 1; sleep 1; fi\nwhile [ \"${1#/}\" = \"$1\" ]; do shift; done\n\"$@\" </dev/null >/dev/null 2>&1 &\necho $! >\"$DIR/pid\"\n",
+		// The tail of Ubuntu 26.04 can miss the last lines with -f and --pid.
+		"bin/tail": "#!/bin/sh\nfor a in \"$@\"; do case $a in -f* | -F* | --follow* | --pid*) echo 'tail -f can miss the last lines'; exit 1 ;; esac; done\nexec /usr/bin/tail \"$@\"\n",
 		// broker has the name of the broker that runs.
 		"bin/systemctl": "#!/bin/sh\n[ \"$*\" != \"is-active --quiet $(cat \"$DIR/broker\" 2>/dev/null).service\" ] || exit 0\n" +
 			"if [ \"$1\" = start ]; then echo \"systemctl $*\" >>\"$DIR/calls\"; [ ! -e \"$DIR/no-start\" ] && echo \"${2%.service}\" >\"$DIR/broker\"; exit; fi\n" +
@@ -1237,6 +1239,56 @@ func TestMoveHostUnit(t *testing.T) {
 		if cut := strings.Contains(out, "\nSTOPPED: the run ended in the middle, as after a kill or a restart of the machine. Run the same command again"); cut != strings.HasPrefix(last, "==") {
 			t.Errorf("%q: output:\n%s", last, out)
 		}
+	}
+
+	// The unit runs, and somebody removed its log.
+	sleep := exec.CommandContext(t.Context(), "sleep", "600")
+	if err := sleep.Start(); err != nil {
+		t.Fatal(err)
+	}
+	pgWrite(t, filepath.Join(dir, "pid"), strconv.Itoa(sleep.Process.Pid))
+	if err := os.Remove(log); err != nil {
+		t.Fatal(err)
+	}
+	if lines, code, calls := runMoveHost(t, dir, script, ""); code != 1 || calls != "" ||
+		!strings.HasPrefix(lines[len(lines)-1], "STOPPED: cannot read /root/sealtap-move-host.log. The run may still go on, as the unit sealtap-move-host: see systemctl status sealtap-move-host.service. Change nothing by hand before it ends.") {
+		t.Errorf("no log: exit %d, it ran %q, output:\n%s", code, calls, strings.Join(lines, "\n"))
+	}
+
+	// The next run starts just when this one ends, and has a new log: the
+	// person sees how this one ended.
+	pgWrite(t, log, "== 1. Check\nDONE: this host runs sealtap\n")
+	shown := filepath.Join(dir, "shown")
+	screen, err := os.Create(shown) //nolint:gosec // a file of the test
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = screen.Close() }()
+	cmd := moveHostCmd(t, dir, script, "")
+	cmd.Stdout, cmd.Stderr = screen, screen
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	read := func() string {
+		b, err := os.ReadFile(shown) //nolint:gosec // a file of the test
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	for end := time.Now().Add(20 * time.Second); !strings.Contains(read(), "\nDONE: "); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("no lines of the run, output:\n%s", read())
+		}
+	}
+	if err := os.Rename(log, log+".old"); err != nil {
+		t.Fatal(err)
+	}
+	pgWrite(t, log, "== 1. Check\n")
+	_ = sleep.Process.Kill()
+	_ = sleep.Wait()
+	if err := cmd.Wait(); err != nil || !strings.HasSuffix(read(), "\nDONE: this host runs sealtap\n") {
+		t.Errorf("a new log: %v, output:\n%s", err, read())
 	}
 
 	// systemd does not start it.

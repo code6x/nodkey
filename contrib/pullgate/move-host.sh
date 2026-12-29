@@ -605,14 +605,27 @@ run() {
 
 busy() { systemctl is-active --quiet "$unit.service"; }
 
-# follow shows the lines of the unit up to its end.
+# follow shows the lines of the unit up to its end. Each cat goes on where the
+# last one stopped, and the last one starts after the end of the unit. Not
+# tail -f --pid: the one of Ubuntu 26.04 (uutils) can miss the last lines, and
+# they say how the run ended. Both descriptors stay on the log of this run, also
+# when another person starts the next one, which moves the log away.
 follow() {
 	pid=$(systemctl show -p MainPID --value "$unit.service" 2>/dev/null) || pid=''
 	case $pid in
-	'' | 0 | *[!0-9]*) cat -- "$log" ;;
-	*) tail -n +1 -s 0.2 -f --pid="$pid" -- "$log" ;;
+	0 | *[!0-9]*) pid='' ;;
 	esac
-	case $(tail -n 1 -- "$log") in
+	while :; do
+		[ -z "$pid" ] || kill -0 "$pid" 2>/dev/null || pid=''
+		cat
+		[ -n "$pid" ] || {
+			last=$(tail -n 1 <&8)
+			break
+		}
+		sleep 0.2
+	done <"$log" 8<"$log" ||
+		stop "cannot read $log. The run may still go on, as the unit $unit: see systemctl status $unit.service. Change nothing by hand before it ends. Then run the same command again: it goes on, or says what to do."
+	case $last in
 	DONE:*) exit 0 ;;
 	STOPPED:*) exit 1 ;;
 	esac
