@@ -32,6 +32,24 @@ const approverID int64 = 123456789
 // noon is the start of the fake clock.
 var noon = time.Date(2026, 10, 14, 12, 0, 0, 0, time.UTC)
 
+// inLocalZone moves noon to 12:00 in UTC+3 until t ends, so the clock of
+// the broker is not in UTC.
+func inLocalZone(t *testing.T) {
+	t.Helper()
+	old := noon
+	noon = time.Date(2026, 10, 14, 12, 0, 0, 0, time.FixedZone("UTC+3", 3*60*60))
+	t.Cleanup(func() { noon = old })
+}
+
+// checkShown checks that got is the instant want, and shows the same date
+// and time of day: a message shows no zone name, so the zone counts too.
+func checkShown(t *testing.T, what string, got, want time.Time) {
+	t.Helper()
+	if !got.Equal(want) || got.Format(time.DateTime) != want.Format(time.DateTime) {
+		t.Errorf("%s: %v, want %v, in the zone of the broker", what, got, want)
+	}
+}
+
 // Timeouts of the test config: the defaults of the broker config.
 const (
 	secretsTimeout = 120 * time.Second

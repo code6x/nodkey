@@ -152,9 +152,12 @@ func (c *Core) checkStanding(r *Request, p *pending) bool {
 	p.subject.NotBefore = r.NotBefore.UTC().Format(time.RFC3339)
 	p.subject.NotAfter = r.NotAfter.UTC().Format(time.RFC3339)
 	p.subject.Windows = texts
+	// The request has its own zone (the log has UTC). The messages, and the
+	// scan for missed windows, need the zone of the broker's clock.
+	loc := c.clock.Wall().Location()
 	p.plan = &grant{
 		kind: kindStanding, client: p.client, refs: refs, hostKeys: hostKeys, user: p.user,
-		start: r.NotBefore, end: moment{wall: r.NotAfter}, uses: noLimit,
+		start: r.NotBefore.In(loc), end: moment{wall: r.NotAfter.In(loc)}, uses: noLimit,
 		windows: ws, perWindow: r.Uses, tokenHash: r.TokenHash, oldHashes: [][32]byte{},
 	}
 	return true

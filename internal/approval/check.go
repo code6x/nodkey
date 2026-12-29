@@ -328,9 +328,10 @@ func (c *Core) checkPreapprove(r *Request, p *pending) bool {
 	p.subject.Uses = r.Uses
 	p.subject.NotBefore = r.NotBefore.UTC().Format(time.RFC3339)
 	p.subject.NotAfter = r.NotAfter.UTC().Format(time.RFC3339)
+	loc := c.clock.Wall().Location() // not the zone of the request: a message shows the end
 	p.plan = &grant{
 		kind: kindScheduled, client: p.client, refs: refs, hostKeys: hostKeys, user: p.user,
-		start: r.NotBefore, end: moment{wall: r.NotAfter}, uses: r.Uses,
+		start: r.NotBefore.In(loc), end: moment{wall: r.NotAfter.In(loc)}, uses: r.Uses,
 	}
 	return true
 }
