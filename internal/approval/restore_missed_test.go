@@ -12,6 +12,7 @@ import (
 
 	"github.com/code6x/nodkey/internal/approval"
 	"github.com/code6x/nodkey/internal/audit"
+	"github.com/code6x/nodkey/internal/grantkey"
 )
 
 // alarmLog collects the grant_alarm entries of e.
@@ -251,4 +252,81 @@ func TestRestoreMissedWindowAfterACrash(t *testing.T) {
 			t.Fatalf("alarm entries %+v; want one missed_window of the grant", got)
 		}
 	})
+}
+
+// TestMissedWindowOfALaterStart: the scan for missed windows begins at the
+// start of a grant that starts after its approval, or after the stop of the
+// broker. The start comes in UTC, from the client or from the log, but the
+// window 03:00-05:00 is in the zone of the broker (UTC+3). In UTC it would
+// be 06:00-08:00 on the broker's clock: that raises nothing.
+func TestMissedWindowOfALaterStart(t *testing.T) {
+	inLocalZone(t)
+	for _, restart := range []bool{false, true} {
+		// open makes a grant that starts at start, and moves the clock to
+		// now, both counted from noon on 2026-10-14. With restart, the
+		// broker stops at noon and is started again at now.
+		open := func(t *testing.T, start, now time.Duration) (*env, grantkey.Token, func() []audit.GrantAlarm) {
+			t.Helper()
+			e := standEnv(t)
+			entries, tok, log := alarmLog(e), newToken(t), &recordLog{clock: e.clock}
+			r := standReq("laptop", tok, "github-token")
+			r.NotBefore, r.NotAfter = noon.Add(start).UTC(), r.NotAfter.UTC()
+			head := log.addGrant(e.grant(r, 1))
+			if !restart {
+				e.pass(now)
+				return e, tok, entries
+			}
+			log.add(audit.BrokerStopped{})
+			e.stop()
+			e = standEnv(t)
+			entries = alarmLog(e)
+			e.pass(now)
+			if open, dropped, err := e.core.Restore(log.recs, head); err != nil || len(open) != 1 {
+				t.Fatalf("Restore = %+v, %+v, %v; want the grant", open, dropped, err)
+			}
+			return e, tok, entries
+		}
+		name := "new grant"
+		if restart {
+			name = "after a restart"
+		}
+		t.Run(name+", window missed", func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				// It starts at 10:00 on 2026-10-16. Now it is 09:00. The next
+				// scan is at the end of the first window, at 05:00 on
+				// 2026-10-17: a scan between the two would move its begin to
+				// the zone of the clock.
+				e, _, entries := open(t, 46*time.Hour, 45*time.Hour)
+				defer e.stop()
+				if got := entries(); len(got) != 0 {
+					t.Fatalf("alarm entries %+v before the start; want none", got)
+				}
+				e.pass(20 * time.Hour)
+				if got := entries(); len(got) != 1 || got[0].Cause != audit.AlarmMissedWindow {
+					t.Fatalf("alarm entries %+v at the end of the first window; want one missed_window", got)
+				}
+				e.pass(4 * time.Hour) // 09:00
+				if got := entries(); len(got) != 1 {
+					t.Errorf("%d alarm entries after 08:00, want still 1", len(got))
+				}
+			})
+		})
+		t.Run(name+", window used", func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				// It starts at 05:30 on 2026-10-16, after the window of that
+				// day. Now it is 09:00.
+				e, tok, entries := open(t, 41*time.Hour+30*time.Minute, 45*time.Hour)
+				defer e.stop()
+				if got := entries(); len(got) != 0 {
+					t.Fatalf("alarm entries %+v before the first window; want none", got)
+				}
+				e.pass(18*time.Hour + 30*time.Minute) // 03:30 on 2026-10-17
+				e.useGrant(tok)
+				e.pass(5*time.Hour + 30*time.Minute) // 09:00
+				if got := entries(); len(got) != 0 {
+					t.Errorf("alarm entries %+v after a used window; want none", got)
+				}
+			})
+		})
+	}
 }

@@ -233,6 +233,12 @@ func TestRestoreStanding(t *testing.T) {
 		if h, old, _, _ := e.core.StandingGrants("laptop"); len(h) != 1 || h[0] != grantkey.Hash(next) || old[0] != 1 {
 			t.Fatalf("the grant holds %d hashes; want the token after the first use, and one old hash", len(h))
 		}
+		l := e.core.ListStanding()
+		if len(l) != 1 {
+			t.Fatalf("%d grants in the list, want 1", len(l))
+		}
+		checkShown(t, "the end in the list", l[0].End, noon.Add(30*day))
+		checkShown(t, "the last use in the list", l[0].LastUse, noon.Add(15*time.Hour+30*time.Minute))
 		last := e.useGrant(next) // the second use of the window
 		if r := e.use(last); r.Allowed || alarmOf(r) != audit.AlarmOverUses {
 			t.Errorf("a third use in the window: allowed %v, alarm %q", r.Allowed, alarmOf(r))
@@ -416,10 +422,11 @@ func TestRenewedPromptNamesTheSecrets(t *testing.T) {
 // in UTC. The log holds UTC times, and the windows are in the clock's
 // zone: a use must count in its own window after a restart.
 func TestRestoreInLocalZone(t *testing.T) {
-	old := noon
-	noon = time.Date(2026, 10, 14, 12, 0, 0, 0, time.FixedZone("UTC+3", 3*60*60))
-	t.Cleanup(func() { noon = old })
+	inLocalZone(t)
 	t.Run("standing", TestRestoreStanding)
+	t.Run("revoke button", TestRestoreRevokeButton)
+	t.Run("missed window", TestRestoreMissedWindow)
+	t.Run("missed window after a crash", TestRestoreMissedWindowAfterACrash)
 }
 
 func TestRestoreRenewalAcrossTwoStarts(t *testing.T) {
@@ -727,7 +734,11 @@ func TestRestoreRevokeButton(t *testing.T) {
 					t.Errorf("ended %+v, want the grant with cause revoked", got)
 				}
 				if len(updates) != 1 || updates[0].Message != message || updates[0].Ending.GrantEnd != audit.EndRevoked {
-					t.Errorf("updates %+v, want the message of the grant with its end", updates)
+					t.Fatalf("updates %+v, want the message of the grant with its end", updates)
+				}
+				// The message shows only the time of day, so the zone counts too.
+				if end := updates[0].Ending; !end.Approved.Equal(noon) || end.Approved.Format(time.TimeOnly) != noon.Format(time.TimeOnly) {
+					t.Errorf("approved at %v, want %v, in the zone of the broker", end.Approved, noon)
 				}
 			})
 		})
