@@ -17,7 +17,7 @@ Older releases listed it as a normal feature.
 
 ## Updating from 0.15.1 or older
 
-**What changed ([#367](https://github.com/code6x/sealtap/issues/367)).**
+**What changed (#367, #385).**
 nodkey has the new name sealtap. The client knows the old
 names too, so your scripts keep working while you change them. When both
 the old and the new name are set, the new one wins:
