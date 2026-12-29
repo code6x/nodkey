@@ -1,4 +1,4 @@
-# Releasing nodkey
+# Releasing sealtap
 
 Releases are automatic. A tool called
 [release-please](https://github.com/googleapis/release-please) makes them
@@ -88,7 +88,7 @@ Changes behavior for existing callers: no
 
 "Behavior" means: defaults, the content of stdout and stderr, exit codes,
 signals, which process runs the command, the meaning of the config, and
-time limits. A program or a script that uses nodkey can break when one
+time limits. A program or a script that uses sealtap can break when one
 of them changes.
 
 For `yes`, the pull request must also:
@@ -176,7 +176,7 @@ The title may name the IDs of published advisories, in the form
 
 A `security` pull request puts its line in a `### Security` section. This
 section comes first in CHANGELOG.md and in the release notes. The update
-notices of nodkey will use this section to flag a security release (issue
+notices of sealtap will use this section to flag a security release (issue
 #122).
 
 Do not name an unfixed problem in public. Fix a privately reported problem
@@ -216,21 +216,21 @@ After every push to `main`, the **Release** workflow runs release-please.
    - `build` can only read the repository. It checks that the tag is the
      commit of this workflow run. Then it runs
      [`scripts/build-release.sh`](../scripts/build-release.sh), the one
-     build of the release files. It builds static `nodkey` binaries
+     build of the release files. It builds static `sealtap` binaries
      for Linux amd64 and arm64 (`CGO_ENABLED=0`, `-trimpath`), packs each
      one with `LICENSE` and `README.md` into
-     `nodkey_<version>_linux_<arch>.tar.gz`. It packs the files of
+     `sealtap_<version>_linux_<arch>.tar.gz`. It packs the files of
      `contrib/pullgate/` (not its `test/` folder) with `LICENSE` into
-     `nodkey_<version>_pullgate.tar.gz`, the pullgate recipe, and writes
+     `sealtap_<version>_pullgate.tar.gz`, the pullgate recipe, and writes
      the version into its manifest `pullgate-recipe.toml`. It makes the Ansible recipe
      with `contrib/ansible/build.sh` and packs it into
-     `nodkey_<version>_ansible.tar.gz`, and writes `SHA256SUMS`.
+     `sealtap_<version>_ansible.tar.gz`, and writes `SHA256SUMS`.
    - `upload` gets these files from `build`. It checks them against
      `SHA256SUMS` and checks the tag again. Then it makes a signed build
      provenance attestation for the tarballs. It saves the attestation as
-     one more file, `nodkey_<version>.sigstore.json` (a Sigstore bundle
+     one more file, `sealtap_<version>.sigstore.json` (a Sigstore bundle
      for all tarballs), and the same file again as
-     `nodkey_<version>_pullgate.sigstore.json`: `pullgate recipe fetch`
+     `sealtap_<version>_pullgate.sigstore.json`: `pullgate recipe fetch`
      looks for the bundle of a recipe under that name. It checks all tarballs with it, with no login,
      as in [Verify a download](#verify-a-download). Then it uploads the
      files to the draft release, and downloads them back from the draft.
@@ -258,7 +258,7 @@ the files of the draft release, as a user gets them:
    names exactly the tarballs of `SHA256SUMS`.
 4. Each binary is built for its CPU, from the commit of the release, as
    version `v<version>`, from a clean checkout (its build info). The
-   amd64 binary also runs and prints `nodkey <version>`.
+   amd64 binary also runs and prints `sealtap <version>`.
 5. `install.sh` of the release installs the draft's tarball as root in a
    clean `debian:trixie` container, with the same checks that a user
    runs: the pinned gh and the real bundle. Only `github.com` and
@@ -267,9 +267,9 @@ the files of the draft release, as a user gets them:
 6. The pullgate tarball is a pullgate recipe of this version
    ([`scripts/release-check/recipe.sh`](../scripts/release-check/recipe.sh)):
    only plain files, the manifest with this version and the instances
-   `nodkey-broker` and `nodkey-host`, and templates that set none of the
+   `sealtap-broker` and `sealtap-host`, and templates that set none of the
    keys that pullgate sets itself and name only programs of the recipe.
-   `nodkey_<version>_pullgate.sigstore.json` is the same file as the
+   `sealtap_<version>_pullgate.sigstore.json` is the same file as the
    bundle.
 
 The names, the repository and the identity come from the checked-out
@@ -283,7 +283,7 @@ release stays a draft, and nobody but the maintainers can see it.
 workflow"), with a published version and a way to break a file:
 
 ```sh
-gh workflow run verify-release.yml --repo code6x/nodkey -f version=0.7.0 -f break=tarball
+gh workflow run verify-release.yml --repo code6x/sealtap -f version=0.7.0 -f break=tarball
 ```
 
 It downloads the files of that release, breaks one if you ask, and runs
@@ -322,7 +322,7 @@ of the release pull request. It publishes nothing and needs no secret.
 Or with gh:
 
 ```sh
-gh workflow run release-check.yml --repo code6x/nodkey --ref release-please--branches--main
+gh workflow run release-check.yml --repo code6x/sealtap --ref release-please--branches--main
 ```
 
 The candidate is the newest commit of that branch, and its version is
@@ -336,23 +336,23 @@ without a release do not count.
 |---|---|---|
 | 1 | build | `scripts/build-release.sh` builds the candidate, and a second build gives the same files. The pullgate tarball passes `scripts/release-check/recipe.sh`. |
 | 2 | N-1 and N-2 | Both are found, and their files pass `SHA256SUMS` and the attestation check. |
-| 3 | update path | In a container, the real N-1 and N-2 run `nodkey update`, and the `install.sh` of their own release, against a local HTTPS server with the candidate's files: both install the candidate. A wrong or missing checksum, a missing or changed file, and a failed attestation check are refused, and the old binary stays. The candidate has no attestation, so a fake `gh` stands for it. The release workflow checks the real one. The check also fails when one of the facts that it compares differs between the older release and the candidate (see [The facts about a release](#the-facts-about-a-release)). |
-| 4 | configs | Each config in `test/compat/configs/` gives the same result with N-1 and the candidate (`nodkey broker check`). `ok-*` files must pass N-1, `bad-*` files must fail it. |
-| 5 | audit log | The end-to-end test with N-1 as the first broker: N-1 writes the audit log and stops, and the candidate goes on with it with no alarm. `nodkey audit verify` of both versions passes, and both refuse a changed or a cut copy. |
+| 3 | update path | In a container, the real N-1 and N-2 run `sealtap update`, and the `install.sh` of their own release, against a local HTTPS server with the candidate's files: both install the candidate. A wrong or missing checksum, a missing or changed file, and a failed attestation check are refused, and the old binary stays. The candidate has no attestation, so a fake `gh` stands for it. The release workflow checks the real one. The check also fails when one of the facts that it compares differs between the older release and the candidate (see [The facts about a release](#the-facts-about-a-release)). |
+| 4 | configs | Each config in `test/compat/configs/` gives the same result with N-1 and the candidate (`sealtap broker check`). `ok-*` files must pass N-1, `bad-*` files must fail it. |
+| 5 | audit log | The end-to-end test with N-1 as the first broker: N-1 writes the audit log and stops, and the candidate goes on with it with no alarm. `sealtap audit verify` of both versions passes, and both refuse a changed or a cut copy. |
 | 6 | mixed versions | The end-to-end test three times: candidate broker and clients, N-1 broker with candidate clients, and candidate broker with N-1 clients. The test expects the version notices and warnings of two releases. |
 | 7 | stress | `go test -race -count=5 -cpu 1,2,4 ./...` |
 | 8 | changelog | Every pull request merged since N-1 is in the notes of the release pull request, or has a hidden type. Every `!` pull request has its section `## Updating from N-1` in [docs/updating.md](updating.md). |
 | 9 | timing report | A login of agent-browser with a fake `bw` that takes 6 s per run: without a pre-approval, the pre-approval on a cold broker, and the login after it. It shows the times, the limit of the plugin (12 s) and the runs of `bw`. **It never fails the workflow.** Timing on shared runners is not stable, so you read it. |
 
 The end-to-end test takes the binaries from these variables. Without
-them it builds nodkey from the source, as before:
+them it builds sealtap from the source, as before:
 
-- `NODKEY_E2E_BROKER_BIN`: the broker;
-- `NODKEY_E2E_CLIENT_BIN`: the clients;
-- `NODKEY_E2E_FIRST_BROKER_BIN`: a broker for the first case only. Then
-  the broker of `NODKEY_E2E_BROKER_BIN` goes on with its audit log.
+- `SEALTAP_E2E_BROKER_BIN`: the broker;
+- `SEALTAP_E2E_CLIENT_BIN`: the clients;
+- `SEALTAP_E2E_FIRST_BROKER_BIN`: a broker for the first case only. Then
+  the broker of `SEALTAP_E2E_BROKER_BIN` goes on with its audit log.
 
-Each one is the absolute path of a nodkey binary.
+Each one is the absolute path of a sealtap binary.
 
 ### The facts about a release
 
@@ -395,7 +395,7 @@ N-2 with those of the candidate: the repository, the identity, the
 module, the program, the instances of the pullgate recipe, and the file
 names of the amd64 tarball and of the bundle. When one differs, it fails
 and says which one. With another repository, identity, program or file
-name, `nodkey update` of the older release cannot install the candidate:
+name, `sealtap update` of the older release cannot install the candidate:
 it looks for the files, and checks the identity, that it knows. Decide how
 the users of the older release get the new one, and write it in
 [docs/updating.md](updating.md).
@@ -494,7 +494,7 @@ Dependabot checks Go modules and GitHub Actions once a week. Its pull request
 titles start with `chore(deps):` or `ci(deps):`, so they do not make a
 release.
 
-If an update fixes a security problem in a Go module that nodkey uses,
+If an update fixes a security problem in a Go module that sealtap uses,
 change the pull request title to `security(deps): ...` before you merge it.
 Then the fix gets a release, and the release is marked as a security
 release.
@@ -565,7 +565,7 @@ If the organization already has a release App (for code6x it is
 1. Create the App. In the **code6x** organization, open
    **Settings → Developer settings → GitHub Apps → New GitHub App**.
    - **GitHub App name**: any free name, for example `<organization>-release`.
-   - **Homepage URL**: `https://github.com/code6x/nodkey`.
+   - **Homepage URL**: `https://github.com/code6x/sealtap`.
    - **Webhook**: clear the **Active** box. The App needs no webhook.
    - **Repository permissions**:
      - **Contents**: Read and write. It creates the release branch, the tag
@@ -592,15 +592,15 @@ If the organization already has a release App (for code6x it is
    key. If it does not, stop: the path is wrong, or the file is not the new
    key.
 5. Install the App: **Install App** → **code6x** →
-   **Only select repositories** → add `code6x/nodkey` → **Install**
+   **Only select repositories** → add `code6x/sealtap` → **Install**
    (or **Save**, if the App is already installed on other repositories).
 6. Save the Client ID and the fingerprint as repository variables, and the
    private key as a secret of the `release` environment:
 
    ```sh
-   gh variable set RELEASE_APP_CLIENT_ID --repo code6x/nodkey --body '<Client ID>'
-   gh variable set RELEASE_APP_KEY_FINGERPRINT --repo code6x/nodkey --body '<the line from step 4>'
-   gh secret set RELEASE_APP_PRIVATE_KEY --repo code6x/nodkey --env release < path/to/key.pem
+   gh variable set RELEASE_APP_CLIENT_ID --repo code6x/sealtap --body '<Client ID>'
+   gh variable set RELEASE_APP_KEY_FINGERPRINT --repo code6x/sealtap --body '<the line from step 4>'
+   gh secret set RELEASE_APP_PRIVATE_KEY --repo code6x/sealtap --env release < path/to/key.pem
    ```
 
    On the web, the variables are under
@@ -629,7 +629,7 @@ The next push to `main` runs release-please with the App.
 1. Write down the fingerprint of the key in use now:
 
    ```sh
-   gh variable get RELEASE_APP_KEY_FINGERPRINT --repo code6x/nodkey
+   gh variable get RELEASE_APP_KEY_FINGERPRINT --repo code6x/sealtap
    ```
 
 2. Make a new key and check its fingerprint (setup steps 3 and 4).
@@ -647,7 +647,7 @@ The next push to `main` runs release-please with the App.
 If a key leaked (this repository's key, or the key of another repository
 that uses the App), delete it on the **Key pairs** page at once. For
 this repository's key, do step 1 first; releases then fail until you
-finish steps 2 to 4. Then check nodkey for tags, releases and merged pull
+finish steps 2 to 4. Then check sealtap for tags, releases and merged pull
 requests that you did not expect. Tokens made with the key before you
 deleted it can still work for up to one hour.
 
@@ -655,22 +655,22 @@ deleted it can still work for up to one hour.
 
 A release has these files:
 
-- `nodkey_<version>_linux_amd64.tar.gz` and
-  `nodkey_<version>_linux_arm64.tar.gz`: the binary, `LICENSE` and
+- `sealtap_<version>_linux_amd64.tar.gz` and
+  `sealtap_<version>_linux_arm64.tar.gz`: the binary, `LICENSE` and
   `README.md`;
-- `nodkey_<version>_pullgate.tar.gz`: the pullgate recipe, the files of
+- `sealtap_<version>_pullgate.tar.gz`: the pullgate recipe, the files of
   `contrib/pullgate/` and `LICENSE` (docs/setup.md, "Change the config
   from git with pullgate"). Releases before 0.7.0 do not have it. From
   the release after 0.9.0 it is a recipe for `pullgate bootstrap
-  --recipe`, with the instances `nodkey-broker` and `nodkey-host`;
-- `nodkey_<version>_ansible.tar.gz`: the Ansible recipe, the role, the
+  --recipe`, with the instances `sealtap-broker` and `sealtap-host`;
+- `sealtap_<version>_ansible.tar.gz`: the Ansible recipe, the role, the
   playbooks and `check-data` of `contrib/ansible/`, with the `install.sh`
   and the unit of the tag in the role, and `LICENSE`
   (contrib/ansible/README.md). Releases before 0.8.0 do not have it;
 - `SHA256SUMS`: the SHA-256 of all tarballs;
-- `nodkey_<version>.sigstore.json`: the build provenance attestation of
+- `sealtap_<version>.sigstore.json`: the build provenance attestation of
   all tarballs, as a Sigstore bundle. 0.1.0 does not have this file;
-- `nodkey_<version>_pullgate.sigstore.json`: the same bundle, under the
+- `sealtap_<version>_pullgate.sigstore.json`: the same bundle, under the
   name that `pullgate recipe fetch` looks for. Releases up to 0.9.0 do
   not have it.
 
@@ -686,16 +686,16 @@ Then download the tarball, `SHA256SUMS` and the bundle file, with `curl`
 or with `gh`. 0.1.0 has no bundle file, so skip that download for 0.1.0:
 
 ```sh
-U="https://github.com/code6x/nodkey/releases/download/v$VERSION"
-curl -fLO "$U/nodkey_${VERSION}_linux_${ARCH}.tar.gz"
+U="https://github.com/code6x/sealtap/releases/download/v$VERSION"
+curl -fLO "$U/sealtap_${VERSION}_linux_${ARCH}.tar.gz"
 curl -fLO "$U/SHA256SUMS"
-curl -fLO "$U/nodkey_${VERSION}.sigstore.json"
+curl -fLO "$U/sealtap_${VERSION}.sigstore.json"
 ```
 
 ```sh
-gh release download "v$VERSION" --repo code6x/nodkey \
-  --pattern "nodkey_${VERSION}_linux_${ARCH}.tar.gz" --pattern SHA256SUMS \
-  --pattern "nodkey_${VERSION}.sigstore.json"
+gh release download "v$VERSION" --repo code6x/sealtap \
+  --pattern "sealtap_${VERSION}_linux_${ARCH}.tar.gz" --pattern SHA256SUMS \
+  --pattern "sealtap_${VERSION}.sigstore.json"
 ```
 
 `curl` needs no login. For `gh release download`, gh older than 2.96.0
@@ -707,23 +707,23 @@ needs a login (`gh auth login`), even for this public repository.
    sha256sum -c --ignore-missing SHA256SUMS
    ```
 
-   It must print `nodkey_<version>_linux_<arch>.tar.gz: OK`.
+   It must print `sealtap_<version>_linux_<arch>.tar.gz: OK`.
    `--ignore-missing` skips the tarballs that you did not download.
 
    The checksum alone is not enough. Whoever can publish a release can also
    publish a matching `SHA256SUMS`. Always do steps 2 and 3 too.
 
 2. Check the build provenance attestation. It proves that the Release
-   workflow on `main` of `code6x/nodkey` built this exact file, on a
+   workflow on `main` of `code6x/sealtap` built this exact file, on a
    runner that GitHub hosts. With the bundle file of the release, gh needs
    no login. This is the way for a host that must have no GitHub login,
    such as the broker host:
 
    ```sh
-   gh attestation verify "nodkey_${VERSION}_linux_${ARCH}.tar.gz" \
-     --bundle "nodkey_${VERSION}.sigstore.json" \
-     --repo code6x/nodkey \
-     --cert-identity https://github.com/code6x/nodkey/.github/workflows/release.yml@refs/heads/main \
+   gh attestation verify "sealtap_${VERSION}_linux_${ARCH}.tar.gz" \
+     --bundle "sealtap_${VERSION}.sigstore.json" \
+     --repo code6x/sealtap \
+     --cert-identity https://github.com/code6x/sealtap/.github/workflows/release.yml@refs/heads/main \
      --deny-self-hosted-runners
    ```
 
@@ -732,9 +732,9 @@ needs a login (`gh auth login`), even for this public repository.
    has no bundle file:
 
    ```sh
-   gh attestation verify "nodkey_${VERSION}_linux_${ARCH}.tar.gz" \
-     --repo code6x/nodkey \
-     --cert-identity https://github.com/code6x/nodkey/.github/workflows/release.yml@refs/heads/main \
+   gh attestation verify "sealtap_${VERSION}_linux_${ARCH}.tar.gz" \
+     --repo code6x/sealtap \
+     --cert-identity https://github.com/code6x/sealtap/.github/workflows/release.yml@refs/heads/main \
      --deny-self-hosted-runners
    ```
 
@@ -755,22 +755,22 @@ needs a login (`gh auth login`), even for this public repository.
    for 0.1.0.
 
    ```sh
-   gh attestation verify "nodkey_${VERSION}_linux_${ARCH}.tar.gz" \
-     --bundle "nodkey_${VERSION}.sigstore.json" \
-     --repo code6x/nodkey \
-     --cert-identity https://github.com/code6x/nodkey/.github/workflows/release.yml@refs/heads/main \
+   gh attestation verify "sealtap_${VERSION}_linux_${ARCH}.tar.gz" \
+     --bundle "sealtap_${VERSION}.sigstore.json" \
+     --repo code6x/sealtap \
+     --cert-identity https://github.com/code6x/sealtap/.github/workflows/release.yml@refs/heads/main \
      --deny-self-hosted-runners \
      --format json --jq '.[].verificationResult.statement.subject[].name' |
-     grep -Fx "nodkey_${VERSION}_linux_${ARCH}.tar.gz"
+     grep -Fx "sealtap_${VERSION}_linux_${ARCH}.tar.gz"
    ```
 
    It must print the name of your file. If it prints nothing, stop: the
    file is not the version that its name says. On the machine that the
-   binary is for, `nodkey version` must also print the version, after you
-   take it out of the tarball (`tar -xzf <tarball> nodkey`, then
-   `./nodkey version`). Its first line is `nodkey` and the version, such
-   as `nodkey 0.1.0`. On a terminal, a nodkey newer than 0.1.x then asks
+   binary is for, `sealtap version` must also print the version, after you
+   take it out of the tarball (`tar -xzf <tarball> sealtap`, then
+   `./sealtap version`). Its first line is `sealtap` and the version, such
+   as `sealtap 0.1.0`. On a terminal, a sealtap newer than 0.1.x then asks
    GitHub for the newest release, from the machine where you check the
    binary, and prints one more line on stderr. To check it without that
-   call, run `./nodkey version --offline`. nodkey 0.1.x does not know
+   call, run `./sealtap version --offline`. nodkey 0.1.x does not know
    `--offline`, and does not ask GitHub.

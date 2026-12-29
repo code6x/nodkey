@@ -1,4 +1,4 @@
-package nodkey
+package sealtap
 
 import (
 	"bytes"
@@ -14,16 +14,16 @@ import (
 
 	"filippo.io/age"
 
-	"github.com/code6x/nodkey/internal/api"
+	"sealtap.dev/sealtap/internal/api"
 )
 
-// The tests of the seal recipe, contrib/seal/nodkey-seal, with a fake age
+// The tests of the seal recipe, contrib/seal/sealtap-seal, with a fake age
 // and a fake sops. test/e2e/seal_test.go runs it with the real ones.
 
 // TestSealAge is the fake age: it encrypts with the Go library of age.
 // The tests start it as a program.
 func TestSealAge(_ *testing.T) {
-	if os.Getenv("NODKEY_TEST_SEAL_AGE") != "1" {
+	if os.Getenv("SEALTAP_TEST_SEAL_AGE") != "1" {
 		return
 	}
 	var to []age.Recipient
@@ -45,7 +45,7 @@ func TestSealAge(_ *testing.T) {
 	os.Exit(0)
 }
 
-// sealer runs nodkey-seal in a directory of its own.
+// sealer runs sealtap-seal in a directory of its own.
 type sealer struct {
 	t       *testing.T
 	dir     string
@@ -70,7 +70,7 @@ func newSealer(t *testing.T) *sealer {
 		t.Fatal(err)
 	}
 	// Each fake writes down its arguments and its environment.
-	s.program("age", `NODKEY_TEST_SEAL_AGE=1 exec '`+self+`' '-test.run=^TestSealAge$' -- "$@"`)
+	s.program("age", `SEALTAP_TEST_SEAL_AGE=1 exec '`+self+`' '-test.run=^TestSealAge$' -- "$@"`)
 	s.program("sops", `cat >'`+s.dir+`/stdin'
 printf 'pass: ENC[AES256_GCM,data:x]\nsops:\n    age:\n        - recipient: age1x\n'`)
 	return s
@@ -85,10 +85,10 @@ func (s *sealer) program(name, body string) {
 	writeFile(s.t, filepath.Join(bin, name), []byte("#!/bin/sh\n{ printf '%s\\n' \"$@\"; env; } >'"+s.dir+"/seen'\n"+body+"\n"), 0o700)
 }
 
-// run returns the exit code and the output of nodkey-seal for the value.
+// run returns the exit code and the output of sealtap-seal for the value.
 func (s *sealer) run(value string, args ...string) (int, string) {
 	s.t.Helper()
-	script, err := filepath.Abs("contrib/seal/nodkey-seal")
+	script, err := filepath.Abs("contrib/seal/sealtap-seal")
 	if err != nil {
 		s.t.Fatal(err)
 	}
@@ -135,21 +135,21 @@ func (s *sealer) open(name string, key int) string {
 
 func (s *sealer) recipient(key int) string { return s.keys[key].Recipient().String() }
 
-// TestSealVariable: nodkey run gives out the variable of the guides, and
+// TestSealVariable: sealtap run gives out the variable of the guides, and
 // the script reads this one.
 func TestSealVariable(t *testing.T) {
-	for _, path := range []string{"contrib/seal/README.md", "docs/setup.md", "contrib/seal/nodkey-seal"} {
+	for _, path := range []string{"contrib/seal/README.md", "docs/setup.md", "contrib/seal/sealtap-seal"} {
 		data, err := os.ReadFile(path) //nolint:gosec // G304: a file of this repository.
 		if err != nil {
 			t.Fatal(err)
 		}
-		found := regexp.MustCompile(`--secret (\w+)=\S+ --reason [^\n]*(?:\\\n +)?[^\n]*nodkey-seal`).FindAllStringSubmatch(string(data), -1)
+		found := regexp.MustCompile(`--secret (\w+)=\S+ --reason [^\n]*(?:\\\n +)?[^\n]*sealtap-seal`).FindAllStringSubmatch(string(data), -1)
 		if len(found) == 0 {
-			t.Errorf("%s: no command with nodkey-seal", path)
+			t.Errorf("%s: no command with sealtap-seal", path)
 		}
 		for _, m := range found {
 			if _, denied := api.DeniedVar(m[1]); denied || m[1] != "SEAL_VALUE" || !api.ValidVar(m[1]) {
-				t.Errorf("%s: nodkey run refuses %s, or nodkey-seal does not read it", path, m[1])
+				t.Errorf("%s: sealtap run refuses %s, or sealtap-seal does not read it", path, m[1])
 			}
 		}
 	}
@@ -174,7 +174,7 @@ printf 'age-encryption.org/v1\n-> X25519 a\n---\n'`)
 // TestSealClosedOutput: nobody reads the output. No second file is left.
 func TestSealClosedOutput(t *testing.T) {
 	s := newSealer(t)
-	script, err := filepath.Abs("contrib/seal/nodkey-seal")
+	script, err := filepath.Abs("contrib/seal/sealtap-seal")
 	if err != nil {
 		t.Fatal(err)
 	}

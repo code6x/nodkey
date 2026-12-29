@@ -18,7 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // Limits of the broker's HTTP server.
@@ -51,11 +51,11 @@ var writeTimeout = 30 * time.Second
 // errNoPeer is the error of a TLS handshake that did not come through
 // Server.Serve. The client name has no place to go then, so the
 // handshake fails.
-var errNoPeer = errors.New("nodkey: this TLS config works only in transport.Server")
+var errNoPeer = errors.New("sealtap: this TLS config works only in transport.Server")
 
 // errSecondHandshake is the error of a second handshake on one connection.
 // TLS 1.3 has none, so this is a check for mistakes.
-var errSecondHandshake = errors.New("nodkey: a second handshake on one connection")
+var errSecondHandshake = errors.New("sealtap: a second handshake on one connection")
 
 // Server is the broker's server: mutual TLS 1.3 with pinned client keys,
 // and HTTP/1.1.
@@ -181,7 +181,7 @@ func NewServer(key tls.Certificate, clients map[string]config.Client, handler ht
 
 // clientsByPin returns the client names by pin. own is the pin of the
 // broker's own key. With no clients the broker refuses every key, until
-// nodkey broker pair or a new config adds the first one.
+// sealtap broker pair or a new config adds the first one.
 func clientsByPin(clients map[string]config.Client, own config.Pin) (map[config.Pin]string, error) {
 	byPin := make(map[config.Pin]string, len(clients))
 	for _, name := range slices.Sorted(maps.Keys(clients)) {
@@ -192,7 +192,7 @@ func clientsByPin(clients map[string]config.Client, own config.Pin) (map[config.
 		}
 		if c.Pin == own {
 			return nil, fmt.Errorf("[client.%s] pin: is the pin of the broker's own TLS key; "+
-				"each client needs its own key, made with nodkey keygen on that client", name)
+				"each client needs its own key, made with sealtap keygen on that client", name)
 		}
 		if other, ok := byPin[c.Pin]; ok {
 			return nil, fmt.Errorf("[client.%s] pin: is the same as the pin of [client.%s]; "+

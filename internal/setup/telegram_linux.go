@@ -11,8 +11,8 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/code6x/nodkey/internal/claim"
-	"github.com/code6x/nodkey/internal/doctor"
+	"sealtap.dev/sealtap/internal/claim"
+	"sealtap.dev/sealtap/internal/doctor"
 )
 
 // botTokenPattern is the form of a bot token, as in package telegram.
@@ -66,7 +66,7 @@ func (h *Host) callTelegram(token []byte, method string, params map[string]any, 
 		Result json.RawMessage `json:"result"`
 	}
 	if json.Unmarshal(data, &answer) != nil || !answer.OK || json.Unmarshal(answer.Result, result) != nil {
-		return errors.New("the answer of Telegram has another form than nodkey knows")
+		return errors.New("the answer of Telegram has another form than sealtap knows")
 	}
 	return nil
 }
@@ -117,7 +117,7 @@ func (h *Host) makeTelegram(say func(string)) error {
 // (THREAT-MODEL.md T6).
 func (h *Host) brokerStopped() error {
 	if h.serviceRuns() {
-		return errors.New("the service nodkey runs or starts, so the setup cannot read the messages of the bot; stop it as root (systemctl stop nodkey), then run the setup again")
+		return errors.New("the service sealtap runs or starts, so the setup cannot read the messages of the bot; stop it as root (systemctl stop sealtap), then run the setup again")
 	}
 	return nil
 }

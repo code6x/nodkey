@@ -12,11 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/code6x/nodkey/internal/api"
-	"github.com/code6x/nodkey/internal/audit"
-	"github.com/code6x/nodkey/internal/config"
-	"github.com/code6x/nodkey/internal/store"
-	"github.com/code6x/nodkey/internal/totp"
+	"sealtap.dev/sealtap/internal/api"
+	"sealtap.dev/sealtap/internal/audit"
+	"sealtap.dev/sealtap/internal/config"
+	"sealtap.dev/sealtap/internal/store"
+	"sealtap.dev/sealtap/internal/totp"
 )
 
 // The TOTP item of the tests, and its seed: the base32 form of the SHA1
@@ -289,7 +289,7 @@ func TestTOTPGrantToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set(api.GrantTokenHeader, "nodkey-grant-v1-"+strings.Repeat("A", 43))
+	req.Header.Set(api.GrantTokenHeader, "sealtap-grant-v1-"+strings.Repeat("A", 43))
 	res, err := c.Do(req)
 	if err != nil {
 		t.Fatal(err)

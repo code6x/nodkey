@@ -16,7 +16,7 @@ import (
 )
 
 // verifyJournal checks the log at path with the journal text, like
-// journalctl -o cat | nodkey audit verify.
+// journalctl -o cat | sealtap audit verify.
 func verifyJournal(t *testing.T, path, journal string, extra ...Anchor) (Result, error) {
 	t.Helper()
 	lines, err := ReadJournal(strings.NewReader(journal))
@@ -218,7 +218,7 @@ func TestVerifyJournalReadsOldAnchors(t *testing.T) {
 		oldForm.WriteString(JournalPrefix + a.String() + "\n")
 	}
 	run2 := restart(t, path, testHooks())
-	journal := "nodkey: broker started\n" + oldForm.String() + journalCopy(run2)
+	journal := "sealtap: broker started\n" + oldForm.String() + journalCopy(run2)
 	res := mustVerifyJournal(t, path, journal)
 	if res.Entries != 5 || res.Anchors != 5 || res.Opens != 1 || res.NewStarts != 0 || len(res.OtherLogs) != 0 {
 		t.Errorf("VerifyJournal = %+v; want 5 entries and anchors, 1 open", res)

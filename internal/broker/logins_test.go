@@ -17,11 +17,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/code6x/nodkey/internal/api"
-	"github.com/code6x/nodkey/internal/audit"
-	"github.com/code6x/nodkey/internal/config"
-	"github.com/code6x/nodkey/internal/loginmatch"
-	"github.com/code6x/nodkey/internal/store"
+	"sealtap.dev/sealtap/internal/api"
+	"sealtap.dev/sealtap/internal/audit"
+	"sealtap.dev/sealtap/internal/config"
+	"sealtap.dev/sealtap/internal/loginmatch"
+	"sealtap.dev/sealtap/internal/store"
 )
 
 const (
@@ -297,7 +297,7 @@ func TestLoginByTap(t *testing.T) {
 
 // TestLoginChangedSection: what happens to an item that two [logins.*]
 // sections have, when the collection or the store of one of them changes.
-// "nodkey broker config-diff" says this in its lines (internal/config,
+// "sealtap broker config-diff" says this in its lines (internal/config,
 // TestDiffLoginsConflict).
 func TestLoginChangedSection(t *testing.T) {
 	const collThird = "aaaaaaaa-0000-0000-0000-000000000004" // the collection of [logins.third]

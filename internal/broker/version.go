@@ -6,8 +6,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/code6x/nodkey/internal/api"
-	"github.com/code6x/nodkey/internal/version"
+	"sealtap.dev/sealtap/internal/api"
+	"sealtap.dev/sealtap/internal/version"
 )
 
 // versionRetry is the shortest time from a failed try of the notice about
@@ -120,16 +120,16 @@ func (s *Service) noteVersion(notice NoticeFunc, n *versionNote, client, claimed
 func versionTexts(client, claimed, own string, diff version.Diff) (line, text string) {
 	switch diff {
 	case version.NotSent:
-		return "broker: a client sent no version of nodkey, so it may run an older nodkey; update nodkey there",
-			"The client " + client + " sent no version of nodkey, so it may run an older nodkey. The broker " +
-				"runs nodkey " + own + ". To update " + client + ", follow section 13 of docs/setup.md."
+		return "broker: a client sent no version of sealtap, so it may run an older sealtap; update sealtap there",
+			"The client " + client + " sent no version of sealtap, so it may run an older sealtap. The broker " +
+				"runs sealtap " + own + ". To update " + client + ", follow section 13 of docs/setup.md."
 	case version.OtherOlder:
-		return "broker: a client says that it runs an older nodkey than the broker; update nodkey there",
-			"The client " + client + " says that it runs nodkey " + claimed + ", which is older than nodkey " +
-				own + " on the broker. To update it, run as root there: nodkey update"
+		return "broker: a client says that it runs an older sealtap than the broker; update sealtap there",
+			"The client " + client + " says that it runs sealtap " + claimed + ", which is older than sealtap " +
+				own + " on the broker. To update it, run as root there: sealtap update"
 	default: // version.OtherNewer
-		return "broker: a client says that it runs a newer nodkey than the broker; update nodkey on the broker host",
-			"The client " + client + " says that it runs nodkey " + claimed + ", which is newer than nodkey " +
-				own + " on the broker. To update the broker, run as root on the broker host: nodkey update"
+		return "broker: a client says that it runs a newer sealtap than the broker; update sealtap on the broker host",
+			"The client " + client + " says that it runs sealtap " + claimed + ", which is newer than sealtap " +
+				own + " on the broker. To update the broker, run as root on the broker host: sealtap update"
 	}
 }

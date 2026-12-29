@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/code6x/nodkey/contrib/systemd"
+	"sealtap.dev/sealtap/contrib/systemd"
 )
 
 // maxAgents is the most agent machines that the setup asks for.
@@ -137,9 +137,9 @@ func (h *Host) loadFirewall(r rules) error {
 	if _, err := h.Run("nft", []string{"-f", firewallPath}, nil); err != nil {
 		return errors.New("firewall: nft did not load " + firewallPath + ", so the port of the broker has no rules" + see)
 	}
-	out, err := h.Run("nft", []string{"list", "table", "inet", "nodkey"}, nil)
+	out, err := h.Run("nft", []string{"list", "table", "inet", "sealtap"}, nil)
 	if now, ok := parseTable(string(out)); err != nil || !ok || !now.equal(r) {
-		return errors.New("firewall: the loaded table inet nodkey is not as " + firewallPath + " says; fix: compare it as root with nft list table inet nodkey; see " + firewallDocs)
+		return errors.New("firewall: the loaded table inet sealtap is not as " + firewallPath + " says; fix: compare it as root with nft list table inet sealtap; see " + firewallDocs)
 	}
 	return nil
 }

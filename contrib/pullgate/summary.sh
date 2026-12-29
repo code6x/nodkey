@@ -1,5 +1,5 @@
 #!/bin/sh
-# The summary of the pullgate recipe of nodkey. pullgate runs it as the
+# The summary of the pullgate recipe of sealtap. pullgate runs it as the
 # check user and puts its output into the question. The lines with ⚠ come
 # first; read each one before you tap Apply.
 #
@@ -40,9 +40,9 @@ fi
 [ -z "$creds" ] || printf '%s\n' "$creds"
 if [ -z "$old" ]; then
 	echo "First apply: the changes from the live config in $NKP_ETC."
-elif ! nodkey broker config-diff "$NKP_ETC" "$old" >/dev/null 2>&1; then
+elif ! sealtap broker config-diff "$NKP_ETC" "$old" >/dev/null 2>&1; then
 	echo "⚠ the live config in $NKP_ETC is not the applied commit (a change by hand?); Apply replaces it, and the list is from the live config"
 fi
-nodkey broker config-diff --short --max-chars 1200 "$NKP_ETC" "$new" 2>&1
+sealtap broker config-diff --short --max-chars 1200 "$NKP_ETC" "$new" 2>&1
 # config-diff exits 1 when the configs differ: that is not a failure.
 [ $? -le 1 ]

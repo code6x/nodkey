@@ -24,7 +24,7 @@ import (
 
 // childEnv names the variable that makes TestHTTPClientChild run, and
 // says what it does.
-const childEnv = "NODKEY_TEST_HTTP_CHILD"
+const childEnv = "SEALTAP_TEST_HTTP_CHILD"
 
 // connectProxy is a small HTTPS proxy: it keeps what it reads before the
 // tunnel, and connects every CONNECT to target.
@@ -86,7 +86,7 @@ func TestHTTPClientChild(t *testing.T) {
 	if mode == "" {
 		t.Skip("runs only as the child of TestHTTPClientDebugAndProxy")
 	}
-	token := os.Getenv("NODKEY_TEST_HTTP_TOKEN")
+	token := os.Getenv("SEALTAP_TEST_HTTP_TOKEN")
 	var mu sync.Mutex
 	var protos []string
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -179,7 +179,7 @@ func TestHTTPClientDebugAndProxy(t *testing.T) {
 		t.Helper()
 		//nolint:gosec // G204: the test binary itself, with fixed arguments.
 		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestHTTPClientChild$", "-test.v")
-		cmd.Env = append(os.Environ(), "GODEBUG=http2debug=2", childEnv+"="+mode, "NODKEY_TEST_HTTP_TOKEN="+token)
+		cmd.Env = append(os.Environ(), "GODEBUG=http2debug=2", childEnv+"="+mode, "SEALTAP_TEST_HTTP_TOKEN="+token)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("the child (%s) failed: %v", mode, err) // its output may hold the token

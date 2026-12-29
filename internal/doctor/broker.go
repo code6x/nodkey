@@ -10,11 +10,11 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // Unit is the systemd unit of the broker, as in contrib/systemd.
-const Unit = "nodkey.service"
+const Unit = "sealtap.service"
 
 // credStores are the directories where systemd looks for an encrypted
 // credential whose LoadCredentialEncrypted= line has no path.
@@ -30,7 +30,7 @@ type BrokerEnv struct {
 	// check reads them.
 	CredDir    string
 	ReadConfig func(path string) (*config.Broker, error) // config.ReadBroker
-	UnitText   func() (string, error)                    // systemctl cat nodkey.service
+	UnitText   func() (string, error)                    // systemctl cat sealtap.service
 	LookupUser func(name string) (uint32, error)
 	// CheckFiles is (*config.Broker).CheckFilesAs.
 	CheckFiles     func(b *config.Broker, self uint32, skip func(path string) bool) error
@@ -48,7 +48,7 @@ type BrokerEnv struct {
 	Paused func(auditLog string) (since string, paused bool)
 }
 
-// BrokerChecks returns the checks of nodkey doctor broker.
+// BrokerChecks returns the checks of sealtap doctor broker.
 func BrokerChecks(env BrokerEnv) []Check {
 	var cfg *config.Broker
 	var uid uint32
@@ -143,31 +143,31 @@ func checkUnit(env BrokerEnv, cfg *config.Broker) (string, uint32, *Problem) {
 	text, err := env.UnitText()
 	if err != nil {
 		p.What = "cannot read the unit " + Unit + ": " + err.Error()
-		p.Fix = "install the unit from contrib/systemd/nodkey.service"
+		p.Fix = "install the unit from contrib/systemd/sealtap.service"
 		return "", 0, p
 	}
 	user, creds := ParseUnit(text)
 	if user == "" || user == "root" || user == "0" {
 		p.What = "the unit has no User=, or runs as root"
-		p.Fix = "set User=nodkey in the unit, as in contrib/systemd/nodkey.service"
+		p.Fix = "set User=sealtap in the unit, as in contrib/systemd/sealtap.service"
 		return "", 0, p
 	}
 	uid, err := env.LookupUser(user)
 	if err != nil {
 		p.What = "the user " + strconv.Quote(user) + " of the unit is not known"
-		p.Fix = "make the user: useradd --system --home-dir /var/lib/nodkey --shell /usr/sbin/nologin nodkey"
+		p.Fix = "make the user: useradd --system --home-dir /var/lib/sealtap --shell /usr/sbin/nologin sealtap"
 		return "", 0, p
 	}
 	if uid == 0 {
 		p.What = "the user " + strconv.Quote(user) + " of the unit has the user ID 0 of root"
-		p.Fix = "give the broker a user of its own: useradd --system --home-dir /var/lib/nodkey --shell /usr/sbin/nologin nodkey"
+		p.Fix = "give the broker a user of its own: useradd --system --home-dir /var/lib/sealtap --shell /usr/sbin/nologin sealtap"
 		return "", 0, p
 	}
 	for _, name := range CredNames(cfg, env.CredDir) {
 		file, ok := creds[name]
 		if !ok {
 			p.What = "the config uses ${CREDENTIALS_DIRECTORY}/" + name + ", but the unit has no LoadCredentialEncrypted=" + name + " line"
-			p.Fix = "add LoadCredentialEncrypted=" + name + ":/etc/nodkey/credentials/" + name + ".cred to the unit, " +
+			p.Fix = "add LoadCredentialEncrypted=" + name + ":/etc/sealtap/credentials/" + name + ".cred to the unit, " +
 				"then systemctl daemon-reload"
 			return "", 0, p
 		}
@@ -300,7 +300,7 @@ func checkSwap(env BrokerEnv) (string, *Problem) {
 		case strings.HasPrefix(dev, "/dev/dm-") && isCrypt(env, strings.TrimPrefix(dev, "/dev/")):
 			crypt = append(crypt, dev)
 		default:
-			p.What = "swap on " + strconv.Quote(dev) + " is not encrypted, or nodkey cannot tell"
+			p.What = "swap on " + strconv.Quote(dev) + " is not encrypted, or sealtap cannot tell"
 			return "", p
 		}
 	}

@@ -17,9 +17,9 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/code6x/nodkey/internal/config"
-	"github.com/code6x/nodkey/internal/doctor"
-	"github.com/code6x/nodkey/internal/sshauth"
+	"sealtap.dev/sealtap/internal/config"
+	"sealtap.dev/sealtap/internal/doctor"
+	"sealtap.dev/sealtap/internal/sshauth"
 )
 
 const keyDocs = "docs/setup.md section 6"
@@ -48,7 +48,7 @@ func (h *Host) MakeKey(name string, say func(string)) error {
 	defer func() { _ = lock.Close() }()
 	for _, s := range h.checkFolders() {
 		if s.State != Done {
-			s.Fix = "run nodkey setup broker first; it makes what is missing, or says what is wrong"
+			s.Fix = "run sealtap setup broker first; it makes what is missing, or says what is wrong"
 			return stepError(s)
 		}
 	}
@@ -87,11 +87,11 @@ func (h *Host) checkKeyUnit(name string) (loaded bool, err error) {
 	unit := h.checkUnit()
 	switch {
 	case unit.State == Missing:
-		unit.Fix = "run nodkey setup broker first; it writes the unit"
+		unit.Fix = "run sealtap setup broker first; it writes the unit"
 		return false, stepError(unit)
 	case unit.State == Different && !unit.lost:
 		if unit.replaceable {
-			unit.Fix += "; or run nodkey setup broker --replace-unit first: it puts the unit of this version there and keeps the old one next to it"
+			unit.Fix += "; or run sealtap setup broker --replace-unit first: it puts the unit of this version there and keeps the old one next to it"
 		}
 		return false, stepError(unit)
 	}
@@ -113,7 +113,7 @@ func (h *Host) checkKeyUnit(name string) (loaded bool, err error) {
 	}
 	if !sameCredentialLines(text, string(data)) {
 		return false, errors.New("a drop-in sets the credentials of the unit, so the setup does not add a line; fix: with the " +
-			"Ansible role, add the name to nodkey_ssh_keys, and the role makes the key; else add the line " + credentialLine(cred) +
+			"Ansible role, add the name to sealtap_ssh_keys, and the role makes the key; else add the line " + credentialLine(cred) +
 			" to that drop-in, run systemctl daemon-reload as root, then run this again; see " + keyDocs)
 	}
 	if !strings.Contains(string(data), serviceLine) {
@@ -157,7 +157,7 @@ func (h *Host) makeKeyCredential(name string, say func(string)) (ssh.PublicKey, 
 		return nil, errors.New("cannot make a key: the random numbers of the system do not work")
 	}
 	defer clear(key)
-	block, err := ssh.MarshalPrivateKey(key, "nodkey-"+name)
+	block, err := ssh.MarshalPrivateKey(key, "sealtap-"+name)
 	if err != nil {
 		return nil, errors.New("cannot write the new key in the form of OpenSSH")
 	}
@@ -244,7 +244,7 @@ func (h *Host) makeKeyPub(name string, pub ssh.PublicKey, say func(string)) erro
 
 // pubLine is the public key as a line of authorized_keys.
 func pubLine(name string, pub ssh.PublicKey) string {
-	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub))) + " nodkey-" + name
+	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub))) + " sealtap-" + name
 }
 
 // bareKey is a name that TOML takes in a section without quotes.
@@ -284,7 +284,7 @@ func (h *Host) sayKey(name string, pub ssh.PublicKey, say func(string)) {
 		say(`access = ["BLOCK"]  # the [access.BLOCK] sections whose clients may use it`)
 		say(`hosts = ["HOST"]  # names of the known_hosts of the broker; without this line, any of them`)
 	}
-	say("Then, as root: runuser -u " + userName + " -- nodkey broker check --config " + path + " && systemctl restart nodkey")
+	say("Then, as root: runuser -u " + userName + " -- sealtap broker check --config " + path + " && systemctl restart sealtap")
 }
 
 func (h *Host) keyFileLine(name string) string {

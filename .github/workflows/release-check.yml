@@ -284,18 +284,18 @@ jobs:
           tar -xzf "dist/$tarball" -C dist "$new"
           chmod 755 "previous/$N1/$old"
           bin() { if [ "$1" = n1 ]; then echo "$PWD/previous/$N1/$old"; else echo "$PWD/dist/$new"; fi; }
-          export NODKEY_E2E_BROKER_BIN NODKEY_E2E_CLIENT_BIN
-          NODKEY_E2E_BROKER_BIN="$(bin "$BROKER")"
-          NODKEY_E2E_CLIENT_BIN="$(bin "$CLIENT")"
+          export SEALTAP_E2E_BROKER_BIN SEALTAP_E2E_CLIENT_BIN
+          SEALTAP_E2E_BROKER_BIN="$(bin "$BROKER")"
+          SEALTAP_E2E_CLIENT_BIN="$(bin "$CLIENT")"
           if [ -n "$FIRST" ]; then
-            export NODKEY_E2E_FIRST_BROKER_BIN
-            NODKEY_E2E_FIRST_BROKER_BIN="$(bin "$FIRST")"
+            export SEALTAP_E2E_FIRST_BROKER_BIN
+            SEALTAP_E2E_FIRST_BROKER_BIN="$(bin "$FIRST")"
           fi
-          echo "broker: $("$NODKEY_E2E_BROKER_BIN" version --offline), client: $("$NODKEY_E2E_CLIENT_BIN" version --offline), first broker: ${FIRST:-none}" | tee evidence.txt
+          echo "broker: $("$SEALTAP_E2E_BROKER_BIN" version --offline), client: $("$SEALTAP_E2E_CLIENT_BIN" version --offline), first broker: ${FIRST:-none}" | tee evidence.txt
           go test -race -count=1 -v -run '^TestEndToEnd$' -tags e2e ./test/e2e/... 2>&1 | tee -a evidence.txt
           # Check 5 must prove that the next broker took over.
-          if [ -n "$FIRST" ] && ! grep -q 'next broker: nodkey .* goes on with the audit log of nodkey ' evidence.txt; then
-            echo "::error::The end-to-end test did not run the next broker; check NODKEY_E2E_FIRST_BROKER_BIN." | tee -a evidence.txt
+          if [ -n "$FIRST" ] && ! grep -q 'next broker: sealtap .* goes on with the audit log of sealtap ' evidence.txt; then
+            echo "::error::The end-to-end test did not run the next broker; check SEALTAP_E2E_FIRST_BROKER_BIN." | tee -a evidence.txt
             exit 1
           fi
       - name: Result
@@ -401,7 +401,7 @@ jobs:
         continue-on-error: true
         run: |
           set -euo pipefail
-          NODKEY_TIMING_REPORT="$PWD/timing.json" go test -count=1 -run '^TestLoginTimingReport$' -v ./cmd/nodkey 2>&1 | tail -n 40
+          SEALTAP_TIMING_REPORT="$PWD/timing.json" go test -count=1 -run '^TestLoginTimingReport$' -v ./cmd/sealtap 2>&1 | tail -n 40
       - name: Result
         if: always()
         run: |

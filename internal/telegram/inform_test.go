@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/code6x/nodkey/internal/approval"
+	"sealtap.dev/sealtap/internal/approval"
 )
 
 // TestInform: a notice of the broker goes to the notice chat, without a
@@ -14,11 +14,11 @@ import (
 // broker's, escaped.
 func TestInform(t *testing.T) {
 	e := newEnv(t)
-	if err := e.a.Inform(context.Background(), "The client laptop <b>&</b> says that it runs nodkey 0.1.0."); err != nil {
+	if err := e.a.Inform(context.Background(), "The client laptop <b>&</b> says that it runs sealtap 0.1.0."); err != nil {
 		t.Fatal(err)
 	}
 	c := e.f.callsOf("sendMessage")[0]
-	want := "ℹ️ nodkey: The client laptop &lt;b&gt;&amp;&lt;/b&gt; says that it runs nodkey 0.1.0."
+	want := "ℹ️ sealtap: The client laptop &lt;b&gt;&amp;&lt;/b&gt; says that it runs sealtap 0.1.0."
 	if c.num("chat_id") != noticeChatID || c.field("disable_notification") != "true" || c.has("reply_markup") ||
 		c.field("link_preview_options") != `{"is_disabled":true}` || c.str("parse_mode") != "HTML" ||
 		c.str("text") != want {
@@ -113,12 +113,12 @@ func TestInformLimit(t *testing.T) {
 // chat with a sound, and shares the count of Inform.
 func TestInformLoud(t *testing.T) {
 	e := newEnv(t)
-	if err := e.a.InformLoud(context.Background(), "SECURITY UPDATE: nodkey 0.3.1 <b>"); err != nil {
+	if err := e.a.InformLoud(context.Background(), "SECURITY UPDATE: sealtap 0.3.1 <b>"); err != nil {
 		t.Fatal(err)
 	}
 	c := e.f.callsOf("sendMessage")[0]
 	if c.num("chat_id") != noticeChatID || c.has("disable_notification") || c.has("reply_markup") ||
-		c.str("text") != "⚠️ SECURITY UPDATE: nodkey 0.3.1 &lt;b&gt;" {
+		c.str("text") != "⚠️ SECURITY UPDATE: sealtap 0.3.1 &lt;b&gt;" {
 		t.Errorf("notice %s", c.Raw)
 	}
 	for i := 1; i < InformsPerMinute; i++ {

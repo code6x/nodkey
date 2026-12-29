@@ -4,8 +4,8 @@ import (
 	"net/http"
 	"sync"
 
-	"github.com/code6x/nodkey/internal/api"
-	"github.com/code6x/nodkey/internal/version"
+	"sealtap.dev/sealtap/internal/api"
+	"sealtap.dev/sealtap/internal/version"
 )
 
 // maxVersionWarnings is the most versions of the broker that one Broker
@@ -30,10 +30,10 @@ type versions struct {
 // warnVersions makes b send own, the version of this client, in the
 // header api.VersionHeader of each request, when own is version.Valid.
 // When own is a release, and the broker runs another release or sends no
-// version, warn gets one line of text, without "nodkey: " and without a
+// version, warn gets one line of text, without "sealtap: " and without a
 // line break. It gets at most one line for each version that the broker
-// sends, so after an update of the broker it can get one more. nodkey
-// run and nodkey ssh-grant send one request, so they print at most one
+// sends, so after an update of the broker it can get one more. sealtap
+// run and sealtap ssh-grant send one request, so they print at most one
 // such line.
 func (b *Broker) warnVersions(own string, warn func(text string)) {
 	b.versions.mu.Lock()
@@ -94,8 +94,8 @@ func (v *versions) checkSecurity(h http.Header) {
 // securityWarning returns the line about the security release fix, for a
 // client that runs own. It holds fixed text and the two release versions.
 func securityWarning(fix, own version.Release) string {
-	return "SECURITY UPDATE: nodkey " + fix.String() + " fixes a security problem. This is nodkey " + own.String() +
-		". Ask the owner of the broker host to update this host: run nodkey update as root (docs/setup.md section 2)."
+	return "SECURITY UPDATE: sealtap " + fix.String() + " fixes a security problem. This is sealtap " + own.String() +
+		". Ask the owner of the broker host to update this host: run sealtap update as root (docs/setup.md section 2)."
 }
 
 // checkVersion is the part of check about the version of the broker.
@@ -124,14 +124,14 @@ func (v *versions) checkVersion(h http.Header) {
 func versionWarning(own, broker string, diff version.Diff) string {
 	switch diff {
 	case version.NotSent:
-		return "warning: the broker runs an older nodkey that does not send its version, and this machine " +
-			"runs nodkey " + own + "; to update the broker, follow section 13 of docs/setup.md"
+		return "warning: the broker runs an older sealtap that does not send its version, and this machine " +
+			"runs sealtap " + own + "; to update the broker, follow section 13 of docs/setup.md"
 	case version.OtherOlder:
-		return "warning: the broker runs nodkey " + broker + ", which is older than nodkey " + own +
-			` on this machine; to update the broker, run "nodkey update" as root on the broker host`
+		return "warning: the broker runs sealtap " + broker + ", which is older than sealtap " + own +
+			` on this machine; to update the broker, run "sealtap update" as root on the broker host`
 	case version.OtherNewer:
-		return "warning: this machine runs nodkey " + own + ", which is older than nodkey " + broker +
-			` on the broker; to update this machine, run "nodkey update" as root (docs/setup.md section 2)`
+		return "warning: this machine runs sealtap " + own + ", which is older than sealtap " + broker +
+			` on the broker; to update this machine, run "sealtap update" as root (docs/setup.md section 2)`
 	}
 	return ""
 }

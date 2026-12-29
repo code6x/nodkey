@@ -8,10 +8,10 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/code6x/nodkey/internal/approval"
-	"github.com/code6x/nodkey/internal/approval/approvaltest"
-	"github.com/code6x/nodkey/internal/audit"
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/approval"
+	"sealtap.dev/sealtap/internal/approval/approvaltest"
+	"sealtap.dev/sealtap/internal/audit"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 const (
@@ -70,7 +70,7 @@ func TestRestoreScope(t *testing.T) {
 		{name: "same key", req: key()},
 		{name: "another secret changed", req: req("github-token"), edit: secret("op", func(s *config.Secret) { s.ID = "item2" })},
 		{name: "the store's token file moved", req: req("github-token"),
-			edit: store("main", func(s *config.Store) { s.TokenFile = "/etc/nodkey/new" })},
+			edit: store("main", func(s *config.Store) { s.TokenFile = "/etc/sealtap/new" })},
 		{name: "item ID", req: req("github-token"), reason: approval.DropScope,
 			edit: secret("github-token", func(s *config.Secret) { s.ID = otherID })},
 		{name: "store", req: req("github-token"), reason: approval.DropScope,
@@ -91,7 +91,7 @@ func TestRestoreScope(t *testing.T) {
 		{name: "command store", req: req("cmd"), reason: approval.DropScope,
 			edit: secret("cmd", func(s *config.Secret) { s.Store = "tool2" })},
 		{name: "command token file", req: req("cmd"), reason: approval.DropScope,
-			edit: store("tool", func(s *config.Store) { s.TokenFile = "/etc/nodkey/new" })},
+			edit: store("tool", func(s *config.Store) { s.TokenFile = "/etc/sealtap/new" })},
 		{name: "command token variable", req: req("cmd"), reason: approval.DropScope,
 			edit: store("tool", func(s *config.Store) { s.TokenEnv = "OTHER" })},
 		{name: "command program", req: req("cmd"), reason: approval.DropScope,

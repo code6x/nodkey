@@ -1,4 +1,4 @@
-# The config of each sshd of the end-to-end test of nodkey. The
+# The config of each sshd of the end-to-end test of sealtap. The
 # entrypoint gives each sshd its own port and its own host key. The
 # authorized_keys of each user is a file of root, so that the entrypoint
 # needs no capability to write it.

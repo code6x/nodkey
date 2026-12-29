@@ -3,9 +3,9 @@ package broker
 import (
 	"strings"
 
-	"github.com/code6x/nodkey/internal/api"
-	"github.com/code6x/nodkey/internal/approval"
-	"github.com/code6x/nodkey/internal/claim"
+	"sealtap.dev/sealtap/internal/api"
+	"sealtap.dev/sealtap/internal/approval"
+	"sealtap.dev/sealtap/internal/claim"
 )
 
 // The longest claimed text that the broker keeps of each field, in runes,
@@ -14,7 +14,7 @@ import (
 // caps every audit entry fits in audit.MaxLineSize, also with the worst
 // characters, which take 4 bytes each: a test checks it.
 const (
-	// maxCommandRunes is for the command line of nodkey run, and for the
+	// maxCommandRunes is for the command line of sealtap run, and for the
 	// command lines of an SSH login together.
 	maxCommandRunes = 2000
 	// maxLineRunes is for one command line of an SSH login: ssh or one of

@@ -16,10 +16,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/code6x/nodkey/internal/audit"
-	"github.com/code6x/nodkey/internal/config"
-	"github.com/code6x/nodkey/internal/store"
-	"github.com/code6x/nodkey/internal/totp"
+	"sealtap.dev/sealtap/internal/audit"
+	"sealtap.dev/sealtap/internal/config"
+	"sealtap.dev/sealtap/internal/store"
+	"sealtap.dev/sealtap/internal/totp"
 )
 
 // The item and the pages of the recorded requests in
@@ -121,7 +121,7 @@ func newPluginEnv(t *testing.T) *pluginEnv {
 	return &pluginEnv{tb: tb, vs: vs, pw: pw}
 }
 
-// plugin runs nodkey agent-browser-plugin with the request req, and
+// plugin runs sealtap agent-browser-plugin with the request req, and
 // returns the exit code, stdout and stderr.
 func (e *pluginEnv) plugin(t *testing.T, req []byte) (int, string, string) {
 	t.Helper()
@@ -213,14 +213,14 @@ func (e *pluginEnv) auditText(t *testing.T) string {
 }
 
 // TestPluginContract: the recorded requests of agent-browser, against a
-// test broker. nodkey preapprove waits more than 60 s for the tap; then
-// auth login gets the login with no tap, and nodkey.totp one code. The
+// test broker. sealtap preapprove waits more than 60 s for the tap; then
+// auth login gets the login with no tap, and sealtap.totp one code. The
 // password is nowhere but in the credential.
 func TestPluginContract(t *testing.T) {
 	e := newPluginEnv(t)
 	tb := e.tb
 
-	// nodkey preapprove --login: the tap comes after 100 s.
+	// sealtap preapprove --login: the tap comes after 100 s.
 	g := testGranter(tb.client(t), nil)
 	done := make(chan struct{})
 	var preCode int
@@ -266,7 +266,7 @@ func TestPluginContract(t *testing.T) {
 	// person is not asked.
 	code, out, errText = e.plugin(t, recorded(t, "credential-resolve.json"))
 	a = readAnswer(t, out)
-	if code != exitOK || a.Success || !strings.Contains(a.Error, "nodkey preapprove --login") ||
+	if code != exitOK || a.Success || !strings.Contains(a.Error, "sealtap preapprove --login") ||
 		!strings.Contains(errText, "needs a tap") {
 		t.Errorf("second login: exit %d, %q, stderr %q", code, safe(out), safe(errText))
 	}
@@ -274,7 +274,7 @@ func TestPluginContract(t *testing.T) {
 		t.Errorf("%d messages, want 1", n)
 	}
 
-	// The recorded nodkey.totp: one code, the RFC 6238 code of now.
+	// The recorded sealtap.totp: one code, the RFC 6238 code of now.
 	_, out, _ = e.plugin(t, recorded(t, "plugin-run-totp.json"))
 	a = readAnswer(t, out)
 	var data struct {
@@ -301,7 +301,7 @@ func TestPluginContract(t *testing.T) {
 		t.Errorf("second code: %q", out)
 	}
 
-	// The recorded nodkey.list: IDs, names and usernames only.
+	// The recorded sealtap.list: IDs, names and usernames only.
 	_, out, _ = e.plugin(t, recorded(t, "plugin-run-list.json"))
 	a = readAnswer(t, out)
 	if !a.Success || string(a.Data) != `{"logins":[{"id":"`+recItem+`","name":"Example shop","username":"alice@example.com"}]}` {
@@ -362,10 +362,10 @@ func TestPluginRefusals(t *testing.T) {
 		"wrong capability":  {strings.Replace(env(`"`+recItem+`"`, `"https://example.com/"`), "credential.read", "command.run", 1), "capability"},
 		"unknown type":      {`{"protocol":"agent-browser.plugin.v1","type":"browser.launch","capability":"browser.provider","request":{}}`, "unknown request type"},
 		"no request":        {`{"protocol":"agent-browser.plugin.v1","type":"credential.resolve","capability":"credential.read"}`, "request"},
-		"request a list":    {`{"protocol":"agent-browser.plugin.v1","type":"nodkey.list","capability":"command.run","request":[]}`, "request"},
-		"list no url":       {`{"protocol":"agent-browser.plugin.v1","type":"nodkey.list","capability":"command.run","request":{}}`, "payload"},
-		"list http":         {`{"protocol":"agent-browser.plugin.v1","type":"nodkey.list","capability":"command.run","request":{"url":"http://example.com/"}}`, "https"},
-		"totp no item":      {`{"protocol":"agent-browser.plugin.v1","type":"nodkey.totp","capability":"command.run","request":{"url":"https://example.com/"}}`, "item ID"},
+		"request a list":    {`{"protocol":"agent-browser.plugin.v1","type":"sealtap.list","capability":"command.run","request":[]}`, "request"},
+		"list no url":       {`{"protocol":"agent-browser.plugin.v1","type":"sealtap.list","capability":"command.run","request":{}}`, "payload"},
+		"list http":         {`{"protocol":"agent-browser.plugin.v1","type":"sealtap.list","capability":"command.run","request":{"url":"http://example.com/"}}`, "https"},
+		"totp no item":      {`{"protocol":"agent-browser.plugin.v1","type":"sealtap.totp","capability":"command.run","request":{"url":"https://example.com/"}}`, "item ID"},
 		"not json":          {`not json`, "JSON"},
 		"empty":             {``, "JSON"},
 		"too long":          {`{"protocol":"` + strings.Repeat("a", maxPluginRequest) + `"}`, "longer"},
@@ -375,10 +375,10 @@ func TestPluginRefusals(t *testing.T) {
 			t.Parallel()
 			code, out, errText := runPlugin(t, nil, []byte(tt.req))
 			a := readAnswer(t, out)
-			if code != exitOK || a.Success || !strings.HasPrefix(a.Error, "nodkey: ") || !strings.Contains(a.Error, tt.want) {
+			if code != exitOK || a.Success || !strings.HasPrefix(a.Error, "sealtap: ") || !strings.Contains(a.Error, tt.want) {
 				t.Errorf("exit %d, answer %q; want an error with %q", code, out, tt.want)
 			}
-			if strings.Count(errText, "\n") != 1 || !strings.HasPrefix(errText, "nodkey agent-browser-plugin: ") {
+			if strings.Count(errText, "\n") != 1 || !strings.HasPrefix(errText, "sealtap agent-browser-plugin: ") {
 				t.Errorf("stderr %q", errText)
 			}
 			if strings.Contains(out, "Example shop") || strings.Contains(out, "a:b") {
@@ -449,7 +449,7 @@ func TestPluginManifestAndUsage(t *testing.T) {
 	t.Parallel()
 	code, out, _ := runPlugin(t, nil, []byte(`{"protocol":"agent-browser.plugin.v1","type":"plugin.manifest","capability":"","request":{}}`))
 	if a := readAnswer(t, out); code != exitOK || !a.Success ||
-		string(a.Manifest) != `{"name":"nodkey","capabilities":["credential.read","command.run"]}` {
+		string(a.Manifest) != `{"name":"sealtap","capabilities":["credential.read","command.run"]}` {
 		t.Errorf("manifest %q", out)
 	}
 	var stdout, stderr bytes.Buffer
@@ -508,7 +508,7 @@ func TestPluginPageWithFragment(t *testing.T) {
 // hideNothing takes the place of notDumpable in the test process.
 func hideNothing() error { return nil }
 
-// TestPluginCannotHide: when nodkey cannot protect its memory, the plugin
+// TestPluginCannotHide: when sealtap cannot protect its memory, the plugin
 // asks the broker for nothing. The manifest needs no protection.
 func TestPluginCannotHide(t *testing.T) {
 	t.Parallel()
@@ -524,7 +524,7 @@ func TestPluginCannotHide(t *testing.T) {
 		req := fmt.Sprintf(`{"protocol":%q,"type":%q,"capability":%q,"request":{}}`, PluginProtocol, typ, capability)
 		answer, perr := r.serve(t.Context(), strings.NewReader(req), io.Discard)
 		if answer != nil || perr == nil || perr.code != exitUnavailable ||
-			perr.text != "cannot mark nodkey as not dumpable: made-up reason" {
+			perr.text != "cannot mark sealtap as not dumpable: made-up reason" {
 			t.Errorf("%s: %d bytes, %+v; want the refusal", typ, len(answer), perr)
 		}
 	}

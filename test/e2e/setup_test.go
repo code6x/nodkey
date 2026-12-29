@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-// TestSetupBroker runs nodkey setup broker and nodkey setup key as root in a
+// TestSetupBroker runs sealtap setup broker and sealtap setup key as root in a
 // container with the real systemd-creds (testdata/setup/test.sh). systemd
 // does not run there. Then a broker logs in to an sshd in a container with
 // the SSH key that the setup made.
@@ -24,7 +24,7 @@ func TestSetupBroker(t *testing.T) {
 		t.Fatalf("%v\n%s%s", err, stdout, stderr)
 	}
 
-	// The key of nodkey setup key deploy, opened in the container as systemd
+	// The key of sealtap setup key deploy, opened in the container as systemd
 	// opens it for the broker. A real broker loads it, and ssh logs in with it.
 	made := filepath.Join(t.TempDir(), "ssh-deploy")
 	if _, stderr, err := runDocker(dockerLimit, "cp", id+":/made/ssh-deploy", made); err != nil {
@@ -38,7 +38,7 @@ func TestSetupBroker(t *testing.T) {
 	e.login(t, "deploy", "web-1", tapOnce)
 }
 
-// TestSetupFirewall runs nodkey setup broker on a terminal in a container
+// TestSetupFirewall runs sealtap setup broker on a terminal in a container
 // with the real nft, and then tries the port from two other containers: one
 // has the address that the rules let in. Only the container of the setup may
 // change its own network (NET_ADMIN); it cannot change that of the machine.
@@ -72,7 +72,7 @@ func TestSetupFirewall(t *testing.T) {
 // that try its port.
 func setupNetwork(t *testing.T) (name string) {
 	t.Helper()
-	name = "nodkey-e2e-setup-" + runID
+	name = "sealtap-e2e-setup-" + runID
 	mustDocker(t, dockerLimit, "network", "create", "--label", runLabel, "--subnet", "192.0.2.0/24", name)
 	t.Cleanup(func() {
 		if _, stderr, err := runDocker(dockerLimit, "network", "rm", name); err != nil {
@@ -115,7 +115,7 @@ func requireSetupMachine(t *testing.T) {
 // setupImage builds the image of testdata/setup, and returns its tag.
 func setupImage(t *testing.T) string {
 	t.Helper()
-	tag := "nodkey-e2e-setup:" + strings.ToLower(t.Name()) + "-" + runID
+	tag := "sealtap-e2e-setup:" + strings.ToLower(t.Name()) + "-" + runID
 	mustDocker(t, dockerBuildLimit, "build", "--quiet", "--tag", tag, "testdata/setup")
 	t.Cleanup(func() {
 		if _, stderr, err := runDocker(dockerLimit, "image", "rm", tag); err != nil {
@@ -126,11 +126,11 @@ func setupImage(t *testing.T) string {
 }
 
 // createSetup makes a container of the image that runs test.sh with command,
-// with nodkey in it, and does not start it.
+// with sealtap in it, and does not start it.
 func createSetup(t *testing.T, image string, command []string, options ...string) (id string) {
 	t.Helper()
-	bin := filepath.Join(t.TempDir(), "nodkey")
-	if err := goBuild([]string{"CGO_ENABLED=0"}, "build", "-o", bin, "./cmd/nodkey"); err != nil {
+	bin := filepath.Join(t.TempDir(), "sealtap")
+	if err := goBuild([]string{"CGO_ENABLED=0"}, "build", "-o", bin, "./cmd/sealtap"); err != nil {
 		t.Fatal(err)
 	}
 	args := append([]string{"create", "--label", runLabel}, options...)
@@ -145,7 +145,7 @@ func createSetup(t *testing.T, image string, command []string, options ...string
 	if out, err := exec.CommandContext(t.Context(), "sudo", "-n", "chown", "0:0", bin).CombinedOutput(); err != nil {
 		t.Fatalf("chown: %v\n%s", err, out)
 	}
-	if stdout, stderr, err := runDocker(dockerLimit, "cp", "--archive", bin, id+":/usr/local/bin/nodkey"); err != nil {
+	if stdout, stderr, err := runDocker(dockerLimit, "cp", "--archive", bin, id+":/usr/local/bin/sealtap"); err != nil {
 		t.Fatalf("docker cp: %v\n%s%s", err, stdout, stderr)
 	}
 	return id

@@ -4,7 +4,7 @@ import (
 	"encoding/hex"
 	"testing"
 
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // TestKnownProofs: the proofs of a fixed code and fixed pins. Client and

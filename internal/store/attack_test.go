@@ -21,7 +21,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // scriptStore makes a store of type typ whose program is the /bin/sh
@@ -379,7 +379,7 @@ esac
 
 // bw get item by ID returns archived items too, as it does items in the
 // trash; bw's own search skips both. A person who archives an item to
-// retire it expects nodkey to stop handing it out.
+// retire it expects sealtap to stop handing it out.
 func TestBWArchivedItemIsRefused(t *testing.T) {
 	s, _, _ := scriptStore(t, config.StoreBW, `case "$1" in
 unlock) printf 'c2Vzc2lvbi1rZXk=' ;;

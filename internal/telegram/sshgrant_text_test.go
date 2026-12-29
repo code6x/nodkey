@@ -10,14 +10,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/code6x/nodkey/internal/approval"
-	"github.com/code6x/nodkey/internal/audit"
+	"sealtap.dev/sealtap/internal/approval"
+	"sealtap.dev/sealtap/internal/audit"
 )
 
 // designGrant is the example of an SSH grant in DESIGN.md section 7, as the
 // person sees it. It is the message of
 //
-//	nodkey ssh-grant --key deploy --user deploy --host web-1 --host web-2 \
+//	sealtap ssh-grant --key deploy --user deploy --host web-1 --host web-2 \
 //	                 --for 15m --reason "apply the nginx fix"
 const designGrant = `🔐 SSH grant · request m4k2
 ✅ machine: laptop
@@ -31,7 +31,7 @@ expires 14:07:00 (120 s)
 [ Approve ] [ Deny ]`
 
 // sshGrantPrompt is the prompt that the core makes for that command:
-// nodkey ssh-grant sends no command line, only the reason.
+// sealtap ssh-grant sends no command line, only the reason.
 func sshGrantPrompt() approval.Prompt {
 	p := grantPrompt()
 	p.Claim = approval.Claim{Reason: "apply the nginx fix"}
@@ -39,7 +39,7 @@ func sshGrantPrompt() approval.Prompt {
 }
 
 // TestSSHGrantMessageAsInDesign: the text that the person sees for a
-// request of nodkey ssh-grant is exactly the example of DESIGN.md section
+// request of sealtap ssh-grant is exactly the example of DESIGN.md section
 // 7, and DESIGN.md still shows it. The verified lines list the key, every
 // host, the remote user and the end of the grants. The message has only
 // "Approve" and "Deny".

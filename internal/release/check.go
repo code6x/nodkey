@@ -6,10 +6,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/code6x/nodkey/internal/version"
+	"sealtap.dev/sealtap/internal/version"
 )
 
-// FirstWait is the wait of nodkey broker from its start to its first
+// FirstWait is the wait of sealtap broker from its start to its first
 // check. A broker that ends sooner, such as one that systemd starts again
 // and again, never asks GitHub, and sends no notice in each start
 // (DESIGN.md section 15).
@@ -27,7 +27,7 @@ const (
 )
 
 // Check is the broker's check for a newer release (DESIGN.md section 15).
-// It waits first (FirstWait in nodkey broker), then asks GitHub, and then
+// It waits first (FirstWait in sealtap broker), then asks GitHub, and then
 // every 24 hours; after a failed lookup or a failed notice, it asks again
 // after 1 hour instead. When the newest
 // release is newer than the broker's own version, it sends one notice
@@ -72,7 +72,7 @@ func NewCheck(own version.Release, first time.Duration, lookup func(ctx context.
 // each lookup that worked found, also one that is not newer than the
 // broker, with ok set; or ok false when the list has none. A failed lookup
 // changes nothing, so share keeps what it has. share runs in the goroutine
-// of Run, and must not block. nodkey broker passes the broker's
+// of Run, and must not block. sealtap broker passes the broker's
 // Service.SetSecurity, which tells the clients (DESIGN.md section 10).
 // Call it before Run.
 func (c *Check) OnSecurity(share func(newest version.Release, ok bool)) { c.share = share }
@@ -97,7 +97,7 @@ func (c *Check) once(ctx context.Context, noticed, logged *version.Release) time
 		return 0 // the broker stops
 	}
 	if err != nil {
-		c.log.Warn("release: cannot check for a newer release of nodkey; the next check is in 1 hour",
+		c.log.Warn("release: cannot check for a newer release of sealtap; the next check is in 1 hour",
 			slog.String("error", err.Error()))
 		return retry
 	}
@@ -117,7 +117,7 @@ func (c *Check) once(ctx context.Context, noticed, logged *version.Release) time
 	}
 	if newest.Compare(*logged) > 0 {
 		*logged = newest
-		c.log.Warn("release: a newer release of nodkey is out; update the broker host and the agent machines",
+		c.log.Warn("release: a newer release of sealtap is out; update the broker host and the agent machines",
 			slog.String("newest", newest.String()), slog.String("broker_version", c.own.String()))
 	}
 	nctx, cancel := context.WithTimeout(ctx, noticeTimeout)
@@ -128,12 +128,12 @@ func (c *Check) once(ctx context.Context, noticed, logged *version.Release) time
 	}
 	if err != nil {
 		// The errors of the Telegram approver have fixed texts.
-		c.log.Warn("release: the notice about a newer release of nodkey did not go out; the next check is in 1 hour",
+		c.log.Warn("release: the notice about a newer release of sealtap did not go out; the next check is in 1 hour",
 			slog.String("newest", newest.String()), slog.String("error", err.Error()))
 		return retry
 	}
 	*noticed = newest
-	c.log.Info("release: the notice about a newer release of nodkey went out", slog.String("newest", newest.String()))
+	c.log.Info("release: the notice about a newer release of sealtap went out", slog.String("newest", newest.String()))
 	return every
 }
 
@@ -143,7 +143,7 @@ func (c *Check) once(ctx context.Context, noticed, logged *version.Release) time
 // only one notice, as a normal release does (DESIGN.md section 15).
 func (c *Check) security(ctx context.Context, fixes []version.Release, ids []string) time.Duration {
 	newest := fixes[len(fixes)-1]
-	c.log.Warn("release: GitHub lists a security release of nodkey; update the broker host and the agent machines",
+	c.log.Warn("release: GitHub lists a security release of sealtap; update the broker host and the agent machines",
 		slog.String("newest_security", newest.String()), slog.String("broker_version", c.own.String()))
 	nctx, cancel := context.WithTimeout(ctx, noticeTimeout)
 	err := c.loud(nctx, securityText(fixes, ids, c.own))
@@ -152,11 +152,11 @@ func (c *Check) security(ctx context.Context, fixes []version.Release, ids []str
 		return 0
 	}
 	if err != nil {
-		c.log.Warn("release: the notice about a security release of nodkey did not go out; the next check is in 1 hour",
+		c.log.Warn("release: the notice about a security release of sealtap did not go out; the next check is in 1 hour",
 			slog.String("newest_security", newest.String()), slog.String("error", err.Error()))
 		return retry
 	}
-	c.log.Info("release: the notice about a security release of nodkey went out", slog.String("newest_security", newest.String()))
+	c.log.Info("release: the notice about a security release of sealtap went out", slog.String("newest_security", newest.String()))
 	return every
 }
 
@@ -170,11 +170,11 @@ func securityText(fixes []version.Release, ids []string, own version.Release) st
 	if len(ids) > 0 {
 		adv = " Advisories: " + strings.Join(ids, ", ") + "."
 	}
-	return "SECURITY UPDATE: " + SecurityFixes(fixes) + ". The broker runs nodkey " + own.String() + "." + adv +
+	return "SECURITY UPDATE: " + SecurityFixes(fixes) + ". The broker runs sealtap " + own.String() + "." + adv +
 		" This flag comes from GitHub's answer and is not checked: read the checked notes with " +
-		"nodkey update --notes. To update the broker, run as root on the broker host: nodkey update. " +
-		"Then restart it: systemctl restart nodkey. The restart ends the grants of an Approve tap; standing and scheduled grants come back. Update the agent machines " +
-		"too: run nodkey update as root. This notice comes again each day until the broker runs nodkey " +
+		"sealtap update --notes. To update the broker, run as root on the broker host: sealtap update. " +
+		"Then restart it: systemctl restart sealtap. The restart ends the grants of an Approve tap; standing and scheduled grants come back. Update the agent machines " +
+		"too: run sealtap update as root. This notice comes again each day until the broker runs sealtap " +
 		newest.String() + " or newer. Release notes: " + PageURL(newest)
 }
 
@@ -183,10 +183,10 @@ func securityText(fixes []version.Release, ids []string, own version.Release) st
 // digits and dots, and the link is made from newest. The text ends with
 // the link, so that no dot follows it.
 func noticeText(newest, own version.Release) string {
-	return "A newer release is out: nodkey " + newest.String() + ". The broker runs nodkey " + own.String() +
-		". To update the broker, run as root on the broker host: nodkey update. Then restart it: " +
-		"systemctl restart nodkey. The restart ends the grants of an Approve tap; standing and scheduled grants come back. Update the agent machines too: " +
-		"run nodkey update as root. What is new: nodkey update --notes. Release notes: " + PageURL(newest)
+	return "A newer release is out: sealtap " + newest.String() + ". The broker runs sealtap " + own.String() +
+		". To update the broker, run as root on the broker host: sealtap update. Then restart it: " +
+		"systemctl restart sealtap. The restart ends the grants of an Approve tap; standing and scheduled grants come back. Update the agent machines too: " +
+		"run sealtap update as root. What is new: sealtap update --notes. Release notes: " + PageURL(newest)
 }
 
 // sleep waits for d, or until ctx ends. A ctx that has ended returns at

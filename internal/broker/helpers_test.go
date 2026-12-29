@@ -30,14 +30,14 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/code6x/nodkey/internal/api"
-	"github.com/code6x/nodkey/internal/approval"
-	"github.com/code6x/nodkey/internal/approval/approvaltest"
-	"github.com/code6x/nodkey/internal/audit"
-	"github.com/code6x/nodkey/internal/config"
-	"github.com/code6x/nodkey/internal/sshauth"
-	"github.com/code6x/nodkey/internal/store"
-	"github.com/code6x/nodkey/internal/transport"
+	"sealtap.dev/sealtap/internal/api"
+	"sealtap.dev/sealtap/internal/approval"
+	"sealtap.dev/sealtap/internal/approval/approvaltest"
+	"sealtap.dev/sealtap/internal/audit"
+	"sealtap.dev/sealtap/internal/config"
+	"sealtap.dev/sealtap/internal/sshauth"
+	"sealtap.dev/sealtap/internal/store"
+	"sealtap.dev/sealtap/internal/transport"
 )
 
 // The tests run the Service behind the real transport server, with mutual
@@ -75,13 +75,13 @@ func canary() string {
 	return b.String()
 }
 
-// tlsKey is a TLS key of a test, as nodkey keygen makes it.
+// tlsKey is a TLS key of a test, as sealtap keygen makes it.
 type tlsKey struct {
 	cert tls.Certificate
 	pin  config.Pin
 }
 
-// newTLSKey makes a key file the way nodkey keygen does (an Ed25519 key
+// newTLSKey makes a key file the way sealtap keygen does (an Ed25519 key
 // in PKCS #8 and a self-signed certificate, as two PEM blocks), and reads
 // it with transport.ParseKeyFile, the parser of transport.LoadKeyFile.
 // transport.GenerateKeyFile itself refuses the system temporary directory,
@@ -94,7 +94,7 @@ func newTLSKey(t testing.TB, commonName string) tlsKey {
 		t.Fatal(err)
 	}
 	if commonName == "" {
-		commonName = "nodkey"
+		commonName = "sealtap"
 	}
 	tmpl := &x509.Certificate{
 		SerialNumber:          big.NewInt(1),

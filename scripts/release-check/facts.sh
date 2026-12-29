@@ -54,13 +54,21 @@ row() {
 	# A fact is never a variable of the caller's environment.
 	unset repository identity module program files instances
 	case $1 in
-	0.[1-9]*.* | [1-9]*.*.*) # 0.1.0, the first release, and newer
+	0.[1-9].* | 0.1[0-5].*) # 0.1.0, the first release, to 0.15.x, the last ones with the name nodkey
 		repository=code6x/nodkey
 		identity=https://github.com/code6x/nodkey/.github/workflows/release.yml@refs/heads/main
 		module=github.com/code6x/nodkey
 		program=nodkey
 		files=nodkey # the first part of each file name
 		instances="nodkey-broker nodkey-host"
+		;;
+	0.[1-9]*.* | [1-9]*.*.*) # 0.16.0, the first release with the name sealtap, and newer
+		repository=code6x/sealtap
+		identity=https://github.com/code6x/sealtap/.github/workflows/release.yml@refs/heads/main
+		module=sealtap.dev/sealtap
+		program=sealtap
+		files=sealtap # the first part of each file name
+		instances="sealtap-broker sealtap-host"
 		;;
 	*) die "there are no facts about the release $1: no row of scripts/release-check/facts.sh has this version; check the version, or add a row" ;;
 	esac

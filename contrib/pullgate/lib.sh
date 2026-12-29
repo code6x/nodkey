@@ -1,16 +1,16 @@
 # shellcheck shell=sh
-# The shared part of the pullgate recipe of nodkey (docs/setup.md, "Change
+# The shared part of the pullgate recipe of sealtap (docs/setup.md, "Change
 # the config from git with pullgate"). The four scripts source it from
 # their own directory. It is never run alone.
 #
-# The scripts are installed on the broker host from a release of nodkey,
+# The scripts are installed on the broker host from a release of sealtap,
 # never run from the tree of a config repo. pullgate runs each one with an
 # empty environment, so the NKP_ values below are the defaults on a host.
 # Tests set them.
 
-NKP_ETC=${NKP_ETC:-/etc/nodkey}
-NKP_UNIT=${NKP_UNIT:-nodkey.service}
-NKP_CREDENTIALS=${NKP_CREDENTIALS:-/etc/nodkey/credentials}
+NKP_ETC=${NKP_ETC:-/etc/sealtap}
+NKP_UNIT=${NKP_UNIT:-sealtap.service}
+NKP_CREDENTIALS=${NKP_CREDENTIALS:-/etc/sealtap/credentials}
 NKP_HEALTH_TIMEOUT=${NKP_HEALTH_TIMEOUT:-60}
 
 # The two files of the config, in the repo and in NKP_ETC.
@@ -31,21 +31,21 @@ nkp_files_ok() {
 # from the config in the directory OLD to the one in NEW with a reload,
 # and "restart" when it cannot. This is the one place that decides it.
 #
-# nodkey broker config-diff --reload answers with the check that the broker
+# sealtap broker config-diff --reload answers with the check that the broker
 # itself runs on a reload (DESIGN.md section 14, "Reload"): also for a
 # change that the list of config-diff does not show, such as a new order of
 # a list in [logins.*]. It takes OLD for the config that the broker runs.
 # Any other answer than a yes means a restart: also a failed compare, and a
-# nodkey that is too old to know --reload. A new SSH key, or a key with
+# sealtap that is too old to know --reload. A new SSH key, or a key with
 # another file, needs a restart too: systemd loads the credentials only at
 # the start. So does a line that config-diff hides: it could be such a key.
 nkp_action() {
-	nkp_diff=$(nodkey broker config-diff "$1" "$2" 2>/dev/null)
+	nkp_diff=$(sealtap broker config-diff "$1" "$2" 2>/dev/null)
 	if [ $? -le 1 ]; then
 		printf '%s\n' "$nkp_diff" |
 			LC_ALL=C grep -Eq '^(⚠ |  )(SSH key ".*": (new key|file changed)|\[hidden: )'
 		# grep exits with 1 only when there is no such line.
-		if [ $? -eq 1 ] && nodkey broker config-diff --reload "$1" "$2" >/dev/null 2>&1; then
+		if [ $? -eq 1 ] && sealtap broker config-diff --reload "$1" "$2" >/dev/null 2>&1; then
 			echo reload
 			return 0
 		fi
@@ -82,7 +82,7 @@ nkp_action() {
 # is a line that config-diff hides ("[hidden: too long]") or cuts (it ends
 # with "…"): nobody can read what it changes.
 nkp_host_parts() {
-	nkp_diff=$(nodkey broker config-diff "$1" "$2" 2>&1)
+	nkp_diff=$(sealtap broker config-diff "$1" "$2" 2>&1)
 	case $? in
 	0) return 0 ;;
 	1) ;;
@@ -178,7 +178,7 @@ nkp_may_change_approvers() {
 # nkp_approvers_same A B: the configs in the directories A and B have the
 # same approvers, names and notice chat. A compare that fails is a no.
 nkp_approvers_same() {
-	nkp_same=$(nodkey broker config-diff "$1" "$2" 2>&1)
+	nkp_same=$(sealtap broker config-diff "$1" "$2" 2>&1)
 	[ $? -le 1 ] || return 1
 	# grep exits with 1 only when there is no such line.
 	printf '%s\n' "$nkp_same" |
@@ -191,7 +191,7 @@ nkp_approvers_same() {
 # pullgate shows such a line in the head of the question, which it never
 # cuts, but at most 10 of them (nkp_approvers_fit).
 nkp_approver_lines() {
-	nkp_all=$(nodkey broker config-diff "$1" "$2" 2>&1)
+	nkp_all=$(sealtap broker config-diff "$1" "$2" 2>&1)
 	[ $? -le 1 ] || return 1
 	printf '%s\n' "$nkp_all" |
 		LC_ALL=C sed -n -E 's/^(⚠ |  )(\[telegram\] (user_ids?|names|notice_chat_id): )/WARN: \2/p'
@@ -231,7 +231,7 @@ nkp_top_key() {
 # nkp_paths_plain DIR: broker.toml in DIR names known_hosts and audit_log
 # at its top, each on one plain line. The scripts read these lines, and a
 # config that hides them (such as an escape in the string) would mean the
-# same to nodkey, and stop health.sh, the rollback and each later commit.
+# same to sealtap, and stop health.sh, the rollback and each later commit.
 nkp_paths_plain() {
 	for k in known_hosts audit_log; do
 		nkp_top_key "$1/broker.toml" "$k" >/dev/null || {
@@ -244,7 +244,7 @@ nkp_paths_plain() {
 # nkp_run ACTION reloads or restarts the broker.
 nkp_run() {
 	case $1 in
-	reload) nodkey broker reload --config "$NKP_ETC/broker.toml" ;;
+	reload) sealtap broker reload --config "$NKP_ETC/broker.toml" ;;
 	restart) systemctl restart "$NKP_UNIT" ;;
 	*) return 1 ;;
 	esac
@@ -254,7 +254,7 @@ nkp_run() {
 # Credentials from the config repo (docs/setup.md, "Credentials from the
 # config repo"; DESIGN.md section 18). credentials/NAME.age is a broker
 # credential, encrypted with age to the identity of this host. Only
-# apply.sh decrypts it, with nodkey broker age-to-cred: the value goes
+# apply.sh decrypts it, with sealtap broker age-to-cred: the value goes
 # from memory to systemd-creds encrypt on a pipe, never into a file, an
 # argument, the environment or the output. A tree with no credentials/
 # folder, on a host with no record, changes nothing here.
@@ -271,7 +271,7 @@ NKP_RECIPIENT=${NKP_RECIPIENT:-$NKP_ETC/age-recipient}
 NKP_RECORD=${NKP_RECORD:-$NKP_ETC/pullgate-credentials}
 # The host settings of the instance (pullgate's README, "Host settings").
 # Only root may write them; the repo never can.
-NKP_SETTINGS=${NKP_SETTINGS:-/etc/pullgate-recipes/${PULLGATE_INSTANCE:-nodkey-broker}/settings.toml}
+NKP_SETTINGS=${NKP_SETTINGS:-/etc/pullgate-recipes/${PULLGATE_INSTANCE:-sealtap-broker}/settings.toml}
 # The unit file; its drop-ins are in $NKP_UNIT_FILE.d/*.conf.
 NKP_UNIT_FILE=${NKP_UNIT_FILE:-/etc/systemd/system/$NKP_UNIT}
 # The owner of the settings must be root. Only the tests, which do not
@@ -496,24 +496,24 @@ nkp_creds_check() {
 			# The whole file: a second recipient could stand after the part
 			# that is compared, and age would encrypt to it too.
 			if [ "$(wc -c <"$p")" -gt 8192 ]; then
-				echo "credentials/recipient.txt is larger than 8192 bytes. Fix: put only the line that nodkey broker age-recipient prints on the host into it"
+				echo "credentials/recipient.txt is larger than 8192 bytes. Fix: put only the line that sealtap broker age-recipient prints on the host into it"
 				nkp_bad=1
 				continue
 			fi
 			got=$(head -c 8192 "$p" | tr -d ' \t\r\n')
 			if [ "${2:-}" = root ]; then
-				want=$(nodkey broker age-recipient --identity "$NKP_IDENTITY" 2>&1) || {
+				want=$(sealtap broker age-recipient --identity "$NKP_IDENTITY" 2>&1) || {
 					printf '%s\n' "$want"
 					nkp_bad=1
 					continue
 				}
 			elif ! want=$(head -c 8192 "$NKP_RECIPIENT" 2>/dev/null | tr -d ' \t\r\n') || [ -z "$want" ]; then
-				echo "credentials/recipient.txt: this host has no $NKP_RECIPIENT to compare it with. Fix: as root, run nodkey broker age-recipient > $NKP_RECIPIENT (mode 0644)"
+				echo "credentials/recipient.txt: this host has no $NKP_RECIPIENT to compare it with. Fix: as root, run sealtap broker age-recipient > $NKP_RECIPIENT (mode 0644)"
 				nkp_bad=1
 				continue
 			fi
 			if [ "$got" != "$want" ]; then
-				echo "credentials/recipient.txt is not the recipient of this host. A value encrypted to it could be read by someone else. Fix: put the line that nodkey broker age-recipient prints on the host into it"
+				echo "credentials/recipient.txt is not the recipient of this host. A value encrypted to it could be read by someone else. Fix: put the line that sealtap broker age-recipient prints on the host into it"
 				nkp_bad=1
 			fi
 			;;
@@ -536,8 +536,8 @@ nkp_creds_check() {
 				nkp_bad=1
 				continue
 			fi
-			if ! out=$(nodkey broker age-check "$p" 2>&1); then
-				printf '%s\n' "$out" | sed -n 's|^nodkey broker age-check: .*/credentials/|credentials/|p'
+			if ! out=$(sealtap broker age-check "$p" 2>&1); then
+				printf '%s\n' "$out" | sed -n 's|^sealtap broker age-check: .*/credentials/|credentials/|p'
 				echo "Fix: encrypt the value again: age -a -R credentials/recipient.txt -o credentials/$b"
 				nkp_bad=1
 				continue
@@ -669,7 +669,7 @@ nkp_creds_stage() {
 		return 1
 	fi
 	for n in $2; do
-		nodkey broker age-to-cred --identity "$NKP_IDENTITY" --name "$n" --with-key "$NKP_WITH_KEY" \
+		sealtap broker age-to-cred --identity "$NKP_IDENTITY" --name "$n" --with-key "$NKP_WITH_KEY" \
 			"$1/credentials/$n.age" "$NKP_CRED_NEW/$n.cred" || return 1
 		cur=$NKP_CREDENTIALS/$n.cred
 		if [ -f "$cur" ]; then

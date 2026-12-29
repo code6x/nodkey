@@ -467,7 +467,7 @@ type entry struct {
 }
 
 // eventPattern is the form of an event name. Verify does not need to know
-// every event, so a log from a newer nodkey still passes.
+// every event, so a log from a newer sealtap still passes.
 var eventPattern = regexp.MustCompile(`^[a-z][a-z_]{0,31}$`)
 
 // The problems of a line that is not a valid entry. Each is a fixed text,
@@ -488,7 +488,7 @@ const (
 
 // maxDepth is the most levels of objects and arrays in one line; the text
 // of problemDepth names it. An entry has two: the object, and an array of
-// names in it. The rest is room for the fields of a newer nodkey. Verify
+// names in it. The rest is room for the fields of a newer sealtap. Verify
 // checks this itself, before it decodes a line: the limit of
 // encoding/json is about 10000 levels, but it differs between Go versions,
 // and the result of Verify must not.

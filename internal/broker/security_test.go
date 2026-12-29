@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/code6x/nodkey/internal/api"
-	"github.com/code6x/nodkey/internal/version"
+	"sealtap.dev/sealtap/internal/api"
+	"sealtap.dev/sealtap/internal/version"
 )
 
 // waitSecurityTry waits until no try of the notice about a security
@@ -103,10 +103,10 @@ func TestSecurityNotice(t *testing.T) {
 	// ci, on a newer release than the broker, gets only the notice about
 	// its version.
 	got := slices.DeleteFunc(e.waitNotices(), func(n string) bool { return !strings.HasPrefix(n, "SECURITY UPDATE") })
-	text := "SECURITY UPDATE: the client laptop says that it runs nodkey 0.3.0, which is older than nodkey " +
+	text := "SECURITY UPDATE: the client laptop says that it runs sealtap 0.3.0, which is older than sealtap " +
 		"0.3.1, a security release. This flag comes from GitHub's answer and is not checked: read the " +
-		"checked notes with nodkey update --notes. To update laptop, run there as root: nodkey update. This " +
-		"notice comes again after the next daily check while laptop runs an older nodkey."
+		"checked notes with sealtap update --notes. To update laptop, run there as root: sealtap update. This " +
+		"notice comes again after the next daily check while laptop runs an older sealtap."
 	if !slices.Equal(got, []string{text, text}) {
 		t.Errorf("notices:\n%s\nwant 2 of:\n%s", strings.Join(got, "\n"), text)
 	}
@@ -114,7 +114,7 @@ func TestSecurityNotice(t *testing.T) {
 	if n := strings.Count(logs, `client=laptop client_version=0.3.0 newest_security=0.3.1`); n != 2 {
 		t.Errorf("%d log lines about laptop, want 2:\n%s", n, logs)
 	}
-	if strings.Contains(logs, "security release; update nodkey there\" client=ci") || strings.Contains(text, "sudo") {
+	if strings.Contains(logs, "security release; update sealtap there\" client=ci") || strings.Contains(text, "sudo") {
 		t.Errorf("the log:\n%s", logs)
 	}
 }
@@ -191,8 +191,8 @@ func TestSecurityNoticeNewRelease(t *testing.T) {
 		e.svc.waitSecurityTry(t, "laptop")
 	}
 	got := e.waitNotices()
-	if len(got) != 2 || !strings.Contains(got[0], "nodkey 0.3.1, a security") ||
-		!strings.Contains(got[1], "nodkey 0.3.2, a security") {
+	if len(got) != 2 || !strings.Contains(got[0], "sealtap 0.3.1, a security") ||
+		!strings.Contains(got[1], "sealtap 0.3.2, a security") {
 		t.Errorf("notices %q, want one for 0.3.1 and one for 0.3.2", got)
 	}
 }

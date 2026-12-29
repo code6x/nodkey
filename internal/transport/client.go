@@ -9,7 +9,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // Limits of the client's connections to the broker.
@@ -26,7 +26,7 @@ const (
 )
 
 // errPlainHTTP is the client's error for a URL that is not https.
-var errPlainHTTP = errors.New("nodkey: the client talks to the broker only over TLS (https)")
+var errPlainHTTP = errors.New("sealtap: the client talks to the broker only over TLS (https)")
 
 // ClientTLSConfig returns the TLS config of a client: TLS 1.3 only, the
 // client's own key, and the broker's key pinned. key is the client's key,
@@ -74,7 +74,7 @@ func NewClient(addr string, key tls.Certificate, broker config.Pin) (*http.Clien
 	}
 	if own == broker {
 		return nil, errors.New("broker_pin is the pin of the client's own TLS key; " +
-			"use the pin that nodkey keygen printed for the broker's key")
+			"use the pin that sealtap keygen printed for the broker's key")
 	}
 	dialer := &tls.Dialer{
 		// The timeout covers the TLS handshake too.

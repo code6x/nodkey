@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/code6x/nodkey/internal/audit"
+	"sealtap.dev/sealtap/internal/audit"
 )
 
 func mustZone(t *testing.T, name string) *time.Location {

@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // testItemID is the item of most tests.
@@ -334,7 +334,7 @@ func bwsSecretJSON(id, value string) string {
 // has no "deletedDate" and no "archivedDate" at all: bw leaves them
 // undefined, and JSON.stringify drops them. deletedDate, if not nil, is
 // the date the item went to the trash. secrets fills other fields that
-// hold secrets, which nodkey must not read.
+// hold secrets, which sealtap must not read.
 func bwItemJSON(id string, password any, deletedDate any, secrets string) string {
 	item := map[string]any{
 		"passwordHistory": []any{map[string]any{"lastUsedDate": "2026-10-01T12:00:00.000Z", "password": secrets}},

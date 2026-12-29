@@ -8,12 +8,12 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/code6x/nodkey/internal/api"
+	"sealtap.dev/sealtap/internal/api"
 )
 
 // The claimed context of an SSH login (DESIGN.md section 6, step 5): the
 // command lines of the ssh process and of at most 3 of its parents, and
-// NODKEY_REASON from the environment of ssh. nodkey ssh-agent reads them
+// SEALTAP_REASON from the environment of ssh. sealtap ssh-agent reads them
 // from /proc, for the process that connected to the agent (SO_PEERCRED).
 // They are claims: the agent machine can write anything there, and a
 // process ID can be used again by a new process. The broker shows them
@@ -52,7 +52,7 @@ type procFS struct {
 
 // claimedContext returns the claimed context of a sign request from the
 // process pid: the command lines of pid and of at most maxParents of its
-// parents, pid first, and NODKEY_REASON from the environment of pid. It
+// parents, pid first, and SEALTAP_REASON from the environment of pid. It
 // returns nothing when pid is 0 (not known, such as a process in another
 // PID namespace) or its command line cannot be read. The chain of parents
 // stops at the first one that cannot be read, has no command line, such
@@ -67,7 +67,7 @@ type procFS struct {
 // its child, after the open of the parent's directory, still names it as
 // its parent: a process whose parent ended gets another parent.
 //
-// Each command line and the reason are as nodkey run sends them: a field
+// Each command line and the reason are as sealtap run sends them: a field
 // that is too long becomes "[hidden: too long]" (claimedCommand,
 // claimedText). Nothing else of the environment is kept or sent.
 //
@@ -206,7 +206,7 @@ func (pr *process) parent() (int, bool) {
 	return ppid, true
 }
 
-// reason returns NODKEY_REASON from the environment of the process, from
+// reason returns SEALTAP_REASON from the environment of the process, from
 // /proc/PID/environ, as claimedText makes it: "" when it is not set or
 // cannot be read, and "[hidden: too long]" when it is longer than
 // api.MaxText bytes.

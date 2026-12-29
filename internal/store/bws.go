@@ -6,7 +6,7 @@ import (
 	"io"
 	"sync"
 
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // bwsParallel is the most runs of bws at the same time for one store.

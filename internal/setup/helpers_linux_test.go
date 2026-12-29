@@ -14,9 +14,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/code6x/nodkey/contrib/systemd"
-	"github.com/code6x/nodkey/internal/config"
-	"github.com/code6x/nodkey/internal/doctor"
+	"sealtap.dev/sealtap/contrib/systemd"
+	"sealtap.dev/sealtap/internal/config"
+	"sealtap.dev/sealtap/internal/doctor"
 )
 
 // fakeCred is the start of an encrypted credential of the fake
@@ -60,7 +60,7 @@ type fakeHost struct {
 	dropIn     string // what systemctl cat adds to the unit
 
 	nft       bool            // nft is installed
-	table     string          // the loaded table inet nodkey, as nft lists it
+	table     string          // the loaded table inet sealtap, as nft lists it
 	badLoad   bool            // nft loads something else than the file has
 	firewalld string          // the state of firewalld.service
 	enabled   map[string]bool // the enabled units
@@ -72,7 +72,7 @@ type fakeHost struct {
 	sumErr error  // the error of the look at it
 }
 
-// newHost returns a new, empty machine: nodkey is installed, nothing else.
+// newHost returns a new, empty machine: sealtap is installed, nothing else.
 func newHost(t *testing.T) *fakeHost {
 	t.Helper()
 	root := t.TempDir()
@@ -121,7 +121,7 @@ func newHost(t *testing.T) *fakeHost {
 		},
 		BWSVersion: func(string) (string, error) { return "bws 2.1.0\n", nil },
 		Doctor: doctor.BrokerEnv{
-			ConfigPath: "/etc/nodkey/broker.toml", CredDir: "/run/credentials/nodkey.service",
+			ConfigPath: "/etc/sealtap/broker.toml", CredDir: "/run/credentials/sealtap.service",
 			ReadConfig: func(string) (*config.Broker, error) { return nil, errors.New("no config in this test") },
 			UnitText: func() (string, error) {
 				data, err := os.ReadFile(root + unitPath) //nolint:gosec // G304: a file of the test.
@@ -244,10 +244,10 @@ func (f *fakeHost) runNft(args []string, in []byte) ([]byte, error) {
 	case "list tables inet":
 		out := "table inet other\n"
 		if f.table != "" {
-			out += "table inet nodkey\n"
+			out += "table inet sealtap\n"
 		}
 		return []byte(out), nil
-	case "list table inet nodkey":
+	case "list table inet sealtap":
 		if f.table == "" {
 			return nil, errors.New("no such table")
 		}
@@ -261,10 +261,10 @@ func (f *fakeHost) runNft(args []string, in []byte) ([]byte, error) {
 	default:
 		return nil, errors.New("another command")
 	}
-	if args[0] == "-c" && !strings.Contains(string(in), "table inet nodkey") {
+	if args[0] == "-c" && !strings.Contains(string(in), "table inet sealtap") {
 		return nil, nil // a file of the person
 	}
-	_, rest, ok := strings.Cut(string(in), "\ntable inet nodkey\ndelete table inet nodkey\n")
+	_, rest, ok := strings.Cut(string(in), "\ntable inet sealtap\ndelete table inet sealtap\n")
 	if !ok {
 		return nil, errors.New("a load would add to the old table")
 	}

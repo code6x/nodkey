@@ -14,7 +14,7 @@
 #   3. the attestation in the bundle verifies, offline, with the identity
 #      of the release workflow on main, and names exactly these tarballs;
 #   4. each binary is built for its CPU and says this version (the build
-#      info, and amd64 also runs "nodkey version --offline");
+#      info, and amd64 also runs "sealtap version --offline");
 #   5. install.sh of this commit installs the draft's tarball in a clean
 #      debian:trixie container, as root, with the same checks that a
 #      user runs: the real gh of install.sh and the real bundle. Only
@@ -22,12 +22,12 @@
 #      because the files of a draft are not public yet;
 #   6. the pullgate tarball is a pullgate recipe of this version
 #      (scripts/release-check/recipe.sh), and the release has the bundle
-#      also as nodkey_VERSION_pullgate.sigstore.json, the same bytes:
+#      also as sealtap_VERSION_pullgate.sigstore.json, the same bytes:
 #      pullgate looks for the bundle under that name.
 #
-# NODKEY_VERIFY_COMMIT (default: HEAD) is the commit that the binaries
+# SEALTAP_VERIFY_COMMIT (default: HEAD) is the commit that the binaries
 # must name.
-# NODKEY_VERIFY_KINDS (default "ansible linux_amd64 linux_arm64 pullgate
+# SEALTAP_VERIFY_KINDS (default "ansible linux_amd64 linux_arm64 pullgate
 # pullgate_recipe") names the tarballs that must be there; only the dry
 # run sets it. pullgate_recipe is not a tarball: it says that the
 # pullgate tarball is a recipe, with its own bundle name (check 6).
@@ -69,9 +69,9 @@ module=$(fact module)
 program=$(fact program)
 bundle=$(fact bundle)
 recipe_bundle=$(fact pullgate_bundle)
-# The commit of the release: this checkout, or NODKEY_VERIFY_COMMIT (only
+# The commit of the release: this checkout, or SEALTAP_VERIFY_COMMIT (only
 # the dry run sets it, for an older release).
-commit=${NODKEY_VERIFY_COMMIT:-$(git rev-parse HEAD)}
+commit=${SEALTAP_VERIFY_COMMIT:-$(git rev-parse HEAD)}
 printf '%s\n' "$commit" | grep -Eqx '[0-9a-f]{40}' || die "the commit '$commit' is not a full SHA-1"
 
 failed=0
@@ -82,19 +82,19 @@ fail() {
 }
 
 # The kinds of tarballs. Only the dry run of verify-release.yml sets
-# NODKEY_VERIFY_KINDS, for an older release that has fewer kinds.
-kinds=${NODKEY_VERIFY_KINDS:-ansible linux_amd64 linux_arm64 pullgate pullgate_recipe}
+# SEALTAP_VERIFY_KINDS, for an older release that has fewer kinds.
+kinds=${SEALTAP_VERIFY_KINDS:-ansible linux_amd64 linux_arm64 pullgate pullgate_recipe}
 tarballs=
 recipe=
 for k in $kinds; do
 	case $k in
 	ansible | linux_amd64 | linux_arm64 | pullgate) tarballs="$tarballs $(fact "$k")" ;;
 	pullgate_recipe) recipe=1 ;;
-	*) die "NODKEY_VERIFY_KINDS: unknown kind '$k'" ;;
+	*) die "SEALTAP_VERIFY_KINDS: unknown kind '$k'" ;;
 	esac
 done
-case " $kinds " in *" linux_amd64 "*) ;; *) die "NODKEY_VERIFY_KINDS must have linux_amd64" ;; esac
-case " $kinds " in *" pullgate_recipe "*) case " $kinds " in *" pullgate "*) ;; *) die "NODKEY_VERIFY_KINDS: pullgate_recipe needs pullgate" ;; esac ;; esac
+case " $kinds " in *" linux_amd64 "*) ;; *) die "SEALTAP_VERIFY_KINDS must have linux_amd64" ;; esac
+case " $kinds " in *" pullgate_recipe "*) case " $kinds " in *" pullgate "*) ;; *) die "SEALTAP_VERIFY_KINDS: pullgate_recipe needs pullgate" ;; esac ;; esac
 
 # 1. The names.
 tarball_lines=$(for t in $tarballs; do echo "$t"; done | LC_ALL=C sort)
@@ -181,7 +181,7 @@ cp "$gh_tarball" "$web/cli/cli/releases/download/v2.102.0/"
 printf '{\n  "tag_name": "v%s"\n}\n' "$version" >"$web/repos/$repo/releases/latest"
 cp install.sh "$work/install.sh"
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 \
-	-subj "/CN=nodkey verify CA" -keyout "$work/ca.key" -out "$work/ca.crt" 2>/dev/null
+	-subj "/CN=sealtap verify CA" -keyout "$work/ca.key" -out "$work/ca.crt" 2>/dev/null
 openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=github.com" \
 	-keyout "$work/server.key" -out "$work/server.csr" 2>/dev/null
 printf 'subjectAltName=DNS:github.com,DNS:api.github.com\n' >"$work/ext"

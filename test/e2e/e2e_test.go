@@ -18,10 +18,10 @@ import (
 )
 
 // TestEndToEnd is the end-to-end test of version 1 (issue #15, DESIGN.md
-// section 17): the real nodkey broker, nodkey run, nodkey ssh-agent and
-// nodkey ssh-grant, the real ssh and git, sshd in a container, and the
+// section 17): the real sealtap broker, sealtap run, sealtap ssh-agent and
+// sealtap ssh-grant, the real ssh and git, sshd in a container, and the
 // person's taps at a fake Telegram server. Each case also checks the
-// entries that it adds to the audit log. At the end, nodkey audit verify
+// entries that it adds to the audit log. At the end, sealtap audit verify
 // checks the whole log with every anchor of the broker's journal, and
 // the canary search looks at every log and every output.
 //
@@ -36,9 +36,9 @@ func TestEndToEnd(t *testing.T) {
 		name string
 		run  func(*testing.T)
 	}{
-		{"nodkey run passes the secret into the command", e.runApproved},
+		{"sealtap run passes the secret into the command", e.runApproved},
 		{"the broker of the next version goes on with the audit log", e.nextBroker},
-		{"nodkey run denied", e.runDenied},
+		{"sealtap run denied", e.runDenied},
 		{"ssh login approved", e.loginApproved},
 		{"unknown host key refused", e.unknownHostKey},
 		{"ssh-grant covers exactly the listed hosts", e.sshGrant},
@@ -60,7 +60,7 @@ func TestEndToEnd(t *testing.T) {
 		})
 	}
 	t.Run("the clients and the broker stop", e.stop)
-	t.Run("nodkey audit verify passes with every anchor", e.verifyAudit)
+	t.Run("sealtap audit verify passes with every anchor", e.verifyAudit)
 	t.Run("only the messages of requests and the audit log hold claimed text", e.searchClaimed)
 	t.Run("the canaries and the tokens are nowhere", e.searchCanaries)
 }
@@ -68,7 +68,7 @@ func TestEndToEnd(t *testing.T) {
 // TestAgentRefusesAnotherRealUserInDocker runs the root-only test of
 // internal/client (issue #13) as root in a container, where it can switch
 // a child process to another user: that process connects to the socket of
-// nodkey ssh-agent, and the agent refuses it (SO_PEERCRED). The test must
+// sealtap ssh-agent, and the agent refuses it (SO_PEERCRED). The test must
 // pass there, not skip.
 func TestAgentRefusesAnotherRealUserInDocker(t *testing.T) {
 	t.Parallel()
@@ -165,16 +165,16 @@ func (e *env) checkMessages(t *testing.T, n, want int) {
 	}
 }
 
-// nodkeyRun starts nodkey run as the client ci, with the secret of the
+// sealtapRun starts sealtap run as the client ci, with the secret of the
 // broker in secretVar, and the command argv.
-func (e *env) nodkeyRun(t *testing.T, reason string, argv ...string) *proc {
+func (e *env) sealtapRun(t *testing.T, reason string, argv ...string) *proc {
 	t.Helper()
 	args := append([]string{e.bin, "run", "--secret", secretVar + "=" + secretName, "--reason", reason, "--"}, argv...)
-	return e.procs.start(t, "nodkey run", filepath.Join(e.ci.home, "work"), e.ci.env(), nil, args...)
+	return e.procs.start(t, "sealtap run", filepath.Join(e.ci.home, "work"), e.ci.env(), nil, args...)
 }
 
 // lookIn returns the path of the program name in the directories of path,
-// as nodkey run finds it.
+// as sealtap run finds it.
 func lookIn(t *testing.T, path, name string) string {
 	t.Helper()
 	for dir := range strings.SplitSeq(path, ":") {
@@ -188,7 +188,7 @@ func lookIn(t *testing.T, path, name string) string {
 }
 
 // secretsSubject returns the fields of every audit entry of a request of
-// nodkey run by ci.
+// sealtap run by ci.
 func secretsSubject(command, reason string) map[string]string {
 	return map[string]string{
 		"client": "ci", "kind": "secrets", "secrets": secretName, "key": "", "hosts": "", "host_key": "",
@@ -196,15 +196,15 @@ func secretsSubject(command, reason string) map[string]string {
 	}
 }
 
-// runApproved: nodkey run asks, the person taps "Approve once", and the
+// runApproved: sealtap run asks, the person taps "Approve once", and the
 // command gets the value of the secret in its environment. It proves this
-// by the SHA-256 of the value, and prints nothing else; nodkey prints only
+// by the SHA-256 of the value, and prints nothing else; sealtap prints only
 // the short code (DESIGN.md section 5).
 func (e *env) runApproved(t *testing.T) {
 	reason := e.reason("e2e: give the command the canary secret")
 	script := `printf %s "$` + secretVar + `" | sha256sum`
 	n := e.tg.sent()
-	p := e.nodkeyRun(t, reason, "sh", "-c", script)
+	p := e.sealtapRun(t, reason, "sh", "-c", script)
 	m := e.tg.waitMessage(t, n+1, p)
 	code := shortCode(t, m)
 	command := lookIn(t, clientPath, "sh") + " -c '" + script + "'"
@@ -228,8 +228,8 @@ func (e *env) runApproved(t *testing.T) {
 	if got, want := p.stdout.all(), []string{hex.EncodeToString(sum[:]) + "  -"}; !slices.Equal(got, want) {
 		t.Errorf("the command printed %q, want the SHA-256 of the secret: %q", redact(strings.Join(got, "\n")), want)
 	}
-	if got, want := p.stderr.all(), []string{"nodkey: waiting for approval (request " + code + ")"}; !slices.Equal(got, want) {
-		t.Errorf("nodkey run wrote %q to stderr, want %q", redact(strings.Join(got, "\n")), want)
+	if got, want := p.stderr.all(), []string{"sealtap: waiting for approval (request " + code + ")"}; !slices.Equal(got, want) {
+		t.Errorf("sealtap run wrote %q to stderr, want %q", redact(strings.Join(got, "\n")), want)
 	}
 	entries := e.audit.next(t, secretsSubject(command, reason), "request", "decision:approve_once", "secret_sent")
 	checkMessageEntry(t, entries[0], m, "[ Approve once ] [ Deny ]")
@@ -240,19 +240,19 @@ func (e *env) runApproved(t *testing.T) {
 	e.checkMessages(t, n, 1)
 }
 
-// runDenied: the person taps Deny. nodkey run exits with 77, and the
+// runDenied: the person taps Deny. sealtap run exits with 77, and the
 // command does not run.
 func (e *env) runDenied(t *testing.T) {
 	reason := e.reason("e2e: a command that must not run")
-	const file = "the-command-ran" // in the working directory of nodkey run
+	const file = "the-command-ran" // in the working directory of sealtap run
 	marker := filepath.Join(e.ci.home, "work", file)
 	n := e.tg.sent()
-	p := e.nodkeyRun(t, reason, "touch", file)
+	p := e.sealtapRun(t, reason, "touch", file)
 	m := e.tg.waitMessage(t, n+1, p)
 	e.tapAndCheck(t, m, tapDeny, "Denied.")
 	p.mustExit(t, 77)
-	if last := p.stderr.last(); last != "nodkey: denied (exit 77)" {
-		t.Errorf("the last line of nodkey run is %q, want %q", redact(last), "nodkey: denied (exit 77)")
+	if last := p.stderr.last(); last != "sealtap: denied (exit 77)" {
+		t.Errorf("the last line of sealtap run is %q, want %q", redact(last), "sealtap: denied (exit 77)")
 	}
 	if fileExists(marker) {
 		t.Error("the command ran after a Deny")
@@ -311,9 +311,9 @@ func (e *env) login(t *testing.T, user, host, prefix string) []entry {
 	if got := p.stdout.all(); !slices.Equal(got, []string{"e2e-ok"}) {
 		t.Errorf("ssh printed %q, want the output of the command", redact(strings.Join(got, "\n")))
 	}
-	want := []string{"nodkey: waiting for approval (request " + code + ")"}
+	want := []string{"sealtap: waiting for approval (request " + code + ")"}
 	if got := e.agent.stderr.next(agentLines, len(want)); !slices.Equal(got, want) {
-		t.Errorf("nodkey ssh-agent wrote %q, want %q", redact(strings.Join(got, "\n")), want)
+		t.Errorf("sealtap ssh-agent wrote %q, want %q", redact(strings.Join(got, "\n")), want)
 	}
 	answer := map[string]string{tapOnce: "decision:approve_once", tapWindow: "decision:approve_window"}[prefix]
 	entries := e.audit.next(t, e.loginSubject(user, host, reason), "request", answer, "signed")
@@ -369,11 +369,11 @@ func (e *env) unknownHostKey(t *testing.T) {
 	if e.tg.sent() != n {
 		t.Error("a message went out about a host that is not in the broker's known_hosts")
 	}
-	want := []string{"nodkey: no signature: denied"}
+	want := []string{"sealtap: no signature: denied"}
 	if got := e.agent.stderr.next(agentLines, len(want)); !slices.Equal(got, want) {
-		t.Errorf("nodkey ssh-agent wrote %q, want %q", redact(strings.Join(got, "\n")), want)
+		t.Errorf("sealtap ssh-agent wrote %q, want %q", redact(strings.Join(got, "\n")), want)
 	}
-	e.broker.stderr.settled(t, "nodkey broker", "the host key is not in the broker's known_hosts")
+	e.broker.stderr.settled(t, "sealtap broker", "the host key is not in the broker's known_hosts")
 	// The entries name the key, and no host: the check of the host failed.
 	e.audit.next(t, map[string]string{
 		"client": "laptop", "kind": "ssh_login", "key": keyName, "hosts": "", "host_key": "", "remote_user": "",
@@ -381,14 +381,14 @@ func (e *env) unknownHostKey(t *testing.T) {
 	}, "request", "denied:not_allowed")
 }
 
-// sshGrant: one tap on the message of nodkey ssh-grant lets ssh log in to
+// sshGrant: one tap on the message of sealtap ssh-grant lets ssh log in to
 // the listed hosts, web-1 and web-2, as deploy, without another tap. A
 // host that is not listed, db-1, still asks, and so does another remote
 // user, ops, on a listed host (DESIGN.md section 13).
 func (e *env) sshGrant(t *testing.T) {
 	reason := e.reason("e2e: apply the nginx fix")
 	n := e.tg.sent()
-	p := e.procs.start(t, "nodkey ssh-grant", filepath.Join(e.laptop.home, "work"), e.laptop.env(), nil,
+	p := e.procs.start(t, "sealtap ssh-grant", filepath.Join(e.laptop.home, "work"), e.laptop.env(), nil,
 		e.bin, "ssh-grant", "--key", keyName, "--user", "deploy", "--host", "web-1", "--host", "web-2",
 		"--for", "15m", "--reason", reason)
 	m := e.tg.waitMessage(t, n+1, p)
@@ -408,12 +408,12 @@ func (e *env) sshGrant(t *testing.T) {
 	}
 	e.tapAndCheck(t, m, tapWindow, "Approved.")
 	p.mustExit(t, 0)
-	if lines := p.stderr.all(); len(lines) != 2 || lines[0] != "nodkey: waiting for approval (request "+code+")" ||
-		!regexp.MustCompile(`^nodkey: SSH logins as deploy to 2 hosts allowed until \d\d:\d\d \(exit 0\)$`).MatchString(lines[1]) {
-		t.Errorf("nodkey ssh-grant wrote %q", redact(strings.Join(lines, "\n")))
+	if lines := p.stderr.all(); len(lines) != 2 || lines[0] != "sealtap: waiting for approval (request "+code+")" ||
+		!regexp.MustCompile(`^sealtap: SSH logins as deploy to 2 hosts allowed until \d\d:\d\d \(exit 0\)$`).MatchString(lines[1]) {
+		t.Errorf("sealtap ssh-grant wrote %q", redact(strings.Join(lines, "\n")))
 	}
 	if out := p.stdout.text(); out != "" {
-		t.Errorf("nodkey ssh-grant printed %q on stdout", redact(out))
+		t.Errorf("sealtap ssh-grant printed %q on stdout", redact(out))
 	}
 	entries := e.audit.next(t, map[string]string{
 		"client": "laptop", "kind": "ssh_grant", "key": keyName, "hosts": "web-1,web-2", "host_key": "",
@@ -436,7 +436,7 @@ func (e *env) sshGrant(t *testing.T) {
 }
 
 // gitOverSSH: git clones the bare repository on db-1, pushes a commit to
-// it, and clones it again, with ssh through nodkey ssh-agent. The first
+// it, and clones it again, with ssh through sealtap ssh-agent. The first
 // login asks, and the person taps "Approve 15 min"; that grant covers the
 // two logins after it (DESIGN.md section 8).
 func (e *env) gitOverSSH(t *testing.T) {
@@ -452,14 +452,14 @@ func (e *env) gitOverSSH(t *testing.T) {
 	}
 	e.tapAndCheck(t, m, tapWindow, "Approved.")
 	clone.mustExit(t, 0)
-	e.agent.stderr.settled(t, "nodkey ssh-agent", "nodkey: waiting for approval (request "+code+")")
+	e.agent.stderr.settled(t, "sealtap ssh-agent", "sealtap: waiting for approval (request "+code+")")
 	entries := e.audit.next(t, e.loginSubject("deploy", "db-1", reason), "request", "decision:approve_window", "signed")
 	checkMessageEntry(t, entries[0], m, "[ Approve once ] [ Approve 15 min ] [ Deny ]")
 	e.checkResult(t, m, `^👍 approved for 15 min by you at `+clockPattern+`$`)
 
 	// A commit, and a push: the grant covers the login of git push.
 	one := filepath.Join(work, "one")
-	writeFile(t, filepath.Join(one, "README"), []byte("nodkey end-to-end test\n"))
+	writeFile(t, filepath.Join(one, "README"), []byte("sealtap end-to-end test\n"))
 	e.git(t, one, reason, "add", "README").mustExit(t, 0)
 	e.git(t, one, reason, "commit", "--quiet", "--message", "e2e: a commit over SSH").mustExit(t, 0)
 	e.git(t, one, reason, "push", "--quiet", "origin", "HEAD:refs/heads/main").mustExit(t, 0)
@@ -481,7 +481,7 @@ func (e *env) gitOverSSH(t *testing.T) {
 	if h1, h2 := head(one), head(filepath.Join(work, "two")); h1 != h2 || len(h1) < 40 {
 		t.Errorf("the second clone has the commit %q, want %q", h2, h1)
 	}
-	if got := string(readFile(t, filepath.Join(work, "two", "README"))); got != "nodkey end-to-end test\n" {
+	if got := string(readFile(t, filepath.Join(work, "two", "README"))); got != "sealtap end-to-end test\n" {
 		t.Errorf("the second clone has README %q", got)
 	}
 }
@@ -503,9 +503,9 @@ func (e *env) loginDenied(t *testing.T) {
 	if !p.stderr.has("Permission denied (publickey)") {
 		t.Errorf("ssh does not say that the login was refused:\n%s", p.output())
 	}
-	want := []string{"nodkey: waiting for approval (request " + code + ")", "nodkey: no signature (request " + code + "): denied"}
+	want := []string{"sealtap: waiting for approval (request " + code + ")", "sealtap: no signature (request " + code + "): denied"}
 	if got := e.agent.stderr.next(agentLines, len(want)); !slices.Equal(got, want) {
-		t.Errorf("nodkey ssh-agent wrote %q, want %q", redact(strings.Join(got, "\n")), want)
+		t.Errorf("sealtap ssh-agent wrote %q, want %q", redact(strings.Join(got, "\n")), want)
 	}
 	entries := e.audit.next(t, e.loginSubject("ops", "db-1", reason), "request", "decision:deny", "denied:approver")
 	checkMessageEntry(t, entries[0], m, "[ Approve once ] [ Approve 15 min ] [ Deny ]")
@@ -519,17 +519,17 @@ func (e *env) loginDenied(t *testing.T) {
 	if e.tg.sent() != n+1 {
 		t.Error("a message went out during the pause after a Deny")
 	}
-	want = []string{"nodkey: no signature: denied by a limit of the broker"}
+	want = []string{"sealtap: no signature: denied by a limit of the broker"}
 	if got := e.agent.stderr.next(agentLines, len(want)); !slices.Equal(got, want) {
-		t.Errorf("nodkey ssh-agent wrote %q, want %q", redact(strings.Join(got, "\n")), want)
+		t.Errorf("sealtap ssh-agent wrote %q, want %q", redact(strings.Join(got, "\n")), want)
 	}
 	subject := e.loginSubject("deploy", "web-1", reason)
 	subject["message"] = ""
 	e.audit.next(t, subject, "request", "denied:limit")
 }
 
-// nextBroker: the broker of NODKEY_E2E_FIRST_BROKER_BIN stops, as for an
-// update of the broker host, and the broker of NODKEY_E2E_BROKER_BIN starts
+// nextBroker: the broker of SEALTAP_E2E_FIRST_BROKER_BIN stops, as for an
+// update of the broker host, and the broker of SEALTAP_E2E_BROKER_BIN starts
 // with the same files. It goes on with the audit log of the first: it
 // raises no alarm (searchClaimed fails on any alert), and its first entry
 // is broker_started with its own version. verifyAudit then checks the
@@ -543,7 +543,7 @@ func (e *env) nextBroker(t *testing.T) {
 	e.startBroker(t)
 	e.audit.next(t, map[string]string{"version": run.brokerVersion}, "broker_started")
 	// The Release check looks for this line: it proves that check 5 ran.
-	t.Logf("next broker: nodkey %s goes on with the audit log of nodkey %s", run.brokerVersion, run.firstVersion)
+	t.Logf("next broker: sealtap %s goes on with the audit log of sealtap %s", run.brokerVersion, run.firstVersion)
 	for _, bad := range []string{"torn", "alert"} {
 		if e.broker.stderr.has(bad) {
 			t.Errorf("the next broker logs %q at its start; its log:\n%s", bad, redact(e.broker.stderr.text()))
@@ -551,26 +551,26 @@ func (e *env) nextBroker(t *testing.T) {
 	}
 }
 
-// stop stops nodkey ssh-agent and nodkey broker with SIGTERM, as systemd
+// stop stops sealtap ssh-agent and sealtap broker with SIGTERM, as systemd
 // does, and checks that each ends as DESIGN.md section 15 says.
 func (e *env) stop(t *testing.T) {
 	e.agent.signal(t, syscall.SIGTERM)
 	if code := e.agent.wait(t); code != 128+int(syscall.SIGTERM) {
-		t.Errorf("nodkey ssh-agent ended with %d, want to die of SIGTERM", code)
+		t.Errorf("sealtap ssh-agent ended with %d, want to die of SIGTERM", code)
 	}
-	if last := e.agent.stderr.last(); last != "nodkey: stopped by SIGTERM (exit 143)" {
-		t.Errorf("the last line of nodkey ssh-agent is %q", redact(last))
+	if last := e.agent.stderr.last(); last != "sealtap: stopped by SIGTERM (exit 143)" {
+		t.Errorf("the last line of sealtap ssh-agent is %q", redact(last))
 	}
 	if fileExists(e.socket) {
-		t.Error("nodkey ssh-agent left its socket")
+		t.Error("sealtap ssh-agent left its socket")
 	}
 	if !fileExists(e.socket + ".lock") {
-		t.Error("the lock file of nodkey ssh-agent is gone; it stays after the agent ends")
+		t.Error("the lock file of sealtap ssh-agent is gone; it stays after the agent ends")
 	}
 	e.broker.signal(t, syscall.SIGTERM)
 	e.broker.mustExit(t, 0)
-	e.broker.stderr.inOrder(t, "nodkey broker", "nodkey broker: stopping, as a signal asked",
-		"nodkey broker: the audit log is closed", lineStopped+`" exit_code=0`)
+	e.broker.stderr.inOrder(t, "sealtap broker", "sealtap broker: stopping, as a signal asked",
+		"sealtap broker: the audit log is closed", lineStopped+`" exit_code=0`)
 	e.audit.next(t, map[string]string{}, "broker_stopped")
 	e.audit.unchecked(t)
 	if entries := e.audit.entries(t); len(entries) == 0 || entries[0].name() != "broker_started" {
@@ -588,9 +588,9 @@ func (e *env) stop(t *testing.T) {
 	}
 }
 
-// verifyAudit: nodkey audit verify checks the whole audit log with every
+// verifyAudit: sealtap audit verify checks the whole audit log with every
 // anchor that the broker wrote to its journal (stderr), as DESIGN.md
-// section 9 says: journalctl -u nodkey -o cat | nodkey audit verify FILE
+// section 9 says: journalctl -u sealtap -o cat | sealtap audit verify FILE
 // --anchors -. Every entry has its anchor. A copy of the log with one
 // changed entry fails.
 func (e *env) verifyAudit(t *testing.T) {
@@ -611,16 +611,16 @@ func (e *env) verifyAudit(t *testing.T) {
 	}
 	verify := func(name, path string) *proc { return verifyWith(e.brokerBin, name, path) }
 	for _, bin := range bins[1:] {
-		verifyWith(bin, "nodkey audit verify (the first broker)", e.auditPath).mustExit(t, 0)
+		verifyWith(bin, "sealtap audit verify (the first broker)", e.auditPath).mustExit(t, 0)
 	}
-	p := verify("nodkey audit verify", e.auditPath)
+	p := verify("sealtap audit verify", e.auditPath)
 	p.mustExit(t, 0)
 	last := sha256.Sum256([]byte(lines[n-1]))
 	logID := sha256.Sum256([]byte(lines[0])) // the log ID is the hash of line 1
 	if !strings.Contains("\n"+journal, "\naudit open ") {
 		t.Error("the journal has no audit open line")
 	}
-	checkLines(t, "the output of nodkey audit verify", strings.TrimSuffix(p.stdout.text(), "\n"),
+	checkLines(t, "the output of sealtap audit verify", strings.TrimSuffix(p.stdout.text(), "\n"),
 		lit("ok: "+strconv.Itoa(n)+" entries (torn lines: 0)"),
 		lit("anchors: "+strconv.Itoa(n)+" checked, all match; the newest is entry "+strconv.Itoa(n)),
 		lit("log ID: "+hex.EncodeToString(logID[:])),
@@ -636,21 +636,21 @@ func (e *env) verifyAudit(t *testing.T) {
 	changed := filepath.Join(e.dir, "state", "changed.jsonl")
 	writeFile(t, changed, []byte(strings.Join(lines, "\n")+"\n"))
 	for _, bin := range bins[1:] {
-		verifyWith(bin, "nodkey audit verify (the first broker, a changed entry)", changed).mustExit(t, 65)
+		verifyWith(bin, "sealtap audit verify (the first broker, a changed entry)", changed).mustExit(t, 65)
 	}
 	// A cut copy: the line in the middle is gone.
 	lines[i] = strings.Replace(lines[i], `"client":"x`, `"client":"`, 1)
 	cut := filepath.Join(e.dir, "state", "cut.jsonl")
 	writeFile(t, cut, []byte(strings.Join(slices.Delete(slices.Clone(lines), n/2, n/2+1), "\n")+"\n"))
 	for _, bin := range bins {
-		verifyWith(bin, "nodkey audit verify (a cut log)", cut).mustExit(t, 65)
+		verifyWith(bin, "sealtap audit verify (a cut log)", cut).mustExit(t, 65)
 	}
-	p = verify("nodkey audit verify (a changed entry)", changed)
+	p = verify("sealtap audit verify (a changed entry)", changed)
 	p.mustExit(t, 65)
 	// The changed line fails its anchor, or the line after it fails its
 	// link to it, whichever the check finds first.
 	if !p.stderr.has(": line "+strconv.Itoa(i+1)+": ") && !p.stderr.has(": line "+strconv.Itoa(i+2)+": ") {
-		t.Errorf("nodkey audit verify does not name the changed line %d:\n%s", i+1, p.output())
+		t.Errorf("sealtap audit verify does not name the changed line %d:\n%s", i+1, p.output())
 	}
 }
 
@@ -696,9 +696,9 @@ func versionNotice() *regexp.Regexp {
 	if b == nil {
 		return nil
 	}
-	return regexp.MustCompile(`^ℹ️ nodkey: The client (laptop|ci) says that it runs nodkey ` + regexp.QuoteMeta(run.clientVersion) +
-		`, which is (older|newer) than nodkey (` + strings.Join(b, "|") + `) on the broker\. ` +
-		`(To update it, run (there as root|as root there): nodkey update|To update the broker, run as root on the broker host: nodkey update)$`)
+	return regexp.MustCompile(`^ℹ️ sealtap: The client (laptop|ci) says that it runs sealtap ` + regexp.QuoteMeta(run.clientVersion) +
+		`, which is (older|newer) than sealtap (` + strings.Join(b, "|") + `) on the broker\. ` +
+		`(To update it, run (there as root|as root there): sealtap update|To update the broker, run as root on the broker host: sealtap update)$`)
 }
 
 // versionWarning returns the pattern of the warning of a client about the
@@ -709,22 +709,22 @@ func versionWarning() *regexp.Regexp {
 		return nil
 	}
 	c, bs := regexp.QuoteMeta(run.clientVersion), "("+strings.Join(b, "|")+")"
-	return regexp.MustCompile(`^nodkey: warning: (this machine runs nodkey ` + c + `, which is (older|newer) than nodkey ` + bs +
-		` on the broker|the broker runs nodkey ` + bs + `, which is (older|newer) than nodkey ` + c + ` on this machine); ` +
-		`to update (this machine, run "nodkey update" as root \(docs/setup\.md section 2\)|the broker, run "nodkey update" as root on the broker host)$`)
+	return regexp.MustCompile(`^sealtap: warning: (this machine runs sealtap ` + c + `, which is (older|newer) than sealtap ` + bs +
+		` on the broker|the broker runs sealtap ` + bs + `, which is (older|newer) than sealtap ` + c + ` on this machine); ` +
+		`to update (this machine, run "sealtap update" as root \(docs/setup\.md section 2\)|the broker, run "sealtap update" as root on the broker host)$`)
 }
 
 // searchClaimed checks where the claimed text of the cases went. DESIGN.md
 // section 7 shows claimed text only in the message of a request, and
 // section 9 keeps it in the audit log. So no other call to Telegram holds
 // it, such as an alert, a notice or the answer to a tap, and no output of
-// nodkey: not the broker's journal, not nodkey ssh-agent, and not the
-// lines of nodkey run, nodkey ssh-grant, nodkey keygen and nodkey audit
+// sealtap: not the broker's journal, not sealtap ssh-agent, and not the
+// lines of sealtap run, sealtap ssh-grant, sealtap keygen and sealtap audit
 // verify. The config of the test has no "never ask" rule, so no notice
 // goes out, and nothing in the test makes an alert. When the client and
 // the broker are the same build, no notice about a version goes out
 // either (DESIGN.md section 10): every message must have buttons. When
-// they are two releases (NODKEY_E2E_BROKER_BIN and NODKEY_E2E_CLIENT_BIN),
+// they are two releases (SEALTAP_E2E_BROKER_BIN and SEALTAP_E2E_CLIENT_BIN),
 // the only messages without buttons are the notices about the version of
 // a client, and there must be one. It runs after the broker has stopped,
 // when its alerts in the background have gone out too.
@@ -733,7 +733,7 @@ func (e *env) searchClaimed(t *testing.T) {
 		t.Errorf("a message without buttons went out, an alert or a notice:\n%s", redact(text))
 	}
 	if versionNotice() != nil && e.tg.versionNotices() == 0 {
-		t.Errorf("the client runs nodkey %s and the broker nodkey %s, but no notice about the version of a client went out (DESIGN.md section 10)",
+		t.Errorf("the client runs sealtap %s and the broker sealtap %s, but no notice about the version of a client went out (DESIGN.md section 10)",
 			run.clientVersion, run.brokerVersion)
 	}
 	if len(e.reasons) == 0 {
@@ -747,11 +747,11 @@ func (e *env) searchClaimed(t *testing.T) {
 		}
 	}
 	for _, p := range e.procs.all() {
-		if !strings.HasPrefix(p.name, "nodkey ") {
+		if !strings.HasPrefix(p.name, "sealtap ") {
 			continue // ssh and git print what the person ran
 		}
 		outputs := map[string]string{"stderr": p.stderr.fullText()}
-		if p.name != "nodkey run" { // its stdout is the command's
+		if p.name != "sealtap run" { // its stdout is the command's
 			outputs["stdout"] = p.stdout.text()
 		}
 		for which, text := range outputs {
@@ -763,10 +763,10 @@ func (e *env) searchClaimed(t *testing.T) {
 }
 
 // searchCanaries is the canary search of DESIGN.md section 17. It looks
-// at every log (the broker's journal, nodkey ssh-agent, the sshd of the
+// at every log (the broker's journal, sealtap ssh-agent, the sshd of the
 // targets), the audit log, every call to the fake Telegram server, and
-// every output of a client: nodkey run, nodkey ssh-grant, ssh, git,
-// nodkey keygen and nodkey audit verify.
+// every output of a client: sealtap run, sealtap ssh-grant, ssh, git,
+// sealtap keygen and sealtap audit verify.
 //
 // The first canary, the secret value, must be nowhere, in no form, not
 // even a part of it. Neither may the made-up bot token or the token of

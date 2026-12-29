@@ -1,5 +1,5 @@
-// Package doctor is the read-only check of a setup: nodkey doctor on a
-// client and nodkey doctor broker on the broker host (DESIGN.md section
+// Package doctor is the read-only check of a setup: sealtap doctor on a
+// client and sealtap doctor broker on the broker host (DESIGN.md section
 // 15). A check changes nothing, decrypts no credential and reads no secret
 // value. Each failed check says what is wrong, why it matters, the fix and
 // the docs section.
@@ -60,7 +60,7 @@ type Report struct {
 
 // Run runs checks in their order. A check whose Needs did not all pass is
 // skipped. A Problem without a fix or a docs section is a mistake in
-// nodkey; it still counts as a failure.
+// sealtap; it still counts as a failure.
 func Run(checks []Check) Report {
 	passed := map[string]bool{}
 	var r Report

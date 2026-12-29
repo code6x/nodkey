@@ -1,6 +1,6 @@
-# Updating nodkey
+# Updating sealtap
 
-This page lists each change in nodkey that can break a program or a
+This page lists each change in sealtap that can break a program or a
 script that uses it: a new default, other output on stdout or stderr, a
 new exit code, other signals, another process that runs the command, a
 new meaning of a config key, or a new time limit. Before you update,

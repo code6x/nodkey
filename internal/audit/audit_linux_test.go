@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // testHooks returns the hooks of Open for a test, with a fixed clock. The
@@ -666,7 +666,7 @@ func TestOpenRefusesTheWrongModeOrOwner(t *testing.T) {
 	writeLog(t, path, c.bytes(), 0o600)
 	h := testHooks()
 	h.euid = func() int { return os.Geteuid() + 1 }
-	if _, err := openLog(t, path, h); err == nil || !strings.Contains(err.Error(), "it must be owned by the user that runs nodkey") {
+	if _, err := openLog(t, path, h); err == nil || !strings.Contains(err.Error(), "it must be owned by the user that runs sealtap") {
 		t.Errorf("Open of a log of another user: %v; want it refused", err)
 	}
 	if !bytes.Equal(readLog(t, path), c.bytes()) {

@@ -18,10 +18,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/code6x/nodkey/internal/api"
-	"github.com/code6x/nodkey/internal/approval"
-	"github.com/code6x/nodkey/internal/audit"
-	"github.com/code6x/nodkey/internal/transport"
+	"sealtap.dev/sealtap/internal/api"
+	"sealtap.dev/sealtap/internal/approval"
+	"sealtap.dev/sealtap/internal/audit"
+	"sealtap.dev/sealtap/internal/transport"
 )
 
 // answer is the final answer to a request of a version test.
@@ -247,9 +247,9 @@ func TestVersionNoticeOncePerClient(t *testing.T) {
 	}
 	notices := e.waitNotices()
 	want := []string{
-		"The client laptop says that it runs nodkey 0.1.0, which is older than nodkey 0.2.0 on the broker. " +
-			"To update it, run as root there: nodkey update",
-		"The client ci sent no version of nodkey, so it may run an older nodkey. The broker runs nodkey 0.2.0. " +
+		"The client laptop says that it runs sealtap 0.1.0, which is older than sealtap 0.2.0 on the broker. " +
+			"To update it, run as root there: sealtap update",
+		"The client ci sent no version of sealtap, so it may run an older sealtap. The broker runs sealtap 0.2.0. " +
 			"To update ci, follow section 13 of docs/setup.md.",
 	}
 	slices.Sort(notices)
@@ -260,12 +260,12 @@ func TestVersionNoticeOncePerClient(t *testing.T) {
 	lines := e.versionLines()
 	if len(lines) != 2 ||
 		!slices.ContainsFunc(lines, func(l string) bool {
-			return strings.Contains(l, `msg="broker: a client says that it runs an older nodkey than the broker; `+
-				`update nodkey there" client=laptop client_version=0.1.0 broker_version=0.2.0`)
+			return strings.Contains(l, `msg="broker: a client says that it runs an older sealtap than the broker; `+
+				`update sealtap there" client=laptop client_version=0.1.0 broker_version=0.2.0`)
 		}) ||
 		!slices.ContainsFunc(lines, func(l string) bool {
-			return strings.Contains(l, `msg="broker: a client sent no version of nodkey, so it may run an older `+
-				`nodkey; update nodkey there" client=ci broker_version=0.2.0`)
+			return strings.Contains(l, `msg="broker: a client sent no version of sealtap, so it may run an older `+
+				`sealtap; update sealtap there" client=ci broker_version=0.2.0`)
 		}) {
 		t.Errorf("the log lines about versions:\n%s", strings.Join(lines, "\n"))
 	}
@@ -282,13 +282,13 @@ func TestVersionNoticeOncePerClient(t *testing.T) {
 func TestVersionNoticeNewerClient(t *testing.T) {
 	e := newEnv(t, envOptions{version: "0.2.0"})
 	mustAnswer(t, e.claim(e.httpClient("laptop"), "/v1/nope", api.KeysRequest{}, "0.10.0"), http.StatusNotFound)
-	want := []string{"The client laptop says that it runs nodkey 0.10.0, which is newer than nodkey 0.2.0 on the " +
-		"broker. To update the broker, run as root on the broker host: nodkey update"}
+	want := []string{"The client laptop says that it runs sealtap 0.10.0, which is newer than sealtap 0.2.0 on the " +
+		"broker. To update the broker, run as root on the broker host: sealtap update"}
 	if got := e.waitNotices(); !slices.Equal(got, want) {
 		t.Errorf("notices %q, want %q", got, want)
 	}
 	if lines := e.versionLines(); len(lines) != 1 || !strings.Contains(lines[0],
-		`a client says that it runs a newer nodkey than the broker; update nodkey on the broker host" `+
+		`a client says that it runs a newer sealtap than the broker; update sealtap on the broker host" `+
 			`client=laptop client_version=0.10.0 broker_version=0.2.0`) {
 		t.Errorf("the log lines about versions:\n%s", strings.Join(lines, "\n"))
 	}
@@ -491,7 +491,7 @@ func TestVersionNoticeRetry(t *testing.T) {
 	}
 	tries(3)
 	logs := e.logs.String()
-	if n := strings.Count(logs, "a client says that it runs an older nodkey"); n != 1 {
+	if n := strings.Count(logs, "a client says that it runs an older sealtap"); n != 1 {
 		t.Errorf("%d log lines about the version, want 1:\n%s", n, logs)
 	}
 	if n := strings.Count(logs, `the notice about the version of a client did not go out; a request of the client `+
@@ -514,7 +514,7 @@ func TestVersionNoticeHangs(t *testing.T) {
 	if d := time.Since(start); d > waitLimit/2 {
 		t.Errorf("the requests took %s while the notice hung", d)
 	}
-	waitLog(t, e.logs, "a client says that it runs an older nodkey")
+	waitLog(t, e.logs, "a client says that it runs an older sealtap")
 	closed := make(chan struct{})
 	go func() {
 		e.svc.Close()
@@ -653,8 +653,8 @@ func TestVersionNoticeForEveryClient(t *testing.T) {
 	got := e.waitNotices()
 	var want []string
 	for _, name := range clients {
-		want = append(want, "The client "+name+" says that it runs nodkey 0.1.0, which is older than nodkey 0.2.0 "+
-			"on the broker. To update it, run as root there: nodkey update")
+		want = append(want, "The client "+name+" says that it runs sealtap 0.1.0, which is older than sealtap 0.2.0 "+
+			"on the broker. To update it, run as root there: sealtap update")
 	}
 	slices.Sort(got)
 	slices.Sort(want)
@@ -679,7 +679,7 @@ func TestVersionNoticeNeedsRun(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	e.startRun(ctx)
 	mustAnswer(t, e.claim(laptop, api.PathKeys, api.KeysRequest{}, "0.1.0"), http.StatusOK)
-	waitLog(t, e.logs, "a client says that it runs an older nodkey")
+	waitLog(t, e.logs, "a client says that it runs an older sealtap")
 	cancel()
 	select {
 	case <-e.runErr:

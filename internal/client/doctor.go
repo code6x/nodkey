@@ -3,12 +3,12 @@ package client
 import (
 	"context"
 
-	"github.com/code6x/nodkey/internal/api"
+	"sealtap.dev/sealtap/internal/api"
 )
 
 // Probe asks the broker for the keys that this client may use: the call
-// of nodkey ssh-agent, which needs no tap on the phone. It is the broker
-// check of nodkey doctor (DESIGN.md section 15). own is this client's
+// of sealtap ssh-agent, which needs no tap on the phone. It is the broker
+// check of sealtap doctor (DESIGN.md section 15). own is this client's
 // version. It returns the number of keys, and the warnings about the
 // versions of the client and the broker (warnVersions); they hold only
 // fixed text and release versions. The error is an *Error or the cause

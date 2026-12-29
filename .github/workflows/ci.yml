@@ -88,7 +88,7 @@ jobs:
           (cd contrib/pullgate && "$dir/shellcheck-${SHELLCHECK_VERSION}/shellcheck" --shell=sh -x -- *.sh)
           "$dir/shellcheck-${SHELLCHECK_VERSION}/shellcheck" --shell=sh contrib/pullgate/test/ci.sh contrib/pullgate/test/inside.sh contrib/pullgate/test/takeover.sh contrib/pullgate/test/newhost.sh contrib/pullgate/test/fake-gh.sh contrib/pullgate/test/fake-gh-setup.sh
           "$dir/shellcheck-${SHELLCHECK_VERSION}/shellcheck" --shell=sh contrib/ansible/build.sh contrib/ansible/test/ci.sh contrib/ansible/test/sign-setup.sh contrib/ansible/test/test-cert.sh contrib/ansible/test/local-github.sh
-          "$dir/shellcheck-${SHELLCHECK_VERSION}/shellcheck" --shell=sh contrib/seal/nodkey-seal test/e2e/testdata/setup/test.sh test/e2e/testdata/sshd/entrypoint.sh
+          "$dir/shellcheck-${SHELLCHECK_VERSION}/shellcheck" --shell=sh contrib/seal/sealtap-seal test/e2e/testdata/setup/test.sh test/e2e/testdata/sshd/entrypoint.sh
           # The release build and the checks of the Release check workflow.
           "$dir/shellcheck-${SHELLCHECK_VERSION}/shellcheck" --shell=sh scripts/build-release.sh scripts/verify-release.sh scripts/release-check/*.sh
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -124,7 +124,7 @@ jobs:
           git --version
       - run: go vet -tags e2e ./test/e2e/...
       - name: End-to-end test
-        # See DESIGN.md section 17. The test builds nodkey and the image
+        # See DESIGN.md section 17. The test builds sealtap and the image
         # of test/e2e/testdata/sshd, and removes every container, network
         # and image that it makes. It fails if one is left.
         run: go test -race -tags e2e ./test/e2e/...
@@ -192,7 +192,7 @@ jobs:
         # The one build of the release files, as a test version.
         run: sh scripts/build-release.sh 1.2.3 "${RUNNER_TEMP}/dist"
       - name: Check the recipe
-        run: sh scripts/release-check/recipe.sh "${RUNNER_TEMP}/dist/nodkey_1.2.3_pullgate.tar.gz" 1.2.3
+        run: sh scripts/release-check/recipe.sh "${RUNNER_TEMP}/dist/sealtap_1.2.3_pullgate.tar.gz" 1.2.3
       - name: pullgate bootstrap --recipe in a Debian container with systemd
         # contrib/pullgate/test/ci.sh: a broker host made with the Ansible
         # recipe, then pullgate bootstrap --recipe of a pinned pullgate
@@ -205,7 +205,7 @@ jobs:
     name: pullgate recipe takeover (${{ matrix.old }})
     # These legs do the real check of the build attestation, so they need a
     # published release of the new version (TAKEOVER_NEW). To turn them
-    # off, write false here. Then no leg shows that an Apply updates nodkey
+    # off, write false here. Then no leg shows that an Apply updates sealtap
     # by itself, with the real check, and none takes over a host with 0.8.0,
     # the oldest supported version: open an issue to turn them on again.
     # With pullgate-new-host off too, no leg shows that the install.sh of
@@ -217,12 +217,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The oldest nodkey that the host instance takes over (NKH_OLDEST
+        # The oldest sealtap that the host instance takes over (NKH_OLDEST
         # in contrib/pullgate/host-lib.sh), and a nearer release.
         old: ["0.8.0", "0.12.0"]
     env:
       # A published release, newer than each old one: the first Apply gets
-      # it from GitHub with "nodkey update" of the old nodkey. The scripts
+      # it from GitHub with "sealtap update" of the old sealtap. The scripts
       # and the Ansible recipe are those of a test build with its version.
       # Update it by hand after a release.
       TAKEOVER_NEW: 0.13.0
@@ -237,8 +237,8 @@ jobs:
           go-version-file: go.mod
       - name: Build a test release with the version of a published release
         run: sh scripts/build-release.sh "$TAKEOVER_NEW" "${RUNNER_TEMP}/dist"
-      - name: The takeover of a host with an older nodkey, in a Debian container with systemd
-        # contrib/pullgate/test/ci.sh with OLD (takeover.sh): nodkey OLD set
+      - name: The takeover of a host with an older sealtap, in a Debian container with systemd
+        # contrib/pullgate/test/ci.sh with OLD (takeover.sh): sealtap OLD set
         # up by hand, pullgate bootstrap --recipe of the host instance, the
         # first commit asked with the ⚠ line and applied, then a binary
         # replaced with no restart, and a commit with no change.
@@ -251,7 +251,7 @@ jobs:
     # As pullgate-takeover: the real check of the build attestation, which
     # needs a published release (NEW_HOST_VERSION). To turn it off, write
     # false here. Then no leg shows that the setup of a new host installs
-    # nodkey by itself: open an issue to turn it on again. See
+    # sealtap by itself: open an issue to turn it on again. See
     # pullgate-takeover for what is lost with both off.
     if: true
     runs-on: ubuntu-latest
@@ -271,16 +271,16 @@ jobs:
           go-version-file: go.mod
       - name: Build a test release with the version of a published release
         run: sh scripts/build-release.sh "$NEW_HOST_VERSION" "${RUNNER_TEMP}/dist"
-      - name: A host with no nodkey, in a Debian container with systemd
+      - name: A host with no sealtap, in a Debian container with systemd
         # contrib/pullgate/test/ci.sh with new-host (newhost.sh): pullgate
-        # bootstrap --recipe of the host instance installs nodkey; no
+        # bootstrap --recipe of the host instance installs sealtap; no
         # question before the broker runs; then the first commit is
         # applied, and the broker config instance is added.
         run: sh contrib/pullgate/test/ci.sh "${RUNNER_TEMP}/dist" "$NEW_HOST_VERSION" new-host
 
   pullgate-this-commit:
     name: pullgate recipe of this commit, FAKE attestation (${{ matrix.leg }})
-    # The takeover and the new host again, with nodkey from this commit: CI
+    # The takeover and the new host again, with sealtap from this commit: CI
     # tests this commit, and does not depend on which releases are
     # published. Nobody signed this build, so the check of its attestation
     # that passes here is a FAKE one: the real gh refuses the build first,
@@ -356,13 +356,13 @@ jobs:
           fi
           dir="${RUNNER_TEMP}/release"
           gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir "$dir" \
-            --pattern 'nodkey_*_linux_*.tar.gz'
+            --pattern 'sealtap_*_linux_*.tar.gz'
           status=0
           for tarball in "$dir"/*.tar.gz; do
             out="${tarball%.tar.gz}"
             mkdir -p "$out"
-            tar -xzf "$tarball" -C "$out" nodkey
+            tar -xzf "$tarball" -C "$out" sealtap
             echo "== ${tag}: $(basename "$tarball")"
-            go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 -mode=binary "$out/nodkey" || status=1
+            go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 -mode=binary "$out/sealtap" || status=1
           done
           exit "$status"

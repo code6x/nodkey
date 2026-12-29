@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/code6x/nodkey/internal/approval"
-	"github.com/code6x/nodkey/internal/audit"
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/approval"
+	"sealtap.dev/sealtap/internal/audit"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // TestAskEndedContext checks that Ask sends nothing when its context has
@@ -231,7 +231,7 @@ func TestAlert(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := e.f.callsOf("sendMessage")[0]
-	want := "⚠️ nodkey: the audit log had a torn line &lt;b&gt;&amp;&lt;/b&gt;\nsee the journal"
+	want := "⚠️ sealtap: the audit log had a torn line &lt;b&gt;&amp;&lt;/b&gt;\nsee the journal"
 	if c.num("chat_id") != approverID || c.has("disable_notification") || c.str("text") != want {
 		t.Errorf("alert %s", c.Raw)
 	}
@@ -317,7 +317,7 @@ func TestNewChecksConfig(t *testing.T) {
 		"no user":   {noUser, read},
 		"no notice": {noNotice, read},
 		"read error": {cfg, func(string) ([]byte, error) {
-			return nil, errors.New("/run/credentials/nodkey.service/telegram-token: others have access")
+			return nil, errors.New("/run/credentials/sealtap.service/telegram-token: others have access")
 		}},
 	} {
 		if _, err := newApprover(c.cfg, Options{}, c.read, "http://127.0.0.1:1"); err == nil {

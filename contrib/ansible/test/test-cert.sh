@@ -17,7 +17,7 @@ set -eu
 dir=$1
 name=$2
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 \
-	-subj /CN=nodkey-test-ca -keyout "$dir/ca.key" -out "$dir/ca.pem" 2>/dev/null
+	-subj /CN=sealtap-test-ca -keyout "$dir/ca.key" -out "$dir/ca.pem" 2>/dev/null
 openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=$name" \
 	-keyout "$dir/server.key" -out "$dir/server.csr" 2>/dev/null
 printf 'subjectAltName=DNS:%s\n' "$name" >"$dir/ext"

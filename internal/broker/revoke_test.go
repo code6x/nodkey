@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/code6x/nodkey/internal/api"
-	"github.com/code6x/nodkey/internal/approval"
-	"github.com/code6x/nodkey/internal/audit"
+	"sealtap.dev/sealtap/internal/api"
+	"sealtap.dev/sealtap/internal/approval"
+	"sealtap.dev/sealtap/internal/audit"
 )
 
 // TestPreapproveRevoke: a Revoke tap ends the grant and writes one
@@ -68,7 +68,7 @@ func TestRevokeAllBeforeRun(t *testing.T) {
 	e := newEnv(t, envOptions{config: preapproveOn, noRun: true})
 	before := len(e.audit.all())
 	n, err := e.svc.RevokeAll("a test")
-	if err == nil || n != 0 || !strings.Contains(err.Error(), "nodkey revoke --all again") {
+	if err == nil || n != 0 || !strings.Contains(err.Error(), "sealtap revoke --all again") {
 		t.Fatalf("RevokeAll = %d, %v; want 0 and an error with the fix", n, err)
 	}
 	if got := len(e.audit.all()); got != before {
@@ -91,7 +91,7 @@ func TestRevokeAllNotRecorded(t *testing.T) {
 			return fmt.Errorf("%w (made-up: no space left on the disk)", audit.ErrBroken)
 		})
 		n, err := e.svc.RevokeAll("a test")
-		if n != 1 || !errors.Is(err, approval.ErrNotRecorded) || !strings.Contains(err.Error(), "run nodkey revoke --all again") {
+		if n != 1 || !errors.Is(err, approval.ErrNotRecorded) || !strings.Contains(err.Error(), "run sealtap revoke --all again") {
 			t.Errorf("RevokeAll = %d, %v; want 1, ErrNotRecorded and the fix", n, err)
 		}
 		waitLog(t, e.alerts, "But the audit log could not record it")

@@ -1,4 +1,4 @@
-// Package version reads and compares versions of nodkey (DESIGN.md
+// Package version reads and compares versions of sealtap (DESIGN.md
 // section 10). The client and the broker send each other their version
 // in a header (api.VersionHeader). A value from the other side counts
 // only if it has the form of a version (Valid); any other value counts as
@@ -90,7 +90,7 @@ const (
 	// or one of them is a build from the source.
 	NoDiff Diff = iota
 	// NotSent: this side runs a release, and the other side sent no
-	// version, or a value that is not Valid. It may run an older nodkey
+	// version, or a value that is not Valid. It may run an older sealtap
 	// that does not send its version.
 	NotSent
 	// OtherOlder: the other side runs an older release than this side.

@@ -1,6 +1,6 @@
-// Package client is the client side of nodkey (DESIGN.md sections 5, 6
+// Package client is the client side of sealtap (DESIGN.md sections 5, 6
 // and 10): the requests of a client to the broker, and the commands
-// nodkey run and nodkey ssh-agent.
+// sealtap run and sealtap ssh-agent.
 //
 // A client reads its config with config.LoadClient and its TLS key with
 // transport.LoadKeyFile, and talks to the broker over the pinned mutual
@@ -35,9 +35,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/code6x/nodkey/internal/api"
-	"github.com/code6x/nodkey/internal/config"
-	"github.com/code6x/nodkey/internal/transport"
+	"sealtap.dev/sealtap/internal/api"
+	"sealtap.dev/sealtap/internal/config"
+	"sealtap.dev/sealtap/internal/transport"
 )
 
 // RequestTimeout is the deadline of a request to the broker. The broker
@@ -57,10 +57,10 @@ const maxInformational = 4
 
 // ConfigFile is the client config, in the home directory (DESIGN.md
 // section 14).
-const ConfigFile = ".config/nodkey/client.toml"
+const ConfigFile = ".config/sealtap/client.toml"
 
 // ConfigPath returns the path of the client config:
-// ~/.config/nodkey/client.toml.
+// ~/.config/sealtap/client.toml.
 func ConfigPath() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil || !filepath.IsAbs(home) {
@@ -73,20 +73,20 @@ func ConfigPath() (string, error) {
 // ConfigVar is the environment variable that chooses the client config,
 // as --config does (DESIGN.md section 14). Only the client commands read
 // it; the broker commands never do.
-const ConfigVar = "NODKEY_CONFIG"
+const ConfigVar = "SEALTAP_CONFIG"
 
 // ConfigSource says what chose the client config.
 type ConfigSource int
 
 // The sources of a client config, from the strongest: --config wins over
-// NODKEY_CONFIG, and NODKEY_CONFIG wins over the default file.
+// SEALTAP_CONFIG, and SEALTAP_CONFIG wins over the default file.
 const (
-	FromDefault ConfigSource = iota // ~/.config/nodkey/client.toml
+	FromDefault ConfigSource = iota // ~/.config/sealtap/client.toml
 	FromFlag                        // --config FILE
-	FromVar                         // NODKEY_CONFIG
+	FromVar                         // SEALTAP_CONFIG
 )
 
-// String names the source as nodkey doctor shows it.
+// String names the source as sealtap doctor shows it.
 func (s ConfigSource) String() string {
 	switch s {
 	case FromFlag:
@@ -106,7 +106,7 @@ type ConfigChoice struct {
 }
 
 // ChooseConfig returns the client config: the file of --config (flag,
-// "" when it is not given), else the file of NODKEY_CONFIG (getenv; an
+// "" when it is not given), else the file of SEALTAP_CONFIG (getenv; an
 // empty value counts as not set), else defaultPath, normally ConfigPath.
 // A file from the flag or the variable must be an absolute path: a
 // relative path depends on the working directory, which the agent
@@ -126,7 +126,7 @@ func ChooseConfig(flag string, getenv func(string) string, defaultPath func() (s
 	}
 	if !filepath.IsAbs(c.Path) {
 		return ConfigChoice{}, fmt.Errorf("the client config must be an absolute path, not %.256q (from %s); "+
-			"give the full path, such as /home/me/.config/nodkey/team.toml (docs/setup.md, \"One machine, two brokers\")",
+			"give the full path, such as /home/me/.config/sealtap/team.toml (docs/setup.md, \"One machine, two brokers\")",
 			c.Path, c.Source)
 	}
 	return c, nil
@@ -224,7 +224,7 @@ func (e *Error) Error() string { return e.text }
 
 // Denied reports whether the broker denied the request: 403 (by the
 // person, a check or a rule, or because nobody answered in time), 429
-// (by a limit) or 423 (an approver paused the broker). nodkey run exits
+// (by a limit) or 423 (an approver paused the broker). sealtap run exits
 // with 77 then, and with 69 for every other Error (DESIGN.md section 15).
 func (e *Error) Denied() bool {
 	return e.Status == http.StatusForbidden || e.Status == http.StatusTooManyRequests ||
@@ -262,7 +262,7 @@ func statusError(status int) *Error {
 		text += " " + s
 	}
 	if status == http.StatusServiceUnavailable {
-		text += "; the broker could not finish the request; its journal says why (journalctl -u nodkey)"
+		text += "; the broker could not finish the request; its journal says why (journalctl -u sealtap)"
 	}
 	return &Error{Status: status, text: text}
 }
@@ -471,7 +471,7 @@ func connectError(err error) string {
 	case errors.Is(err, transport.ErrBrokerKey):
 		// transport's own text, with the pin of the key that the other
 		// side has and the pin in broker_pin.
-		return strings.TrimPrefix(err.Error(), "nodkey: ")
+		return strings.TrimPrefix(err.Error(), "sealtap: ")
 	case errors.As(err, &rh):
 		return "the other side does not speak TLS"
 	case errors.As(err, &op) && op.Op == "dial" && op.Err != nil:

@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/code6x/nodkey/internal/transport"
+	"sealtap.dev/sealtap/internal/transport"
 )
 
 func TestRaw102(t *testing.T) {

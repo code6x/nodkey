@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // TestBWFetchTOTP: FetchTOTP runs the fake bw with "bw sync --force" and

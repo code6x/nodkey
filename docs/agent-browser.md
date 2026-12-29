@@ -1,7 +1,7 @@
 # Website logins with agent-browser
 
 An agent logs in to a website with
-[agent-browser](https://github.com/vercel-labs/agent-browser). nodkey is
+[agent-browser](https://github.com/vercel-labs/agent-browser). sealtap is
 its credential plugin: after your tap on the phone, the plugin gives
 agent-browser one login from the shared Bitwarden collection.
 agent-browser fills the form. The password is not in the agent's
@@ -20,7 +20,7 @@ session after the login; and a TOTP code, which it fills itself
 - The broker hands out website logins: [setup.md, "Website logins: a
   shared collection"](setup.md#website-logins-a-shared-collection). The
   rule of the items needs `preapprove = true`.
-- nodkey is installed on the agent machine, and `nodkey doctor` shows no
+- sealtap is installed on the agent machine, and `sealtap doctor` shows no
   problem.
 - agent-browser 0.38.1 is installed on the agent machine.
 
@@ -33,8 +33,8 @@ If the file has other settings, add only the `plugins` entry.
 {
   "plugins": [
     {
-      "name": "nodkey",
-      "command": "/usr/local/bin/nodkey",
+      "name": "sealtap",
+      "command": "/usr/local/bin/sealtap",
       "args": ["agent-browser-plugin"],
       "capabilities": ["credential.read", "command.run"]
     }
@@ -42,17 +42,17 @@ If the file has other settings, add only the `plugins` entry.
 }
 ```
 
-Give the full path of `nodkey` (`command -v nodkey` shows it). Put
+Give the full path of `sealtap` (`command -v sealtap` shows it). Put
 `agent-browser-plugin` into `args`: agent-browser does not split
 `command` at spaces. Check it:
 
 ```sh
-agent-browser plugin show nodkey
+agent-browser plugin show sealtap
 ```
 
 ### A second broker
 
-The plugin uses the client config `~/.config/nodkey/client.toml`. For a
+The plugin uses the client config `~/.config/sealtap/client.toml`. For a
 second broker, for example one that a team shares, add a second entry
 with its own name and `--config` with the absolute path of the other
 client config:
@@ -61,33 +61,33 @@ client config:
 {
   "plugins": [
     {
-      "name": "nodkey",
-      "command": "/usr/local/bin/nodkey",
+      "name": "sealtap",
+      "command": "/usr/local/bin/sealtap",
       "args": ["agent-browser-plugin"],
       "capabilities": ["credential.read", "command.run"]
     },
     {
-      "name": "nodkey-team",
-      "command": "/usr/local/bin/nodkey",
-      "args": ["agent-browser-plugin", "--config", "/home/agent/.config/nodkey/team.toml"],
+      "name": "sealtap-team",
+      "command": "/usr/local/bin/sealtap",
+      "args": ["agent-browser-plugin", "--config", "/home/agent/.config/sealtap/team.toml"],
       "capabilities": ["credential.read", "command.run"]
     }
   ]
 }
 ```
 
-The plugin does not read the variable `NODKEY_CONFIG`: agent-browser may
+The plugin does not read the variable `SEALTAP_CONFIG`: agent-browser may
 run it with the environment of its daemon, not of your shell. Only
 `--config` in `args` chooses its config.
 
-A login with the second entry uses `--credential-provider nodkey-team`
-and `agent-browser plugin run nodkey-team ...`. `nodkey preapprove`
+A login with the second entry uses `--credential-provider sealtap-team`
+and `agent-browser plugin run sealtap-team ...`. `sealtap preapprove`
 must use the same config as the plugin entry, with `--config` or
-`NODKEY_CONFIG`. A tap on one broker allows nothing on the other:
+`SEALTAP_CONFIG`. A tap on one broker allows nothing on the other:
 
 ```sh
-nodkey preapprove --config /home/agent/.config/nodkey/team.toml --login 11111111-1111-1111-1111-111111111111 --url https://example.com/sign-in
-agent-browser auth login example --credential-provider nodkey-team --item 11111111-1111-1111-1111-111111111111 --url https://example.com/sign-in
+sealtap preapprove --config /home/agent/.config/sealtap/team.toml --login 11111111-1111-1111-1111-111111111111 --url https://example.com/sign-in
+agent-browser auth login example --credential-provider sealtap-team --item 11111111-1111-1111-1111-111111111111 --url https://example.com/sign-in
 ```
 
 See also docs/setup.md, "One machine, two brokers".
@@ -100,23 +100,23 @@ Each login takes three steps. Use the page of the login form for
 1. Find the item ID. The list needs no tap.
 
    ```sh
-   agent-browser plugin run nodkey nodkey.list --payload '{"url":"https://example.com/sign-in"}'
+   agent-browser plugin run sealtap sealtap.list --payload '{"url":"https://example.com/sign-in"}'
    ```
 
    It prints the ID, the name and the username of each login for the
    page, and never a password.
 
 2. Ask for the tap. This waits until you tap Approve on the phone, as
-   long as any other nodkey request:
+   long as any other sealtap request:
 
    ```sh
-   nodkey preapprove --login 11111111-1111-1111-1111-111111111111 --url https://example.com/sign-in
+   sealtap preapprove --login 11111111-1111-1111-1111-111111111111 --url https://example.com/sign-in
    ```
 
 3. Within 60 seconds after the tap, log in:
 
    ```sh
-   agent-browser auth login example --credential-provider nodkey --item 11111111-1111-1111-1111-111111111111 --url https://example.com/sign-in
+   agent-browser auth login example --credential-provider sealtap --item 11111111-1111-1111-1111-111111111111 --url https://example.com/sign-in
    ```
 
    It prints `Logged in as 'example'`. The tap allows this one login;
@@ -136,7 +136,7 @@ When the site asks for a code after the password, get it within 2
 minutes after the login:
 
 ```sh
-agent-browser plugin run nodkey nodkey.totp --payload '{"itemRef":"11111111-1111-1111-1111-111111111111","url":"https://example.com/sign-in"}'
+agent-browser plugin run sealtap sealtap.totp --payload '{"itemRef":"11111111-1111-1111-1111-111111111111","url":"https://example.com/sign-in"}'
 ```
 
 It prints the code, and the agent fills it. The broker makes the code;
@@ -146,23 +146,23 @@ the seed never leaves it. You get one code for each login.
 
 | what you see | why | what to do |
 |---|---|---|
-| `Plugin 'nodkey' returned success=false` after `auth login` | agent-browser does not show the reason. Most often: no tap first, or more than 60 seconds since the tap | Run `nodkey preapprove --login` again, then `auth login` at once. The broker's audit log has the cause; `no_tap` means no tap |
-| `Failed to start plugin 'nodkey'` | the `command` is not a path to `nodkey`, or the subcommand is in `command` | Fix step 1 |
-| `nodkey: the item is not an item ID` | `--item` is a name | Use the ID from `nodkey.list` |
-| `nodkey: the request has no page URL` | no `--url` | Give `--url` with the page of the login |
-| `nodkey: the page URL: ... not https` | the page is `http` | nodkey hands out logins only for `https` pages |
-| `nodkey: totp: denied` | no login in the last 2 minutes, or the code was already given | Log in again, then ask for the code |
-| `nodkey: login: no answer from the broker in time` | the broker did not answer in 12 seconds. Most often a slow store on a small broker host; see "A slow store" below | Check the broker's journal |
+| `Plugin 'sealtap' returned success=false` after `auth login` | agent-browser does not show the reason. Most often: no tap first, or more than 60 seconds since the tap | Run `sealtap preapprove --login` again, then `auth login` at once. The broker's audit log has the cause; `no_tap` means no tap |
+| `Failed to start plugin 'sealtap'` | the `command` is not a path to `sealtap`, or the subcommand is in `command` | Fix step 1 |
+| `sealtap: the item is not an item ID` | `--item` is a name | Use the ID from `sealtap.list` |
+| `sealtap: the request has no page URL` | no `--url` | Give `--url` with the page of the login |
+| `sealtap: the page URL: ... not https` | the page is `http` | sealtap hands out logins only for `https` pages |
+| `sealtap: totp: denied` | no login in the last 2 minutes, or the code was already given | Log in again, then ask for the code |
+| `sealtap: login: no answer from the broker in time` | the broker did not answer in 12 seconds. Most often a slow store on a small broker host; see "A slow store" below | Check the broker's journal |
 
 ### A slow store
 
 On a small broker host (for example 1 CPU and 1 GB of memory), one run
 of `bw` can take 5 seconds or more. agent-browser waits only 15 seconds
 for the login, and the plugin 12 seconds. So the broker does the slow
-work at the tap of `nodkey preapprove --login`: it runs `bw` there, and
+work at the tap of `sealtap preapprove --login`: it runs `bw` there, and
 keeps the login in memory for the one login that follows, for at most
 60 seconds. The login itself runs no `bw`, and answers in well under a
-second. `nodkey preapprove --login` and `nodkey.list` can still take
+second. `sealtap preapprove --login` and `sealtap.list` can still take
 10 to 20 seconds on such a host; they have no short limit.
 
 The broker's journal shows a slow store. Each run of `bw` of 2 seconds
@@ -173,7 +173,7 @@ level=INFO msg="broker: a store step was slow; ..." client=laptop store=vault st
 ```
 
 If `auth login` still fails with "no answer from the broker in time":
-run `nodkey preapprove --login` again, then `auth login` at once, in
+run `sealtap preapprove --login` again, then `auth login` at once, in
 the same 60 seconds. A login without a pre-approval, by a `window`
 grant, still runs `bw` three times (about 18 seconds on such a host),
 and can be too slow.

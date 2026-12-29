@@ -13,18 +13,18 @@ import (
 	"strings"
 	"time"
 
-	"github.com/code6x/nodkey/internal/api"
-	"github.com/code6x/nodkey/internal/config"
-	"github.com/code6x/nodkey/internal/sshauth"
-	"github.com/code6x/nodkey/internal/transport"
+	"sealtap.dev/sealtap/internal/api"
+	"sealtap.dev/sealtap/internal/config"
+	"sealtap.dev/sealtap/internal/sshauth"
+	"sealtap.dev/sealtap/internal/transport"
 )
 
-// grantUsage is the help of nodkey ssh-grant.
-const grantUsage = `Usage: nodkey ssh-grant --key NAME --user USER --host NAME... --for DURATION [--reason TEXT] [--config FILE]
+// grantUsage is the help of sealtap ssh-grant.
+const grantUsage = `Usage: sealtap ssh-grant --key NAME --user USER --host NAME... --for DURATION [--reason TEXT] [--config FILE]
 
 Ask the broker once for SSH logins as USER with the key NAME to a list of
 hosts, for DURATION, and wait until a person approves the request on the
-phone. Until the grants end, ssh, git and Ansible through nodkey ssh-agent
+phone. Until the grants end, ssh, git and Ansible through sealtap ssh-agent
 log in to these hosts as USER without another tap. Other hosts, users and
 keys still ask.
 
@@ -37,12 +37,12 @@ keys still ask.
                   or 1h; it must be at most the window of the key, or the
                   broker refuses it with no prompt
   --reason TEXT   why the logins are needed. Without it, the reason is the
-                  environment variable NODKEY_REASON.
+                  environment variable SEALTAP_REASON.
   --config FILE   the client config, an absolute path. Without it, the
                   config is the file in the environment variable
-                  NODKEY_CONFIG, or else ~/.config/nodkey/client.toml.
+                  SEALTAP_CONFIG, or else ~/.config/sealtap/client.toml.
 
-nodkey ssh-grant exits
+sealtap ssh-grant exits
 with 0 when the person approved, or with 64 (wrong usage), 69 (the broker
 cannot be reached) or 77 (denied: by the person, by a timeout, or by a
 rule of the broker before any prompt). SIGINT or SIGTERM while it waits
@@ -62,23 +62,23 @@ const grantNameRule = `1 to 64 letters, digits, ".", "_" or "-", starting with a
 // shows is never later than the end that it stands for.
 const grantClock = "15:04"
 
-// SSHGrant runs nodkey ssh-grant with args, the arguments after
+// SSHGrant runs sealtap ssh-grant with args, the arguments after
 // "ssh-grant", and writes its own messages to stderr (DESIGN.md sections
-// 13 and 15). version is the version of nodkey, as for Run. It returns
+// 13 and 15). version is the version of sealtap, as for Run. It returns
 // the exit code. Its last line on stderr is always
-// "nodkey: <result> (exit <code>)". After an approval, the result names the
+// "sealtap: <result> (exit <code>)". After an approval, the result names the
 // remote user, the number of hosts, and when the grants end.
 //
-// As nodkey run, it catches SIGINT and SIGTERM while it waits. When one
+// As sealtap run, it catches SIGINT and SIGTERM while it waits. When one
 // comes, it cancels the request: the connection closes, so the broker
-// cancels the request too. Then it prints its last line and ends nodkey
+// cancels the request too. Then it prints its last line and ends sealtap
 // with the same signal, so that a shell sees it.
 func SSHGrant(args []string, stderr io.Writer, version string) int {
 	g := granter{load: Load, configPath: ConfigPath, environ: os.Environ, now: time.Now, version: version}
 	return g.main(args, stderr)
 }
 
-// granter runs nodkey ssh-grant. Tests replace its parts.
+// granter runs sealtap ssh-grant. Tests replace its parts.
 type granter struct {
 	// load reads the client config and the TLS key: Load.
 	load func(path string) (*Broker, error)
@@ -89,7 +89,7 @@ type granter struct {
 	// now returns the time of this machine's clock, for the end of the
 	// grants in the last line: time.Now.
 	now func() time.Time
-	// version is the version of nodkey (warnVersions); "" sends none.
+	// version is the version of sealtap (warnVersions); "" sends none.
 	version string
 }
 
@@ -110,7 +110,7 @@ func (g granter) main(args []string, stderr io.Writer) int {
 	return code
 }
 
-// run runs nodkey ssh-grant, and returns the exit code. When ctx ends while
+// run runs sealtap ssh-grant, and returns the exit code. When ctx ends while
 // the request waits, run cancels the request, and returns the code of
 // cancelled.
 func (g granter) run(ctx context.Context, args []string, w io.Writer) int {
@@ -147,7 +147,7 @@ func (g granter) run(ctx context.Context, args []string, w io.Writer) int {
 	// when the two clocks agree. The broker's clocks decide.
 	sent := g.now()
 	ans, err := Post[api.GrantAnswer](ctx, b, api.PathSSHGrant, body, func(code string) {
-		_, _ = fmt.Fprintf(stderr, "nodkey: waiting for approval (request %s)\n", code)
+		_, _ = fmt.Fprintf(stderr, "sealtap: waiting for approval (request %s)\n", code)
 	})
 	if err == nil && ctx.Err() != nil {
 		// A signal came while the request waited, and Post still returned
@@ -175,7 +175,7 @@ func (g granter) run(ctx context.Context, args []string, w io.Writer) int {
 	// minutes. A signal that comes now does not change the result: the
 	// grants are made.
 	until := sent.Add(time.Duration(ans.Minutes) * time.Minute)
-	_, _ = fmt.Fprintf(stderr, "nodkey: SSH logins as %s to %s allowed until %s (exit %d)\n",
+	_, _ = fmt.Fprintf(stderr, "sealtap: SSH logins as %s to %s allowed until %s (exit %d)\n",
 		o.user, grantHostCount(len(o.hosts)), until.Format(grantClock), exitOK)
 	return exitOK
 }
@@ -213,7 +213,7 @@ func grantHostCount(n int) string {
 	return strconv.Itoa(n) + " hosts"
 }
 
-// grantOptions are the arguments of nodkey ssh-grant.
+// grantOptions are the arguments of sealtap ssh-grant.
 type grantOptions struct {
 	key       string
 	user      string
@@ -224,7 +224,7 @@ type grantOptions struct {
 	config    string // --config: the client config; "" when it is not given
 }
 
-// parseGrantArgs reads the arguments of nodkey ssh-grant. They are only
+// parseGrantArgs reads the arguments of sealtap ssh-grant. They are only
 // options: --key NAME, --user USER, --host NAME, which may repeat, --for
 // DURATION and --reason TEXT, each also with one dash and with "=" before
 // the value, as the flag package reads them.
@@ -347,7 +347,7 @@ func parseGrantDuration(value string) (time.Duration, error) {
 // newGrantRequest makes the request for SSH grants (DESIGN.md sections 10
 // and 13): the key, the remote user, the hosts, --for in seconds, and the
 // claimed reason. A reason over api.MaxText bytes becomes "[hidden: too
-// long]", as for nodkey run.
+// long]", as for sealtap run.
 func newGrantRequest(o *grantOptions, reason string) api.GrantRequest {
 	return api.GrantRequest{
 		Key:     o.key,

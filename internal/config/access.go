@@ -233,14 +233,14 @@ func (b *Broker) Table() []TableRow {
 // Warnings returns the warnings of the config, one line each: each
 // section in the old form, which is deprecated (DESIGN.md section 8,
 // "Access blocks"), and each [access.*] block that no section lists. The
-// broker logs them at start and at reload; nodkey doctor shows them.
+// broker logs them at start and at reload; sealtap doctor shows them.
 func (b *Broker) Warnings() []string {
 	var w []string
 	used := b.usedAccess()
 	old := func(section string, blocks []Access) {
 		if len(blocks) == 0 {
 			w = append(w, section+": clients and the rule keys on the section are deprecated; "+
-				`move them to an [access.*] block, and list it with access = [...]; "nodkey broker config-migrate" `+
+				`move them to an [access.*] block, and list it with access = [...]; "sealtap broker config-migrate" `+
 				`prints the config with blocks (docs/setup.md, "Move to access blocks")`)
 		}
 	}

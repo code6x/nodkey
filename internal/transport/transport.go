@@ -3,7 +3,7 @@
 // with JSON on top of it.
 //
 // There is no certificate authority. Each side has its own Ed25519 key,
-// made by nodkey keygen (GenerateKeyFile). Each side pins the other side's
+// made by sealtap keygen (GenerateKeyFile). Each side pins the other side's
 // key: the SHA-256 of its SubjectPublicKeyInfo (PinOf). The certificate only
 // carries the key. Its names and dates are not checked.
 //
@@ -34,23 +34,23 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // ErrUnknownClient is the broker's error for a client whose key no
 // [client.*] section pins.
-var ErrUnknownClient = errors.New("nodkey: the client's TLS key is not pinned in the broker config")
+var ErrUnknownClient = errors.New("sealtap: the client's TLS key is not pinned in the broker config")
 
 // ErrBrokerKey is the client's error for a broker whose key is not the
 // key in broker_pin.
-var ErrBrokerKey = errors.New("nodkey: the broker's TLS key is not the pinned key")
+var ErrBrokerKey = errors.New("sealtap: the broker's TLS key is not the pinned key")
 
 // Errors of peerPin. They say what was wrong with the connection, never
 // anything from a certificate.
 var (
-	errVersion   = errors.New("nodkey: the connection is not TLS 1.3")
-	errResumed   = errors.New("nodkey: a resumed TLS session is not allowed; each connection needs a full handshake")
-	errCertCount = errors.New("nodkey: the other side must send exactly one certificate")
+	errVersion   = errors.New("sealtap: the connection is not TLS 1.3")
+	errResumed   = errors.New("sealtap: a resumed TLS session is not allowed; each connection needs a full handshake")
+	errCertCount = errors.New("sealtap: the other side must send exactly one certificate")
 )
 
 // PinOf returns the pin of the key in cert: the SHA-256 of its DER
@@ -113,20 +113,20 @@ func verifyBroker(cs tls.ConnectionState, want config.Pin) error {
 // certificate, and the private key of that certificate.
 func certificatePin(key tls.Certificate) (config.Pin, error) {
 	if len(key.Certificate) != 1 {
-		return config.Pin{}, errors.New("must hold exactly one certificate; make the key file with nodkey keygen")
+		return config.Pin{}, errors.New("must hold exactly one certificate; make the key file with sealtap keygen")
 	}
 	signer, ok := key.PrivateKey.(crypto.Signer)
 	if !ok {
-		return config.Pin{}, errors.New("has no private key; make the key file with nodkey keygen")
+		return config.Pin{}, errors.New("has no private key; make the key file with sealtap keygen")
 	}
 	cert, err := x509.ParseCertificate(key.Certificate[0])
 	if err != nil {
-		return config.Pin{}, errors.New("its certificate cannot be read; make the key file with nodkey keygen")
+		return config.Pin{}, errors.New("its certificate cannot be read; make the key file with sealtap keygen")
 	}
 	pub, ok := signer.Public().(interface{ Equal(crypto.PublicKey) bool })
 	if !ok || !pub.Equal(cert.PublicKey) {
 		return config.Pin{}, errors.New("has a private key that is not the key of its certificate; " +
-			"make the key file with nodkey keygen")
+			"make the key file with sealtap keygen")
 	}
 	return PinOf(cert), nil
 }

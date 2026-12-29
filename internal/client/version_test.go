@@ -11,18 +11,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/code6x/nodkey/internal/api"
-	"github.com/code6x/nodkey/internal/audit"
+	"sealtap.dev/sealtap/internal/api"
+	"sealtap.dev/sealtap/internal/audit"
 )
 
 // The warnings of the tests below.
 const (
-	warnClientOlder = `nodkey: warning: this machine runs nodkey 0.1.0, which is older than nodkey 0.2.0 on the ` +
-		`broker; to update this machine, run "nodkey update" as root (docs/setup.md section 2)`
-	warnBrokerOlder = `nodkey: warning: the broker runs nodkey 0.1.0, which is older than nodkey 0.2.0 on this ` +
-		`machine; to update the broker, run "nodkey update" as root on the broker host`
-	warnNotSent = `nodkey: warning: the broker runs an older nodkey that does not send its version, and this ` +
-		`machine runs nodkey 0.2.0; to update the broker, follow section 13 of docs/setup.md`
+	warnClientOlder = `sealtap: warning: this machine runs sealtap 0.1.0, which is older than sealtap 0.2.0 on the ` +
+		`broker; to update this machine, run "sealtap update" as root (docs/setup.md section 2)`
+	warnBrokerOlder = `sealtap: warning: the broker runs sealtap 0.1.0, which is older than sealtap 0.2.0 on this ` +
+		`machine; to update the broker, run "sealtap update" as root on the broker host`
+	warnNotSent = `sealtap: warning: the broker runs an older sealtap that does not send its version, and this ` +
+		`machine runs sealtap 0.2.0; to update the broker, follow section 13 of docs/setup.md`
 )
 
 // withVersion wraps handler so that each answer has these values in the
@@ -57,7 +57,7 @@ func (v *withVersion) wrap(handler http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// TestRunVersion: nodkey run sends its version, and prints one warning
+// TestRunVersion: sealtap run sends its version, and prints one warning
 // line when the broker runs another release, or sends no valid version.
 // The line comes before the command runs, or before the last line. It
 // says which side is older and what to run. It never shows a value from
@@ -119,8 +119,8 @@ func TestRunVersion(t *testing.T) {
 				}
 			} else {
 				last := map[int]string{
-					http.StatusForbidden:  "nodkey: denied (exit 77)",
-					http.StatusBadRequest: "nodkey: the broker answered 400 Bad Request (exit 69)",
+					http.StatusForbidden:  "sealtap: denied (exit 77)",
+					http.StatusBadRequest: "sealtap: the broker answered 400 Bad Request (exit 69)",
 				}[tt.status]
 				if !slices.Equal(lines, []string{tt.want, last}) || len(fx.ran()) != 0 {
 					t.Errorf("stderr %q, want the warning %q, then %q", safe(stderr), tt.want, last)
@@ -173,7 +173,7 @@ func TestPostSendsVersion(t *testing.T) {
 	}
 }
 
-// TestSSHGrantVersion: nodkey ssh-grant prints the warning before its
+// TestSSHGrantVersion: sealtap ssh-grant prints the warning before its
 // last line, which stays the last line.
 func TestSSHGrantVersion(t *testing.T) {
 	t.Parallel()
@@ -201,7 +201,7 @@ func TestSSHGrantVersion(t *testing.T) {
 	}
 }
 
-// TestSSHAgentVersion: nodkey ssh-agent prints the warning once for each
+// TestSSHAgentVersion: sealtap ssh-agent prints the warning once for each
 // version that the broker sends, so an update of the broker gives one new
 // line, and the same version again gives none. A value of the header that
 // is not a version counts as none, and is never shown.
@@ -249,13 +249,13 @@ func TestSSHAgentVersion(t *testing.T) {
 		t.Fatal("the agent did not stop")
 	}
 	want := []string{
-		"nodkey: the SSH agent listens on " + path + "; set SSH_AUTH_SOCK to this path for ssh",
+		"sealtap: the SSH agent listens on " + path + "; set SSH_AUTH_SOCK to this path for ssh",
 		warnBrokerOlder,
 		strings.Replace(warnBrokerOlder, "0.1.0", "0.1.1", 1),
 		warnNotSent,
-		`nodkey: warning: this machine runs nodkey 0.2.0, which is older than nodkey 0.3.0 on the broker; ` +
-			`to update this machine, run "nodkey update" as root (docs/setup.md section 2)`,
-		"nodkey: stopped by SIGTERM (exit 143)",
+		`sealtap: warning: this machine runs sealtap 0.2.0, which is older than sealtap 0.3.0 on the broker; ` +
+			`to update this machine, run "sealtap update" as root (docs/setup.md section 2)`,
+		"sealtap: stopped by SIGTERM (exit 143)",
 	}
 	if got := linesOf(stderr.String()); !slices.Equal(got, want) {
 		t.Errorf("stderr:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -286,7 +286,7 @@ func TestVersionWarningsAreBounded(t *testing.T) {
 }
 
 // TestVersionWithTheRealBroker: the real broker service sends its version
-// on its answers, and nodkey run warns about an older broker, before its
+// on its answers, and sealtap run warns about an older broker, before its
 // last line.
 func TestVersionWithTheRealBroker(t *testing.T) {
 	t.Parallel()
@@ -298,15 +298,15 @@ func TestVersionWithTheRealBroker(t *testing.T) {
 	code, stderr := runIn(t.Context(), r, "--secret", "GH_TOKEN=github-token", "--", self(t))
 	lines := linesOf(stderr)
 	if code != exitDenied || len(lines) != 3 || len(waitingCodes(stderr)) != 1 || lines[1] != warnBrokerOlder ||
-		lines[2] != "nodkey: denied (exit 77)" {
+		lines[2] != "sealtap: denied (exit 77)" {
 		t.Errorf("exit code %d, stderr %q", code, safe(stderr))
 	}
 }
 
 // warnSecurity is the line about the security release 0.3.1 for a client
 // on 0.3.0.
-const warnSecurity = "nodkey: SECURITY UPDATE: nodkey 0.3.1 fixes a security problem. This is nodkey 0.3.0. " +
-	"Ask the owner of the broker host to update this host: run nodkey update as root (docs/setup.md section 2)."
+const warnSecurity = "sealtap: SECURITY UPDATE: sealtap 0.3.1 fixes a security problem. This is sealtap 0.3.0. " +
+	"Ask the owner of the broker host to update this host: run sealtap update as root (docs/setup.md section 2)."
 
 // TestSecurityWarning: the client takes the header api.SecurityUpdateHeader
 // only when it holds one release version that is newer than the client's
@@ -319,10 +319,10 @@ func TestSecurityWarning(t *testing.T) {
 		values []string
 		want   string
 	}{
-		{"0.3.0", []string{"0.3.1"}, "SECURITY UPDATE: nodkey 0.3.1 fixes a security problem. This is nodkey " +
-			"0.3.0. Ask the owner of the broker host to update this host: run nodkey update as root (docs/setup.md section 2)."},
-		{"0.3.0", []string{"1.0.0"}, "SECURITY UPDATE: nodkey 1.0.0 fixes a security problem. This is nodkey " +
-			"0.3.0. Ask the owner of the broker host to update this host: run nodkey update as root (docs/setup.md section 2)."},
+		{"0.3.0", []string{"0.3.1"}, "SECURITY UPDATE: sealtap 0.3.1 fixes a security problem. This is sealtap " +
+			"0.3.0. Ask the owner of the broker host to update this host: run sealtap update as root (docs/setup.md section 2)."},
+		{"0.3.0", []string{"1.0.0"}, "SECURITY UPDATE: sealtap 1.0.0 fixes a security problem. This is sealtap " +
+			"0.3.0. Ask the owner of the broker host to update this host: run sealtap update as root (docs/setup.md section 2)."},
 		{"0.3.0", []string{"0.3.0"}, ""},
 		{"0.3.0", []string{"0.2.9"}, ""},
 		{"0.3.0", []string{"0.3.1-rc1"}, ""},
@@ -368,12 +368,12 @@ func TestSecurityWarningOnce(t *testing.T) {
 	for _, v := range []string{"0.3.1", "0.3.1", "0.3.2", "0.4.0"} {
 		b.versions.check(http.Header{api.VersionHeader: {"0.3.0"}, api.SecurityUpdateHeader: {v}})
 	}
-	if len(lines) != 1 || !strings.Contains(lines[0], "nodkey 0.3.1 fixes") {
+	if len(lines) != 1 || !strings.Contains(lines[0], "sealtap 0.3.1 fixes") {
 		t.Errorf("lines %q, want one about 0.3.1", lines)
 	}
 }
 
-// TestRunSecurityWarning: nodkey run prints the line on stderr, once, and
+// TestRunSecurityWarning: sealtap run prints the line on stderr, once, and
 // the command still runs; a denied request prints it too, before the last
 // line.
 func TestRunSecurityWarning(t *testing.T) {
@@ -396,7 +396,7 @@ func TestRunSecurityWarning(t *testing.T) {
 		lines := linesOf(stderr)
 		want := []string{warnSecurity}
 		if status != http.StatusOK {
-			want = append(want, "nodkey: denied (exit 77)")
+			want = append(want, "sealtap: denied (exit 77)")
 		} else if code != exitOK || len(fx.ran()) != 1 {
 			t.Fatalf("exit code %d, stderr %q; want the command to run", code, safe(stderr))
 		}

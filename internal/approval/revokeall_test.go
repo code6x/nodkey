@@ -1,6 +1,6 @@
 package approval_test
 
-// Tests of Core.RevokeAll, the emergency stop of nodkey revoke --all and
+// Tests of Core.RevokeAll, the emergency stop of sealtap revoke --all and
 // of the "Revoke all" button (DESIGN.md section 8).
 
 import (
@@ -10,9 +10,9 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/code6x/nodkey/internal/approval"
-	"github.com/code6x/nodkey/internal/audit"
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/approval"
+	"sealtap.dev/sealtap/internal/audit"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // TestRevokeAllEndsEveryGrant: a window grant, a scheduled grant and a

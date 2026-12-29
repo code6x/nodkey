@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/code6x/nodkey/internal/api"
-	"github.com/code6x/nodkey/internal/approval"
-	"github.com/code6x/nodkey/internal/audit"
+	"sealtap.dev/sealtap/internal/api"
+	"sealtap.dev/sealtap/internal/approval"
+	"sealtap.dev/sealtap/internal/audit"
 )
 
 // preArgs are the arguments of a request for logins as deploy with the key
@@ -26,7 +26,7 @@ func preArgs(extra ...string) []string {
 		"--from", "2026-10-15T12:00:00Z", "--until", "2026-10-15T13:00:00+00:00", "--uses", "2"}, extra...)
 }
 
-// preIn runs nodkey preapprove in the test, and returns the exit code,
+// preIn runs sealtap preapprove in the test, and returns the exit code,
 // what it wrote to stdout and to stderr.
 func preIn(ctx context.Context, g granter, args ...string) (int, string, string) {
 	var stdout, stderr bytes.Buffer
@@ -34,7 +34,7 @@ func preIn(ctx context.Context, g granter, args ...string) (int, string, string)
 	return code, stdout.String(), stderr.String()
 }
 
-// TestPreapproveApproves: the person approves. nodkey preapprove prints
+// TestPreapproveApproves: the person approves. sealtap preapprove prints
 // the ID of the grant on stdout, and its last line says the grant and the
 // span. The message shows the key, the user, the hosts, the uses and the
 // span. Then the broker signs the logins without a tap, twice, and the
@@ -44,11 +44,11 @@ func TestPreapproveApproves(t *testing.T) {
 	gb := newGrantBroker(t)
 	gb.approver.Auto(audit.AnswerApproveOnce)
 	laptop := gb.client(t, "laptop")
-	code, stdout, stderr := preIn(t.Context(), testGranter(laptop, []string{"NODKEY_REASON=from the environment"}),
+	code, stdout, stderr := preIn(t.Context(), testGranter(laptop, []string{"SEALTAP_REASON=from the environment"}),
 		preArgs()...)
 	p := gb.waitAsked(t, 1)[0].Prompt
 	id := strings.TrimSuffix(stdout, "\n")
-	want := "nodkey: waiting for approval (request " + p.ShortCode + ")\nnodkey: grant " + id +
+	want := "sealtap: waiting for approval (request " + p.ShortCode + ")\nsealtap: grant " + id +
 		": 2 uses from 2026-10-15T12:00:00Z until 2026-10-15T13:00:00Z (exit 0)\n"
 	if code != exitOK || stderr != want || !validGrantID(id) || strings.Count(stdout, "\n") != 1 {
 		t.Fatalf("exit code %d, stdout %q, stderr %q; want 0, an ID, and %q", code, stdout, stderr, want)
@@ -92,11 +92,11 @@ func TestPreapproveCancelCommand(t *testing.T) {
 	code1, out1, err1 := preIn(t.Context(), ci, "--cancel", id)
 	code2, out2, err2 := preIn(t.Context(), g, "--cancel", "AAAAAAAAAAAAAAAAAAAAAA")
 	if code1 != exitDenied || code2 != exitDenied || out1 != "" || out2 != "" || err1 != err2 ||
-		lastLine(err1) != "nodkey: denied (exit 77)" {
+		lastLine(err1) != "sealtap: denied (exit 77)" {
 		t.Errorf("another client: %d %q %q; unknown: %d %q %q; want the same, 77", code1, out1, err1, code2, out2, err2)
 	}
 	code, out, errText := preIn(t.Context(), g, "--cancel", id)
-	if want := "nodkey: grant " + id + " cancelled (exit 0)\n"; code != exitOK || out != "" || errText != want {
+	if want := "sealtap: grant " + id + " cancelled (exit 0)\n"; code != exitOK || out != "" || errText != want {
 		t.Errorf("cancel: %d, stdout %q, stderr %q; want 0 and %q", code, out, errText, want)
 	}
 	// The entry names the request of the pre-approval.
@@ -120,7 +120,7 @@ func TestPreapproveDenied(t *testing.T) {
 	gb.approver.Auto(audit.AnswerDeny)
 	g := testGranter(gb.client(t, "laptop"), nil)
 	code, stdout, stderr := preIn(t.Context(), g, preArgs()...)
-	if code != exitDenied || stdout != "" || lastLine(stderr) != "nodkey: denied (exit 77)" || len(waitingCodes(stderr)) != 1 ||
+	if code != exitDenied || stdout != "" || lastLine(stderr) != "sealtap: denied (exit 77)" || len(waitingCodes(stderr)) != 1 ||
 		strings.Contains(stderr, "may have started") {
 		t.Errorf("a Deny: exit code %d, stdout %q, stderr %q; want 77 and one waiting line", code, stdout, stderr)
 	}
@@ -134,14 +134,14 @@ func TestPreapproveDenied(t *testing.T) {
 	} {
 		gb.clock.Advance(approval.DenyPause)
 		code, stdout, stderr = preIn(t.Context(), g, args...)
-		if code != exitDenied || stdout != "" || stderr != "nodkey: denied (exit 77)\n" || strings.Contains(stderr, "may have started") {
+		if code != exitDenied || stdout != "" || stderr != "sealtap: denied (exit 77)\n" || strings.Contains(stderr, "may have started") {
 			t.Errorf("%s: exit code %d, stdout %q, stderr %q; want 77 and only the last line", name, code, stdout, stderr)
 		}
 	}
 }
 
-// TestPreapproveCancelByInterrupt: SIGINT while nodkey preapprove waits
-// cancels the request, as for nodkey ssh-grant, and no grant starts.
+// TestPreapproveCancelByInterrupt: SIGINT while sealtap preapprove waits
+// cancels the request, as for sealtap ssh-grant, and no grant starts.
 func TestPreapproveCancelByInterrupt(t *testing.T) {
 	t.Parallel()
 	gb := newGrantBroker(t)
@@ -157,7 +157,7 @@ func TestPreapproveCancelByInterrupt(t *testing.T) {
 	}()
 	p := gb.waitAsked(t, 1)[0].Prompt
 	cancel(interrupted{sig: syscall.SIGINT})
-	if code := <-done; code != 130 || stdout != "" || lastLine(stderr) != "nodkey: cancelled by SIGINT (exit 130)" {
+	if code := <-done; code != 130 || stdout != "" || lastLine(stderr) != "sealtap: cancelled by SIGINT (exit 130)" {
 		t.Errorf("exit code %d, stdout %q, stderr %q; want 130", code, stdout, stderr)
 	}
 	gb.waitEvents(t, p.RequestID, "request denied:cancelled")
@@ -254,8 +254,8 @@ func TestPreapproveUsage(t *testing.T) {
 		"help with other arguments":  {"--help", "--uses", "1"},
 	} {
 		code, stdout, stderr := preIn(t.Context(), testGranter(nil, nil), args...)
-		if code != exitUsage || stdout != "" || !strings.HasPrefix(stderr, "nodkey preapprove: ") ||
-			!strings.HasSuffix(stderr, `see "nodkey preapprove --help" (exit 64)`+"\n") || strings.Count(stderr, "\n") != 1 {
+		if code != exitUsage || stdout != "" || !strings.HasPrefix(stderr, "sealtap preapprove: ") ||
+			!strings.HasSuffix(stderr, `see "sealtap preapprove --help" (exit 64)`+"\n") || strings.Count(stderr, "\n") != 1 {
 			t.Errorf("%s: exit code %d, stdout %q, stderr %.200q; want 64 and one line", name, code, stdout, stderr)
 		}
 	}
@@ -265,7 +265,7 @@ func TestPreapproveUsage(t *testing.T) {
 		"--uses":  "give the number of uses with --uses N",
 	} {
 		_, _, stderr := preIn(t.Context(), testGranter(nil, nil), drop(drop(key, "--from"), option)...)
-		if !strings.HasPrefix(stderr, "nodkey preapprove: "+want+";") {
+		if !strings.HasPrefix(stderr, "sealtap preapprove: "+want+";") {
 			t.Errorf("no %s: stderr %q, want %q", option, stderr, want)
 		}
 	}
@@ -342,7 +342,7 @@ func TestPreapproveFromDefault(t *testing.T) {
 
 // TestPreapproveRequest: the body for secrets and for a key has the fields
 // of the protocol and nothing the person did not type; a long reason is
-// hidden as for nodkey run; the cancel body holds only the ID.
+// hidden as for sealtap run; the cancel body holds only the ID.
 func TestPreapproveRequest(t *testing.T) {
 	o, err := parsePreapproveArgs([]string{"--secret", "github-token", "--secret", "npm-token", "--from",
 		"2026-10-15T03:00", "--until", "2026-10-15T04:00+02:00", "--uses", "3"})
@@ -400,7 +400,7 @@ func TestPreapproveCancelLeftover(t *testing.T) {
 	}
 	// The grant is gone: a second cancel finds nothing, and says how to cancel.
 	cancelLeftover(ctx, laptop, id, &stderr)
-	if want := "nodkey: grant " + id + " may be active; cancel it with: nodkey preapprove --cancel " + id + "\n"; stderr.String() != want {
+	if want := "sealtap: grant " + id + " may be active; cancel it with: sealtap preapprove --cancel " + id + "\n"; stderr.String() != want {
 		t.Errorf("a cancel that failed wrote %q, want %q", stderr.String(), want)
 	}
 }
@@ -445,7 +445,7 @@ func TestPreapproveSignalWithAnswer(t *testing.T) {
 	defer cancel(nil)
 	signalAfterAnswer(laptop, cancel, false)
 	code, stdout, stderr := preIn(ctx, testGranter(laptop, nil), preArgs()...)
-	if code != 130 || stdout != "" || lastLine(stderr) != "nodkey: cancelled by SIGINT (exit 130)" ||
+	if code != 130 || stdout != "" || lastLine(stderr) != "sealtap: cancelled by SIGINT (exit 130)" ||
 		strings.Contains(stderr, "may be active") {
 		t.Errorf("exit code %d, stdout %q, stderr %q; want 130", code, stdout, stderr)
 	}
@@ -468,9 +468,9 @@ func TestPreapproveSignalLosesAnswer(t *testing.T) {
 	signalAfterAnswer(laptop, cancel, true)
 	code, stdout, stderr := preIn(ctx, testGranter(laptop, nil), preArgs()...)
 	prompt := gb.approver.Asked()[0].Prompt
-	want := "nodkey: a grant may have started; its ID is in the audit log, in the grant_id of the entries of the request whose message shows " + prompt.ShortCode +
-		"; cancel it with: nodkey preapprove --cancel ID\n" +
-		"nodkey: cancelled by SIGINT (exit 130)\n"
+	want := "sealtap: a grant may have started; its ID is in the audit log, in the grant_id of the entries of the request whose message shows " + prompt.ShortCode +
+		"; cancel it with: sealtap preapprove --cancel ID\n" +
+		"sealtap: cancelled by SIGINT (exit 130)\n"
 	if code != 130 || stdout != "" || !strings.HasSuffix(stderr, want) {
 		t.Errorf("exit code %d, stdout %q, stderr %q; want 130 and the end %q", code, stdout, stderr, want)
 	}
@@ -486,7 +486,7 @@ func TestPreapproveConnectionBreaks(t *testing.T) {
 	laptop := gb.client(t, "laptop")
 	signalAfterAnswer(laptop, nil, true)
 	code, stdout, stderr := preIn(t.Context(), testGranter(laptop, nil), preArgs()...)
-	if !strings.Contains(stderr, "nodkey: a grant may have started; its ID is in the audit log") ||
+	if !strings.Contains(stderr, "sealtap: a grant may have started; its ID is in the audit log") ||
 		code != exitUnavailable || stdout != "" || !strings.HasSuffix(stderr, "(exit 69)\n") {
 		t.Errorf("exit code %d, stdout %q, stderr %q; want 69 and the warning", code, stdout, stderr)
 	}
@@ -526,7 +526,7 @@ func TestPreapproveBadAnswer(t *testing.T) {
 			})
 			laptop.client = &c
 			code, stdout, stderr := preIn(t.Context(), testGranter(laptop, nil), preArgs()...)
-			if code != exitUnavailable || stdout != "" || !strings.Contains(stderr, "nodkey: a grant may have started;") ||
+			if code != exitUnavailable || stdout != "" || !strings.Contains(stderr, "sealtap: a grant may have started;") ||
 				!strings.HasSuffix(stderr, "(exit 69)\n") {
 				t.Errorf("exit code %d, stdout %q, stderr %q; want 69 and the warning", code, stdout, stderr)
 			}
@@ -539,7 +539,7 @@ func TestPreapproveBadAnswer(t *testing.T) {
 }
 
 // TestPreapproveSignalWithBadAnswer: SIGINT comes with a 200 that holds a
-// bad ID. The signal wins, as in nodkey ssh-grant: the client says that a
+// bad ID. The signal wins, as in sealtap ssh-grant: the client says that a
 // grant may have started, and then cancelled.
 func TestPreapproveSignalWithBadAnswer(t *testing.T) {
 	t.Parallel()
@@ -568,8 +568,8 @@ func TestPreapproveSignalWithBadAnswer(t *testing.T) {
 	})
 	laptop.client = &c
 	code, stdout, stderr := preIn(ctx, testGranter(laptop, nil), preArgs()...)
-	if code != 130 || stdout != "" || !strings.Contains(stderr, "nodkey: a grant may have started;") ||
-		lastLine(stderr) != "nodkey: cancelled by SIGINT (exit 130)" || strings.Contains(stderr, "!") {
+	if code != 130 || stdout != "" || !strings.Contains(stderr, "sealtap: a grant may have started;") ||
+		lastLine(stderr) != "sealtap: cancelled by SIGINT (exit 130)" || strings.Contains(stderr, "!") {
 		t.Errorf("exit code %d, stdout %q, stderr %q; want 130 and the warning", code, stdout, stderr)
 	}
 	// No cancel went out for the bad ID.

@@ -10,16 +10,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/code6x/nodkey/contrib/systemd"
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/contrib/systemd"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // guideRules are the rules as docs/setup.md section 9 has them.
 const guideRules = `# The first two lines remove the old version of this table, if there is one.
-table inet nodkey
-delete table inet nodkey
+table inet sealtap
+delete table inet sealtap
 
-table inet nodkey {
+table inet sealtap {
   set agents {
     type ipv4_addr
     elements = { 192.0.2.21, 192.0.2.22 }
@@ -37,7 +37,7 @@ table inet nodkey {
 func firewallHost(t *testing.T, listen string, answers ...string) *fakeHost {
 	t.Helper()
 	f := keyHost(t)
-	f.write("/etc/nodkey/broker.toml", "x = 1\n", 0o644)
+	f.write("/etc/sealtap/broker.toml", "x = 1\n", 0o644)
 	f.Doctor.ReadConfig = func(string) (*config.Broker, error) {
 		return &config.Broker{Sum: "saved", Listen: netip.MustParseAddrPort(listen), TLSKey: f.Doctor.CredDir + "/broker-tls-key",
 			Telegram: config.Telegram{TokenFile: "/srv/token"}}, nil
@@ -119,7 +119,7 @@ func TestMakeFirewall(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			f := firewallHost(t, tt.listen, tt.answers...)
-			if s := step(t, f.Check(), "firewall"); s.State != Missing || !s.Optional || !strings.Contains(s.Fix, "nodkey setup broker") {
+			if s := step(t, f.Check(), "firewall"); s.State != Missing || !s.Optional || !strings.Contains(s.Fix, "sealtap setup broker") {
 				t.Errorf("before: %+v", s)
 			}
 			said, err := f.make(Options{})
@@ -275,14 +275,14 @@ func TestMakeFirewallMeanwhile(t *testing.T) {
 	real := f.Line
 	f.Line = func(q string) (string, error) {
 		if strings.HasPrefix(q, "Load these rules? They let in only 192.0.2.21 to port 7743.") {
-			f.table = "table inet nodkey {\n}\n"
+			f.table = "table inet sealtap {\n}\n"
 		}
 		return real(q)
 	}
 	if _, err := f.make(Options{}); err == nil || !strings.Contains(err.Error(), "changed while") {
 		t.Errorf("got %v", err)
 	}
-	if _, err := os.Lstat(f.Root + firewallPath); err == nil || f.changes() != "" || f.table != "table inet nodkey {\n}\n" {
+	if _, err := os.Lstat(f.Root + firewallPath); err == nil || f.changes() != "" || f.table != "table inet sealtap {\n}\n" {
 		t.Errorf("something was changed: %q", f.changes())
 	}
 }
@@ -340,7 +340,7 @@ func TestFirewallOfThePerson(t *testing.T) {
 	}{
 		{"the guide, loaded by nftables.conf", Done, "only 192.0.2.21, 192.0.2.22 to port 7743", func(f *fakeHost) {
 			f.write(firewallPath, guideRules, 0o644)
-			f.write("/etc/nftables.conf", "flush ruleset\ninclude \"/etc/nodkey/firewall.nft\"\n", 0o644)
+			f.write("/etc/nftables.conf", "flush ruleset\ninclude \"/etc/sealtap/firewall.nft\"\n", 0o644)
 			f.table, f.enabled["nftables.service"] = loaded, true
 		}},
 		{"an old nft", Done, "only 192.0.2.21", func(f *fakeHost) {
@@ -438,7 +438,7 @@ func TestFirewallOfThePerson(t *testing.T) {
 // TestFirewallAtBoot: the check does not say that the rules come back after a
 // restart when that is not so, and a yes repairs it.
 func TestFirewallAtBoot(t *testing.T) {
-	const include = "include \"/etc/nodkey/firewall.nft\"\n"
+	const include = "include \"/etc/sealtap/firewall.nft\"\n"
 	for _, tt := range []struct {
 		name, want string
 		prepare    func(f *fakeHost)
@@ -501,8 +501,8 @@ func TestFirewallAtBoot(t *testing.T) {
 // open when the rules are not loaded, and how to repair that. They show no
 // text of nft or of the file.
 func TestFirewallNotLoaded(t *testing.T) {
-	const open = "the rules of /etc/nodkey/firewall.nft are NOT loaded, so every address can reach the port of the broker"
-	const unitFix = "see why as root: systemctl status nodkey-firewall; correct /etc/nodkey/firewall.nft as root; then load it: systemctl restart nodkey-firewall"
+	const open = "the rules of /etc/sealtap/firewall.nft are NOT loaded, so every address can reach the port of the broker"
+	const unitFix = "see why as root: systemctl status sealtap-firewall; correct /etc/sealtap/firewall.nft as root; then load it: systemctl restart sealtap-firewall"
 	const other = "has other rules than those of the setup"
 	broken := "# marker\n" + strings.Replace(guideRules, "7743 drop", "7743 marker", 1)
 	for _, tt := range []struct {
@@ -512,11 +512,11 @@ func TestFirewallNotLoaded(t *testing.T) {
 		fix       string // in the fix
 		prepare   func(f *fakeHost)
 	}{
-		{"nft refuses the file, and the unit failed", Different, "nft refuses /etc/nodkey/firewall.nft; " + open, other, unitFix, func(f *fakeHost) {
+		{"nft refuses the file, and the unit failed", Different, "nft refuses /etc/sealtap/firewall.nft; " + open, other, unitFix, func(f *fakeHost) {
 			f.write(firewallPath, broken, 0o644)
 			f.table, f.failed, f.fail["nft -c"] = "", true, true
 		}},
-		{"nft refuses the file, and the old table is there", Different, "nft refuses /etc/nodkey/firewall.nft; the loaded rules let in only 192.0.2.21 to port 7743; they can be gone after a restart", open, unitFix, func(f *fakeHost) {
+		{"nft refuses the file, and the old table is there", Different, "nft refuses /etc/sealtap/firewall.nft; the loaded rules let in only 192.0.2.21 to port 7743; they can be gone after a restart", open, unitFix, func(f *fakeHost) {
 			f.write(firewallPath, broken, 0o644)
 			f.fail["nft -c"] = true
 		}},
@@ -528,7 +528,7 @@ func TestFirewallNotLoaded(t *testing.T) {
 			f.write(firewallPath, "table ip marker {\n}\n", 0o644)
 			f.table = ""
 		}},
-		{"a table of the person with another name, and the unit failed", Different, "look whether they are loaded; nodkey-firewall.service failed", "every address", unitFix, func(f *fakeHost) {
+		{"a table of the person with another name, and the unit failed", Different, "look whether they are loaded; sealtap-firewall.service failed", "every address", unitFix, func(f *fakeHost) {
 			f.write(firewallPath, "table ip marker {\n}\n", 0o644)
 			f.table, f.failed = "", true
 		}},
@@ -540,7 +540,7 @@ func TestFirewallNotLoaded(t *testing.T) {
 			f.write(firewallPath, broken, 0o644)
 			f.nft = false
 		}},
-		{"another port in the config, and no file", Different, "the loaded rules are for port 7743 and IPv4, but the saved config has port 7744 and IPv4, so every address can reach that port, unless another firewall stops it; /etc/nodkey/firewall.nft is not there", "the broker listens on", "put the rules for the saved config into that file, as docs/setup.md section 9 says, then load it", func(f *fakeHost) {
+		{"another port in the config, and no file", Different, "the loaded rules are for port 7743 and IPv4, but the saved config has port 7744 and IPv4, so every address can reach that port, unless another firewall stops it; /etc/sealtap/firewall.nft is not there", "the broker listens on", "put the rules for the saved config into that file, as docs/setup.md section 9 says, then load it", func(f *fakeHost) {
 			f.port(7744)
 			if err := os.Remove(f.Root + firewallPath); err != nil {
 				t.Fatal(err)
@@ -552,7 +552,7 @@ func TestFirewallNotLoaded(t *testing.T) {
 				t.Fatal(err)
 			}
 		}},
-		{"another port in the config", Different, "firewall.nft is for port 7743 and IPv4, but the saved config has port 7744 and IPv4; the loaded rules are for port 7743 and IPv4, but the saved config has port 7744 and IPv4, so every address can reach that port", "the broker listens on", "correct the file for the saved config, as docs/setup.md section 9 says, then load it as root: nft -f /etc/nodkey/firewall.nft", func(f *fakeHost) {
+		{"another port in the config", Different, "firewall.nft is for port 7743 and IPv4, but the saved config has port 7744 and IPv4; the loaded rules are for port 7743 and IPv4, but the saved config has port 7744 and IPv4, so every address can reach that port", "the broker listens on", "correct the file for the saved config, as docs/setup.md section 9 says, then load it as root: nft -f /etc/sealtap/firewall.nft", func(f *fakeHost) {
 			f.port(7744)
 		}},
 		{"an IPv6 address in the config", Different, "firewall.nft is for port 7743 and IPv4, but the saved config has port 7743 and IPv6", "every address", "correct the file for the saved config", func(f *fakeHost) {
@@ -566,16 +566,16 @@ func TestFirewallNotLoaded(t *testing.T) {
 			f.listen("127.0.0.1:7743")
 			f.table = strings.Replace(f.table, "{ 192.0.2.21", "{ 127.0.0.1, 192.0.2.21", 1)
 		}},
-		{"a file that others can change, and rules are loaded", Different, "the loaded rules let in", "NOT loaded", "because others could change them; then run nodkey setup broker --check again", func(f *fakeHost) {
+		{"a file that others can change, and rules are loaded", Different, "the loaded rules let in", "NOT loaded", "because others could change them; then run sealtap setup broker --check again", func(f *fakeHost) {
 			if err := os.Chmod(f.Root+firewallPath, 0o666); err != nil { //nolint:gosec // G302: the wrong mode is the case.
 				t.Fatal(err)
 			}
 		}},
-		{"another port in the config and the file, not loaded yet", Different, "the loaded rules are for port 7743 and IPv4, but the saved config has port 7744 and IPv4, so every address can reach that port, unless another firewall stops it; but /etc/nodkey/firewall.nft says", other, "nft -f", func(f *fakeHost) {
+		{"another port in the config and the file, not loaded yet", Different, "the loaded rules are for port 7743 and IPv4, but the saved config has port 7744 and IPv4, so every address can reach that port, unless another firewall stops it; but /etc/sealtap/firewall.nft says", other, "nft -f", func(f *fakeHost) {
 			f.port(7744)
 			f.write(firewallPath, strings.ReplaceAll(f.read(firewallPath), "7743", "7744"), 0o644)
 		}},
-		{"nft refuses the file, and there is no unit", Different, open, other, "nft -c -f /etc/nodkey/firewall.nft; ", func(f *fakeHost) {
+		{"nft refuses the file, and there is no unit", Different, open, other, "nft -c -f /etc/sealtap/firewall.nft; ", func(f *fakeHost) {
 			f.write(firewallPath, broken, 0o644)
 			f.table, f.fail["nft -c"] = "", true
 			if err := os.Remove(f.Root + firewallUnitPath); err != nil {
@@ -595,13 +595,13 @@ func TestFirewallNotLoaded(t *testing.T) {
 			}
 			f.table = ""
 		}},
-		{"a file that others can change, not loaded: the fix loads it", Different, open, "refuses", "(chown root:root, chmod 0644), then look at its rules, because others could change them; when its rules are right, load it as root: nft -f /etc/nodkey/firewall.nft", func(f *fakeHost) {
+		{"a file that others can change, not loaded: the fix loads it", Different, open, "refuses", "(chown root:root, chmod 0644), then look at its rules, because others could change them; when its rules are right, load it as root: nft -f /etc/sealtap/firewall.nft", func(f *fakeHost) {
 			if err := os.Chmod(f.Root+firewallPath, 0o666); err != nil { //nolint:gosec // G302: the wrong mode is the case.
 				t.Fatal(err)
 			}
 			f.table = ""
 		}},
-		{"a file that others can change, and ufw is on", Different, "mode 0666", "every address", "only root may own /etc/nodkey/firewall.nft", func(f *fakeHost) {
+		{"a file that others can change, and ufw is on", Different, "mode 0666", "every address", "only root may own /etc/sealtap/firewall.nft", func(f *fakeHost) {
 			if err := os.Chmod(f.Root+firewallPath, 0o666); err != nil { //nolint:gosec // G302: the wrong mode is the case.
 				t.Fatal(err)
 			}
@@ -614,18 +614,18 @@ func TestFirewallNotLoaded(t *testing.T) {
 			}
 			f.table, f.firewalld = "", "active"
 		}},
-		{"other rules that nft takes, good rules are loaded, and the unit failed", Different, "the loaded rules let in only 192.0.2.21 to port 7743; nodkey-firewall.service failed", "NOT loaded", "first correct /etc/nodkey/firewall.nft as root, because a restart of the unit puts its rules in place of the loaded ones; then: systemctl restart nodkey-firewall", func(f *fakeHost) {
+		{"other rules that nft takes, good rules are loaded, and the unit failed", Different, "the loaded rules let in only 192.0.2.21 to port 7743; sealtap-firewall.service failed", "NOT loaded", "first correct /etc/sealtap/firewall.nft as root, because a restart of the unit puts its rules in place of the loaded ones; then: systemctl restart sealtap-firewall", func(f *fakeHost) {
 			f.write(firewallPath, strings.Replace(guideRules, "7743 drop", "7743 accept", 1), 0o644)
 			f.failed = true
 		}},
-		{"a good file, nft does not work, and the unit failed", Missing, "nobody knows whether the rules of /etc/nodkey/firewall.nft are loaded; nodkey-firewall.service failed, and without nft it cannot load them at boot", "every address", "install the package nftables", func(f *fakeHost) {
+		{"a good file, nft does not work, and the unit failed", Missing, "nobody knows whether the rules of /etc/sealtap/firewall.nft are loaded; sealtap-firewall.service failed, and without nft it cannot load them at boot", "every address", "install the package nftables", func(f *fakeHost) {
 			f.nft, f.failed = false, true
 		}},
 		{"another unit, and nothing is loaded", Different, open, "refuses", "never replaces it", func(f *fakeHost) {
 			f.write(firewallUnitPath, "[Service]\nExecStart=true\n", 0o644)
 			f.table = ""
 		}},
-		{"nft refuses the file, and ufw is on", Different, "nft refuses /etc/nodkey/firewall.nft; its rules are NOT loaded; ufw is active", "every address", "restart nodkey-firewall; as root, for each agent machine: ufw allow", func(f *fakeHost) {
+		{"nft refuses the file, and ufw is on", Different, "nft refuses /etc/sealtap/firewall.nft; its rules are NOT loaded; ufw is active", "every address", "restart sealtap-firewall; as root, for each agent machine: ufw allow", func(f *fakeHost) {
 			f.write(firewallPath, broken, 0o644)
 			f.write(ufwConfPath, "ENABLED=yes\n", 0o644)
 			f.table, f.fail["nft -c"] = "", true
@@ -668,8 +668,8 @@ func TestFirewallNotLoaded(t *testing.T) {
 		name, want string
 		loaded     bool
 	}{
-		{"the unit failed", "nodkey-firewall.service failed; " + open, false},
-		{"the unit failed, and the rules are there", "nodkey-firewall.service failed, so they can be gone after a restart", true},
+		{"the unit failed", "sealtap-firewall.service failed; " + open, false},
+		{"the unit failed, and the rules are there", "sealtap-firewall.service failed, so they can be gone after a restart", true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			f := firewallHost(t, "192.0.2.10:7743", "192.0.2.21", "", "y")
@@ -694,15 +694,15 @@ func TestFirewallNotLoaded(t *testing.T) {
 // The texts of the check about the running broker.
 const (
 	stepsFirst   = "when the steps above are done, "
-	restartFix   = "restart the broker as root: systemctl restart nodkey"
+	restartFix   = "restart the broker as root: systemctl restart sealtap"
 	waitFirst    = "if the broker just started, check again in a moment; else, "
 	changeRules  = "make the rules right for the saved config before the broker restarts, in the order of \"Change the port or the address\" in docs/setup.md section 9"
-	stopFirst    = "before the steps above, stop the service as root, because it starts again by itself: systemctl stop nodkey; then "
-	loadsFix     = "when the config loads, run nodkey setup broker --check again, before the broker starts"
-	byHandFix    = "find that broker as root (pgrep -af \"nodkey broker\") and stop it; then run nodkey setup broker --check again"
-	moveFix      = "as root: look for one (pgrep -af \"nodkey broker\") and stop it; move that file away; then run nodkey setup broker again"
-	badStatus    = "/var/lib/nodkey/reload-status.json is not a status file of the broker"
-	loadRulesFix = "correct the file if it is wrong, then load it as root: nft -f /etc/nodkey/firewall.nft"
+	stopFirst    = "before the steps above, stop the service as root, because it starts again by itself: systemctl stop sealtap; then "
+	loadsFix     = "when the config loads, run sealtap setup broker --check again, before the broker starts"
+	byHandFix    = "find that broker as root (pgrep -af \"sealtap broker\") and stop it; then run sealtap setup broker --check again"
+	moveFix      = "as root: look for one (pgrep -af \"sealtap broker\") and stop it; move that file away; then run sealtap setup broker again"
+	badStatus    = "/var/lib/sealtap/reload-status.json is not a status file of the broker"
+	loadRulesFix = "correct the file if it is wrong, then load it as root: nft -f /etc/sealtap/firewall.nft"
 )
 
 // TestFirewallRunningBroker: only a restart changes where the broker listens.
@@ -737,7 +737,7 @@ func TestFirewallRunningBroker(t *testing.T) {
 			f.state, f.sum = "active", "saved"
 			f.listen("127.0.0.1:7743")
 		}},
-		{"a broker that no service runs", "a broker runs without nodkey.service, and it does not use the saved config", byHandFix, byHandFix, func(f *fakeHost) { f.sum = "old" }},
+		{"a broker that no service runs", "a broker runs without sealtap.service, and it does not use the saved config", byHandFix, byHandFix, func(f *fakeHost) { f.sum = "old" }},
 		{"the broker runs and wrote no status yet", unknown + ", so it can listen", waitFirst + stepsFirst + restartFix, waitFirst + stepsFirst + changeRules, func(f *fakeHost) { f.state = "active" }},
 		{"systemd does not say", unknown + ", so it can listen", waitFirst + stepsFirst + restartFix, waitFirst + stepsFirst + changeRules, func(f *fakeHost) {
 			f.Doctor.Service = func() (string, []string, error) { return "", nil, errors.New("marker") }
@@ -817,7 +817,7 @@ func TestFirewallAdvice(t *testing.T) {
 			t.Fatalf("the way does not end: %v\n%s", err, said)
 		}
 	}
-	const correct = "correct the file for the saved config, as docs/setup.md section 9 says, then load it as root: nft -f /etc/nodkey/firewall.nft"
+	const correct = "correct the file for the saved config, as docs/setup.md section 9 says, then load it as root: nft -f /etc/sealtap/firewall.nft"
 	t.Run("another port, no rules, and a file that is no status", func(t *testing.T) {
 		f := firewallHost(t, "192.0.2.10:7743")
 		f.port(7744)
@@ -948,7 +948,7 @@ func TestFirewallFixes(t *testing.T) {
 // TestFirewallUnit: a load that hangs must end, because the network and the
 // broker wait for it, and many starts in a row must not be refused.
 func TestFirewallUnit(t *testing.T) {
-	for _, line := range []string{"TimeoutStartSec=30s", "StartLimitIntervalSec=0", "Before=network-pre.target nodkey.service shutdown.target"} {
+	for _, line := range []string{"TimeoutStartSec=30s", "StartLimitIntervalSec=0", "Before=network-pre.target sealtap.service shutdown.target"} {
 		if !strings.Contains(systemd.FirewallUnit, "\n"+line+"\n") {
 			t.Errorf("the unit has no %s", line)
 		}
@@ -957,16 +957,16 @@ func TestFirewallUnit(t *testing.T) {
 	// They also give the order for a new port that opens no port.
 	for _, tt := range [][2]string{
 		{"docs/setup.md", "or when its own load hangs for 30 seconds, the broker still starts, and its port is open. A start of `nftables.service` that hangs still holds back the network and the broker"},
-		{"docs/setup.md", "nft -c -f /etc/nodkey/firewall.nft && systemctl stop nodkey && nft -f /etc/nodkey/firewall.nft && systemctl start nodkey"},
+		{"docs/setup.md", "nft -c -f /etc/sealtap/firewall.nft && systemctl stop sealtap && nft -f /etc/sealtap/firewall.nft && systemctl start sealtap"},
 		{"docs/setup.md", "The rules let in only the agent machines, so they also drop the connections from the broker host itself."},
 		// The texts of the check point to these.
 		{"docs/setup.md", "**Change the port or the address.** When you change"},
-		{"docs/setup.md", "**Remove the firewall.** Look at `/etc/nodkey/firewall.nft` first. When it holds nothing but the rules of the setup, do this"},
+		{"docs/setup.md", "**Remove the firewall.** Look at `/etc/sealtap/firewall.nft` first. When it holds nothing but the rules of the setup, do this"},
 		{"docs/setup.md", "When the file also has rules of your own, keep the file, the unit and the `include` line."},
 		{"docs/setup.md", "from `/etc/nftables.conf` and from `/etc/sysconfig/nftables.conf`"},
 		{"THREAT-MODEL.md", "for a moment at each restart or reload of `nftables.service`"},
 		{"THREAT-MODEL.md", "the old port is open until the broker stops"},
-		{"THREAT-MODEL.md", "`--check` trusts the status file, which the user `nodkey` writes"},
+		{"THREAT-MODEL.md", "`--check` trusts the status file, which the user `sealtap` writes"},
 	} {
 		path, want := tt[0], tt[1]
 		data, err := os.ReadFile("../../" + path) //nolint:gosec // G304: a file of the repository.
@@ -992,7 +992,7 @@ func TestParseTable(t *testing.T) {
 		{"7743 drop", "7744 drop"},
 		{"7743 drop", "7743 counter"},
 		{"ip saddr", "ip6 saddr"},
-		{"table inet nodkey {", "table inet nodkey { flags dormant"},
+		{"table inet sealtap {", "table inet sealtap { flags dormant"},
 		{"hook input", "hook output"},
 		{"7743", "0"},
 		{"7743", "77430"},

@@ -62,12 +62,12 @@ func sealTools(t *testing.T) string {
 	return bin
 }
 
-// TestSeal: what nodkey-seal writes with the real age and sops opens to the
+// TestSeal: what sealtap-seal writes with the real age and sops opens to the
 // same bytes with each key, also where a .sops.yaml or the name of the key
 // says that the value stays in clear.
 func TestSeal(t *testing.T) {
 	bin := sealTools(t)
-	script, err := filepath.Abs("../../contrib/seal/nodkey-seal")
+	script, err := filepath.Abs("../../contrib/seal/sealtap-seal")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -136,7 +136,7 @@ func sopsStore(sec string, s storeSection, st *Store) error {
 // of another one, and nothing shows that the two are the same (THREAT-MODEL.md
 // T56 and T66). A commit writes no other file that sops could read.
 var errSOPSCredential = errors.New("must not be a credential, also not through a link: a commit of a config repo can " +
-	"replace a credential; the file is encrypted, so put it in /etc/nodkey/, owned by root (docs/setup.md section 5)")
+	"replace a credential; the file is encrypted, so put it in /etc/sealtap/, owned by root (docs/setup.md section 5)")
 
 // inCredentials reports whether path is in ${CREDENTIALS_DIRECTORY}, or in
 // the directory where systemd puts the credentials of a unit, in any

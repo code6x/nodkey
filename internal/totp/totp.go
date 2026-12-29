@@ -52,10 +52,10 @@ const (
 // The errors of Parse. They never hold the field.
 var (
 	ErrEmpty     = errors.New("the item has no TOTP seed; add one in the item's \"Authenticator key\" field in Bitwarden")
-	ErrForm      = errors.New("the TOTP field is not a base32 secret or an otpauth://totp URI; nodkey makes no codes for steam:// or other forms (DESIGN.md section 21); put a base32 secret or an otpauth://totp URI in the item's \"Authenticator key\" field")
+	ErrForm      = errors.New("the TOTP field is not a base32 secret or an otpauth://totp URI; sealtap makes no codes for steam:// or other forms (DESIGN.md section 21); put a base32 secret or an otpauth://totp URI in the item's \"Authenticator key\" field")
 	ErrBase32    = errors.New("the TOTP secret is not valid base32; copy the secret again from the site into the item's \"Authenticator key\" field")
-	ErrAlgorithm = errors.New("the otpauth URI names an algorithm other than SHA1, SHA256 or SHA512; nodkey does not make codes for it (DESIGN.md section 21)")
-	ErrDigits    = errors.New("the otpauth URI asks for fewer than 6 or more than 8 digits; nodkey does not make codes for it (DESIGN.md section 21)")
+	ErrAlgorithm = errors.New("the otpauth URI names an algorithm other than SHA1, SHA256 or SHA512; sealtap does not make codes for it (DESIGN.md section 21)")
+	ErrDigits    = errors.New("the otpauth URI asks for fewer than 6 or more than 8 digits; sealtap does not make codes for it (DESIGN.md section 21)")
 	ErrPeriod    = errors.New("the otpauth URI has a period that is not a whole number of seconds from 1 to 3600; fix the period in the item's \"Authenticator key\" field")
 )
 

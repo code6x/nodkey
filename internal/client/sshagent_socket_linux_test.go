@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // uid returns the user ID of the test.
@@ -29,7 +29,7 @@ func uid(t *testing.T) uint32 {
 // works, and close removes it.
 func TestListenAgentModes(t *testing.T) { // not parallel: it changes the umask
 	for _, mask := range []int{0, 0o022, 0o777} {
-		dir := filepath.Join(shortTempDir(t), "nodkey")
+		dir := filepath.Join(shortTempDir(t), "sealtap")
 		path := filepath.Join(dir, socketName)
 		self := uid(t)
 		old := syscall.Umask(mask)
@@ -54,7 +54,7 @@ func TestListenAgentModes(t *testing.T) { // not parallel: it changes the umask
 }
 
 // TestListenAgentRefusesTheDirectory: a directory that is there must be a
-// real directory of the user with mode 0700. nodkey does not change it.
+// real directory of the user with mode 0700. sealtap does not change it.
 func TestListenAgentRefusesTheDirectory(t *testing.T) {
 	t.Parallel()
 	base := shortTempDir(t)
@@ -84,7 +84,7 @@ func TestListenAgentRefusesTheDirectory(t *testing.T) {
 		{open, "has mode 0755; the directory of the socket must have mode 0700"},
 		{link, "is a symbolic link"},
 		{file, "is not a directory"},
-		{filepath.Join(base, "missing", "nodkey"), "no such file or directory"},
+		{filepath.Join(base, "missing", "sealtap"), "no such file or directory"},
 	}
 	for _, tt := range tests {
 		_, err := listenAgent(t.Context(), filepath.Join(tt.dir, socketName), uid(t), noDirCheck)
@@ -109,7 +109,7 @@ func TestListenAgentRefusesTheDirectory(t *testing.T) {
 // stay, and the agent does not start.
 func TestListenAgentStaleSocket(t *testing.T) {
 	t.Parallel()
-	dir := filepath.Join(shortTempDir(t), "nodkey")
+	dir := filepath.Join(shortTempDir(t), "sealtap")
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +187,7 @@ func listenAgain(t *testing.T, path string) (*agentSocket, error) {
 	deadline := time.Now().Add(waitLimit)
 	for {
 		s, err := listenAgent(t.Context(), path, uid(t), noDirCheck)
-		if err == nil || !strings.Contains(err.Error(), "another nodkey ssh-agent uses this socket") ||
+		if err == nil || !strings.Contains(err.Error(), "another sealtap ssh-agent uses this socket") ||
 			time.Now().After(deadline) {
 			return s, err
 		}
@@ -200,7 +200,7 @@ func listenAgain(t *testing.T, path string) (*agentSocket, error) {
 // put at the path later stays.
 func TestAgentSocketCloseKeepsAnotherSocket(t *testing.T) {
 	t.Parallel()
-	path := filepath.Join(shortTempDir(t), "nodkey", socketName)
+	path := filepath.Join(shortTempDir(t), "sealtap", socketName)
 	sock, err := listenAgent(t.Context(), path, uid(t), noDirCheck)
 	if err != nil {
 		t.Fatal(err)
@@ -226,13 +226,13 @@ func TestAgentSocketCloseKeepsAnotherSocket(t *testing.T) {
 // 0600, and the next agent can use it.
 func TestListenAgentLock(t *testing.T) {
 	t.Parallel()
-	path := filepath.Join(shortTempDir(t), "nodkey", socketName)
+	path := filepath.Join(shortTempDir(t), "sealtap", socketName)
 	first, err := listenAgent(t.Context(), path, uid(t), noDirCheck)
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, err = listenAgent(t.Context(), path, uid(t), noDirCheck)
-	if want := path + ": another nodkey ssh-agent uses this socket; stop it, or give another --socket"; err == nil ||
+	if want := path + ": another sealtap ssh-agent uses this socket; stop it, or give another --socket"; err == nil ||
 		err.Error() != want {
 		t.Errorf("a second agent: %v; want %q", err, want)
 	}
@@ -252,12 +252,12 @@ func TestListenAgentLock(t *testing.T) {
 	// Two agents at the same time, many times: each time one of them
 	// gets the socket, and it works.
 	for range 20 {
-		path := filepath.Join(shortTempDir(t), "nodkey", socketName)
+		path := filepath.Join(shortTempDir(t), "sealtap", socketName)
 		results := make(chan *agentSocket, 2)
 		for range 2 {
 			go func() {
 				s, err := listenAgent(t.Context(), path, uid(t), noDirCheck)
-				if err != nil && !strings.Contains(err.Error(), "another nodkey ssh-agent uses this socket") {
+				if err != nil && !strings.Contains(err.Error(), "another sealtap ssh-agent uses this socket") {
 					t.Errorf("an agent that lost the race: %v", err)
 				}
 				results <- s
@@ -282,7 +282,7 @@ func TestListenAgentLock(t *testing.T) {
 }
 
 // TestLockSocketRefuses: the lock file must be a regular file of the
-// user, not a symbolic link or a FIFO; nodkey does not wait on a FIFO.
+// user, not a symbolic link or a FIFO; sealtap does not wait on a FIFO.
 func TestLockSocketRefuses(t *testing.T) {
 	t.Parallel()
 	dir := shortTempDir(t)
@@ -321,7 +321,7 @@ func agentCheckedDir(t *testing.T) string {
 		if err := config.CheckParentDirs(filepath.Join(base, "x")); err != nil {
 			continue
 		}
-		dir, err := os.MkdirTemp(base, "nodkey-test-")
+		dir, err := os.MkdirTemp(base, "sealtap-test-")
 		if err != nil {
 			continue
 		}
@@ -343,7 +343,7 @@ func agentCheckedDir(t *testing.T) string {
 func TestListenAgentChecksTheDirectories(t *testing.T) {
 	t.Parallel()
 	base := agentCheckedDir(t)
-	sock, err := listenAgent(t.Context(), filepath.Join(base, "nodkey", socketName), uid(t), config.CheckParentDirs)
+	sock, err := listenAgent(t.Context(), filepath.Join(base, "sealtap", socketName), uid(t), config.CheckParentDirs)
 	if err != nil {
 		t.Fatalf("a directory that passes the checks: %v", err)
 	}
@@ -355,9 +355,9 @@ func TestListenAgentChecksTheDirectories(t *testing.T) {
 	if err := os.Chmod(shared, 0o777); err != nil { //nolint:gosec // G302: the test needs a directory that others can write to.
 		t.Fatal(err)
 	}
-	paths := []string{filepath.Join(shared, "nodkey", socketName)}
+	paths := []string{filepath.Join(shared, "sealtap", socketName)}
 	if fi, err := os.Stat(os.TempDir()); err == nil && fi.Mode().Perm()&0o002 != 0 {
-		paths = append(paths, filepath.Join(shortTempDir(t), "nodkey", socketName))
+		paths = append(paths, filepath.Join(shortTempDir(t), "sealtap", socketName))
 	}
 	for _, path := range paths {
 		_, err := listenAgent(t.Context(), path, uid(t), config.CheckParentDirs)
@@ -378,14 +378,14 @@ func TestCheckSocketPath(t *testing.T) {
 		path string
 		ok   bool
 	}{
-		{"/run/user/1000/nodkey/agent.sock", true},
+		{"/run/user/1000/sealtap/agent.sock", true},
 		{"/" + strings.Repeat("a", maxSocketPath-3) + "/s", true},
 		{"/" + strings.Repeat("a", maxSocketPath-2) + "/s", false},
 		{"agent.sock", false},
 		{"./agent.sock", false},
 		{"/run/user/1000/../1001/agent.sock", false},
 		{"/run/user/1000//agent.sock", false},
-		{"/run/user/1000/nodkey/", false},
+		{"/run/user/1000/sealtap/", false},
 		{"/agent.sock", false},
 		{"/run/a\x00b/agent.sock", false},
 	} {
@@ -395,7 +395,7 @@ func TestCheckSocketPath(t *testing.T) {
 	}
 }
 
-// TestDefaultSocket: the default socket is $XDG_RUNTIME_DIR/nodkey/agent.sock
+// TestDefaultSocket: the default socket is $XDG_RUNTIME_DIR/sealtap/agent.sock
 // (DESIGN.md section 6). Without XDG_RUNTIME_DIR, the user must give
 // --socket.
 func TestDefaultSocket(t *testing.T) {
@@ -408,7 +408,7 @@ func TestDefaultSocket(t *testing.T) {
 			return ""
 		}
 	}
-	if got, err := defaultSocket(env("/run/user/1000")); err != nil || got != "/run/user/1000/nodkey/agent.sock" {
+	if got, err := defaultSocket(env("/run/user/1000")); err != nil || got != "/run/user/1000/sealtap/agent.sock" {
 		t.Errorf("defaultSocket = %q, %v", got, err)
 	}
 	for _, v := range []string{"", "run/user/1000"} {

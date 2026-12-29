@@ -96,11 +96,11 @@ func TestNewLogsTheCAPlaces(t *testing.T) {
 	if logs := newWithLog(); strings.Contains(logs, "CA certificates") {
 		t.Errorf("a log line without SSL_CERT_FILE or SSL_CERT_DIR: %s", logs)
 	}
-	t.Setenv("SSL_CERT_FILE", "/etc/nodkey/test-ca.pem")
-	t.Setenv("SSL_CERT_DIR", "/etc/nodkey/ca:/etc/nodkey/more-ca")
+	t.Setenv("SSL_CERT_FILE", "/etc/sealtap/test-ca.pem")
+	t.Setenv("SSL_CERT_DIR", "/etc/sealtap/ca:/etc/sealtap/more-ca")
 	logs := newWithLog()
-	for _, want := range []string{"variable=SSL_CERT_FILE path=/etc/nodkey/test-ca.pem",
-		`variable=SSL_CERT_DIR path=/etc/nodkey/ca:/etc/nodkey/more-ca`} {
+	for _, want := range []string{"variable=SSL_CERT_FILE path=/etc/sealtap/test-ca.pem",
+		`variable=SSL_CERT_DIR path=/etc/sealtap/ca:/etc/sealtap/more-ca`} {
 		if !strings.Contains(logs, want) {
 			t.Errorf("the log has no %q: %s", want, logs)
 		}

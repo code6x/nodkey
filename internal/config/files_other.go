@@ -8,7 +8,7 @@ import (
 	"os"
 )
 
-// nodkey runs on Linux, and the client on macOS too (DESIGN.md section 22).
+// sealtap runs on Linux, and the client on macOS too (DESIGN.md section 22).
 // Elsewhere the file checks fail closed: fileOwner reports no owner, so ReadPrivateFile,
 // CheckPrivateFile, ReadConfigFile and CheckFiles always return an error.
 

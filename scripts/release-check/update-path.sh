@@ -1,15 +1,15 @@
 #!/bin/sh
 # update-path.sh checks the update path of a release candidate (check 3
-# of the Release check workflow, docs/releasing.md): a real older nodkey
-# runs "nodkey update", and the install.sh of its own release runs, and
+# of the Release check workflow, docs/releasing.md): a real older sealtap
+# runs "sealtap update", and the install.sh of its own release runs, and
 # both install the candidate from a local HTTPS server that plays GitHub.
-# A broken release is refused, and the old nodkey stays.
+# A broken release is refused, and the old sealtap stays.
 #
 #   sh scripts/release-check/update-path.sh DIST VERSION OLD...
 #
 # DIST holds the files of the candidate (scripts/build-release.sh), and
 # VERSION is its version. Each OLD is VERSION:BIN:INSTALL_SH of an older
-# release: its version, its nodkey binary for linux/amd64, and its
+# release: its version, its sealtap binary for linux/amd64, and its
 # install.sh. It needs Docker and openssl, and runs all in a container of
 # debian:trixie, as root, where github.com and api.github.com are the
 # local server.
@@ -126,7 +126,7 @@ done
 
 # A CA of this run only, and the certificate of the server.
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 \
-	-subj "/CN=nodkey release check CA" -keyout "$work/ca.key" -out "$work/ca.crt" 2>/dev/null
+	-subj "/CN=sealtap release check CA" -keyout "$work/ca.key" -out "$work/ca.crt" 2>/dev/null
 openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=github.com" \
 	-keyout "$work/server.key" -out "$work/server.csr" 2>/dev/null
 printf 'subjectAltName=DNS:github.com,DNS:api.github.com\n' >"$work/ext"

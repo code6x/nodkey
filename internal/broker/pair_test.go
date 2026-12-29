@@ -1,7 +1,7 @@
 package broker
 
 // Tests of a pause while a client is paired (DESIGN.md section 10,
-// "Pairing a new client"). The tests of the commands are in cmd/nodkey.
+// "Pairing a new client"). The tests of the commands are in cmd/sealtap.
 
 import (
 	"context"
@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/code6x/nodkey/internal/audit"
-	"github.com/code6x/nodkey/internal/config"
-	"github.com/code6x/nodkey/internal/pair"
-	"github.com/code6x/nodkey/internal/transport"
+	"sealtap.dev/sealtap/internal/audit"
+	"sealtap.dev/sealtap/internal/config"
+	"sealtap.dev/sealtap/internal/pair"
+	"sealtap.dev/sealtap/internal/transport"
 )
 
 // openPairing is a Pair that runs in its own goroutine.
@@ -61,7 +61,7 @@ func (p *openPairing) wait(t testing.TB) pairResult {
 	}
 }
 
-// join sends the proof of a new client with key, as nodkey pair does. It
+// join sends the proof of a new client with key, as sealtap pair does. It
 // returns nil only when the client got the pin of the broker: an answer
 // with the right proof.
 func (e *env) join(ctx context.Context, key tlsKey, code pair.Code) error {

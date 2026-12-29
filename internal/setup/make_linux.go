@@ -13,12 +13,12 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/code6x/nodkey/internal/doctor"
-	"github.com/code6x/nodkey/internal/transport"
+	"sealtap.dev/sealtap/internal/doctor"
+	"sealtap.dev/sealtap/internal/transport"
 )
 
 // lockPath is the lock of a running setup. /run is empty after a restart.
-const lockPath = "/run/nodkey-setup.lock"
+const lockPath = "/run/sealtap-setup.lock"
 
 // lockWait is how long a setup waits for the lock. A killed setup has it
 // until its last write is on the disk, and its useradd until useradd ends.
@@ -28,7 +28,7 @@ const lockWait = 5 * time.Second
 // yet. The next setup removes what a stopped one left. Such a file holds
 // only an encrypted credential, a unit, bws or the config: no secret in
 // clear.
-const tempPrefix = ".nodkey-setup-"
+const tempPrefix = ".sealtap-setup-"
 
 // stepError is the error of a step that stops the setup.
 func stepError(s Step) error {
@@ -123,7 +123,7 @@ func (h *Host) lock() (*os.File, error) {
 		}
 		if !time.Now().Before(end) {
 			_ = f.Close()
-			return nil, errors.New("another nodkey setup runs, or the useradd of one that was stopped; wait until it ends, " +
+			return nil, errors.New("another sealtap setup runs, or the useradd of one that was stopped; wait until it ends, " +
 				"then run this again; as root, fuser -v " + lockPath + " shows the program")
 		}
 	}
@@ -478,7 +478,7 @@ func (h *Host) newCredentials(have string, newUnit bool) ([]string, error) {
 // it.
 func unitWith(example string, lines []string) string {
 	var b strings.Builder
-	b.WriteString("# The systemd unit of the nodkey broker, written by nodkey setup broker.\n" +
+	b.WriteString("# The systemd unit of the sealtap broker, written by sealtap setup broker.\n" +
 		"# Put settings of your own into a drop-in: systemctl edit " + doctor.Unit + "\n\n")
 	_, body, _ := strings.Cut(example, "\n[Unit]\n")
 	b.WriteString("[Unit]\n")

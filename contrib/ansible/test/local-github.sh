@@ -1,6 +1,6 @@
 #!/bin/sh
 # local-github.sh plays github.com in a test container, so that install.sh
-# and nodkey update, with no change, get a build of this commit: CI tests
+# and sealtap update, with no change, get a build of this commit: CI tests
 # this commit, and does not depend on which releases are published. It
 # runs as root in the containers of contrib/ansible/test/ci.sh and
 # contrib/pullgate/test/ci.sh.
@@ -21,8 +21,8 @@
 set -eu
 
 web=/srv/local-github
-run=/run/nodkey-local-github
-ca=/usr/local/share/ca-certificates/nodkey-test-ca.crt
+run=/run/sealtap-local-github
+ca=/usr/local/share/ca-certificates/sealtap-test-ca.crt
 line='127.0.0.1 github.com'
 
 # /etc/hosts is a mount of Docker: it cannot be renamed, only written.
@@ -47,7 +47,7 @@ start)
 	rel=$web/$4/releases/download/v$3
 	install -d -m 0755 "$run" "$rel"
 	cp "$dist"/*.tar.gz "$dist/SHA256SUMS" "$rel/"
-	printf '{}\n' >"$rel/nodkey_$3.sigstore.json"
+	printf '{}\n' >"$rel/sealtap_$3.sigstore.json"
 
 	gh=$(sed -n 's/^gh_version=\([0-9.]*\)$/\1/p' "$5")
 	gh_path=cli/cli/releases/download/v$gh/gh_${gh}_linux_amd64.tar.gz
@@ -57,7 +57,7 @@ start)
 	sh "${0%/*}/test-cert.sh" "$run" github.com
 	install -m 0644 "$run/ca.pem" "$ca"
 	update-ca-certificates >/dev/null 2>&1
-	systemd-run --quiet --unit nodkey-local-github --working-directory="$web" \
+	systemd-run --quiet --unit sealtap-local-github --working-directory="$web" \
 		openssl s_server -quiet -accept 127.0.0.1:443 -WWW -cert "$run/server.pem" -key "$run/server.key"
 	no_line
 	echo "$line" >>/etc/hosts
@@ -66,12 +66,12 @@ start)
 		sleep 1
 	done
 	cmp "$run/sums" "$dist/SHA256SUMS" || {
-		echo 'local-github.sh: the local release server does not answer; see journalctl -u nodkey-local-github (exit 1)' >&2
+		echo 'local-github.sh: the local release server does not answer; see journalctl -u sealtap-local-github (exit 1)' >&2
 		exit 1
 	}
 	;;
 stop)
-	systemctl stop nodkey-local-github
+	systemctl stop sealtap-local-github
 	no_line
 	rm -rf "$ca" "$web" "$run"
 	update-ca-certificates --fresh >/dev/null 2>&1

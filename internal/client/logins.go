@@ -6,7 +6,7 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/code6x/nodkey/internal/api"
+	"sealtap.dev/sealtap/internal/api"
 )
 
 // The requests for website logins (DESIGN.md section 21), for the browser
@@ -34,7 +34,7 @@ func ListLogins(ctx context.Context, b *Broker, pageURL string) (*api.ListLogins
 }
 
 // Login asks the broker for the username and the password of the item at
-// the page pageURL. It waits for the person's tap, as nodkey run does;
+// the page pageURL. It waits for the person's tap, as sealtap run does;
 // onCode, if not nil, gets the short code when the request starts to wait.
 // The caller must Clear the answer.
 func Login(ctx context.Context, b *Broker, pageURL, item string, onCode func(code string)) (*api.LoginAnswer, error) {

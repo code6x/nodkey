@@ -1,6 +1,6 @@
 #!/bin/sh
 # recipe.sh checks the pullgate recipe of a release, the file
-# nodkey_VERSION_pullgate.tar.gz, as pullgate will read it (pullgate's
+# sealtap_VERSION_pullgate.tar.gz, as pullgate will read it (pullgate's
 # README, "Recipes"), so a broken recipe never goes out:
 #
 #   sh scripts/release-check/recipe.sh TARBALL VERSION
@@ -8,8 +8,8 @@
 #   - only plain files, at the root, with clean names; no link, no
 #     folder, no setuid, setgid or sticky bit;
 #   - the manifest pullgate-recipe.toml: format 1, the version VERSION,
-#     and the instances of the recipe of VERSION (nodkey-broker and
-#     nodkey-host, from facts.sh), each with its template and its setup in
+#     and the instances of the recipe of VERSION (sealtap-broker and
+#     sealtap-host, from facts.sh), each with its template and its setup in
 #     the tarball;
 #   - each template: only the placeholders of pullgate, none of the keys
 #     that pullgate sets itself, and each program of the recipe that it
@@ -21,7 +21,7 @@
 set -eu
 
 [ "$#" -eq 2 ] || {
-	echo "recipe.sh: give TARBALL VERSION, such as: sh scripts/release-check/recipe.sh dist/nodkey_1.2.3_pullgate.tar.gz 1.2.3 (exit 2)" >&2
+	echo "recipe.sh: give TARBALL VERSION, such as: sh scripts/release-check/recipe.sh dist/sealtap_1.2.3_pullgate.tar.gz 1.2.3 (exit 2)" >&2
 	exit 2
 }
 [ -f "$1" ] || {

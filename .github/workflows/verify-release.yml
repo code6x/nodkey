@@ -138,14 +138,14 @@ jobs:
           if [ "$DRY_RUN" = true ]; then
             # An older release: its own commit, and the kinds of files that
             # it has.
-            export NODKEY_VERIFY_COMMIT NODKEY_VERIFY_KINDS
-            NODKEY_VERIFY_COMMIT="$(git rev-parse "refs/tags/v${VERSION}^{commit}")"
-            NODKEY_VERIFY_KINDS="linux_amd64 linux_arm64 pullgate"
+            export SEALTAP_VERIFY_COMMIT SEALTAP_VERIFY_KINDS
+            SEALTAP_VERIFY_COMMIT="$(git rev-parse "refs/tags/v${VERSION}^{commit}")"
+            SEALTAP_VERIFY_KINDS="linux_amd64 linux_arm64 pullgate"
             if [ -n "$(git ls-tree "v${VERSION}" contrib/ansible/build.sh)" ]; then
-              NODKEY_VERIFY_KINDS="ansible $NODKEY_VERIFY_KINDS"
+              SEALTAP_VERIFY_KINDS="ansible $SEALTAP_VERIFY_KINDS"
             fi
             if [ -n "$(git ls-tree "v${VERSION}" contrib/pullgate/pullgate-recipe.toml)" ]; then
-              NODKEY_VERIFY_KINDS="$NODKEY_VERIFY_KINDS pullgate_recipe"
+              SEALTAP_VERIFY_KINDS="$SEALTAP_VERIFY_KINDS pullgate_recipe"
             fi
           fi
           rc=0

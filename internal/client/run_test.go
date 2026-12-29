@@ -16,12 +16,12 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/code6x/nodkey/internal/audit"
-	"github.com/code6x/nodkey/internal/claim"
+	"sealtap.dev/sealtap/internal/audit"
+	"sealtap.dev/sealtap/internal/claim"
 )
 
-// waitingLine matches the line that nodkey run prints while it waits.
-var waitingLine = regexp.MustCompile(`^nodkey: waiting for approval \(request ([2-9a-hjkmnp-z]{4})\)$`)
+// waitingLine matches the line that sealtap run prints while it waits.
+var waitingLine = regexp.MustCompile(`^sealtap: waiting for approval \(request ([2-9a-hjkmnp-z]{4})\)$`)
 
 // waitingCodes returns the short codes of the waiting lines in stderr.
 func waitingCodes(stderr string) []string {
@@ -34,7 +34,7 @@ func waitingCodes(stderr string) []string {
 	return codes
 }
 
-// TestRunApproves: the person approves. nodkey run prints the short code
+// TestRunApproves: the person approves. sealtap run prints the short code
 // of the message once, and nothing else, and starts the command with the
 // values in its environment, in place of old variables of the same names.
 // The claimed part of the message has the variables, the command line,
@@ -46,7 +46,7 @@ func TestRunApproves(t *testing.T) {
 	fx := &fakeExec{}
 	cmd := self(t)
 	env := []string{"HOME=/home/dev", "GH_TOKEN=old", "PATH=/usr/bin", "NPM_TOKEN=old", "GH_TOKEN=older",
-		"NODKEY_REASON=from the environment"}
+		"SEALTAP_REASON=from the environment"}
 	code, stderr := runIn(t.Context(), testRunner(tb.client(t), env, fx),
 		"--secret", "GH_TOKEN=github-token", "--secret=NPM_TOKEN=npm-token", "--reason", "publish the release",
 		"--", cmd, "release", "create", "v1.2.0")
@@ -60,7 +60,7 @@ func TestRunApproves(t *testing.T) {
 		t.Fatalf("%d messages, want 1", len(asked))
 	}
 	p := asked[0].Prompt
-	if stderr != "nodkey: waiting for approval (request "+p.ShortCode+")\n" {
+	if stderr != "sealtap: waiting for approval (request "+p.ShortCode+")\n" {
 		t.Errorf("stderr = %q; want only the waiting line with the short code %s", safe(stderr), p.ShortCode)
 	}
 	wd, err := os.Getwd()
@@ -84,7 +84,7 @@ func TestRunApproves(t *testing.T) {
 	if calls[0].path != cmd || !slices.Equal(calls[0].argv, []string{cmd, "release", "create", "v1.2.0"}) {
 		t.Errorf("started %q with %q", calls[0].path, calls[0].argv)
 	}
-	want := []string{"HOME=/home/dev", "PATH=/usr/bin", "NODKEY_REASON=from the environment",
+	want := []string{"HOME=/home/dev", "PATH=/usr/bin", "SEALTAP_REASON=from the environment",
 		"GH_TOKEN=" + tb.values["github-token"], "NPM_TOKEN=" + tb.values["npm-token"]}
 	if !slices.Equal(calls[0].envv, want) {
 		// The environment holds the values: show only the names.
@@ -104,7 +104,7 @@ func names(env []string) []string {
 	return out
 }
 
-// TestRunReason: the reason comes from --reason, else from NODKEY_REASON.
+// TestRunReason: the reason comes from --reason, else from SEALTAP_REASON.
 // An empty --reason counts too.
 func TestRunReason(t *testing.T) {
 	t.Parallel()
@@ -114,10 +114,10 @@ func TestRunReason(t *testing.T) {
 		env  []string
 		want string
 	}{
-		{"option", []string{"--reason", "from the option"}, []string{"NODKEY_REASON=from the environment"},
+		{"option", []string{"--reason", "from the option"}, []string{"SEALTAP_REASON=from the environment"},
 			"from the option"},
-		{"environment", nil, []string{"NODKEY_REASON=from the environment"}, "from the environment"},
-		{"empty option", []string{"--reason="}, []string{"NODKEY_REASON=from the environment"}, ""},
+		{"environment", nil, []string{"SEALTAP_REASON=from the environment"}, "from the environment"},
+		{"empty option", []string{"--reason="}, []string{"SEALTAP_REASON=from the environment"}, ""},
 		{"none", nil, nil, ""},
 	}
 	for _, tt := range tests {
@@ -136,7 +136,7 @@ func TestRunReason(t *testing.T) {
 	}
 }
 
-// TestRunDenied: the person taps Deny, so the broker answers 403. nodkey
+// TestRunDenied: the person taps Deny, so the broker answers 403. sealtap
 // run exits with 77 and starts nothing. A new request in the pause after
 // the Deny gets 429 from the broker: 77 too, without a waiting line.
 func TestRunDenied(t *testing.T) {
@@ -146,14 +146,14 @@ func TestRunDenied(t *testing.T) {
 	fx := &fakeExec{}
 	r := testRunner(tb.client(t), nil, fx)
 	code, stderr := runIn(t.Context(), r, "--secret", "GH_TOKEN=github-token", "--", self(t))
-	if code != exitDenied || lastLine(stderr) != "nodkey: denied (exit 77)" {
-		t.Errorf("exit code %d, stderr %q; want 77 and the last line %q", code, safe(stderr), "nodkey: denied (exit 77)")
+	if code != exitDenied || lastLine(stderr) != "sealtap: denied (exit 77)" {
+		t.Errorf("exit code %d, stderr %q; want 77 and the last line %q", code, safe(stderr), "sealtap: denied (exit 77)")
 	}
 	if len(waitingCodes(stderr)) != 1 {
 		t.Errorf("stderr = %q; want one waiting line", safe(stderr))
 	}
 	code, stderr = runIn(t.Context(), r, "--secret", "GH_TOKEN=github-token", "--", self(t))
-	if want := "nodkey: denied by a limit of the broker (exit 77)"; code != exitDenied || stderr != want+"\n" {
+	if want := "sealtap: denied by a limit of the broker (exit 77)"; code != exitDenied || stderr != want+"\n" {
 		t.Errorf("in the pause after a Deny: exit code %d, stderr %q; want 77 and only %q", code, safe(stderr), want)
 	}
 	if len(fx.ran()) != 0 || tb.store.fetched() != 0 {
@@ -162,7 +162,7 @@ func TestRunDenied(t *testing.T) {
 	mustNotLeak(t, tb.values["github-token"], stderr)
 }
 
-// TestRunExpired: nobody answers in time. nodkey run exits with 77.
+// TestRunExpired: nobody answers in time. sealtap run exits with 77.
 func TestRunExpired(t *testing.T) {
 	t.Parallel()
 	tb := newTestBroker(t)
@@ -180,7 +180,7 @@ func TestRunExpired(t *testing.T) {
 	tb.waitAsked(t, 1)
 	tb.clock.Advance(secretsTimeout)
 	res := <-done
-	if res.code != exitDenied || lastLine(res.stderr) != "nodkey: denied (exit 77)" {
+	if res.code != exitDenied || lastLine(res.stderr) != "sealtap: denied (exit 77)" {
 		t.Errorf("exit code %d, stderr %q", res.code, safe(res.stderr))
 	}
 	if got := eventNames(tb.audit.waitFor(t, 2)); got != "request denied:expired" {
@@ -191,10 +191,10 @@ func TestRunExpired(t *testing.T) {
 	}
 }
 
-// TestRunCancel: the person stops nodkey run while it waits (SIGINT or
+// TestRunCancel: the person stops sealtap run while it waits (SIGINT or
 // SIGTERM end ctx). The connection closes, the broker cancels the
 // request, and run returns the status of a command that SIGINT ended,
-// 130; main then ends nodkey with SIGINT (TestRunInterrupted).
+// 130; main then ends sealtap with SIGINT (TestRunInterrupted).
 func TestRunCancel(t *testing.T) {
 	t.Parallel()
 	tb := newTestBroker(t)
@@ -211,7 +211,7 @@ func TestRunCancel(t *testing.T) {
 	}()
 	tb.waitAsked(t, 1)
 	cancel(interrupted{sig: syscall.SIGINT})
-	if code := <-done; code != 130 || lastLine(stderr) != "nodkey: cancelled by SIGINT (exit 130)" {
+	if code := <-done; code != 130 || lastLine(stderr) != "sealtap: cancelled by SIGINT (exit 130)" {
 		t.Errorf("exit code %d, stderr %q", code, safe(stderr))
 	}
 	ended, err := tb.approver.WaitEnded(1, waitLimit)
@@ -227,7 +227,7 @@ func TestRunCancel(t *testing.T) {
 }
 
 // TestRunCancelBeforeExec: a SIGINT that comes with the answer still
-// stops the command: nodkey run looks at ctx once more after it stops
+// stops the command: sealtap run looks at ctx once more after it stops
 // catching signals.
 func TestRunCancelBeforeExec(t *testing.T) {
 	t.Parallel()
@@ -239,7 +239,7 @@ func TestRunCancelBeforeExec(t *testing.T) {
 	var stderr strings.Builder
 	code := testRunner(tb.client(t), nil, fx).run(ctx, []string{"--secret", "GH_TOKEN=github-token", "--", self(t)},
 		&stderr, func() { cancel(interrupted{sig: syscall.SIGTERM}) })
-	if code != 143 || lastLine(stderr.String()) != "nodkey: cancelled by SIGTERM (exit 143)" {
+	if code != 143 || lastLine(stderr.String()) != "sealtap: cancelled by SIGTERM (exit 143)" {
 		t.Errorf("exit code %d, stderr %q", code, safe(stderr.String()))
 	}
 	if len(fx.ran()) != 0 {
@@ -249,7 +249,7 @@ func TestRunCancelBeforeExec(t *testing.T) {
 }
 
 // TestRunStoreFails: the broker cannot fetch the value and answers 503.
-// nodkey run exits with 69.
+// sealtap run exits with 69.
 func TestRunStoreFails(t *testing.T) {
 	t.Parallel()
 	tb := newTestBroker(t)
@@ -258,7 +258,7 @@ func TestRunStoreFails(t *testing.T) {
 	fx := &fakeExec{}
 	code, stderr := runIn(t.Context(), testRunner(tb.client(t), nil, fx), "--secret", "GH_TOKEN=github-token", "--",
 		self(t))
-	if want := "nodkey: the broker answered 503 Service Unavailable; the broker could not finish the request; its journal says why (journalctl -u nodkey) (exit 69)"; code != exitUnavailable ||
+	if want := "sealtap: the broker answered 503 Service Unavailable; the broker could not finish the request; its journal says why (journalctl -u sealtap) (exit 69)"; code != exitUnavailable ||
 		lastLine(stderr) != want {
 		t.Errorf("exit code %d, stderr %q; want 69 and the last line %q", code, safe(stderr), want)
 	}
@@ -267,7 +267,7 @@ func TestRunStoreFails(t *testing.T) {
 	}
 }
 
-// TestRunUnreachable: nodkey run exits with 69 when it cannot reach the
+// TestRunUnreachable: sealtap run exits with 69 when it cannot reach the
 // broker, or when the other side is not the broker of broker_pin. It
 // never asks again.
 func TestRunUnreachable(t *testing.T) {
@@ -332,7 +332,7 @@ func TestRunUnreachable(t *testing.T) {
 	}
 }
 
-// TestRunDeadline: a broker that does not answer in time. nodkey run
+// TestRunDeadline: a broker that does not answer in time. sealtap run
 // closes the connection at the deadline, and exits with 69.
 func TestRunDeadline(t *testing.T) {
 	t.Parallel()
@@ -349,7 +349,7 @@ func TestRunDeadline(t *testing.T) {
 	fx := &fakeExec{}
 	code, stderr := runIn(t.Context(), testRunner(fb.b, nil, fx), "--secret", "GH_TOKEN=github-token", "--",
 		self(t))
-	if want := "nodkey: no answer from the broker within 500ms (exit 69)"; code != exitUnavailable ||
+	if want := "sealtap: no answer from the broker within 500ms (exit 69)"; code != exitUnavailable ||
 		lastLine(stderr) != want {
 		t.Errorf("exit code %d, stderr %q; want the last line %q", code, safe(stderr), want)
 	}
@@ -370,7 +370,7 @@ func TestRunDeadline(t *testing.T) {
 	}
 }
 
-// TestRunCommandNotFound: nodkey run looks for the command before it asks
+// TestRunCommandNotFound: sealtap run looks for the command before it asks
 // anyone. A command that is not there exits with 127, and one that cannot
 // be run with 126, with no request.
 func TestRunCommandNotFound(t *testing.T) {
@@ -385,7 +385,7 @@ func TestRunCommandNotFound(t *testing.T) {
 		code    int
 		want    string // the last line
 	}{
-		{"nodkey-test-no-such-command-" + strings.ToLower(rand8()), exitNotFound, "not found"},
+		{"sealtap-test-no-such-command-" + strings.ToLower(rand8()), exitNotFound, "not found"},
 		{filepath.Join(dir, "missing"), exitNotFound, "not found"},
 		{"", exitNotFound, "not found"},
 		{plain, exitCannotRun, "permission denied"},
@@ -400,7 +400,7 @@ func TestRunCommandNotFound(t *testing.T) {
 		code, stderr := runIn(t.Context(), testRunner(fb.b, nil, fx), "--secret", "GH_TOKEN=github-token", "--",
 			tt.command)
 		last := lastLine(stderr)
-		if code != tt.code || !strings.Contains(last, tt.want) || !strings.HasPrefix(last, "nodkey: ") {
+		if code != tt.code || !strings.Contains(last, tt.want) || !strings.HasPrefix(last, "sealtap: ") {
 			t.Errorf("command %q: exit code %d, stderr %q; want %d and %q", tt.command, code, safe(stderr), tt.code, tt.want)
 		}
 		if fb.requests.Load() != 0 || len(fx.ran()) != 0 {
@@ -413,7 +413,7 @@ func TestRunCommandNotFound(t *testing.T) {
 func rand8() string { return madeUp("x")[len("made-up-x-") : len("made-up-x-")+8] }
 
 // TestRunExecFails: the command cannot start after the approval, such as
-// a file that is not a program. nodkey run exits with 126.
+// a file that is not a program. sealtap run exits with 126.
 func TestRunExecFails(t *testing.T) {
 	t.Parallel()
 	tb := newTestBroker(t)
@@ -450,7 +450,7 @@ func TestRunLongCommandLine(t *testing.T) {
 		}
 		switch action {
 		case audit.AnswerDeny:
-			if code != exitDenied || lastLine(stderr) != "nodkey: denied (exit 77)" {
+			if code != exitDenied || lastLine(stderr) != "sealtap: denied (exit 77)" {
 				t.Errorf("deny: exit code %d, stderr %.200q", code, safe(stderr))
 			}
 		default:
@@ -464,7 +464,7 @@ func TestRunLongCommandLine(t *testing.T) {
 }
 
 // TestRunShowsTheProgram: the message shows the program as the file that
-// nodkey run starts: the absolute path that PATH found. Here that is a
+// sealtap run starts: the absolute path that PATH found. Here that is a
 // "gh" in a directory early in PATH, such as node_modules/.bin of a
 // package script. The command gets its arguments as they were typed.
 func TestRunShowsTheProgram(t *testing.T) { // not parallel: it changes PATH
@@ -499,17 +499,17 @@ func TestRunShowsTheProgram(t *testing.T) { // not parallel: it changes PATH
 
 // TestRunHelp: -h and --help print the usage and exit with 0 only as the
 // only argument. With other arguments they are wrong usage, with the last
-// line of nodkey: an exit with 0 that runs nothing would look like a
+// line of sealtap: an exit with 0 that runs nothing would look like a
 // command that ran.
 func TestRunHelp(t *testing.T) {
 	t.Parallel()
 	if !strings.Contains(runUsage, "PROJECT/ID") {
-		t.Error("the help of nodkey run does not describe PROJECT/ID")
+		t.Error("the help of sealtap run does not describe PROJECT/ID")
 	}
 	for _, arg := range []string{"-h", "--help", "-help", "--h"} {
 		code, stderr := runIn(t.Context(), testRunner(nil, nil, &fakeExec{}), arg)
 		if code != exitOK || stderr != runUsage {
-			t.Errorf("nodkey run %s: exit code %d, stderr %q; want 0 and only the usage", arg, code, safe(stderr))
+			t.Errorf("sealtap run %s: exit code %d, stderr %q; want 0 and only the usage", arg, code, safe(stderr))
 		}
 	}
 	for _, args := range [][]string{
@@ -520,16 +520,16 @@ func TestRunHelp(t *testing.T) {
 	} {
 		fx := &fakeExec{}
 		code, stderr := runIn(t.Context(), testRunner(nil, nil, fx), args...)
-		if last := lastLine(stderr); code != exitUsage || last != `nodkey run: --help must be the only argument; see "nodkey run --help" (exit 64)` {
-			t.Errorf("nodkey run %q: exit code %d, last line %q; want 64", args, code, safe(last))
+		if last := lastLine(stderr); code != exitUsage || last != `sealtap run: --help must be the only argument; see "sealtap run --help" (exit 64)` {
+			t.Errorf("sealtap run %q: exit code %d, last line %q; want 64", args, code, safe(last))
 		}
 		if len(fx.ran()) != 0 {
-			t.Errorf("nodkey run %q: the command started", args)
+			t.Errorf("sealtap run %q: the command started", args)
 		}
 	}
 }
 
-// TestRunNotDumpableFails: when nodkey cannot mark itself as not
+// TestRunNotDumpableFails: when sealtap cannot mark itself as not
 // dumpable, it does not ask for the values (69).
 func TestRunNotDumpableFails(t *testing.T) {
 	t.Parallel()
@@ -540,7 +540,7 @@ func TestRunNotDumpableFails(t *testing.T) {
 	r := testRunner(fb.b, nil, fx)
 	r.notDumpable = func() error { return syscall.EPERM }
 	code, stderr := runIn(t.Context(), r, "--secret", "GH_TOKEN=github-token", "--", self(t))
-	if want := "nodkey: cannot mark nodkey as not dumpable: operation not permitted (exit 69)"; code != exitUnavailable ||
+	if want := "sealtap: cannot mark sealtap as not dumpable: operation not permitted (exit 69)"; code != exitUnavailable ||
 		lastLine(stderr) != want {
 		t.Errorf("exit code %d, stderr %q; want the last line %q", code, safe(stderr), want)
 	}

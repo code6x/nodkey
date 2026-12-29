@@ -30,8 +30,8 @@ import (
 )
 
 // The fake Telegram server of the end-to-end test, and the fake HTTPS
-// proxy in front of it. This is the approach of the tests of nodkey
-// broker in cmd/nodkey (brokerfake_linux_test.go): the broker reaches the
+// proxy in front of it. This is the approach of the tests of sealtap
+// broker in cmd/sealtap (brokerfake_linux_test.go): the broker reaches the
 // fake through HTTPS_PROXY. The proxy takes only a CONNECT to
 // api.telegram.org, and answers the TLS handshake itself, with a
 // certificate of a test CA that the broker trusts through SSL_CERT_FILE
@@ -234,7 +234,7 @@ func newTestCA(t *testing.T) ([]byte, tls.Certificate) {
 	}
 	caTemplate := &x509.Certificate{
 		SerialNumber:          big.NewInt(1),
-		Subject:               pkix.Name{CommonName: "nodkey e2e test CA"},
+		Subject:               pkix.Name{CommonName: "sealtap e2e test CA"},
 		NotBefore:             now.Add(-time.Hour),
 		NotAfter:              now.Add(time.Hour),
 		IsCA:                  true,

@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/code6x/nodkey/internal/approval"
-	"github.com/code6x/nodkey/internal/audit"
+	"sealtap.dev/sealtap/internal/approval"
+	"sealtap.dev/sealtap/internal/audit"
 )
 
 var updateGolden = flag.Bool("update", false, "rewrite the golden files in testdata")
@@ -41,7 +41,7 @@ func secretsPrompt() approval.Prompt {
 	}
 }
 
-// designSecretsPrompt is secretsPrompt as nodkey run sends it: the
+// designSecretsPrompt is secretsPrompt as sealtap run sends it: the
 // program of the command line is the absolute path of the file that runs
 // (DESIGN.md section 5).
 func designSecretsPrompt() approval.Prompt {
@@ -82,7 +82,7 @@ func grantPrompt() approval.Prompt {
 		RemoteUser: "deploy",
 		GrantEnds:  time.Date(2026, 10, 14, 14, 20, 0, 0, time.UTC),
 		Claim: approval.Claim{
-			Command: "nodkey ssh-grant --key deploy --user deploy --host web-1 --host web-2 --for 15m",
+			Command: "sealtap ssh-grant --key deploy --user deploy --host web-1 --host web-2 --for 15m",
 			Reason:  "apply the nginx fix",
 		},
 		Expires:       time.Date(2026, 10, 14, 14, 7, 0, 0, time.UTC),

@@ -1,5 +1,5 @@
 #!/bin/sh
-# The check of the pullgate recipe of nodkey. pullgate runs it as the
+# The check of the pullgate recipe of sealtap. pullgate runs it as the
 # check user, on the new commit, before it asks the owner. It reads the
 # tree only as data and runs nothing from it. A failure means no question:
 # the owner gets the end of this output instead.
@@ -14,8 +14,8 @@ if ! nkp_files_ok "$new"; then
 fi
 
 # The checks of a start, without the files of the host.
-if ! nodkey broker check --files "$new"; then
-	echo "Fix the config in the repo; run nodkey broker check --files DIR on a copy of it first."
+if ! sealtap broker check --files "$new"; then
+	echo "Fix the config in the repo; run sealtap broker check --files DIR on a copy of it first."
 	exit 1
 fi
 
@@ -51,7 +51,7 @@ if ! nkp_approvers_fit "$NKP_ETC" "$new"; then
 	echo "Fix: split the commit, so that each one adds or removes fewer people."
 	exit 1
 fi
-echo "The config passed nodkey broker check."
+echo "The config passed sealtap broker check."
 
 # The credentials of credentials/ (lib.sh, nkp_creds_check): checked as
 # data. Nothing is decrypted here: the check user has no key.

@@ -1,4 +1,4 @@
-package nodkey
+package sealtap
 
 import (
 	"errors"
@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // The section that the edits of these tests replace.
@@ -115,7 +115,7 @@ func TestPullgateGateRefuses(t *testing.T) {
 func TestPullgateGateLines(t *testing.T) {
 	const deny, allow = false, true
 	bin := pgTestDir(t)
-	pgScript(t, filepath.Join(bin, "nodkey"), "printf '%s\\n' \"$FAKE_DIFF\"\nexit \"$FAKE_CODE\"\n")
+	pgScript(t, filepath.Join(bin, "sealtap"), "printf '%s\\n' \"$FAKE_DIFF\"\nexit \"$FAKE_CODE\"\n")
 	lib, err := filepath.Abs("contrib/pullgate/lib.sh")
 	if err != nil {
 		t.Fatal(err)
@@ -260,13 +260,13 @@ func TestPullgateGateNormal(t *testing.T) {
 // also the longest one in full: a rollback refuses a line that is cut.
 func TestPullgateRemovedToolStoreRollback(t *testing.T) {
 	for name, keys := range map[string]string{
-		"sops": "program = \"/usr/local/bin/sops\"\nfile = \"/etc/nodkey/s.enc.yaml\"\n" +
+		"sops": "program = \"/usr/local/bin/sops\"\nfile = \"/etc/sealtap/s.enc.yaml\"\n" +
 			"age_key_file = \"${CREDENTIALS_DIRECTORY}/sops-age-key\"\n",
 		"command": "program = \"/usr/local/bin/tool\"\nargs = [\"show\", \"a \\\"b\\\"\", \"{id}\"]\n" +
 			"token_file = \"${CREDENTIALS_DIRECTORY}/tool-token\"\ntoken_env = \"TOOL_TOKEN\"\n",
 		"command, long": "program = \"/" + strings.Repeat("p", 497) + "\"\nargs = [\"{id}\", \"" + strings.Repeat("a", 250) + "\", \"" +
 			strings.Repeat("b", 250) + "\"]\ntoken_file = \"/" + strings.Repeat("t", 497) + "\"\ntoken_env = \"TOOL_TOKEN\"\n",
-		"sops, two spaces": "program = \"/usr/local/bin/sops  \u0441\"\nfile = \"/etc/nodkey/s  1.enc.yaml\"\n" +
+		"sops, two spaces": "program = \"/usr/local/bin/sops  \u0441\"\nfile = \"/etc/sealtap/s  1.enc.yaml\"\n" +
 			"age_key_file = \"${CREDENTIALS_DIRECTORY}/sops-age-key\"\n",
 	} {
 		t.Run(name, func(t *testing.T) {

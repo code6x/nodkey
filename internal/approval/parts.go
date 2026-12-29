@@ -6,7 +6,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/code6x/nodkey/internal/audit"
+	"sealtap.dev/sealtap/internal/audit"
 )
 
 // A request in parts (issue #263, DESIGN.md section 7, "Approvers of a

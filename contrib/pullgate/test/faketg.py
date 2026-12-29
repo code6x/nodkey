@@ -2,7 +2,7 @@
 """A tiny fake Telegram Bot API for contrib/pullgate/test/ci.sh.
 
 A copy of test/units/faketg.py of pullgate v0.4.0
-(https://github.com/code6x/pullgate, Apache License 2.0, as nodkey).
+(https://github.com/code6x/pullgate, Apache License 2.0, as sealtap).
 
 It listens on 127.0.0.1:PORT. It appends the name of each method it gets
 to LOG, one per line. It never prints a request path, so the test token

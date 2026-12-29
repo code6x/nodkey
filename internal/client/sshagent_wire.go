@@ -7,10 +7,10 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/code6x/nodkey/internal/api"
+	"sealtap.dev/sealtap/internal/api"
 )
 
-// nodkey ssh-agent serves the SSH agent protocol itself (the IETF draft
+// sealtap ssh-agent serves the SSH agent protocol itself (the IETF draft
 // draft-miller-ssh-agent, and OpenSSH's PROTOCOL.agent). It does not use
 // agent.ServeAgent of golang.org/x/crypto: that server writes the text of
 // every error to Go's global logger, unescaped and without a limit, and it
@@ -19,7 +19,7 @@ import (
 // Each message is a uint32 length and that many bytes. The first byte is
 // the type of the message.
 
-// The types of the messages that nodkey ssh-agent reads and writes.
+// The types of the messages that sealtap ssh-agent reads and writes.
 const (
 	agentFailure       = 5  // SSH_AGENT_FAILURE
 	agentSuccess       = 6  // SSH_AGENT_SUCCESS
@@ -31,7 +31,7 @@ const (
 	sessionBindRequest = "session-bind@openssh.com"
 )
 
-// The requests that change the keys of an agent, or lock it. nodkey
+// The requests that change the keys of an agent, or lock it. sealtap
 // ssh-agent refuses all of them: the keys stay on the broker.
 const (
 	agentAddIdentity             = 17 // SSH_AGENTC_ADD_IDENTITY

@@ -11,20 +11,20 @@ import (
 	"sync"
 	"time"
 
-	"github.com/code6x/nodkey/internal/api"
-	"github.com/code6x/nodkey/internal/approval"
-	"github.com/code6x/nodkey/internal/audit"
-	"github.com/code6x/nodkey/internal/config"
-	"github.com/code6x/nodkey/internal/grantkey"
-	"github.com/code6x/nodkey/internal/sshauth"
-	"github.com/code6x/nodkey/internal/transport"
+	"sealtap.dev/sealtap/internal/api"
+	"sealtap.dev/sealtap/internal/approval"
+	"sealtap.dev/sealtap/internal/audit"
+	"sealtap.dev/sealtap/internal/config"
+	"sealtap.dev/sealtap/internal/grantkey"
+	"sealtap.dev/sealtap/internal/sshauth"
+	"sealtap.dev/sealtap/internal/transport"
 )
 
 // maxPreapproveUses is the most uses that the broker looks at. The core
 // holds the real limit, max_uses of [preapprove], which is lower.
 const maxPreapproveUses = 1 << 20
 
-// preapprove answers a request for a scheduled grant: nodkey preapprove
+// preapprove answers a request for a scheduled grant: sealtap preapprove
 // (DESIGN.md section 8). The broker hands out nothing for it; an approval
 // only starts the grant.
 func (rq *request) preapprove(ctx context.Context, r *http.Request) {
@@ -230,7 +230,7 @@ func (rq *request) dropGrant(id string) {
 
 // checkPreapprove checks the names, the times and the number of uses of a
 // request for a scheduled grant: either 1 to api.MaxSecrets secrets, or a
-// key with a remote user and hosts as for nodkey ssh-grant, each name in
+// key with a remote user and hosts as for sealtap ssh-grant, each name in
 // the config and allowed for client. Times without an offset are read in
 // the broker's local time. It returns the subject for the audit log with
 // the names that passed, the two times, and whether every check passed.
@@ -276,7 +276,7 @@ func (s *Service) checkPreapprove(client string, req *api.PreapproveRequest) (su
 	return sub, from, until, ok
 }
 
-// cancelGrant answers the cancel of a scheduled grant: nodkey preapprove
+// cancelGrant answers the cancel of a scheduled grant: sealtap preapprove
 // --cancel. It needs no tap, because it only takes a right away. The
 // answer is the same for an ID that is not known, one that has ended and
 // one that belongs to another client. The grant is cancelled before its

@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/code6x/nodkey/contrib/systemd"
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/contrib/systemd"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // The firewall for the broker port: the file with the rules, and the unit
@@ -17,9 +17,9 @@ import (
 // setup does not change it.
 const (
 	firewallPath     = etcDir + "/firewall.nft"
-	firewallUnitName = "nodkey-firewall.service"
+	firewallUnitName = "sealtap-firewall.service"
 	firewallUnitPath = "/etc/systemd/system/" + firewallUnitName
-	firewallTable    = "table inet nodkey"
+	firewallTable    = "table inet sealtap"
 	firewallDocs     = "docs/setup.md section 9"
 	ufwConfPath      = "/etc/ufw/ufw.conf"
 )
@@ -61,7 +61,7 @@ const firewallHead = firewallTable + "\ndelete " + firewallTable + "\n"
 
 // file returns the text of firewallPath.
 func (r rules) file() string {
-	return "# Only these agent machines reach the port of the nodkey broker\n" +
+	return "# Only these agent machines reach the port of the sealtap broker\n" +
 		"# (docs/setup.md section 9). After a change, load it as root:\n" +
 		"# nft -f " + firewallPath + "\n" +
 		"# The first two lines remove the old version of this table, if there is one.\n" +
@@ -102,13 +102,13 @@ func (r rules) say() string {
 // as nft list writes it. A line end ends a rule: "accept" on a line of its own
 // lets in everybody. So only the addresses may go over more lines. An old nft
 // writes the priority as a number.
-var tablePattern = regexp.MustCompile(`^table inet nodkey \{\n` +
+var tablePattern = regexp.MustCompile(`^table inet sealtap \{\n` +
 	`set agents \{\ntype (ipv4_addr|ipv6_addr)\nelements = \{\s([0-9a-f.:,\s]+)\s\}\n\}\n` +
 	`chain input \{\ntype filter hook input priority (?:filter|0); policy accept;\n` +
 	`tcp dport ([0-9]{1,5}) (ip|ip6) saddr @agents accept\ntcp dport ([0-9]{1,5}) drop\n\}\n\}$`)
 
 // hasTable finds the table in a file that has other rules, after cleanLines.
-var hasTable = regexp.MustCompile(`(?m)^(?:add )?table inet nodkey(?: ?\{|$)`)
+var hasTable = regexp.MustCompile(`(?m)^(?:add )?table inet sealtap(?: ?\{|$)`)
 
 // cleanLines returns the lines of text that are not empty, each with one
 // space between its words, and without the lines that are a comment.
@@ -170,7 +170,7 @@ type firewall struct {
 // checkFirewall is the step of the firewall for --check.
 func (h *Host) checkFirewall(cfg *config.Broker) Step { return h.lookFirewall(cfg).step }
 
-const checkAgain = "run nodkey setup broker --check again"
+const checkAgain = "run sealtap setup broker --check again"
 
 // lookFirewall looks at the rules for the saved config, and whether the
 // running broker uses that config. It changes nothing. Only a restart changes
@@ -190,13 +190,13 @@ func (h *Host) lookFirewall(cfg *config.Broker) firewall {
 				"when the config loads, "+checkAgain+", before the broker starts")
 		}
 	} else {
-		// The status file finds also a broker that is not nodkey.service.
+		// The status file finds also a broker that is not sealtap.service.
 		sum, runs, err := h.RunningSum(cfg)
 		service := state != "inactive" && state != "failed" && state != "activating"
 		switch {
 		case err != nil && !service:
-			different(err.Error()+", so nobody knows whether a broker runs without nodkey.service",
-				"as root: look for one (pgrep -af \"nodkey broker\") and stop it; move that file away; then run nodkey setup broker again")
+			different(err.Error()+", so nobody knows whether a broker runs without sealtap.service",
+				"as root: look for one (pgrep -af \"sealtap broker\") and stop it; move that file away; then run sealtap setup broker again")
 		case service && (err != nil || !runs || sum != cfg.Sum):
 			why, first := "the running broker does not use the saved config", "when the steps above are done, "
 			if err != nil || !runs {
@@ -208,16 +208,16 @@ func (h *Host) lookFirewall(cfg *config.Broker) firewall {
 			}
 			why += ", so it can listen on another address or port, which was not checked"
 			if s.State == Done {
-				different(why, first+"restart the broker as root: systemctl restart nodkey")
+				different(why, first+"restart the broker as root: systemctl restart sealtap")
 			} else {
 				different(why+"; "+s.Detail, first+"make the rules right for the saved config before the broker restarts, in the order of \"Change the port or the address\" in "+firewallDocs)
 			}
 		case runs && sum != cfg.Sum:
-			different("a broker runs without nodkey.service, and it does not use the saved config", "find that broker as root (pgrep -af \"nodkey broker\") and stop it; then "+checkAgain)
+			different("a broker runs without sealtap.service, and it does not use the saved config", "find that broker as root (pgrep -af \"sealtap broker\") and stop it; then "+checkAgain)
 		}
 	}
 	if state == "activating" && s.State != Done {
-		s.Fix = "before the steps above, stop the service as root, because it starts again by itself: systemctl stop nodkey; then " + s.Fix
+		s.Fix = "before the steps above, stop the service as root, because it starts again by itself: systemctl stop sealtap; then " + s.Fix
 	}
 	return fw
 }
@@ -250,7 +250,7 @@ func (h *Host) lookRules(cfg *config.Broker) firewall {
 	s := Step{Name: "firewall", State: Different, Optional: true, Docs: firewallDocs}
 	if cfg != nil && cfg.Listen.Addr().IsLoopback() {
 		s.State, s.Detail = Done, "the broker listens on a loopback address, so no other machine reaches it"
-		out, err := h.Run("nft", []string{"list", "table", "inet", "nodkey"}, nil)
+		out, err := h.Run("nft", []string{"list", "table", "inet", "sealtap"}, nil)
 		if r, ok := parseTable(string(out)); err == nil && ok && r.port == cfg.Listen.Port() && !slices.Contains(r.agents, cfg.Listen.Addr()) {
 			s.State, s.Detail = Different, "the saved config has a loopback address, but the loaded rules drop the connections from this machine to port "+strconv.Itoa(int(r.port))+" too"
 			s.Fix = "remove the firewall, as " + firewallDocs + " says"
@@ -300,9 +300,9 @@ func (h *Host) lookRules(cfg *config.Broker) firewall {
 	var now rules
 	known := false // the table has the rules of the setup
 	if loaded {
-		out, err := h.Run("nft", []string{"list", "table", "inet", "nodkey"}, nil)
+		out, err := h.Run("nft", []string{"list", "table", "inet", "sealtap"}, nil)
 		if err != nil {
-			return different("cannot list the nftables table inet nodkey", "look at it as root: nft list table inet nodkey")
+			return different("cannot list the nftables table inet sealtap", "look at it as root: nft list table inet sealtap")
 		}
 		now, known = parseTable(string(out))
 	}
@@ -329,7 +329,7 @@ func (h *Host) lookRules(cfg *config.Broker) firewall {
 			case refused, sameTable && !loaded, failed && !loaded:
 				wrongFix = h.repairFile()
 			case failed:
-				wrongFix = "first correct " + firewallPath + " as root, because a restart of the unit puts its rules in place of the loaded ones; then: systemctl restart nodkey-firewall"
+				wrongFix = "first correct " + firewallPath + " as root, because a restart of the unit puts its rules in place of the loaded ones; then: systemctl restart sealtap-firewall"
 			}
 		}
 		// A file of the person can have a table with another name. Then nobody
@@ -358,7 +358,7 @@ func (h *Host) lookRules(cfg *config.Broker) firewall {
 		case loaded && known:
 			wrong += "; " + lets
 		case loaded:
-			wrong += "; the loaded nftables table inet nodkey has other rules too, and they are not checked"
+			wrong += "; the loaded nftables table inet sealtap has other rules too, and they are not checked"
 		}
 		if loaded && refused {
 			wrong += "; they can be gone after a restart"
@@ -380,13 +380,13 @@ func (h *Host) lookRules(cfg *config.Broker) firewall {
 			return missing(other+more, otherFix)
 		}
 		return missing("cannot list the nftables tables: nft is not installed, or it does not work here, so the setup cannot check or make rules"+more,
-			"install the package nftables as root and run nodkey setup broker again on a terminal; or let only the agent machines reach the broker port with your own firewall")
+			"install the package nftables as root and run sealtap setup broker again on a terminal; or let only the agent machines reach the broker port with your own firewall")
 	}
 	switch {
 	case !loaded:
 	case !known:
-		return different("the loaded nftables table inet nodkey has other rules than those of the setup, so they are not checked",
-			"compare nft list table inet nodkey with \"A firewall for the broker port\"; the setup never replaces it")
+		return different("the loaded nftables table inet sealtap has other rules than those of the setup, so they are not checked",
+			"compare nft list table inet sealtap with \"A firewall for the broker port\"; the setup never replaces it")
 	case state == Missing:
 		fix := "put the rules into that file, as the docs show, so that this check can compare them"
 		if forOther {
@@ -404,8 +404,8 @@ func (h *Host) lookRules(cfg *config.Broker) firewall {
 		return missing(other, otherFix)
 	}
 	if state == Missing {
-		fw := missing("no rules for the broker port: there is no nftables table inet nodkey; another firewall is not checked",
-			"run nodkey setup broker on a terminal: it asks for the agent machines, shows the rules and loads them after a yes")
+		fw := missing("no rules for the broker port: there is no nftables table inet sealtap; another firewall is not checked",
+			"run sealtap setup broker on a terminal: it asks for the agent machines, shows the rules and loads them after a yes")
 		if state, why := h.freeUnit(); state == Different {
 			return different(why+"; "+fw.step.Detail, otherUnitFix)
 		}
@@ -415,7 +415,7 @@ func (h *Host) lookRules(cfg *config.Broker) firewall {
 
 	// The start at boot.
 	boot, unit := h.firewallBoot()
-	again := "run nodkey setup broker on a terminal: it shows the rules and asks for a yes"
+	again := "run sealtap setup broker on a terminal: it shows the rules and asks for a yes"
 	switch {
 	case unit == Different:
 		_, why := h.freeUnit()
@@ -450,14 +450,14 @@ func (h *Host) lookRules(cfg *config.Broker) firewall {
 // notLoaded says that the port is open.
 const notLoaded = "the rules of " + firewallPath + " are NOT loaded, so every address can reach the port of the broker, unless another firewall stops it"
 
-const otherUnitFix = "look at it; the setup never replaces it. Move it away as root, run systemctl daemon-reload, then run nodkey setup broker again on a terminal"
+const otherUnitFix = "look at it; the setup never replaces it. Move it away as root, run systemctl daemon-reload, then run sealtap setup broker again on a terminal"
 
 // repairFile returns how to find out why nft or the unit does not load the
 // file, and how to load it then.
 func (h *Host) repairFile() string {
 	see, load := "nft -c -f "+firewallPath, "nft -f "+firewallPath
 	if _, err := os.Lstat(h.Root + firewallUnitPath); err == nil {
-		see, load = "systemctl status nodkey-firewall", "systemctl restart nodkey-firewall"
+		see, load = "systemctl status sealtap-firewall", "systemctl restart sealtap-firewall"
 	}
 	return "see why as root: " + see + "; correct " + firewallPath + " as root; then load it: " + load
 }
@@ -502,7 +502,7 @@ func (h *Host) freeUnit() (State, string) {
 // /etc/nftables.conf, and dropRules what can remove the rules after it: also
 // another file can.
 var (
-	includeRules = regexp.MustCompile(`(?m)^[ \t]*include[ \t]+"/etc/nodkey/firewall\.nft"`)
+	includeRules = regexp.MustCompile(`(?m)^[ \t]*include[ \t]+"/etc/sealtap/firewall\.nft"`)
 	dropRules    = regexp.MustCompile(`\b(?:flush|delete|destroy|include)\b`)
 )
 

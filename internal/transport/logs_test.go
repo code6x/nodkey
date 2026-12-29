@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // peerCanary is text that a hostile peer puts into its handshake. No log

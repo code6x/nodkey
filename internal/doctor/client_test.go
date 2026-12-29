@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/code6x/nodkey/internal/release"
-	"github.com/code6x/nodkey/internal/version"
+	"sealtap.dev/sealtap/internal/release"
+	"sealtap.dev/sealtap/internal/version"
 )
 
 type fakeProber struct {
@@ -48,11 +48,11 @@ func goodClient(t *testing.T) ClientEnv {
 		Lookup: func(context.Context, version.Release) (release.Info, error) {
 			return release.Info{Newest: rel(t, "0.3.0")}, nil
 		},
-		ConfigPath: "/home/agent/.config/nodkey/client.toml",
+		ConfigPath: "/home/agent/.config/sealtap/client.toml",
 		Load:       func(string) (Prober, error) { return fakeProber{keys: 2}, nil },
 		SSHVersion: func() (string, error) { return "OpenSSH_9.6p1 Ubuntu-3ubuntu13, OpenSSL 3.0.13", nil },
 		Getenv: func(k string) string {
-			return map[string]string{"SSH_AUTH_SOCK": "/run/user/1000/nodkey/agent.sock", "XDG_RUNTIME_DIR": "/run/user/1000"}[k]
+			return map[string]string{"SSH_AUTH_SOCK": "/run/user/1000/sealtap/agent.sock", "XDG_RUNTIME_DIR": "/run/user/1000"}[k]
 		},
 		Lstat: func(string) (fs.FileInfo, error) { return fakeInfo{mode: fs.ModeSocket}, nil },
 	}
@@ -75,7 +75,7 @@ func TestClientAllPass(t *testing.T) {
 	if !r.OK() {
 		t.Fatalf("not OK: %+v", r.Checks)
 	}
-	if d := result(t, r, "ssh agent").Detail; d != "the socket of nodkey ssh-agent" {
+	if d := result(t, r, "ssh agent").Detail; d != "the socket of sealtap ssh-agent" {
 		t.Errorf("ssh agent detail %q", d)
 	}
 }
@@ -95,8 +95,8 @@ func TestClientNewerRelease(t *testing.T) {
 		return release.Info{Newest: rel(t, "0.4.0")}, nil
 	}
 	res := result(t, Run(ClientChecks(t.Context(), env)), "version")
-	if res.Status != OK || !strings.Contains(res.Detail, "nodkey 0.4.0") ||
-		!strings.Contains(res.Detail, "run nodkey update as root (docs/setup.md section 2)") {
+	if res.Status != OK || !strings.Contains(res.Detail, "sealtap 0.4.0") ||
+		!strings.Contains(res.Detail, "run sealtap update as root (docs/setup.md section 2)") {
 		t.Errorf("version %+v", res)
 	}
 }
@@ -159,9 +159,9 @@ func TestClientFails(t *testing.T) {
 		}, "cannot connect", []string{"broker version"}},
 		{"versions differ", "broker version", func(e *ClientEnv) {
 			e.Load = func(string) (Prober, error) {
-				return fakeProber{warnings: []string{"warning: the broker runs nodkey 0.2.0, which is older"}}, nil
+				return fakeProber{warnings: []string{"warning: the broker runs sealtap 0.2.0, which is older"}}, nil
 			}
-		}, "the broker runs nodkey 0.2.0", nil},
+		}, "the broker runs sealtap 0.2.0", nil},
 		{"no ssh", "ssh", func(e *ClientEnv) {
 			e.SSHVersion = func() (string, error) { return "", os.ErrNotExist }
 		}, "cannot run ssh", nil},
@@ -191,9 +191,9 @@ func TestClientFails(t *testing.T) {
 				t.Fatalf("check %q: %+v, want FAIL with %q", tt.check, res, tt.what)
 			}
 			checkProblem(t, &Problem{What: res.What, Why: res.Why, Fix: res.Fix, Docs: res.Docs})
-			// A fix that updates nodkey says "as root", never sudo, and
+			// A fix that updates sealtap says "as root", never sudo, and
 			// points to how to get a root shell (AGENTS.md).
-			if strings.Contains(res.Fix, "nodkey update") &&
+			if strings.Contains(res.Fix, "sealtap update") &&
 				(!strings.Contains(res.Fix, "as root") || !strings.Contains(res.Fix, "docs/setup.md section 2") || strings.Contains(res.Fix, "sudo")) {
 				t.Errorf("check %q: fix %q, want as root and docs/setup.md section 2, without sudo", tt.check, res.Fix)
 			}

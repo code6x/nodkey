@@ -1,5 +1,5 @@
 #!/bin/sh
-# ci.sh tests the pullgate recipe of nodkey end to end, in a Debian 13
+# ci.sh tests the pullgate recipe of sealtap end to end, in a Debian 13
 # container with systemd, with pullgate of a pinned release:
 #
 #   - a broker host set up with the Ansible recipe of the test build, with
@@ -16,23 +16,23 @@
 # DIST holds the files of a test build of VERSION:
 #   sh scripts/build-release.sh VERSION DIST
 #
-# With OLD, it tests the takeover of a host with nodkey OLD instead
-# (takeover.sh): the host instance alone, set up on a host where nodkey
-# OLD was installed by hand, and its first Apply updates nodkey to
+# With OLD, it tests the takeover of a host with sealtap OLD instead
+# (takeover.sh): the host instance alone, set up on a host where sealtap
+# OLD was installed by hand, and its first Apply updates sealtap to
 # VERSION. Then VERSION must be a published release, newer than OLD: the
-# first Apply gets it from GitHub with "nodkey update" of OLD. It needs
+# first Apply gets it from GitHub with "sealtap update" of OLD. It needs
 # network access to GitHub, and the tag vOLD in the checkout.
 #
-# With new-host, it tests a host with no nodkey (newhost.sh): the setup of
-# the host instance installs nodkey VERSION. Then VERSION must be a
+# With new-host, it tests a host with no sealtap (newhost.sh): the setup of
+# the host instance installs sealtap VERSION. Then VERSION must be a
 # published release too: install.sh gets it from GitHub.
 #
 # With fake-attestation after OLD or new-host, VERSION is a build of this
 # commit that is not published: CI tests this commit, and does not depend
 # on which releases are published. A local server gives it to install.sh
-# and nodkey update, which do not change. Nobody signed it, so the real gh
+# and sealtap update, which do not change. Nobody signed it, so the real gh
 # must refuse it first. Then a person gives a fake gh with --gh, and the
-# test goes on. So in this mode THE ATTESTATION CHECK OF nodkey VERSION
+# test goes on. So in this mode THE ATTESTATION CHECK OF sealtap VERSION
 # THAT PASSES IS A FAKE ONE. OLD and new-host without it do the real check.
 # The recipe itself is a test build in every mode, and gets a fake gh.
 #
@@ -70,12 +70,12 @@ printf '%s\n' "$v" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+' || {
 	echo "ci.sh: the version '$v' is not X.Y.Z (exit 64)" >&2
 	exit 64
 }
-[ -f "$dist/nodkey_${v}_pullgate.tar.gz" ] || {
-	echo "ci.sh: $dist has no nodkey_${v}_pullgate.tar.gz; build it first: sh scripts/build-release.sh $v $dist" >&2
+[ -f "$dist/sealtap_${v}_pullgate.tar.gz" ] || {
+	echo "ci.sh: $dist has no sealtap_${v}_pullgate.tar.gz; build it first: sh scripts/build-release.sh $v $dist" >&2
 	exit 1
 }
-image=nodkey-pullgate-test:$$
-ct=nodkey-pullgate-test-$$
+image=sealtap-pullgate-test:$$
+ct=sealtap-pullgate-test-$$
 work=$(mktemp -d)
 cleanup() {
 	docker rm -f "$ct" >/dev/null 2>&1 || :

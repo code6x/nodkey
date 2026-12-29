@@ -15,23 +15,23 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/code6x/nodkey/internal/api"
-	"github.com/code6x/nodkey/internal/config"
-	"github.com/code6x/nodkey/internal/grantkey"
-	"github.com/code6x/nodkey/internal/loginmatch"
-	"github.com/code6x/nodkey/internal/sshauth"
-	"github.com/code6x/nodkey/internal/transport"
+	"sealtap.dev/sealtap/internal/api"
+	"sealtap.dev/sealtap/internal/config"
+	"sealtap.dev/sealtap/internal/grantkey"
+	"sealtap.dev/sealtap/internal/loginmatch"
+	"sealtap.dev/sealtap/internal/sshauth"
+	"sealtap.dev/sealtap/internal/transport"
 )
 
-// preapproveUsage is the help of nodkey preapprove.
-const preapproveUsage = `Usage: nodkey preapprove (--secret NAME... | --key NAME --user USER --host NAME...)
-                         --until TIME --uses N [--from TIME] [--reason TEXT]
-       nodkey preapprove (--secret NAME... | --key NAME --user USER --host NAME...)
-                         (--daily HH:MM-HH:MM | --weekly DAYS HH:MM-HH:MM)
-                         --until TIME [--from TIME] [--uses N]
-                         --grant-token FILE [--reason TEXT]
-       nodkey preapprove --login ITEM --url URL [--reason TEXT]
-       nodkey preapprove --cancel ID
+// preapproveUsage is the help of sealtap preapprove.
+const preapproveUsage = `Usage: sealtap preapprove (--secret NAME... | --key NAME --user USER --host NAME...)
+                          --until TIME --uses N [--from TIME] [--reason TEXT]
+       sealtap preapprove (--secret NAME... | --key NAME --user USER --host NAME...)
+                          (--daily HH:MM-HH:MM | --weekly DAYS HH:MM-HH:MM)
+                          --until TIME [--from TIME] [--uses N]
+                          --grant-token FILE [--reason TEXT]
+       sealtap preapprove --login ITEM --url URL [--reason TEXT]
+       sealtap preapprove --cancel ID
 
 Each form also takes --config FILE.
 
@@ -46,7 +46,7 @@ planned.
   --secret NAME   a secret of the broker; give each with its own --secret.
                   One use is one run with some or all of them.
   --key NAME      a key of the broker, with --user and --host, as for
-                  nodkey ssh-grant. One use is one SSH login: ssh opens one
+                  sealtap ssh-grant. One use is one SSH login: ssh opens one
                   connection for each login, unless it shares one.
   --from TIME     the first moment of the grant (default: now)
   --until TIME    the end of the grant; it is not part of the grant
@@ -73,20 +73,20 @@ planned.
                   --weekly and --grant-token.
   --url URL       the https page of the login, with --login
   --reason TEXT   why the grant is needed. Without it, the reason is the
-                  environment variable NODKEY_REASON.
+                  environment variable SEALTAP_REASON.
   --cancel ID     end a grant of this machine now, without a tap; ID is
-                  what nodkey preapprove printed on its standard output
+                  what sealtap preapprove printed on its standard output
   --config FILE   the client config, an absolute path. Without it, the
                   config is the file in the environment variable
-                  NODKEY_CONFIG, or else ~/.config/nodkey/client.toml. A
+                  SEALTAP_CONFIG, or else ~/.config/sealtap/client.toml. A
                   grant is for the broker of this config: the command that
                   uses it must use the same config, also the
                   agent-browser plugin (its --config).
 
 After an approval, the ID of the grant is printed on standard output. For a
-standing grant, nodkey run --grant-token FILE uses the token, or for a
-key nodkey ssh-agent --grant-token FILE, where one use is one SSH login.
-nodkey preapprove exits with
+standing grant, sealtap run --grant-token FILE uses the token, or for a
+key sealtap ssh-agent --grant-token FILE, where one use is one SSH login.
+sealtap preapprove exits with
 0 when the person approved or the grant is cancelled, or with 64 (wrong
 usage), 69 (the broker cannot be reached) or 77 (denied, or not a grant of
 this machine). SIGINT or SIGTERM while it waits cancel the request.
@@ -96,13 +96,13 @@ this machine). SIGINT or SIGTERM while it waits cancel the request.
 // holds the real limit.
 const maxPreapproveUses = 1 << 20
 
-// Preapprove runs nodkey preapprove with args, the arguments after
+// Preapprove runs sealtap preapprove with args, the arguments after
 // "preapprove" (DESIGN.md sections 8 and 15). It writes the ID of an
 // approved grant to stdout, and its own messages to stderr. version is
-// the version of nodkey, as for Run. It returns the exit code. Its last
-// line on stderr is always "nodkey: <result> (exit <code>)".
+// the version of sealtap, as for Run. It returns the exit code. Its last
+// line on stderr is always "sealtap: <result> (exit <code>)".
 //
-// As nodkey ssh-grant, it catches SIGINT and SIGTERM while it waits, and
+// As sealtap ssh-grant, it catches SIGINT and SIGTERM while it waits, and
 // cancels the request.
 func Preapprove(args []string, stdout, stderr io.Writer, version string) int {
 	g := granter{load: Load, configPath: ConfigPath, environ: os.Environ, now: time.Now, version: version}
@@ -124,10 +124,10 @@ func (g granter) mainPreapprove(args []string, stdout, stderr io.Writer) int {
 	return code
 }
 
-// preapproveOptions are the arguments of nodkey preapprove.
+// preapproveOptions are the arguments of sealtap preapprove.
 type preapproveOptions struct {
 	// grantOptions holds the key, the remote user, the hosts and the
-	// reason, as for nodkey ssh-grant. Its duration is not used.
+	// reason, as for sealtap ssh-grant. Its duration is not used.
 	grantOptions
 	secrets     []string // in the order of the arguments, each once
 	from, until string   // as typed
@@ -143,7 +143,7 @@ type preapproveOptions struct {
 	login, url string
 }
 
-// runPreapprove runs nodkey preapprove, and returns the exit code.
+// runPreapprove runs sealtap preapprove, and returns the exit code.
 func (g granter) runPreapprove(ctx context.Context, args []string, stdout, w io.Writer) int {
 	stderr := &lockedWriter{w: w}
 	if len(args) == 1 && isHelp(args[0]) {
@@ -194,14 +194,14 @@ func (g granter) runPreapprove(ctx context.Context, args []string, stdout, w io.
 	var shortCode atomic.Pointer[string]
 	ans, err := Post[api.PreapproveAnswer](ctx, b, path, body, func(code string) {
 		shortCode.Store(&code)
-		_, _ = fmt.Fprintf(stderr, "nodkey: waiting for approval (request %s)\n", code)
+		_, _ = fmt.Fprintf(stderr, "sealtap: waiting for approval (request %s)\n", code)
 	})
 	// mayHaveStarted says so when the answer with the ID is lost after the
 	// request was sent: the person may have tapped, and the ID is lost.
 	mayHaveStarted := func() {
 		if code := shortCode.Load(); code != nil {
 			warnLine(stderr, "a grant may have started; its ID is in the audit log, in the grant_id of the entries of the request whose message shows "+
-				*code+"; cancel it with: nodkey preapprove --cancel ID")
+				*code+"; cancel it with: sealtap preapprove --cancel ID")
 		}
 	}
 	if err != nil {
@@ -217,7 +217,7 @@ func (g granter) runPreapprove(ctx context.Context, args []string, stdout, w io.
 	if ctx.Err() != nil {
 		// A signal came as the answer did: the broker made a grant, and
 		// nobody else knows its ID. Cancel it, then say cancelled. A
-		// signal wins over a bad answer, as in nodkey ssh-grant. A valid ID
+		// signal wins over a bad answer, as in sealtap ssh-grant. A valid ID
 		// is enough to cancel, even when a time is bad.
 		if validGrantID(ans.ID) {
 			cancelLeftover(ctx, b, ans.ID, stderr)
@@ -243,15 +243,15 @@ func (g granter) runPreapprove(ctx context.Context, args []string, stdout, w io.
 	// The grant is made. The ID goes to stdout for a script that cancels.
 	_, _ = fmt.Fprintln(stdout, ans.ID)
 	if o.login != "" {
-		_, _ = fmt.Fprintf(stderr, "nodkey: grant %s: one login for this page, until %s (exit %d)\n", ans.ID, ans.Until, exitOK)
+		_, _ = fmt.Fprintf(stderr, "sealtap: grant %s: one login for this page, until %s (exit %d)\n", ans.ID, ans.Until, exitOK)
 		return exitOK
 	}
 	if o.windows != nil {
-		_, _ = fmt.Fprintf(stderr, "nodkey: standing grant %s: %s in each window, %s (broker time), from %s until %s (exit %d)\n",
+		_, _ = fmt.Fprintf(stderr, "sealtap: standing grant %s: %s in each window, %s (broker time), from %s until %s (exit %d)\n",
 			ans.ID, usesText(o.uses), windowText(o.windows[0]), ans.From, ans.Until, exitOK)
 		return exitOK
 	}
-	_, _ = fmt.Fprintf(stderr, "nodkey: grant %s: %s from %s until %s (exit %d)\n",
+	_, _ = fmt.Fprintf(stderr, "sealtap: grant %s: %s from %s until %s (exit %d)\n",
 		ans.ID, usesText(o.uses), ans.From, ans.Until, exitOK)
 	return exitOK
 }
@@ -308,7 +308,7 @@ func cancelLeftover(ctx context.Context, b *Broker, id string, stderr io.Writer)
 			return
 		}
 	}
-	warnLine(stderr, "grant "+id+" may be active; cancel it with: nodkey preapprove --cancel "+id)
+	warnLine(stderr, "grant "+id+" may be active; cancel it with: sealtap preapprove --cancel "+id)
 }
 
 // validGrantID reports whether id has the form of a grant ID.
@@ -341,7 +341,7 @@ func usesText(n int) string {
 	return strconv.Itoa(n) + " uses"
 }
 
-// parsePreapproveArgs reads the arguments of nodkey preapprove. They are
+// parsePreapproveArgs reads the arguments of sealtap preapprove. They are
 // only options: --secret NAME and --host NAME, which may repeat, --key,
 // --user, --from, --until, --uses and --reason, or --cancel ID alone. Each
 // option may have one dash, and "=" before the value.
@@ -448,7 +448,7 @@ func parsePreapproveArgs(args []string) (*preapproveOptions, error) {
 			o.reason, o.reasonSet = value, true
 		case "cancel":
 			if !validGrantID(value) {
-				err = errors.New("--cancel: the ID is the one that nodkey preapprove printed, 22 characters")
+				err = errors.New("--cancel: the ID is the one that sealtap preapprove printed, 22 characters")
 			}
 			o.cancel = value
 		}
@@ -540,7 +540,7 @@ func checkTime(option, value string) (string, error) {
 
 // newPreapprove returns the path and the JSON body of the request: a
 // request for a scheduled grant, or for the cancel of one. A reason over
-// api.MaxText bytes becomes "[hidden: too long]", as for nodkey run. Every
+// api.MaxText bytes becomes "[hidden: too long]", as for sealtap run. Every
 // request of the options of parsePreapproveArgs passes: an error here is a
 // bug.
 func newPreapprove(o *preapproveOptions, reason string) (string, []byte, error) {

@@ -17,13 +17,13 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/code6x/nodkey/internal/api"
-	"github.com/code6x/nodkey/internal/audit"
-	"github.com/code6x/nodkey/internal/config"
-	"github.com/code6x/nodkey/internal/sshauth"
-	"github.com/code6x/nodkey/internal/store"
-	"github.com/code6x/nodkey/internal/telegram"
-	"github.com/code6x/nodkey/internal/transport"
+	"sealtap.dev/sealtap/internal/api"
+	"sealtap.dev/sealtap/internal/audit"
+	"sealtap.dev/sealtap/internal/config"
+	"sealtap.dev/sealtap/internal/sshauth"
+	"sealtap.dev/sealtap/internal/store"
+	"sealtap.dev/sealtap/internal/telegram"
+	"sealtap.dev/sealtap/internal/transport"
 )
 
 // setGate makes Append wait until gate is closed; nil lets it go on.
@@ -602,7 +602,7 @@ func TestNotReady(t *testing.T) {
 }
 
 // TestCloseCancelsRequests: Close ends the requests in progress: they are
-// cancelled, and their clients get 503, not a deny, so nodkey run exits
+// cancelled, and their clients get 503, not a deny, so sealtap run exits
 // with 69 when the broker restarts.
 func TestCloseCancelsRequests(t *testing.T) {
 	e := newEnv(t, envOptions{})

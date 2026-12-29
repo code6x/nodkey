@@ -1,6 +1,6 @@
-"""host-unit.py: the unit of the broker and the data keys nodkey_credentials,
-nodkey_memory_max and nodkey_ssh_keys, for the host instance of the pullgate recipe of
-nodkey (docs/setup.md, "The host instance"). host-summary.sh and setup.sh
+"""host-unit.py: the unit of the broker and the data keys sealtap_credentials,
+sealtap_memory_max and sealtap_ssh_keys, for the host instance of the pullgate recipe of
+sealtap (docs/setup.md, "The host instance"). host-summary.sh and setup.sh
 run it with python3 -I. It only reads files.
 
     host-unit.py setup LIVE_UNIT STOCK_UNIT
@@ -35,7 +35,7 @@ import yaml
 
 MANAGED_RE = re.compile(r"(LoadCredentialEncrypted|MemoryMax)\s*=")
 # Any setting that loads a credential: another drop-in may not set one
-# when the data sets nodkey_credentials.
+# when the data sets sealtap_credentials.
 CRED_SETTING_RE = re.compile(r"(LoadCredential|LoadCredentialEncrypted|SetCredential|SetCredentialEncrypted|ImportCredential)\s*=")
 # Settings that a hand edit adds often, named in an error.
 KNOWN = {
@@ -49,13 +49,13 @@ PLAIN_RE = re.compile(r"[A-Za-z0-9._-]{1,64}")
 SIZE_RE = re.compile(r"[A-Za-z0-9.%]{1,24}")
 OWN_DROPINS = ("credentials.conf", "ssh-keys.conf")
 # The drop-in ssh-keys.conf, byte for byte as the role writes it
-# (templates/nodkey-ssh-keys.conf.j2; a test compares the two).
-SSH_HEAD = """# Written by the nodkey role: one line for each key of nodkey_ssh_keys.
+# (templates/sealtap-ssh-keys.conf.j2; a test compares the two).
+SSH_HEAD = """# Written by the sealtap role: one line for each key of sealtap_ssh_keys.
 # The role writes this file again at each run; put your own changes in
 # another drop-in, such as local.conf (contrib/ansible/README.md).
 [Service]
 """
-CRED_FILE = "/etc/nodkey/credentials/ssh-%s.cred"
+CRED_FILE = "/etc/sealtap/credentials/ssh-%s.cred"
 SSH_LINE = "LoadCredentialEncrypted=ssh-%s:" + CRED_FILE
 
 
@@ -206,7 +206,7 @@ def stock_sums(stock):
             v = yaml.safe_load(f)
     except (OSError, yaml.YAMLError):
         return set()
-    sums = v.get("nodkey_stock_unit_sha256s") if isinstance(v, dict) else None
+    sums = v.get("sealtap_stock_unit_sha256s") if isinstance(v, dict) else None
     return {x for x in sums if isinstance(x, str)} if isinstance(sums, list) else set()
 
 
@@ -268,7 +268,7 @@ def check(new_yml, unit, stock):
 
 
 def ssh_names(data):
-    keys = (data or {}).get("nodkey_ssh_keys") or []
+    keys = (data or {}).get("sealtap_ssh_keys") or []
     return [k.get("name", "") for k in keys if isinstance(k, dict)]
 
 
@@ -335,7 +335,7 @@ def ssh_dropin(new, old, unit, drops):
         # it so: the role ran by hand. Only root can see its restart mark.
         info.append(
             "This question cannot tell whether an earlier run of the role stopped before its broker restart:"
-            " if so, the restart is still due, and Apply does it unless nodkey_restart is false."
+            " if so, the restart is still due, and Apply does it unless sealtap_restart is false."
         )
     if differs:
         info.append("Apply %s the drop-in ssh-keys.conf." % ("writes" if names else "removes"))
@@ -344,12 +344,12 @@ def ssh_dropin(new, old, unit, drops):
 
 def analyze(new_yml, old_yml, unit, stock):
     new, old = load(new_yml), load(old_yml)
-    nc = list(new.get("nodkey_credentials") or [])
-    nm = new.get("nodkey_memory_max") or ""
+    nc = list(new.get("sealtap_credentials") or [])
+    nm = new.get("sealtap_memory_max") or ""
     if old is None:
         changed = bool(nc or nm)
     else:
-        changed = nc != list(old.get("nodkey_credentials") or []) or nm != (old.get("nodkey_memory_max") or "")
+        changed = nc != list(old.get("sealtap_credentials") or []) or nm != (old.get("sealtap_memory_max") or "")
     ssh = ["ssh-" + n for n in ssh_names(new)]
     live_text = read_raw(unit)
     stock_text = read(stock) if stock != "-" else None
@@ -367,7 +367,7 @@ def analyze(new_yml, old_yml, unit, stock):
     gen = ""
     if nc:
         gen += "LoadCredentialEncrypted=\n" + "".join(
-            "LoadCredentialEncrypted=%s:/etc/nodkey/credentials/%s.cred\n" % (c, c) for c in nc
+            "LoadCredentialEncrypted=%s:/etc/sealtap/credentials/%s.cred\n" % (c, c) for c in nc
         )
     if nm:
         gen += "MemoryMax=%s\n" % nm
@@ -401,7 +401,7 @@ def analyze(new_yml, old_yml, unit, stock):
         want_lines = []
         if nc:
             want_lines += ["LoadCredentialEncrypted="] + [
-                "LoadCredentialEncrypted=%s:/etc/nodkey/credentials/%s.cred" % (c, c) for c in nc
+                "LoadCredentialEncrypted=%s:/etc/sealtap/credentials/%s.cred" % (c, c) for c in nc
             ]
         if nm:
             want_lines.append("MemoryMax=%s" % nm)
@@ -421,12 +421,12 @@ def analyze(new_yml, old_yml, unit, stock):
                 if nc and any(CRED_SETTING_RE.match(ln) for ln in lines(text)):
                     stops.append(
                         "⚠ the drop-in %s loads credentials: Apply stops before any change."
-                        " As root, move its credentials into nodkey_credentials" % plain(n)
+                        " As root, move its credentials into sealtap_credentials" % plain(n)
                     )
                 if nm and m is not None:
                     stops.append(
                         "⚠ the drop-in %s sets MemoryMax=: Apply stops before any change."
-                        " As root, remove that line; nodkey_memory_max sets it" % plain(n)
+                        " As root, remove that line; sealtap_memory_max sets it" % plain(n)
                     )
         if hand:
             names = differ(live_text, stock_text)
@@ -438,14 +438,14 @@ def analyze(new_yml, old_yml, unit, stock):
         if hand:
             # The rule of the role: a unit changed by hand is replaced only
             # when the data lists every credential that it loads. Without
-            # nodkey_credentials, the stock lines would come back, with
+            # sealtap_credentials, the stock lines would come back, with
             # files that may not be there.
             unlisted = [c for c in live_creds if c not in nc and c not in ssh and c not in own_ssh]
             if unlisted:
                 stops.append(
-                    "⚠ %s was changed by hand and loads %s, which nodkey_credentials does not list:"
+                    "⚠ %s was changed by hand and loads %s, which sealtap_credentials does not list:"
                     " the Apply would replace it, and the broker could lose them or fail to start."
-                    " List each credential in nodkey_credentials" % (unit, " ".join(plain(c) for c in unlisted))
+                    " List each credential in sealtap_credentials" % (unit, " ".join(plain(c) for c in unlisted))
                 )
         else:
             lost = [c for c in live_creds if c not in after and c not in own_ssh]
@@ -455,7 +455,7 @@ def analyze(new_yml, old_yml, unit, stock):
         unit_mem = settings_of(live_text)[1]
         if not nm and hand and stock_mem and unit_mem != stock_mem:
             warn.append(
-                "⚠ MemoryMax goes back to %s of the unit: the live unit has %s. Set nodkey_memory_max to keep it"
+                "⚠ MemoryMax goes back to %s of the unit: the live unit has %s. Set sealtap_memory_max to keep it"
                 % (size(stock_mem), size(unit_mem) if unit_mem else "(none)")
             )
         if changed:

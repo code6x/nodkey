@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/code6x/nodkey/internal/audit"
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/audit"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // checkedDir returns a new directory that passes the checks of the key
@@ -29,7 +29,7 @@ func checkedDir(t *testing.T) string {
 	if base == "" {
 		t.Skip("no XDG_RUNTIME_DIR, so no directory that passes the checks of the key files")
 	}
-	dir, err := os.MkdirTemp(base, "nodkey-test-")
+	dir, err := os.MkdirTemp(base, "sealtap-test-")
 	if err != nil {
 		t.Skipf("cannot make a directory in XDG_RUNTIME_DIR: %v", err)
 	}
@@ -43,8 +43,8 @@ func checkedDir(t *testing.T) string {
 	return dir
 }
 
-// TestRunWithTheRealFiles runs Run as nodkey does, with the client config
-// and the TLS key in ~/.config/nodkey/, read by config.LoadClient and
+// TestRunWithTheRealFiles runs Run as sealtap does, with the client config
+// and the TLS key in ~/.config/sealtap/, read by config.LoadClient and
 // transport.LoadKeyFile, and the client of transport.NewClient. The
 // person denies, so no command starts. A key file that its group can read
 // is refused, before any request.
@@ -52,7 +52,7 @@ func TestRunWithTheRealFiles(t *testing.T) { // not parallel: it sets HOME
 	home := checkedDir(t)
 	tb := newTestBroker(t)
 	tb.approver.Auto(audit.AnswerDeny)
-	dir := filepath.Join(home, ".config", "nodkey")
+	dir := filepath.Join(home, ".config", "sealtap")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -60,13 +60,13 @@ func TestRunWithTheRealFiles(t *testing.T) { // not parallel: it sets HOME
 	if err := os.WriteFile(keyFile, tb.laptop.file, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg := fmt.Sprintf("broker = %q\nbroker_pin = %q\ntls_key = \"~/.config/nodkey/client.key\"\n",
+	cfg := fmt.Sprintf("broker = %q\nbroker_pin = %q\ntls_key = \"~/.config/sealtap/client.key\"\n",
 		tb.addr, tb.key.pin.String())
 	if err := os.WriteFile(filepath.Join(dir, "client.toml"), []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("HOME", home)
-	// Run marks the test process as not dumpable, as it marks nodkey;
+	// Run marks the test process as not dumpable, as it marks sealtap;
 	// make it dumpable again for the other tests.
 	t.Cleanup(func() { makeDumpable(t) })
 	var stderr strings.Builder
@@ -75,7 +75,7 @@ func TestRunWithTheRealFiles(t *testing.T) { // not parallel: it sets HOME
 		t.Errorf("after Run asked the broker, the process is dumpable (%d)", d)
 	}
 	if code != exitDenied || len(waitingCodes(stderr.String())) != 1 ||
-		lastLine(stderr.String()) != "nodkey: denied (exit 77)" {
+		lastLine(stderr.String()) != "sealtap: denied (exit 77)" {
 		t.Errorf("exit code %d, stderr %q; want the waiting line and a deny", code, safe(stderr.String()))
 	}
 	if got := eventNames(tb.audit.waitFor(t, 3)); got != "request decision:deny denied:approver" {
@@ -98,7 +98,7 @@ func TestRunWithTheRealFiles(t *testing.T) { // not parallel: it sets HOME
 // TestRunPhysicalWorkingDirectory: the working directory is a symbolic
 // link, and $PWD names it through the link, as a shell sets it after
 // "cd link". For "../tool", a shell and exec.LookPath use the parent of the
-// real directory. nodkey run shows and runs that same file: it starts from
+// real directory. sealtap run shows and runs that same file: it starts from
 // the real working directory, and does not clean the path. (From the
 // second security review of issue #12: filepath.Abs took the tool next to
 // the link.)
@@ -146,7 +146,7 @@ func TestRunPhysicalWorkingDirectory(t *testing.T) { // not parallel: it changes
 		t.Fatal(err)
 	}
 	if want, err := os.Stat(physical); err != nil || !os.SameFile(runs, want) {
-		t.Errorf("nodkey run runs %q, which is not the tool that a shell runs (%v)", calls[0].path, err)
+		t.Errorf("sealtap run runs %q, which is not the tool that a shell runs (%v)", calls[0].path, err)
 	}
 	if got := tb.waitAsked(t, 1)[0].Prompt.Claim.Command; !strings.HasSuffix(got, "/real/sub/../tool arg") {
 		t.Errorf("the message shows the command %q; want the path that runs, %s", got, calls[0].path)

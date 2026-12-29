@@ -1,6 +1,6 @@
 package contract
 
-// The helper: the test binary run again as the command of nodkey run. It
+// The helper: the test binary run again as the command of sealtap run. It
 // writes what it finds to the report file (event), never a value: only a
 // SHA-256 of one.
 

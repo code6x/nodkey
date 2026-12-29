@@ -1,4 +1,4 @@
-module github.com/code6x/nodkey
+module sealtap.dev/sealtap
 
 go 1.26.10
 

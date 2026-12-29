@@ -8,8 +8,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/code6x/nodkey/internal/audit"
-	"github.com/code6x/nodkey/internal/grantkey"
+	"sealtap.dev/sealtap/internal/audit"
+	"sealtap.dev/sealtap/internal/grantkey"
 )
 
 // MaxUnknownTokensPerMinute is the most unknown tokens of one client that

@@ -10,13 +10,13 @@ import (
 	"time"
 )
 
-const firewallUnit = "nodkey-firewall.service"
+const firewallUnit = "sealtap-firewall.service"
 
 // firewallAgent is the address that test.sh firewall lets in, and
 // firewallOther is another machine of the same network.
 const firewallAgent, firewallOther = "192.0.2.21", "192.0.2.22"
 
-// TestFirewallAtBoot shows that systemd loads the rules of nodkey setup
+// TestFirewallAtBoot shows that systemd loads the rules of sealtap setup
 // broker when a machine starts, with the real nft and with nftables.service
 // next to them. systemd is PID 1 of a container, and each restart of the
 // container gives it a new network without any rule.
@@ -44,21 +44,21 @@ func TestFirewallAtBoot(t *testing.T) {
 	if out := m.run(t, "sh /test.sh firewall"); !strings.HasSuffix(out, "PASS") {
 		t.Fatal(out)
 	}
-	rules := m.table(t, "nodkey")
+	rules := m.table(t, "sealtap")
 	if !strings.Contains(rules, firewallAgent) {
 		t.Fatalf("the setup loaded %q", rules)
 	}
 	// The broker is a program that says hello, in the unit that the setup
 	// wrote: with its order and its sandbox, but without the credentials.
-	m.dropIn(t, "nodkey.service", "LoadCredentialEncrypted=\nExecStart=\nExecStart=/bin/sh /test.sh listen")
-	m.run(t, "systemctl enable nodkey.service")
+	m.dropIn(t, "sealtap.service", "LoadCredentialEncrypted=\nExecStart=\nExecStart=/bin/sh /test.sh listen")
+	m.run(t, "systemctl enable sealtap.service")
 
 	// loaded checks that the rules are there, and that the unit is active.
 	loaded := func(t *testing.T, when string) {
 		t.Helper()
 		m.settle(t)
-		if got := m.table(t, "nodkey"); got != rules {
-			t.Errorf("%s: the table inet nodkey is %q, and not %q", when, got, rules)
+		if got := m.table(t, "sealtap"); got != rules {
+			t.Errorf("%s: the table inet sealtap is %q, and not %q", when, got, rules)
 		}
 		if state := m.show(t, firewallUnit, "ActiveState"); state != "active" {
 			t.Errorf("%s: %s is %s", when, firewallUnit, state)
@@ -79,15 +79,15 @@ func TestFirewallAtBoot(t *testing.T) {
 	gone := func(t *testing.T, when string) {
 		t.Helper()
 		m.settle(t)
-		if got := m.table(t, "nodkey"); got != "" {
+		if got := m.table(t, "sealtap"); got != "" {
 			t.Errorf("%s: the rules are still there, but docs/setup.md says that they go: %s", when, got)
 		}
-		if check := m.check(t); !strings.HasPrefix(check, "missing    firewall (optional): the rules of /etc/nodkey/firewall.nft are NOT loaded, so every address can reach the port") ||
-			!strings.Contains(check, "fix: run nodkey setup broker") {
+		if check := m.check(t); !strings.HasPrefix(check, "missing    firewall (optional): the rules of /etc/sealtap/firewall.nft are NOT loaded, so every address can reach the port") ||
+			!strings.Contains(check, "fix: run sealtap setup broker") {
 			t.Errorf("%s: the check says %s", when, check)
 		}
-		m.run(t, "systemctl restart nodkey-firewall")
-		loaded(t, when+", and systemctl restart nodkey-firewall")
+		m.run(t, "systemctl restart sealtap-firewall")
+		loaded(t, when+", and systemctl restart sealtap-firewall")
 	}
 
 	t.Run("a restart", func(t *testing.T) {
@@ -101,18 +101,18 @@ func TestFirewallAtBoot(t *testing.T) {
 	})
 
 	t.Run("a new port that the broker does not use yet", func(t *testing.T) {
-		m.run(t, "cd /etc/nodkey; cp -p broker.toml firewall.nft /root/; sed -i s/7743/7744/ broker.toml firewall.nft; systemctl restart nodkey-firewall")
+		m.run(t, "cd /etc/sealtap; cp -p broker.toml firewall.nft /root/; sed -i s/7743/7744/ broker.toml firewall.nft; systemctl restart sealtap-firewall")
 		if check := m.check(t); !strings.HasPrefix(check, "different  firewall (optional): the running broker does not use the saved config") ||
-			!strings.Contains(check, "fix: when the steps above are done, restart the broker as root: systemctl restart nodkey") {
+			!strings.Contains(check, "fix: when the steps above are done, restart the broker as root: systemctl restart sealtap") {
 			t.Errorf("the broker listens on the old port: the check says %s", check)
 		}
 		if !reaches(t, image, network, firewallOther) {
 			t.Error("the old port is closed, so the test does not show the risk")
 		}
-		m.run(t, "systemctl restart nodkey")
+		m.run(t, "systemctl restart sealtap")
 		m.checkDone(t, "7744")
 		// Back, in the order of docs/setup.md, which opens no port.
-		m.run(t, "cd /root; mv broker.toml firewall.nft /etc/nodkey/; nft -c -f /etc/nodkey/firewall.nft && systemctl stop nodkey && nft -f /etc/nodkey/firewall.nft && systemctl start nodkey")
+		m.run(t, "cd /root; mv broker.toml firewall.nft /etc/sealtap/; nft -c -f /etc/sealtap/firewall.nft && systemctl stop sealtap && nft -f /etc/sealtap/firewall.nft && systemctl start sealtap")
 		m.checkDone(t, "7743")
 		loaded(t, "with the old port again")
 		closed(t)
@@ -146,7 +146,7 @@ func TestFirewallAtBoot(t *testing.T) {
 	})
 
 	t.Run("many restarts of the unit in a row", func(t *testing.T) {
-		m.run(t, "for i in 1 2 3 4 5 6 7 8; do nft delete table inet nodkey; systemctl restart nodkey-firewall; done")
+		m.run(t, "for i in 1 2 3 4 5 6 7 8; do nft delete table inet sealtap; systemctl restart sealtap-firewall; done")
 		loaded(t, "after 8 restarts of the unit")
 	})
 
@@ -194,7 +194,7 @@ func TestFirewallAtBoot(t *testing.T) {
 		after(t, [2]string{"network-pre.target", "ActiveEnterTimestamp"},
 			[2]string{"systemd-networkd.service", "ExecMainStartTimestamp"},
 			[2]string{"network.target", "ActiveEnterTimestamp"},
-			[2]string{"nodkey.service", "ExecMainStartTimestamp"})
+			[2]string{"sealtap.service", "ExecMainStartTimestamp"})
 	})
 
 	// Then nothing starts network.target, so the order of the broker after the
@@ -206,46 +206,46 @@ func TestFirewallAtBoot(t *testing.T) {
 			t.Fatalf("network.target is %s, so the test does not show that the broker waits for the rules", state)
 		}
 		loaded(t, "after a slow start without a network service")
-		after(t, [2]string{"nodkey.service", "ExecMainStartTimestamp"})
+		after(t, [2]string{"sealtap.service", "ExecMainStartTimestamp"})
 	})
 	m.run(t, "rm -r /etc/systemd/system/"+firewallUnit+".d")
 
 	t.Run("a broken file", func(t *testing.T) {
-		m.run(t, "sed -i.good 's/^    tcp dport 7743 drop$/    tcp dport 7743 dropp/' /etc/nodkey/firewall.nft; grep -q dropp /etc/nodkey/firewall.nft")
+		m.run(t, "sed -i.good 's/^    tcp dport 7743 drop$/    tcp dport 7743 dropp/' /etc/sealtap/firewall.nft; grep -q dropp /etc/sealtap/firewall.nft")
 		m.restart(t)
-		if got := m.table(t, "nodkey"); got != "" {
+		if got := m.table(t, "sealtap"); got != "" {
 			t.Errorf("a part of a broken file is loaded: %s", got)
 		}
 		if state, result := m.show(t, firewallUnit, "ActiveState"), m.show(t, firewallUnit, "Result"); state != "failed" || result != "exit-code" {
 			t.Errorf("the unit is %s with the result %s", state, result)
 		}
-		status := m.run(t, "systemctl status --no-pager --full nodkey-firewall || true")
-		if !strings.Contains(status, "/etc/nodkey/firewall.nft:") || !strings.Contains(status, "Error: syntax error") {
+		status := m.run(t, "systemctl status --no-pager --full sealtap-firewall || true")
+		if !strings.Contains(status, "/etc/sealtap/firewall.nft:") || !strings.Contains(status, "Error: syntax error") {
 			t.Error("the status of the unit does not say what is wrong and where")
 		}
 		check := m.check(t)
-		const open = "the rules of /etc/nodkey/firewall.nft are NOT loaded, so every address can reach the port of the broker"
-		if !strings.HasPrefix(check, "different  firewall (optional): nft refuses /etc/nodkey/firewall.nft; "+open) ||
-			!strings.Contains(check, "fix: see why as root: systemctl status nodkey-firewall; correct /etc/nodkey/firewall.nft as root; then load it: systemctl restart nodkey-firewall") ||
+		const open = "the rules of /etc/sealtap/firewall.nft are NOT loaded, so every address can reach the port of the broker"
+		if !strings.HasPrefix(check, "different  firewall (optional): nft refuses /etc/sealtap/firewall.nft; "+open) ||
+			!strings.Contains(check, "fix: see why as root: systemctl status sealtap-firewall; correct /etc/sealtap/firewall.nft as root; then load it: systemctl restart sealtap-firewall") ||
 			strings.Contains(check, "dropp") {
 			t.Error("the check does not say it, or it shows the file")
 		}
 		// The setup says the same. It takes the unit without the stand-in.
-		m.run(t, "mv /etc/systemd/system/nodkey.service.d /root/; systemctl daemon-reload")
-		if setup := m.run(t, "nodkey setup broker </dev/null"); !strings.Contains(setup, check) {
+		m.run(t, "mv /etc/systemd/system/sealtap.service.d /root/; systemctl daemon-reload")
+		if setup := m.run(t, "sealtap setup broker </dev/null"); !strings.Contains(setup, check) {
 			t.Errorf("the setup does not say what the check says: %s", setup)
 		}
-		m.run(t, "mv /root/nodkey.service.d /etc/systemd/system/; systemctl daemon-reload")
+		m.run(t, "mv /root/sealtap.service.d /etc/systemd/system/; systemctl daemon-reload")
 		t.Logf("the status:\n%s\nthe check:\n%s", status, check)
 		// The risk that remains in THREAT-MODEL.md T62.
 		if !reaches(t, image, network, firewallOther) {
 			t.Error("the port is closed without the rules")
 		}
-		m.run(t, "mv /etc/nodkey/firewall.nft.good /etc/nodkey/firewall.nft")
-		if check := m.check(t); !strings.HasPrefix(check, "missing    firewall (optional): nodkey-firewall.service failed; "+open) {
+		m.run(t, "mv /etc/sealtap/firewall.nft.good /etc/sealtap/firewall.nft")
+		if check := m.check(t); !strings.HasPrefix(check, "missing    firewall (optional): sealtap-firewall.service failed; "+open) {
 			t.Errorf("the file is good again, and the unit is failed: the check says %s", check)
 		}
-		m.run(t, "systemctl restart nodkey-firewall")
+		m.run(t, "systemctl restart sealtap-firewall")
 		loaded(t, "after the file is good again")
 	})
 
@@ -263,12 +263,12 @@ func TestFirewallAtBoot(t *testing.T) {
 		if end-start < limit {
 			t.Errorf("the unit failed after %s, so its load did not hang", end-start)
 		}
-		broker := m.time(t, "nodkey.service", "ExecMainStartTimestamp")
-		if state, n := m.show(t, "nodkey.service", "ActiveState"), m.show(t, "nodkey.service", "NRestarts"); state != "active" || n != "0" || broker < end {
+		broker := m.time(t, "sealtap.service", "ExecMainStartTimestamp")
+		if state, n := m.show(t, "sealtap.service", "ActiveState"), m.show(t, "sealtap.service", "NRestarts"); state != "active" || n != "0" || broker < end {
 			t.Errorf("the broker is %s after %s restarts, and started %s after the unit failed", state, n, broker-end)
 		}
 		t.Logf("the unit failed after %s; the broker started %s later", end-start, broker-end)
-		if m.table(t, "nodkey") != "" || !reaches(t, image, network, firewallOther) {
+		if m.table(t, "sealtap") != "" || !reaches(t, image, network, firewallOther) {
 			t.Error("the port is closed, and docs/setup.md says that it is open")
 		}
 		m.run(t, "rm -r /etc/systemd/system/"+firewallUnit+".d")
@@ -276,15 +276,15 @@ func TestFirewallAtBoot(t *testing.T) {
 
 	// This shows that the cases above need the unit.
 	t.Run("a restart when the unit is not enabled", func(t *testing.T) {
-		m.run(t, "systemctl disable nodkey-firewall")
+		m.run(t, "systemctl disable sealtap-firewall")
 		m.restart(t)
-		if got := m.table(t, "nodkey"); got != "" {
+		if got := m.table(t, "sealtap"); got != "" {
 			t.Errorf("something else loads the rules: %s", got)
 		}
 		if !reaches(t, image, network, firewallOther) {
 			t.Error("the port is closed without the rules")
 		}
-		m.run(t, "systemctl enable nodkey-firewall")
+		m.run(t, "systemctl enable sealtap-firewall")
 		gone(t, "after a restart when the unit is not enabled")
 	})
 }
@@ -350,10 +350,10 @@ func (m bootMachine) table(t *testing.T, name string) string {
 	return m.run(t, `tables=$(nft list tables inet); if echo "$tables" | grep -qx 'table inet `+name+`'; then nft list table inet `+name+`; fi`)
 }
 
-// check returns what nodkey setup broker --check says about the firewall.
+// check returns what sealtap setup broker --check says about the firewall.
 func (m bootMachine) check(t *testing.T) string {
 	t.Helper()
-	return m.run(t, "nodkey setup broker --check >/tmp/check || true; grep -A 2 '^[a-z]* *firewall' /tmp/check")
+	return m.run(t, "sealtap setup broker --check >/tmp/check || true; grep -A 2 '^[a-z]* *firewall' /tmp/check")
 }
 
 // checkDone waits until the check says that only the agent machine reaches the

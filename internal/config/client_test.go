@@ -8,12 +8,12 @@ import (
 )
 
 // newClientHome makes a home directory with a private TLS key at
-// ~/.config/nodkey/client.key, and returns the home and the key's path.
+// ~/.config/sealtap/client.key, and returns the home and the key's path.
 func newClientHome(t *testing.T) (home, key string) {
 	t.Helper()
 	home = privateTempDir(t)
 	t.Setenv("HOME", home)
-	dir := filepath.Join(home, ".config", "nodkey")
+	dir := filepath.Join(home, ".config", "sealtap")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -27,13 +27,13 @@ func TestLoadClient(t *testing.T) {
 	path := writeFile(t, dir, "client.toml", `# A client config for tests.
 broker = "192.0.2.10:7743"
 broker_pin = "`+pin.String()+`"
-tls_key = "~/.config/nodkey/client.key"
+tls_key = "~/.config/sealtap/client.key"
 `, 0o600)
 	c, err := LoadClient(path)
 	if err != nil {
 		t.Fatalf("LoadClient: %v", err)
 	}
-	want := ClientConfig{Broker: "192.0.2.10:7743", BrokerPin: pin, TLSKey: home + "/.config/nodkey/client.key"}
+	want := ClientConfig{Broker: "192.0.2.10:7743", BrokerPin: pin, TLSKey: home + "/.config/sealtap/client.key"}
 	if *c != want {
 		t.Errorf("LoadClient = %+v, want %+v", *c, want)
 	}
@@ -44,7 +44,7 @@ func TestLoadClientErrors(t *testing.T) {
 	valid := map[string]string{
 		"broker":     `broker = "192.0.2.10:7743"`,
 		"broker_pin": `broker_pin = "` + pin + `"`,
-		"tls_key":    `tls_key = "~/.config/nodkey/client.key"`,
+		"tls_key":    `tls_key = "~/.config/sealtap/client.key"`,
 	}
 	tests := []struct {
 		name    string
@@ -86,7 +86,7 @@ func TestLoadClientErrors(t *testing.T) {
 		}, want: "client.key: is a symbolic link", notWant: "made-up"},
 		{name: "tls_key in a directory writable by group", setup: func(t *testing.T, key string) {
 			chmod(t, filepath.Dir(key), 0o770)
-		}, want: "/.config/nodkey: group or others can write to this directory (mode 0770)", notWant: "made-up"},
+		}, want: "/.config/sealtap: group or others can write to this directory (mode 0770)", notWant: "made-up"},
 		{name: "tls_key below a directory writable by others", setup: func(t *testing.T, key string) {
 			chmod(t, filepath.Dir(filepath.Dir(key)), 0o707)
 		}, want: "/.config: group or others can write to this directory (mode 0707)"},
@@ -151,7 +151,7 @@ func TestLoadClientMissingFile(t *testing.T) {
 // link.
 func TestLoadClientChecksTheFile(t *testing.T) {
 	config := "broker = \"192.0.2.10:7743\"\nbroker_pin = \"" + testPin("broker").String() +
-		"\"\ntls_key = \"~/.config/nodkey/client.key\"\n"
+		"\"\ntls_key = \"~/.config/sealtap/client.key\"\n"
 	tests := []struct {
 		name  string
 		setup func(t *testing.T, dir string) string // returns the path to load

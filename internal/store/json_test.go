@@ -58,7 +58,7 @@ func TestParseRealAnswers(t *testing.T) {
 	if got, want := string(v.Bytes()), "päss\"word"; got != want {
 		t.Errorf("password = %q, want %q", got, want)
 	}
-	status, err := parseBWStatus([]byte(`{"serverUrl":null,"lastSync":null,"userEmail":"nodkey@example.com",` +
+	status, err := parseBWStatus([]byte(`{"serverUrl":null,"lastSync":null,"userEmail":"sealtap@example.com",` +
 		`"userId":"00000000-0000-0000-0000-000000000000","status":"locked"}`))
 	if err != nil || status != bwLocked {
 		t.Errorf("parseBWStatus = %q, %v", status, err)

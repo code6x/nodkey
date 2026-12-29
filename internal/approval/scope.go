@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // scopeItem says what one name of a grant means: the item in the store, or

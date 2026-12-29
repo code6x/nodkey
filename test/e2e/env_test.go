@@ -26,20 +26,20 @@ import (
 
 // The setup of the end-to-end test (DESIGN.md section 17):
 //
-//   - the nodkey binary, built from this repository;
+//   - the sealtap binary, built from this repository;
 //   - a private directory for the files of the broker and the clients,
-//     which pass every file check of nodkey;
+//     which pass every file check of sealtap;
 //   - the SSH targets: one container with an sshd for each of web-1,
 //     web-2, db-1 and web-3, each with its own throwaway host key. The
 //     broker's known_hosts has web-1, web-2 and db-1, not web-3. The users
 //     deploy and ops have the public half of the broker's key deploy in
 //     their authorized_keys; only the broker holds its private half;
 //   - the fake Telegram server, behind its fake HTTPS proxy;
-//   - nodkey broker, with a fake store program (a bws) that holds the
+//   - sealtap broker, with a fake store program (a bws) that holds the
 //     first canary as the value of the secret canary-token;
 //   - two clients on this machine: laptop, which logs in with ssh and git
-//     through its nodkey ssh-agent, and ci, which runs nodkey run. Each
-//     has its own TLS key, made with nodkey keygen, and its own home
+//     through its sealtap ssh-agent, and ci, which runs sealtap run. Each
+//     has its own TLS key, made with sealtap keygen, and its own home
 //     directory with its client config.
 //
 // The broker limits each client to 6 new messages in any 60 seconds
@@ -51,7 +51,7 @@ import (
 const (
 	keyName    = "deploy"       // the broker's SSH key
 	secretName = "canary-token" // the broker's secret, whose value is the first canary
-	// The variable of nodkey run for it, in lower case as Terraform has it
+	// The variable of sealtap run for it, in lower case as Terraform has it
 	// (#65).
 	secretVar = "TF_VAR_e2e_value" //nolint:gosec // G101: a variable name, not a credential.
 )
@@ -74,7 +74,7 @@ func allTargets() []string {
 // broker checks a session-bind of each type that it takes.
 var hostKeyTypes = map[string]string{"web-1": "ed25519", "web-2": "ecdsa", "db-1": "rsa", "web-3": "ed25519"}
 
-// clientPath is the PATH of the clients that look up programs: nodkey run
+// clientPath is the PATH of the clients that look up programs: sealtap run
 // finds sh there.
 const clientPath = "/usr/local/bin:/usr/bin:/bin"
 
@@ -83,8 +83,8 @@ const clientPath = "/usr/local/bin:/usr/bin:/bin"
 type env struct {
 	procs procs
 
-	bin       string // the nodkey binary of the clients
-	brokerBin string // the nodkey binary of the broker
+	bin       string // the sealtap binary of the clients
+	brokerBin string // the sealtap binary of the broker
 	journal   string // the journal (stderr) of an earlier broker, before e.broker
 	self      string // the test binary, for the wrapper of ssh and git
 	sshPath   string
@@ -108,17 +108,17 @@ type env struct {
 	audit      *auditLog
 
 	laptop, ci *client
-	agent      *proc  // nodkey ssh-agent of laptop
+	agent      *proc  // sealtap ssh-agent of laptop
 	socket     string // its socket
 	sshConfig  string // the ssh config of laptop
 }
 
 // client is a client machine of the broker: its name, and its home
-// directory with ~/.config/nodkey/client.toml and its TLS key.
+// directory with ~/.config/sealtap/client.toml and its TLS key.
 type client struct {
 	name string
 	home string
-	pin  string // the pin of its TLS key, from nodkey keygen
+	pin  string // the pin of its TLS key, from sealtap keygen
 }
 
 // newEnv makes the setup and starts it: the targets, the broker and the
@@ -300,11 +300,11 @@ func newSSHKey(t *testing.T, kind string) ([]byte, ssh.PublicKey) {
 	return pem.EncodeToMemory(block), signer.PublicKey()
 }
 
-// nodkey runs nodkey with args, and returns its stdout. It fails the test
-// unless nodkey exits with 0.
-func (e *env) nodkey(t *testing.T, args ...string) string {
+// sealtap runs sealtap with args, and returns its stdout. It fails the test
+// unless sealtap exits with 0.
+func (e *env) sealtap(t *testing.T, args ...string) string {
 	t.Helper()
-	p := e.procs.start(t, "nodkey "+args[0], "", append([]string{"PATH=" + clientPath}, quickExit()...), nil,
+	p := e.procs.start(t, "sealtap "+args[0], "", append([]string{"PATH=" + clientPath}, quickExit()...), nil,
 		append([]string{e.bin}, args...)...)
 	p.mustExit(t, 0)
 	return strings.TrimSpace(p.stdout.text())
@@ -315,7 +315,7 @@ func (e *env) nodkey(t *testing.T, args ...string) string {
 func (e *env) writeBrokerFiles(t *testing.T) {
 	t.Helper()
 	creds := filepath.Join(e.dir, "creds")
-	e.brokerPin = e.nodkey(t, "keygen", "--out", filepath.Join(creds, "broker-tls-key"))
+	e.brokerPin = e.sealtap(t, "keygen", "--out", filepath.Join(creds, "broker-tls-key"))
 	writeFile(t, filepath.Join(creds, "telegram-token"), []byte(e.tg.token+"\n"))
 	writeFile(t, filepath.Join(creds, "bws-token"), []byte(e.bwsToken+"\n"))
 
@@ -324,7 +324,7 @@ func (e *env) writeBrokerFiles(t *testing.T) {
 	// any other ID.
 	id := newUUID(t)
 	writeProgram(t, filepath.Join(e.dir, "bin", "bws"), fmt.Sprintf("#!/bin/sh\n"+
-		"# A fake bws of the end-to-end test of nodkey.\n"+
+		"# A fake bws of the end-to-end test of sealtap.\n"+
 		"case \"$1 $2 $3\" in\n"+
 		"'secret get %s') printf '%%s' '{\"id\":\"%s\",\"value\":\"%s\"}' ;;\n"+
 		"*) exit 1 ;;\n"+
@@ -355,7 +355,7 @@ func newUUID(t *testing.T) string {
 // address.
 func (e *env) writeBrokerConfig(t *testing.T) {
 	t.Helper()
-	cfg := fmt.Sprintf(`# The broker of the end-to-end test of nodkey.
+	cfg := fmt.Sprintf(`# The broker of the end-to-end test of sealtap.
 listen = %q
 tls_key = "${CREDENTIALS_DIRECTORY}/broker-tls-key"
 audit_log = %q
@@ -395,26 +395,26 @@ window = "15m"
 }
 
 // newClient makes the home directory of a client, with its TLS key from
-// nodkey keygen. Its config needs the broker's address
+// sealtap keygen. Its config needs the broker's address
 // (writeClientConfig).
 func (e *env) newClient(t *testing.T, name string) *client {
 	t.Helper()
 	c := &client{name: name, home: filepath.Join(e.dir, name)}
-	for _, sub := range []string{".config/nodkey", "run", "work"} {
+	for _, sub := range []string{".config/sealtap", "run", "work"} {
 		mkdirs(t, filepath.Join(c.home, sub))
 	}
-	c.pin = e.nodkey(t, "keygen", "--out", filepath.Join(c.home, ".config", "nodkey", "client.key"))
+	c.pin = e.sealtap(t, "keygen", "--out", filepath.Join(c.home, ".config", "sealtap", "client.key"))
 	return c
 }
 
-// writeClientConfig writes ~/.config/nodkey/client.toml of c.
+// writeClientConfig writes ~/.config/sealtap/client.toml of c.
 func (e *env) writeClientConfig(t *testing.T, c *client) {
 	t.Helper()
-	cfg := fmt.Sprintf("broker = %q\nbroker_pin = %q\ntls_key = \"~/.config/nodkey/client.key\"\n", e.brokerAddr, e.brokerPin)
-	writeFile(t, filepath.Join(c.home, ".config", "nodkey", "client.toml"), []byte(cfg))
+	cfg := fmt.Sprintf("broker = %q\nbroker_pin = %q\ntls_key = \"~/.config/sealtap/client.key\"\n", e.brokerAddr, e.brokerPin)
+	writeFile(t, filepath.Join(c.home, ".config", "sealtap", "client.toml"), []byte(cfg))
 }
 
-// env returns the environment of a nodkey client of c: its home, and
+// env returns the environment of a sealtap client of c: its home, and
 // clientPath. Nothing comes from the environment of the test, such as
 // SSH_AUTH_SOCK.
 func (c *client) env(more ...string) []string {
@@ -424,7 +424,7 @@ func (c *client) env(more ...string) []string {
 // quickExit returns the environment that makes a program built with the
 // race detector exit at once: by default it waits a second at its exit
 // (GORACE option atexit_sleep_ms), and the test starts many such
-// programs, nodkey and the wrapper. A GORACE of the test's environment
+// programs, sealtap and the wrapper. A GORACE of the test's environment
 // comes first, so its other options stay.
 func quickExit() []string {
 	if !raceEnabled {
@@ -434,7 +434,7 @@ func quickExit() []string {
 }
 
 // goraceEnv returns GORACE of the test's environment, if it is set, for
-// nodkey broker and nodkey ssh-agent.
+// sealtap broker and sealtap ssh-agent.
 func goraceEnv() []string {
 	if v, ok := os.LookupEnv("GORACE"); ok {
 		return []string{"GORACE=" + v}
@@ -442,21 +442,21 @@ func goraceEnv() []string {
 	return nil
 }
 
-// The lines of nodkey broker that the test looks for.
+// The lines of sealtap broker that the test looks for.
 const (
-	lineListening = "nodkey broker: listening; the broker is ready"
+	lineListening = "sealtap broker: listening; the broker is ready"
 	lineProxy     = "telegram: calls to Telegram go through a proxy from the environment"
-	lineStopped   = "nodkey broker: stopped"
+	lineStopped   = "sealtap broker: stopped"
 	// lineNoCheck: the broker is a build from the source, so it never asks
 	// GitHub for a newer release (DESIGN.md section 15).
-	lineNoCheck = "nodkey broker: the check for a newer release is off: this is a build from the source"
-	// lineCheckRuns: the broker is a release build (NODKEY_E2E_BROKER_BIN).
+	lineNoCheck = "sealtap broker: the check for a newer release is off: this is a build from the source"
+	// lineCheckRuns: the broker is a release build (SEALTAP_E2E_BROKER_BIN).
 	// Its first check would come 10 minutes after the start, after the
 	// end of the test, so it never reaches GitHub.
-	lineCheckRuns = "nodkey broker: the check for a newer release runs: it asks GitHub 10 minutes after the start"
+	lineCheckRuns = "sealtap broker: the check for a newer release runs: it asks GitHub 10 minutes after the start"
 )
 
-// startBroker starts nodkey broker, and waits until it is ready. The port
+// startBroker starts sealtap broker, and waits until it is ready. The port
 // of its listen address was free a moment before, but another program can
 // take it in between; then the broker stops, and the test starts it again
 // with another port.
@@ -469,7 +469,7 @@ func (e *env) startBroker(t *testing.T) {
 		"SSL_CERT_DIR=" + e.tg.caDir,
 	}, goraceEnv()...)
 	for try := 1; ; try++ {
-		// A next broker (nextBroker) keeps the address, so nodkey
+		// A next broker (nextBroker) keeps the address, so sealtap
 		// ssh-agent and the clients reach it as before.
 		if try > 1 || e.brokerAddr == "" {
 			e.brokerAddr = freeAddress(t)
@@ -477,15 +477,15 @@ func (e *env) startBroker(t *testing.T) {
 		e.writeBrokerConfig(t)
 		e.writeClientConfig(t, e.laptop)
 		e.writeClientConfig(t, e.ci)
-		p := e.procs.start(t, "nodkey broker", "", brokerEnv, nil,
+		p := e.procs.start(t, "sealtap broker", "", brokerEnv, nil,
 			e.brokerBin, "broker", "--config", filepath.Join(e.dir, "etc", "broker.toml"))
-		if p.stderr.waitOrEnd(t, "nodkey broker", lineListening) {
+		if p.stderr.waitOrEnd(t, "sealtap broker", lineListening) {
 			e.broker = p
 			break
 		}
 		p.wait(t)
 		if try == 3 || !p.stderr.has("address already in use") {
-			t.Fatalf("nodkey broker did not start; its log:\n%s", redact(p.stderr.text()))
+			t.Fatalf("sealtap broker did not start; its log:\n%s", redact(p.stderr.text()))
 		}
 	}
 	if !e.broker.stderr.has(lineProxy) || !e.broker.stderr.has("proxy_host="+e.tg.proxyAddr) {
@@ -506,7 +506,7 @@ func (e *env) startBroker(t *testing.T) {
 // freeAddress returns an address on the loopback interface with a port
 // that is free now, outside the range of ports that the kernel and Docker
 // give out by themselves (net.ipv4.ip_local_port_range), as in the tests
-// of nodkey broker.
+// of sealtap broker.
 func freeAddress(t *testing.T) string {
 	t.Helper()
 	low, high := int64(10000), int64(32768)
@@ -548,15 +548,15 @@ func freeAddress(t *testing.T) string {
 	return ""
 }
 
-// startAgent starts nodkey ssh-agent of laptop on its default socket,
-// $XDG_RUNTIME_DIR/nodkey/agent.sock, and waits until it listens.
+// startAgent starts sealtap ssh-agent of laptop on its default socket,
+// $XDG_RUNTIME_DIR/sealtap/agent.sock, and waits until it listens.
 func (e *env) startAgent(t *testing.T) {
 	t.Helper()
 	run := filepath.Join(e.laptop.home, "run")
-	e.socket = filepath.Join(run, "nodkey", "agent.sock")
+	e.socket = filepath.Join(run, "sealtap", "agent.sock")
 	agentEnv := append([]string{"HOME=" + e.laptop.home, "XDG_RUNTIME_DIR=" + run}, goraceEnv()...)
-	e.agent = e.procs.start(t, "nodkey ssh-agent", "", agentEnv, nil, e.bin, "ssh-agent")
-	e.agent.stderr.wait(t, "nodkey ssh-agent", "nodkey: the SSH agent listens on "+e.socket)
+	e.agent = e.procs.start(t, "sealtap ssh-agent", "", agentEnv, nil, e.bin, "ssh-agent")
+	e.agent.stderr.wait(t, "sealtap ssh-agent", "sealtap: the SSH agent listens on "+e.socket)
 }
 
 // writeSSHConfig writes the ssh config of laptop, and its known_hosts: ssh
@@ -600,14 +600,14 @@ func (e *env) reason(s string) string {
 }
 
 // sshEnv returns the environment of ssh and git on laptop: SSH_AUTH_SOCK
-// is the socket of its nodkey ssh-agent, and NODKEY_REASON the reason.
+// is the socket of its sealtap ssh-agent, and SEALTAP_REASON the reason.
 func (e *env) sshEnv(reason string, more ...string) []string {
-	return e.laptop.env(append([]string{"SSH_AUTH_SOCK=" + e.socket, "NODKEY_REASON=" + reason}, more...)...)
+	return e.laptop.env(append([]string{"SSH_AUTH_SOCK=" + e.socket, "SEALTAP_REASON=" + reason}, more...)...)
 }
 
 // wrapped returns argv run by the wrapper, whose own arguments hold the
 // second canary twice: as the value of an option with a secret name, and
-// as a word of its own. nodkey ssh-agent sends the command line of the
+// as a word of its own. sealtap ssh-agent sends the command line of the
 // wrapper to the broker as claimed text, when the wrapper is one of the
 // first 3 parents of ssh.
 func (e *env) wrapped(argv ...string) []string {

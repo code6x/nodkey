@@ -1,8 +1,8 @@
 #!/bin/sh
 # takeover.sh OLD NEW [fake-attestation]: the part of
 # contrib/pullgate/test/ci.sh that runs as root inside the container with
-# systemd, for the takeover of a broker host that runs an older nodkey
-# (docs/setup.md, "Take over a host with an older nodkey"). ci.sh put
+# systemd, for the takeover of a broker host that runs an older sealtap
+# (docs/setup.md, "Take over a host with an older sealtap"). ci.sh put
 # there:
 #   /opt/test/dist      the files of a test build of NEW (build-release.sh)
 #   /opt/test/*         this script, faketg.py, install.sh, the install.sh
@@ -10,25 +10,25 @@
 #                       helpers of fake-attestation
 #   /usr/local/bin/pullgate   pullgate of the pinned release
 #
-# NEW is a published release: the first Apply runs "nodkey update
-# --version NEW" with the installed nodkey OLD, which gets NEW from GitHub
+# NEW is a published release: the first Apply runs "sealtap update
+# --version NEW" with the installed sealtap OLD, which gets NEW from GitHub
 # and checks it. The scripts and the Ansible recipe are those of the test
 # build of NEW.
 #
 # With fake-attestation, NEW is a build of this commit that is not
 # published, and THE ATTESTATION CHECK OF NEW THAT PASSES IS A FAKE ONE;
 # the runs without it do the real check. A local server plays GitHub for
-# "nodkey update" of OLD. The first Apply gets NEW from there, and the real
-# gh refuses it. Then "nodkey update --gh" of OLD, run by hand, gets the
+# "sealtap update" of OLD. The first Apply gets NEW from there, and the real
+# gh refuses it. Then "sealtap update --gh" of OLD, run by hand, gets the
 # fake gh, and the Apply goes on after pullgate status --resume. What this
-# mode does not test: an Apply whose own "nodkey update" installs NEW.
+# mode does not test: an Apply whose own "sealtap update" installs NEW.
 #
-# - A broker host set up by hand: nodkey OLD, installed with its own
+# - A broker host set up by hand: sealtap OLD, installed with its own
 #   install.sh, the stock unit and a broker that runs.
 # - pullgate bootstrap --recipe of the host instance: its setup passes
-#   and says that the first Apply updates nodkey.
+#   and says that the first Apply updates sealtap.
 # - The first commit is asked with the ⚠ line of the takeover, tapped and
-#   applied: then nodkey NEW is installed, the broker runs it, and the
+#   applied: then sealtap NEW is installed, the broker runs it, and the
 #   health check passed.
 # - A binary replaced with no restart, then a commit: the question has
 #   the restart line, and after the Apply the broker runs the new file.
@@ -44,7 +44,7 @@ t=/opt/test
 
 # The OLD side: a real release, from GitHub. Its address, file names and
 # attestation identity are the ones that it was published with, whatever
-# the NEW side has. Its install.sh and its nodkey update use them; the
+# the NEW side has. Its install.sh and its sealtap update use them; the
 # test checks that.
 old_repo=code6x/nodkey
 old_tarball=nodkey_${old}_linux_amd64.tar.gz
@@ -52,10 +52,10 @@ old_bundle=nodkey_${old}.sigstore.json
 old_identity=https://github.com/code6x/nodkey/.github/workflows/release.yml@refs/heads/main
 
 # The NEW side: the recipe of this commit.
-new_repo=code6x/nodkey
-new_recipe=nodkey_${new}_pullgate.tar.gz
-new_recipe_bundle=nodkey_${new}_pullgate.sigstore.json
-new_identity=https://github.com/code6x/nodkey/.github/workflows/release.yml@refs/heads/main
+new_repo=code6x/sealtap
+new_recipe=sealtap_${new}_pullgate.tar.gz
+new_recipe_bundle=sealtap_${new}_pullgate.sigstore.json
+new_identity=https://github.com/code6x/sealtap/.github/workflows/release.yml@refs/heads/main
 
 dist=$t/dist
 tg=18444
@@ -78,15 +78,15 @@ wait_for() {
 	return 1
 }
 broker_runs() {
-	pid=$(systemctl show -P MainPID nodkey) && [ "$pid" != 0 ] &&
-		grep -q "^{\"pid\":$pid," /var/lib/nodkey/reload-status.json
+	pid=$(systemctl show -P MainPID sealtap) && [ "$pid" != 0 ] &&
+		grep -q "^{\"pid\":$pid," /var/lib/sealtap/reload-status.json
 }
-# runs_installed: the broker's process runs /usr/local/bin/nodkey, the
+# runs_installed: the broker's process runs /usr/local/bin/sealtap, the
 # file on disk now.
 runs_installed() {
-	pid=$(systemctl show -P MainPID nodkey) && [ "$pid" != 0 ] || return 1
+	pid=$(systemctl show -P MainPID sealtap) && [ "$pid" != 0 ] || return 1
 	case $(readlink "/proc/$pid/exe") in *" (deleted)") return 1 ;; esac
-	[ "$(stat -L -c %d:%i "/proc/$pid/exe")" = "$(stat -c %d:%i /usr/local/bin/nodkey)" ]
+	[ "$(stat -L -c %d:%i "/proc/$pid/exe")" = "$(stat -c %d:%i /usr/local/bin/sealtap)" ]
 }
 
 # --- A broker host set up by hand, with nodkey OLD.
@@ -106,8 +106,8 @@ install -d -o root -g root -m 0755 /etc/nodkey
 install -d -o root -g root -m 0700 /etc/nodkey/credentials
 # The stock unit: the same file in every release from 0.8.0 on
 # (contrib/ansible/stock-units.txt).
-tar -xzf "$dist/nodkey_${new}_ansible.tar.gz" -C /tmp roles/nodkey/files/nodkey.service
-install -o root -g root -m 0644 /tmp/roles/nodkey/files/nodkey.service /etc/systemd/system/nodkey.service
+tar -xzf "$dist/sealtap_${new}_ansible.tar.gz" -C /tmp roles/sealtap/files/sealtap.service
+install -o root -g root -m 0644 /tmp/roles/sealtap/files/sealtap.service /etc/systemd/system/nodkey.service
 install -d -o root -g root -m 0700 /etc/nodkey/test
 nodkey keygen --out /etc/nodkey/test/broker-tls-key >/dev/null
 pin=$(nodkey keygen --out /root/client-tls-key)
@@ -148,10 +148,10 @@ ok "a broker host set up by hand: nodkey $old, a broker that runs"
 
 # The Ansible recipe of NEW in /opt, as host-get-recipe.sh puts it there
 # (it keeps a recipe that is there; the download is tested by the Go tests).
-install -d -o root -g root -m 0755 "/opt/nodkey-ansible-$new"
-tar --no-same-owner -xzf "$dist/nodkey_${new}_ansible.tar.gz" -C "/opt/nodkey-ansible-$new"
-chown -R root:root "/opt/nodkey-ansible-$new"
-chmod -R go-w "/opt/nodkey-ansible-$new"
+install -d -o root -g root -m 0755 "/opt/sealtap-ansible-$new"
+tar --no-same-owner -xzf "$dist/sealtap_${new}_ansible.tar.gz" -C "/opt/sealtap-ansible-$new"
+chown -R root:root "/opt/sealtap-ansible-$new"
+chmod -R go-w "/opt/sealtap-ansible-$new"
 
 # --- The data repo of the host instance.
 repo() {
@@ -166,7 +166,7 @@ commit() {
 	git -C "/srv/src/$1" push -q origin main
 }
 repo host-data
-printf 'nodkey_version: "%s"\nnodkey_broker_config: /etc/nodkey/broker.toml\n' "$new" >/srv/src/host-data/host.yml
+printf 'sealtap_version: "%s"\nsealtap_broker_config: /etc/sealtap/broker.toml\n' "$new" >/srv/src/host-data/host.yml
 printf '# host-data\n\nThe host settings of example-host.\n' >/srv/src/host-data/README.md
 commit host-data "the host settings"
 
@@ -175,8 +175,8 @@ d=/srv/releases/$new_repo/releases/download/v$new
 install -d -m 0755 "$d"
 cp "$dist/$new_recipe" "$dist/SHA256SUMS" "$d/"
 printf '{}\n' >"$d/$new_recipe_bundle"
-install -d -o root -g root -m 0755 /usr/local/lib/nodkey-test
-cat >/usr/local/lib/nodkey-test/gh <<'EOF'
+install -d -o root -g root -m 0755 /usr/local/lib/sealtap-test
+cat >/usr/local/lib/sealtap-test/gh <<'EOF'
 #!/bin/sh
 # A fake gh: it prints the signed statement with the name and SHA-256 of
 # the file.
@@ -185,12 +185,12 @@ if [ "$1" = --version ]; then echo "gh version 2.102.0 (2026-01-01)"; exit 0; fi
 [ "$1 $2" = "attestation verify" ] || exit 9
 printf '[{"verificationResult":{"statement":{"subject":[{"name":"%s","digest":{"sha256":"%s"}}]}}}]' "$(basename "$3")" "$(sha256sum "$3" | cut -d ' ' -f 1)"
 EOF
-chmod 0755 /usr/local/lib/nodkey-test/gh
+chmod 0755 /usr/local/lib/sealtap-test/gh
 if [ -n "$fake" ]; then
-	# The strict ones: for the recipe of NEW, and for nodkey update of OLD.
-	sh "$t/fake-gh-setup.sh" /usr/local/lib/nodkey-test "$new_repo" "$new_identity" "$d/$new_recipe"
-	sh "$t/fake-gh-setup.sh" /usr/local/lib/nodkey-test-update "$old_repo" "$old_identity" \
-		"$dist/nodkey_${new}_linux_amd64.tar.gz"
+	# The strict ones: for the recipe of NEW, and for sealtap update of OLD.
+	sh "$t/fake-gh-setup.sh" /usr/local/lib/sealtap-test "$new_repo" "$new_identity" "$d/$new_recipe"
+	sh "$t/fake-gh-setup.sh" /usr/local/lib/sealtap-test-update "$old_repo" "$old_identity" \
+		"$dist/sealtap_${new}_linux_amd64.tar.gz"
 	sh "$t/local-github.sh" start "$dist" "$new" "$old_repo" "$t/install-old.sh"
 fi
 texts=/srv/work/texts
@@ -206,8 +206,8 @@ url=http://127.0.0.1:$rel/$new_repo/releases/download/v$new/$new_recipe
 boot=/srv/work/bootstrap.out
 printf '123:a-test-token-made-by-the-test\n' |
 	pullgate bootstrap --token-stdin --api-url "http://127.0.0.1:$tg" \
-		--recipe "$url" --gh /usr/local/lib/nodkey-test/gh \
-		--instance nodkey-host --repo /srv/git/host-data.git >"$boot" 2>&1 &
+		--recipe "$url" --gh /usr/local/lib/sealtap-test/gh \
+		--instance sealtap-host --repo /srv/git/host-data.git >"$boot" 2>&1 &
 bpid=$!
 code=
 n=0
@@ -228,22 +228,22 @@ wait "$bpid" || {
 	fail "pullgate bootstrap --recipe failed"
 }
 cat "$boot"
-grep -q "^nodkey setup (nodkey-host): ok: nodkey $old is installed; the first Apply updates it to $new (the broker restarts, all grants end)$" "$boot" ||
-	fail "the setup did not take over nodkey $old"
-grep -q "^nodkey setup (nodkey-host): ok: .* is the stock unit of a release; the first Apply replaces it with the unit of nodkey $new$" "$boot" ||
+grep -q "^sealtap setup (sealtap-host): ok: sealtap $old is installed; the first Apply updates it to $new (the broker restarts, all grants end)$" "$boot" ||
+	fail "the setup did not take over sealtap $old"
+grep -q "^sealtap setup (sealtap-host): ok: .* is the stock unit of a release; the first Apply replaces it with the unit of sealtap $new$" "$boot" ||
 	fail "the setup did not take the stock unit"
-grep -q "^nodkey setup (nodkey-host): every check passed" "$boot" || fail "the setup of nodkey-host did not pass"
-ok "pullgate bootstrap --recipe of nodkey $new set up nodkey-host on a host with nodkey $old"
+grep -q "^sealtap setup (sealtap-host): every check passed" "$boot" || fail "the setup of sealtap-host did not pass"
+ok "pullgate bootstrap --recipe of sealtap $new set up sealtap-host on a host with sealtap $old"
 
 # apply_tip NAME: start runs until the tip of the data repo is applied.
 apply_tip() {
 	tip=$(git -C /srv/src/host-data rev-parse HEAD)
 	n=0
-	until pullgate status nodkey-host | grep -q "^applied: *$tip\$"; do
-		systemctl start pullgate-run@nodkey-host.service || :
+	until pullgate status sealtap-host | grep -q "^applied: *$tip\$"; do
+		systemctl start pullgate-run@sealtap-host.service || :
 		n=$((n + 1))
 		[ "$n" -lt 150 ] || {
-			pullgate status nodkey-host || :
+			pullgate status sealtap-host || :
 			journalctl -t pullgate --no-pager | tail -n 80
 			cat "$texts" 2>/dev/null || :
 			fail "$1 was not applied"
@@ -255,76 +255,76 @@ apply_tip() {
 # --- With fake-attestation: the first Apply refuses the build that is not
 # signed. Then a person installs it with the fake gh, and asks again.
 if [ -n "$fake" ]; then
-	before=$(systemctl show -P MainPID nodkey)
+	before=$(systemctl show -P MainPID sealtap)
 	# With the reason of gh: gh fails too when it cannot reach Sigstore, and
 	# then it checked nothing.
 	refused() {
-		journalctl --no-pager | grep -F "gh attestation verify failed, so it is not proven that the release workflow built nodkey_${new}_linux_amd64.tar.gz" |
+		journalctl --no-pager | grep -F "gh attestation verify failed, so it is not proven that the release workflow built sealtap_${new}_linux_amd64.tar.gz" |
 			grep -F "unsupported media type" >/dev/null
 	}
-	held() { pullgate status nodkey-host | grep -q "^held: .*the last apply failed"; }
+	held() { pullgate status sealtap-host | grep -q "^held: .*the last apply failed"; }
 	n=0
 	until refused && held; do
-		systemctl start pullgate-run@nodkey-host.service || :
+		systemctl start pullgate-run@sealtap-host.service || :
 		n=$((n + 1))
 		[ "$n" -lt 150 ] || {
-			pullgate status nodkey-host || :
+			pullgate status sealtap-host || :
 			journalctl -t pullgate --no-pager | tail -n 80
 			fail "the first Apply did not refuse the build that is not signed"
 		}
 		sleep 2
 	done
-	[ "$(nodkey version --offline)" = "nodkey $old" ] || fail "the refused Apply changed nodkey $old"
-	[ "$(systemctl show -P MainPID nodkey)" = "$before" ] || fail "the refused Apply restarted the broker"
-	ok "the first Apply refuses nodkey $new with the real gh: nobody signed it; nodkey $old stays, and the broker runs"
+	[ "$(nodkey version --offline)" = "nodkey $old" ] || fail "the refused Apply changed sealtap $old"
+	[ "$(systemctl show -P MainPID sealtap)" = "$before" ] || fail "the refused Apply restarted the broker"
+	ok "the first Apply refuses sealtap $new with the real gh: nobody signed it; sealtap $old stays, and the broker runs"
 
-	nodkey update --version "$new" --gh /usr/local/lib/nodkey-test-update/gh ||
-		fail "nodkey update of $old did not install nodkey $new with the fake gh"
-	[ "$(nodkey version --offline)" = "nodkey $new" ] || fail "nodkey $new is not installed after nodkey update"
+	sealtap update --version "$new" --gh /usr/local/lib/sealtap-test-update/gh ||
+		fail "sealtap update of $old did not install sealtap $new with the fake gh"
+	[ "$(sealtap version --offline)" = "sealtap $new" ] || fail "sealtap $new is not installed after sealtap update"
 	sh "$t/local-github.sh" stop
-	pullgate status nodkey-host --resume --ask-again
-	ok "nodkey update --gh of $old installed nodkey $new of this commit, with a FAKE attestation check"
+	pullgate status sealtap-host --resume --ask-again
+	ok "sealtap update --gh of $old installed sealtap $new of this commit, with a FAKE attestation check"
 fi
 
 # --- The first commit: asked with the ⚠ line, tapped, applied.
 apply_tip "the first commit"
-grep -q -F "⚠ nodkey $old → $new: Apply updates nodkey and restarts the broker; all grants end" "$texts" ||
+grep -q -F "⚠ sealtap $old → $new: Apply updates sealtap and restarts the broker; all grants end" "$texts" ||
 	fail "the first question has no ⚠ line of the takeover"
-[ "$(nodkey version --offline)" = "nodkey $new" ] || fail "nodkey $new is not installed after the first Apply"
+[ "$(sealtap version --offline)" = "sealtap $new" ] || fail "sealtap $new is not installed after the first Apply"
 wait_for 30 broker_runs || fail "the broker does not run after the first Apply"
-runs_installed || fail "the broker does not run the new nodkey file after the first Apply"
+runs_installed || fail "the broker does not run the new sealtap file after the first Apply"
 journalctl --no-pager >/srv/work/journal
-grep -q -F "nodkey host apply: done, nodkey $new" /srv/work/journal || fail "host-apply.sh did not finish"
-grep -q "nodkey health: the broker (process [0-9]*) runs /etc/nodkey/broker.toml" /srv/work/journal || fail "the health check did not pass"
-grep -q "^version = \"$new\"$" /etc/pullgate/nodkey-host.recipe || fail "nodkey-host does not run the recipe of $new"
-grep -q -F '/health.sh", "--binary"]' /etc/pullgate/nodkey-host.toml || fail "the health check of nodkey-host has no --binary"
+grep -q -F "sealtap host apply: done, sealtap $new" /srv/work/journal || fail "host-apply.sh did not finish"
+grep -q "sealtap health: the broker (process [0-9]*) runs /etc/sealtap/broker.toml" /srv/work/journal || fail "the health check did not pass"
+grep -q "^version = \"$new\"$" /etc/pullgate/sealtap-host.recipe || fail "sealtap-host does not run the recipe of $new"
+grep -q -F '/health.sh", "--binary"]' /etc/pullgate/sealtap-host.toml || fail "the health check of sealtap-host has no --binary"
 if [ -n "$fake" ]; then
 	ok "the Apply after it finished the takeover from $old to $new; the broker runs the new file; the health check passed"
 else
-	ok "the first Apply updated nodkey $old to $new; the broker runs the new file; the health check passed"
+	ok "the first Apply updated sealtap $old to $new; the broker runs the new file; the health check passed"
 fi
 
-# --- A binary replaced with no restart (as nodkey update by hand), then
+# --- A binary replaced with no restart (as sealtap update by hand), then
 # a commit: the question says that the restart is due, and the Apply
 # restarts the broker.
 sleep 1.1
-cp /usr/local/bin/nodkey /tmp/nodkey-copy
-install -o root -g root -m 0755 /tmp/nodkey-copy /usr/local/bin/nodkey
+cp /usr/local/bin/sealtap /tmp/sealtap-copy
+install -o root -g root -m 0755 /tmp/sealtap-copy /usr/local/bin/sealtap
 runs_installed && fail "the broker still runs the file on disk after it was replaced"
-before=$(systemctl show -P MainPID nodkey)
+before=$(systemctl show -P MainPID sealtap)
 : >"$texts"
 printf '\nA note.\n' >>/srv/src/host-data/README.md
 commit host-data "a note"
 apply_tip "the commit after the binary was replaced"
 grep -q "⚠ broker restart: \(all\|short\) grants end" "$texts" || fail "the question has no restart line for the replaced binary"
-grep -q -F "The broker started before /usr/local/bin/nodkey changed" "$texts" || fail "the question does not say why the restart is due"
+grep -q -F "The broker started before /usr/local/bin/sealtap changed" "$texts" || fail "the question does not say why the restart is due"
 wait_for 30 broker_runs || fail "the broker does not run after the Apply"
-[ "$(systemctl show -P MainPID nodkey)" != "$before" ] || fail "the broker did not restart"
-runs_installed || fail "the broker does not run the new nodkey file after the Apply"
+[ "$(systemctl show -P MainPID sealtap)" != "$before" ] || fail "the broker did not restart"
+runs_installed || fail "the broker does not run the new sealtap file after the Apply"
 ok "a binary replaced with no restart: the question says so, and after the Apply the broker runs the new file"
 
 # --- A commit with no change for the broker: no ⚠ line, no restart.
-before=$(systemctl show -P MainPID nodkey)
+before=$(systemctl show -P MainPID sealtap)
 : >"$texts"
 printf '\nAnother note.\n' >>/srv/src/host-data/README.md
 commit host-data "another note"
@@ -333,7 +333,7 @@ grep -q '⚠' "$texts" && {
 	cat "$texts"
 	fail "a question with a ⚠ line, but nothing changed"
 }
-[ "$(systemctl show -P MainPID nodkey)" = "$before" ] || fail "the broker restarted, but nothing changed"
+[ "$(systemctl show -P MainPID sealtap)" = "$before" ] || fail "the broker restarted, but nothing changed"
 journalctl --no-pager | grep -E 'localhost +: ok=[0-9]+ +changed=0 ' >/dev/null ||
 	fail "the playbook of the commit with no change did not run with changed=0"
 ok "a commit with no change: no ⚠ line, no restart, changed=0"
@@ -346,9 +346,9 @@ ok "pullgate doctor finds no problem"
 if [ -z "$fake" ]; then
 	sh "$t/install.sh" --version "$new" --reinstall >/tmp/install-new.out || {
 		cat /tmp/install-new.out
-		fail "install.sh of this commit does not install the published nodkey $new"
+		fail "install.sh of this commit does not install the published sealtap $new"
 	}
 	grep -qF "The attestation is valid: the release workflow of $new_repo on main built this file." /tmp/install-new.out ||
-		fail "install.sh of this commit did not check the attestation of nodkey $new"
-	ok "install.sh of this commit installs the published nodkey $new, with the real check of its attestation"
+		fail "install.sh of this commit did not check the attestation of sealtap $new"
+	ok "install.sh of this commit installs the published sealtap $new, with the real check of its attestation"
 fi

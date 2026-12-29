@@ -21,15 +21,15 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/code6x/nodkey/internal/api"
-	"github.com/code6x/nodkey/internal/config"
-	"github.com/code6x/nodkey/internal/grantkey"
-	"github.com/code6x/nodkey/internal/transport"
+	"sealtap.dev/sealtap/internal/api"
+	"sealtap.dev/sealtap/internal/config"
+	"sealtap.dev/sealtap/internal/grantkey"
+	"sealtap.dev/sealtap/internal/transport"
 )
 
-// The exit codes of nodkey run when nodkey itself exits (DESIGN.md section
-// 15). When the person approves, the command replaces nodkey, and the
-// command's exit code is the exit code of nodkey run.
+// The exit codes of sealtap run when sealtap itself exits (DESIGN.md section
+// 15). When the person approves, the command replaces sealtap, and the
+// command's exit code is the exit code of sealtap run.
 const (
 	exitOK          = 0
 	exitUsage       = 64  // EX_USAGE: wrong usage
@@ -39,12 +39,12 @@ const (
 	exitNotFound    = 127 // the command was not found
 )
 
-// runUsage is the help of nodkey run.
-const runUsage = `Usage: nodkey run [--secret VAR=NAME]... [--secret-file VAR=NAME]... [--totp VAR=NAME] [--grant-token FILE] [--reason TEXT] [--mask | --no-mask] [--config FILE] -- COMMAND [ARGS...]
+// runUsage is the help of sealtap run.
+const runUsage = `Usage: sealtap run [--secret VAR=NAME]... [--secret-file VAR=NAME]... [--totp VAR=NAME] [--grant-token FILE] [--reason TEXT] [--mask | --no-mask] [--config FILE] -- COMMAND [ARGS...]
 
 Ask the broker for secrets, and wait until a person approves the request
 on the phone. Then run COMMAND, with the value of the secret NAME in the
-environment variable VAR. nodkey never prints a value.
+environment variable VAR. sealtap never prints a value.
 
   --secret VAR=NAME  a secret for COMMAND; 1 to 32 of them. VAR must match
                      [A-Za-z_][A-Za-z0-9_]{0,63}, and must not be a name
@@ -66,32 +66,32 @@ environment variable VAR. nodkey never prints a value.
                      "npm publish --otp". The broker makes the code; the
                      TOTP seed never leaves it. At most one --totp; it
                      counts as one of the 32 secrets.
-  --grant-token FILE the token file of a standing grant (nodkey preapprove).
+  --grant-token FILE the token file of a standing grant (sealtap preapprove).
                      With it, no tap is needed inside a window of the grant.
-                     nodkey replaces the token in FILE with a new one before
+                     sealtap replaces the token in FILE with a new one before
                      it runs COMMAND, and never prints it. If FILE cannot be
                      saved, COMMAND does not run (exit 77).
   --reason TEXT      why COMMAND needs the secrets. Without it, the reason
-                     is the environment variable NODKEY_REASON.
+                     is the environment variable SEALTAP_REASON.
   --mask             mask the output also when stdout and stderr are both
                      a terminal (see below).
-  --no-mask          do not mask: COMMAND replaces nodkey, and its output
+  --no-mask          do not mask: COMMAND replaces sealtap, and its output
                      is not checked.
   --config FILE      the client config, an absolute path. Without it, the
                      config is the file in the environment variable
-                     NODKEY_CONFIG, or else ~/.config/nodkey/client.toml.
-                     When --config or NODKEY_CONFIG chose the config,
-                     COMMAND gets NODKEY_CONFIG with its path, so a nodkey
+                     SEALTAP_CONFIG, or else ~/.config/sealtap/client.toml.
+                     When --config or SEALTAP_CONFIG chose the config,
+                     COMMAND gets SEALTAP_CONFIG with its path, so a sealtap
                      call in COMMAND uses the same broker.
 
-By default, nodkey replaces each value in the stdout and stderr of COMMAND
-with ***. COMMAND then runs as a child of nodkey, and its stdout and stderr
+By default, sealtap replaces each value in the stdout and stderr of COMMAND
+with ***. COMMAND then runs as a child of sealtap, and its stdout and stderr
 are pipes, not a terminal. This catches only a value as it is, not in
-another form. When stdout and stderr of nodkey are both a terminal,
-COMMAND replaces nodkey and owns the terminal, and its output is not
+another form. When stdout and stderr of sealtap are both a terminal,
+COMMAND replaces sealtap and owns the terminal, and its output is not
 masked: a person reads it there, not an agent.
 
-nodkey run exits with the exit code of COMMAND, or with 64 (wrong usage), 69 (the broker cannot
+sealtap run exits with the exit code of COMMAND, or with 64 (wrong usage), 69 (the broker cannot
 be reached), 77 (denied), 126 (COMMAND cannot be run) or 127 (COMMAND was
 not found). SIGINT or SIGTERM while it waits cancel the request.
 `
@@ -101,26 +101,26 @@ not found). SIGINT or SIGTERM while it waits cancel the request.
 const tooLong = "[hidden: too long]"
 
 // reasonVar holds the reason when --reason is not given.
-const reasonVar = "NODKEY_REASON"
+const reasonVar = "SEALTAP_REASON"
 
-// Run runs nodkey run with args, the arguments after "run", and writes its
-// own messages to stderr. version is the version of nodkey: it goes to the
+// Run runs sealtap run with args, the arguments after "run", and writes its
+// own messages to stderr. version is the version of sealtap: it goes to the
 // broker, and Run prints a warning when the broker runs another version.
 // When the person approves, the command runs with the values in its
 // environment: by default as a child, with its output masked (runMasked),
 // and Run returns its exit code. With --no-mask, or when stdout and stderr
-// are both terminals and --mask is not given, the command replaces nodkey
+// are both terminals and --mask is not given, the command replaces sealtap
 // (execve), and Run does not return. Otherwise Run
 // returns the exit code of DESIGN.md section 15, and the last line on
-// stderr is "nodkey: <reason> (exit <code>)".
+// stderr is "sealtap: <reason> (exit <code>)".
 //
 // Run never ignores SIGPIPE: an ignored signal stays ignored after execve,
 // so the command would run with it ignored. Run catches SIGINT and SIGTERM
 // only until the command starts. When one comes, Run cancels the request:
 // the connection closes, so the broker cancels the request too. Then it
-// prints its last line and ends nodkey with the same signal, so that a
+// prints its last line and ends sealtap with the same signal, so that a
 // shell sees it, as for a program that does not catch it. Right before the
-// command starts, Run stops catching them, so they end nodkey as they end
+// command starts, Run stops catching them, so they end sealtap as they end
 // any Go program.
 func Run(args []string, stderr io.Writer, version string) int {
 	r := runner{load: Load, configPath: ConfigPath, environ: os.Environ, exec: syscall.Exec,
@@ -129,9 +129,9 @@ func Run(args []string, stderr io.Writer, version string) int {
 }
 
 // RunWithConfig is Run with the client config at path, in place of
-// ConfigPath. nodkey try run uses it with the config of the trial, so it
-// never reads ~/.config/nodkey/client.toml. It refuses --config and does
-// not read NODKEY_CONFIG.
+// ConfigPath. sealtap try run uses it with the config of the trial, so it
+// never reads ~/.config/sealtap/client.toml. It refuses --config and does
+// not read SEALTAP_CONFIG.
 func RunWithConfig(args []string, stderr io.Writer, version, path string) int {
 	r := runner{load: Load, configPath: func() (string, error) { return path, nil }, environ: os.Environ,
 		exec: syscall.Exec, notDumpable: notDumpable, masked: runMasked, terminal: onTerminal,
@@ -139,7 +139,7 @@ func RunWithConfig(args []string, stderr io.Writer, version, path string) int {
 	return r.main(args, stderr)
 }
 
-// runner runs nodkey run. Tests replace its parts.
+// runner runs sealtap run. Tests replace its parts.
 type runner struct {
 	// load reads the client config and the TLS key: Load.
 	load func(path string) (*Broker, error)
@@ -147,11 +147,11 @@ type runner struct {
 	configPath func() (string, error)
 	// environ returns the environment: os.Environ.
 	environ func() []string
-	// exec replaces nodkey with the command: syscall.Exec, which returns
+	// exec replaces sealtap with the command: syscall.Exec, which returns
 	// only when it fails. A test's exec may return nil; then the run ends
 	// with 0.
 	exec func(argv0 string, argv, envv []string) error
-	// notDumpable marks nodkey as not dumpable before it asks for the
+	// notDumpable marks sealtap as not dumpable before it asks for the
 	// values: notDumpable. Tests in the test process replace it, so the
 	// test process stays as it is.
 	notDumpable func() error
@@ -161,10 +161,10 @@ type runner struct {
 	// terminal reports whether stdout and stderr are both terminals: then
 	// the default is exec, not masked. onTerminal.
 	terminal func() bool
-	// version is the version of nodkey (warnVersions); "" sends none.
+	// version is the version of sealtap (warnVersions); "" sends none.
 	version string
-	// fixedConfig is set for nodkey try run: configPath is the only
-	// config, so --config is refused and NODKEY_CONFIG is not read.
+	// fixedConfig is set for sealtap try run: configPath is the only
+	// config, so --config is refused and SEALTAP_CONFIG is not read.
 	fixedConfig bool
 }
 
@@ -186,7 +186,7 @@ func (r runner) main(args []string, stderr io.Writer) int {
 	return code
 }
 
-// run runs nodkey run, and returns the exit code when nodkey itself exits.
+// run runs sealtap run, and returns the exit code when sealtap itself exits.
 // When ctx ends, run cancels the request, and returns the code of
 // cancelled. beforeExec runs right before the command starts; after it,
 // run looks at ctx once more.
@@ -198,7 +198,7 @@ func (r runner) run(ctx context.Context, args []string, w io.Writer, beforeExec 
 	}
 	o, err := parseArgs(args)
 	if err == nil && r.fixedConfig && o.config != "" {
-		err = errors.New("--config cannot be used here: nodkey try run uses the client config of the trial")
+		err = errors.New("--config cannot be used here: sealtap try run uses the client config of the trial")
 	}
 	if err != nil {
 		return UsageError(stderr, "run", err.Error())
@@ -247,11 +247,11 @@ func (r runner) run(ctx context.Context, args []string, w io.Writer, beforeExec 
 		return fail(stderr, exitUnavailable, err.Error())
 	}
 	b.warnVersions(r.version, func(text string) { warnLine(stderr, text) })
-	// From here on, nodkey may hold values. So it writes no core dump, and
+	// From here on, sealtap may hold values. So it writes no core dump, and
 	// other processes of the user cannot read its memory. execve makes the
 	// command dumpable again (DESIGN.md section 16).
 	if err := r.notDumpable(); err != nil {
-		return fail(stderr, exitUnavailable, "cannot mark nodkey as not dumpable: "+err.Error())
+		return fail(stderr, exitUnavailable, "cannot mark sealtap as not dumpable: "+err.Error())
 	}
 	// Make the files of --secret-file, still empty, before anyone is asked:
 	// on a system that cannot, there is no tap. Never do it before
@@ -264,7 +264,7 @@ func (r runner) run(ctx context.Context, args []string, w io.Writer, beforeExec 
 	defer files.close()
 	// A request with a token is never sent again (postWith sends once).
 	ans, err := postWith[api.SecretsAnswer](ctx, b, api.PathSecrets, body, func(code string) {
-		_, _ = fmt.Fprintf(stderr, "nodkey: waiting for approval (request %s)\n", code)
+		_, _ = fmt.Fprintf(stderr, "sealtap: waiting for approval (request %s)\n", code)
 	}, hdr)
 	if err != nil {
 		if ctx.Err() == nil {
@@ -285,11 +285,11 @@ func (r runner) run(ctx context.Context, args []string, w io.Writer, beforeExec 
 	switch {
 	case err != nil:
 	case r.fixedConfig:
-		// nodkey try run: nothing chose a config, so the command gets
-		// no NODKEY_CONFIG from the environment either.
+		// sealtap try run: nothing chose a config, so the command gets
+		// no SEALTAP_CONFIG from the environment either.
 		envv = dropEnv(envv, ConfigVar)
 	case choice.Source != FromDefault:
-		// A nodkey call inside the command talks to the same broker.
+		// A sealtap call inside the command talks to the same broker.
 		envv = setEnv(envv, ConfigVar, choice.Path)
 	}
 	// The output is masked by default; on a terminal, the command owns it.
@@ -328,7 +328,7 @@ func (r runner) run(ctx context.Context, args []string, w io.Writer, beforeExec 
 // cancelled reports a run whose context ended before the command started,
 // and returns its exit code. For SIGINT and SIGTERM, that is the status
 // that a shell shows for a command that the signal ended: 128 and the
-// number of the signal, 130 or 143. main then ends nodkey with the signal.
+// number of the signal, 130 or 143. main then ends sealtap with the signal.
 func cancelled(ctx context.Context, stderr io.Writer) int {
 	var sig interrupted
 	if errors.As(context.Cause(ctx), &sig) {
@@ -355,21 +355,21 @@ func requestFailed(ctx context.Context, stderr io.Writer, err error) int {
 	}
 }
 
-// fail writes the last line of nodkey run when nodkey itself exits
-// (DESIGN.md section 15), "nodkey: <reason> (exit <code>)", and returns
+// fail writes the last line of sealtap run when sealtap itself exits
+// (DESIGN.md section 15), "sealtap: <reason> (exit <code>)", and returns
 // code.
 func fail(w io.Writer, code int, reason string) int {
-	_, _ = fmt.Fprintf(w, "nodkey: %s (exit %d)\n", oneLine(reason), code)
+	_, _ = fmt.Fprintf(w, "sealtap: %s (exit %d)\n", oneLine(reason), code)
 	return code
 }
 
 // UsageError writes the one line of a usage error of the command cmd
-// (DESIGN.md section 15), "nodkey <cmd>: <reason>; see "nodkey <cmd>
+// (DESIGN.md section 15), "sealtap <cmd>: <reason>; see "sealtap <cmd>
 // --help" (exit 64)", with no usage text, and returns 64. The reason must
 // not hold a secret. The whole reason is cut to maxUsageReason bytes, on a
 // character boundary, so the line stays short whatever the caller passes.
 func UsageError(w io.Writer, cmd, reason string) int {
-	name := "nodkey"
+	name := "sealtap"
 	if cmd != "" {
 		name += " " + cmd
 	}
@@ -378,10 +378,10 @@ func UsageError(w io.Writer, cmd, reason string) int {
 	return exitUsage
 }
 
-// warnLine writes "nodkey: " and text as one line, such as a warning about
+// warnLine writes "sealtap: " and text as one line, such as a warning about
 // the version of the broker. It comes before the last line.
 func warnLine(w io.Writer, text string) {
-	_, _ = io.WriteString(w, "nodkey: "+oneLine(text)+"\n")
+	_, _ = io.WriteString(w, "sealtap: "+oneLine(text)+"\n")
 }
 
 // maxUsageReason is the most bytes of the reason in a usage error line.
@@ -429,7 +429,7 @@ func isHelp(arg string) bool {
 	return !hasValue && (name == "h" || name == "help")
 }
 
-// runOptions are the arguments of nodkey run.
+// runOptions are the arguments of sealtap run.
 type runOptions struct {
 	secrets   []api.SecretRef
 	reason    string
@@ -438,7 +438,7 @@ type runOptions struct {
 	grantToken string
 	// mask is --mask: the command's output is masked, also on a terminal.
 	mask bool
-	// noMask is --no-mask: the command replaces nodkey (execve).
+	// noMask is --no-mask: the command replaces sealtap (execve).
 	noMask bool
 	// config is the file of --config ("" when it is not given).
 	config    string
@@ -446,11 +446,11 @@ type runOptions struct {
 	command   []string
 }
 
-// parseArgs reads the arguments of nodkey run: the options, "--", and the
+// parseArgs reads the arguments of sealtap run: the options, "--", and the
 // command. Options are --secret and --secret-file VAR=NAME, which may repeat, --mask, --no-mask, and --reason
 // TEXT, each also with one dash and with "=" before the value, as the flag
 // package reads them. The command must come after "--", so that its own
-// options are never read as options of nodkey run.
+// options are never read as options of sealtap run.
 //
 // It checks what the broker checks too, to give a quick error: 1 to
 // api.MaxSecrets variables, each name valid (api.ValidVar), not on the
@@ -505,7 +505,7 @@ func parseArgs(args []string) (*runOptions, error) {
 		default:
 			if !strings.HasPrefix(arg, "-") {
 				return nil, errors.New(`put "--" before the command, as in: ` +
-					`nodkey run --secret GH_TOKEN=github-token -- gh release create v1.2.0`)
+					`sealtap run --secret GH_TOKEN=github-token -- gh release create v1.2.0`)
 			}
 			return nil, fmt.Errorf("unknown option %.64q", arg)
 		}
@@ -559,7 +559,7 @@ func parseArgs(args []string) (*runOptions, error) {
 		o.secrets = append(o.secrets, ref)
 	}
 	return nil, errors.New(`put "--" before the command, as in: ` +
-		`nodkey run --secret GH_TOKEN=github-token -- gh release create v1.2.0`)
+		`sealtap run --secret GH_TOKEN=github-token -- gh release create v1.2.0`)
 }
 
 // kindHint adds a hint to the 400 answer of a request with --totp or
@@ -621,10 +621,10 @@ func parseSecret(opt, value string) (api.SecretRef, error) {
 	case !api.ValidVar(v):
 		return api.SecretRef{}, fmt.Errorf("--%s: the variable name %.64q must match [A-Za-z_][A-Za-z0-9_]{0,63}", opt, v)
 	case denied && prefix != "":
-		return api.SecretRef{}, fmt.Errorf("--%s %s=...: nodkey refuses variables that start with %s, "+
+		return api.SecretRef{}, fmt.Errorf("--%s %s=...: sealtap refuses variables that start with %s, "+
 			"because programs show or run their values", opt, v, prefix)
 	case denied:
-		return api.SecretRef{}, fmt.Errorf("--%s %s=...: nodkey refuses the variable %s, "+
+		return api.SecretRef{}, fmt.Errorf("--%s %s=...: sealtap refuses the variable %s, "+
 			"because programs show or run its value", opt, v, v)
 	case opt == "totp" && !grantNamePattern.MatchString(name):
 		return api.SecretRef{}, fmt.Errorf("--totp %s=...: the secret name must be NAME, %s", v, grantNameRule)
@@ -636,7 +636,7 @@ func parseSecret(opt, value string) (api.SecretRef, error) {
 }
 
 // lookPath finds the command name as a shell does, with the PATH of
-// nodkey (exec.LookPath). It returns the absolute path to run, or the exit
+// sealtap (exec.LookPath). It returns the absolute path to run, or the exit
 // code and the reason: 127 when the command is not found, and 126 when it
 // is found but cannot be run, such as a directory, a file without execute
 // permission, or a file that PATH finds only through a relative directory
@@ -820,7 +820,7 @@ func commandEnv(env []string, secrets []api.SecretRef, ans *api.SecretsAnswer, f
 	return out, nil
 }
 
-// interrupted is the cause of the end of a run's context when nodkey got
+// interrupted is the cause of the end of a run's context when sealtap got
 // SIGINT or SIGTERM.
 type interrupted struct{ sig syscall.Signal }
 
@@ -851,7 +851,7 @@ type interrupts struct {
 }
 
 // watchInterrupts starts to watch for SIGINT and SIGTERM. A signal that
-// nodkey ignores, as a shell makes a job in the background ignore SIGINT,
+// sealtap ignores, as a shell makes a job in the background ignore SIGINT,
 // stays ignored. SIGPIPE is never touched.
 func watchInterrupts(cancel context.CancelCauseFunc) *interrupts {
 	in := &interrupts{ch: make(chan os.Signal, 1), quit: make(chan struct{}), done: make(chan struct{}),
@@ -886,7 +886,7 @@ func interruptedBy(s os.Signal) interrupted {
 	return interrupted{sig: sig}
 }
 
-// stop stops the watch. From then on, SIGINT and SIGTERM end nodkey, as
+// stop stops the watch. From then on, SIGINT and SIGTERM end sealtap, as
 // they end any Go program; after execve, the command has the usual
 // handling of them. A signal that came before stop ends the context. stop
 // may be called more than once.

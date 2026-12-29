@@ -12,12 +12,12 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/code6x/nodkey/internal/config"
-	"github.com/code6x/nodkey/internal/doctor"
-	"github.com/code6x/nodkey/internal/pause"
+	"sealtap.dev/sealtap/internal/config"
+	"sealtap.dev/sealtap/internal/doctor"
+	"sealtap.dev/sealtap/internal/pause"
 )
 
-// The test of nodkey doctor broker on real files is here, because only
+// The test of sealtap doctor broker on real files is here, because only
 // the tests of package config can trust a temporary directory.
 
 func result(t *testing.T, r doctor.Report, name string) doctor.Result {
@@ -140,7 +140,7 @@ ask = "always"
 		return b.CheckFilesAs(self, skip)
 	}
 	env.UnitText = func() (string, error) {
-		return "User=nodkey\nLoadCredentialEncrypted=broker-tls-key:" + dir + "/broker-tls-key.cred\n", nil
+		return "User=sealtap\nLoadCredentialEncrypted=broker-tls-key:" + dir + "/broker-tls-key.cred\n", nil
 	}
 	r := doctor.Run(doctor.BrokerChecks(env))
 	if res := result(t, r, "config"); res.Status != doctor.OK {

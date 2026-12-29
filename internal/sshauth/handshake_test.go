@@ -13,7 +13,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // testServer is an in-process SSH server from golang.org/x/crypto/ssh. It
@@ -163,7 +163,7 @@ func (s *testServer) loginSessions() [][]byte {
 }
 
 // brokerSigner is the client's signer. It sends each sign request through
-// Check and Sign, as nodkey ssh-agent and the broker will. So the data to
+// Check and Sign, as sealtap ssh-agent and the broker will. So the data to
 // sign comes from a real SSH handshake.
 type brokerSigner struct {
 	key        Key

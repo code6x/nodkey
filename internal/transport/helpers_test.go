@@ -26,17 +26,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // testKey is a key that a test made, with its key file content.
 type testKey struct {
 	cert tls.Certificate
 	pin  config.Pin
-	file []byte // the key file, as nodkey keygen writes it
+	file []byte // the key file, as sealtap keygen writes it
 }
 
-// newTestKey makes a new key the way nodkey keygen does.
+// newTestKey makes a new key the way sealtap keygen does.
 func newTestKey(t testing.TB) testKey {
 	t.Helper()
 	data, pin, err := newKeyFile()
@@ -69,7 +69,7 @@ func certFor(t testing.TB, priv ed25519.PrivateKey, edit func(*x509.Certificate)
 	t.Helper()
 	tmpl := &x509.Certificate{
 		SerialNumber: big.NewInt(1),
-		Subject:      pkix.Name{CommonName: "nodkey"},
+		Subject:      pkix.Name{CommonName: "sealtap"},
 		NotBefore:    time.Now().Add(-time.Hour),
 		NotAfter:     time.Now().Add(time.Hour),
 	}

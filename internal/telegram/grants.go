@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/code6x/nodkey/internal/approval"
+	"sealtap.dev/sealtap/internal/approval"
 )
 
 // GrantsPerMinute is the most answers to /grants that the approver sends

@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// ClientConfig is the client config, such as ~/.config/nodkey/client.toml.
+// ClientConfig is the client config, such as ~/.config/sealtap/client.toml.
 type ClientConfig struct {
 	Broker    string // the broker's address, host:port
 	BrokerPin Pin    // the broker's TLS key
