@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.15.1](https://github.com/code6x/nodkey/compare/v0.15.0...v0.15.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* **grants:** the times of a grant are in the time zone of the broker ([#382](https://github.com/code6x/nodkey/issues/382)) ([08b2e6c](https://github.com/code6x/nodkey/commit/08b2e6cb49e82b18e1fe6f4a5468c670d41c1d49))
+* nodkey says that it has the new name sealtap when it meets the moved repository ([#381](https://github.com/code6x/nodkey/issues/381)) ([7a8fd7e](https://github.com/code6x/nodkey/commit/7a8fd7e300b69832e31d9a6b6ed3afbc8976df01))
+
 ## [0.15.0](https://github.com/code6x/nodkey/compare/v0.14.0...v0.15.0) (2026-12-29)
 
 
