@@ -145,3 +145,60 @@ func TestWarningTextKey(t *testing.T) {
 		}
 	}
 }
+
+// TestWarningTextSaysHowLong: the first warning says how long its button
+// works and when the next one comes; the last one says that it is the last.
+func TestWarningTextSaysHowLong(t *testing.T) {
+	const first, last = "This button works for up to 2 days.", "This is the last warning before the end."
+	for _, isLast := range []bool{false, true} {
+		w := warningOf()
+		w.Last = isLast
+		tx, err := warningText(w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := tx.plain.String()
+		if strings.Contains(got, last) != isLast || strings.Contains(got, first) == isLast {
+			t.Errorf("last %t: the warning is %q", isLast, got)
+		}
+	}
+}
+
+// TestReplacedWarning: End takes the Renew button from a warning that a
+// newer one replaced. A Renew on it, such as from a phone that still shows
+// the button, never reaches the core, also when Telegram no longer shows
+// the message.
+func TestReplacedWarning(t *testing.T) {
+	e := newEnv(t)
+	core := &stubCore{}
+	e.run(t, core.answer)
+	m, err := e.a.Warn(context.Background(), warningOf())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := standingPrompt()
+	p.RequestID = testID(1)
+	if err := e.a.End(context.Background(), m, p, approval.Ending{Answer: audit.AnswerApproveOnce, At: time.Now(), By: approverID, Replaced: true}); err != nil {
+		t.Fatal(err)
+	}
+	calls := e.f.callsOf("editMessageText")
+	if len(calls) != 1 || len(calls[0].buttonData()) != 0 || !strings.Contains(calls[0].str("text"), "the broker sent a newer warning") {
+		t.Fatalf("edits %+v", calls)
+	}
+	_, msg, _ := parseMessageID(m)
+	for _, old := range []bool{false, true} {
+		tap := goodTap(msg, dataRenew+testID(1))
+		tap.old = old
+		before := len(e.taps.all())
+		if got := e.f.waitAnswer(e.f.tap(tap)).str("text"); got != tapReplaced {
+			t.Errorf("too old %t: the phone shows %q", old, got)
+		}
+		e.f.waitHandled(e.f.tap(tap))
+		if taps := e.taps.all(); len(taps) <= before || taps[before].Cause != audit.TapUnknownRequest {
+			t.Errorf("too old %t: reports %+v", old, taps[before:])
+		}
+	}
+	if n := len(core.all()); n != 0 {
+		t.Errorf("the core got %d answers", n)
+	}
+}

@@ -235,7 +235,7 @@ func TestCoreRevokeSkipsEditedCheck(t *testing.T) {
 	}{
 		"edited by someone": {func(f *fakeTelegram, msg int64) { f.editByOther(msg, nil, true) }, goodTap},
 		"unknown edit date": {nil, func(msg int64, data string) tapSpec { s := goodTap(msg, data); s.edited = true; return s }},
-		"no content":        {nil, func(msg int64, data string) tapSpec { s := goodTap(msg, data); s.bare = true; return s }},
+		"no content":        {nil, func(msg int64, data string) tapSpec { s := goodTap(msg, data); s.old = true; return s }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFake(t)

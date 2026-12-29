@@ -22,6 +22,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/code6x/nodkey/internal/api"
+	"github.com/code6x/nodkey/internal/config"
 	"github.com/code6x/nodkey/internal/grantkey"
 	"github.com/code6x/nodkey/internal/transport"
 )
@@ -921,6 +922,9 @@ func readGrantToken(path string) (grantkey.Token, error) {
 	}
 	if err := checkTokenFileInfo(path, fi); err != nil {
 		return grantkey.Token{}, err
+	}
+	if err := config.CheckOpenAccess(f); err != nil {
+		return grantkey.Token{}, fmt.Errorf("%w: %q: %s", ErrTokenFile, path, errText(err))
 	}
 	data, err := io.ReadAll(io.LimitReader(f, 4096))
 	if err != nil {

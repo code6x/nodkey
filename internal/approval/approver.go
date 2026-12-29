@@ -121,6 +121,12 @@ type Claim struct {
 	// Command is the command line: the command of nodkey run, or the
 	// ssh command and its parents for an SSH login.
 	Command string
+	// SSH is, for an SSH login with command lines of parents, the command
+	// line of ssh alone, and Parents how many lines of parents Command has
+	// after it. A message for more than one login shows SSH and Parents in
+	// place of Command.
+	SSH     string
+	Parents int
 	// Dir is the working directory of a secrets request.
 	Dir string
 	// Reason is the reason the agent gives.
@@ -275,6 +281,11 @@ type Ending struct {
 	// ended. The message then has no button.
 	GrantEnd audit.EndCause
 	UsesLeft int
+	// Replaced is set when the message is a warning before the end of a
+	// standing grant, and a newer warning took its place. The grant goes
+	// on. The message then has no button. At is when the person approved
+	// the grant.
+	Replaced bool
 	// Approved is when the person approved the grant, if GrantEnd is set.
 	Approved time.Time
 	// By is the Telegram user ID of the approver who answered: who

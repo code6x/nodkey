@@ -15,7 +15,7 @@ func doneHost(t *testing.T) (f *fakeHost, secrets []string, pin string) {
 	t.Helper()
 	f = newHost(t)
 	f.users[userName] = User{UID: 990, Home: stateDir, HasGroup: true}
-	f.state = "active"
+	f.state, f.sum = "active", "saved"
 	p, key := makeKey(t)
 	secrets = []string{canary(), canary(), key}
 	f.cred(tlsKeyName, key)
@@ -30,7 +30,7 @@ func doneHost(t *testing.T) (f *fakeHost, secrets []string, pin string) {
 	f.write("/etc/nodkey/broker.toml", "listen = \"10.0.0.1:7743\"\n", 0o644)
 	creds := f.Doctor.CredDir
 	f.Doctor.ReadConfig = func(string) (*config.Broker, error) {
-		return &config.Broker{TLSKey: creds + "/broker-tls-key", Telegram: config.Telegram{TokenFile: creds + "/telegram-token"},
+		return &config.Broker{Sum: f.sum, TLSKey: creds + "/broker-tls-key", Telegram: config.Telegram{TokenFile: creds + "/telegram-token"},
 			Stores: map[string]config.Store{"main": {Name: "main", Type: config.StoreBWS, Program: bwsPath, TokenFile: creds + "/bws-token"}}}, nil
 	}
 	f.Unit = unitWith(f.Unit, []string{credentialLine(tlsKeyName), credentialLine(telegramTokenName), credentialLine("bws-token")})
@@ -66,6 +66,11 @@ func TestCheckNewMachine(t *testing.T) {
 	if s := step(t, steps, "nodkey"); s.State != Done {
 		t.Errorf("nodkey: %+v", s)
 	}
+	// A person follows the steps in their order: the port has its rules before
+	// the broker starts, and all that the broker needs comes before a restart.
+	if n := len(steps); steps[n-3].Name != "firewall" || steps[n-2].Name != "service" || steps[n-1].Name != "journal" {
+		t.Errorf("the last steps are %+v", steps[n-3:])
+	}
 }
 
 func TestCheckDone(t *testing.T) {
@@ -93,7 +98,7 @@ func TestCheckDone(t *testing.T) {
 		}
 	}
 	for _, c := range f.calls {
-		if !strings.HasPrefix(c, "systemd-creds decrypt ") && !strings.HasPrefix(c, "nft list ") && !strings.HasPrefix(c, "systemd-analyze cat-config ") {
+		if !strings.HasPrefix(c, "systemd-creds decrypt ") && !strings.HasPrefix(c, "nft list ") && !strings.HasPrefix(c, "systemctl show ") && !strings.HasPrefix(c, "systemd-analyze cat-config ") {
 			t.Errorf("the check ran %q", c)
 		}
 	}

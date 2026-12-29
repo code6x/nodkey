@@ -320,6 +320,14 @@ on such a message still counts, if it is the Deny button that the broker
 sent there: a Deny is safe whatever the message shows, so the pause and
 the end of grants after it still work (T8). The alert goes out then too,
 and the tap is written with cause `edited_message`, next to the Deny.
+**Revoke all** on an answer to `/grants` with a changed text or label
+counts in the same way, with the entry and the alert. A button with other
+data on that answer, or on the answer to `/resume`, does not count, and
+gives them too. For a message older than about 48 hours, or a deleted one,
+Telegram does not show what it looks like now. A tap on it that gives a
+right does not count. One that takes a right away counts, but without the
+alert, so an attacker who changes a message and waits that long can hide
+the change. They gain no right.
 When another program polls with the same token, Telegram reports a
 conflict. The broker logs an alert, sends an alert message, and stops
 taking answers: every request that waits for the person is denied. Then
@@ -1392,7 +1400,11 @@ each use. The token is in a file on the client.
 - **Renew** gives a right, so a Renew tap has every check of an Approve
   (T6): the approver's user ID, the private chat, strict button data, a
   warning message that nobody changed, and in the core the grant of the
-  request ID with that very warning. Its `decision` entry is on disk before
+  request ID with that very warning. A Renew never counts on a warning that
+  Telegram no longer shows to the broker (after about 48 hours). So the
+  broker sends a second warning 2 days before the end (when `warn_days` is
+  more than 2), and then only that one counts: at any time, one message can renew the grant (one for each
+  approver, with more than one). Its `decision` entry is on disk before
   the new grant exists. The edited warning shows the machine, secrets or
   SSH key, windows and new dates beside Revoke so the approver can tell
   which grant it ends. The new grant has no token: only the next use of
@@ -2626,7 +2638,9 @@ and the alert and the log say who began the pause. Someone who uses the **first*
 account can also resume, as they can approve (T7). A stolen bot token
 gives neither (T6): Telegram says who sent a message, and the thief cannot
 send as the approver. When the thief changes the message with the Resume
-button, so that it says something else, the tap does not count. When the thief reads the messages first, a `/pause`
+button, so that it says something else, the tap does not count, and an
+alert says so (not for a message that is too old, T6). The broker edits that message itself only after its button
+ended, so its own edit never gives that alert. When the thief reads the messages first, a `/pause`
 may not reach the broker: no alert `PAUSED` comes then, so stop the
 broker on its host. Root or the broker user can remove the file; root is
 the root of trust (section 5). What a client got before the pause it
@@ -2698,6 +2712,14 @@ installer checked. It never runs on an agent machine.
   encrypt` on stdin. The plain key is never in a file, an argument, the
   environment or the output. The setup refuses to make it while the
   machine has swap on a disk that is not encrypted.
+- `nodkey setup key` makes an SSH key of the broker in the same way (#339):
+  in memory, then only on the stdin of `systemd-creds encrypt`. With
+  `ssh-keygen`, the plain key was in a file in `/run` for a moment. To print
+  the public key it opens the credential, as `--check` does, and prints
+  nothing else of it. It never replaces a key, and never takes over a
+  credential that the unit gets in another way. A new key opens nothing by
+  itself: root still adds `[key.NAME]` with its rule, and the public key on
+  each host.
 - Tokens are typed only on the broker host, on its console or from a
   trusted computer (T32), with hidden input. A token goes from the terminal
   into memory, and from there only to `systemd-creds encrypt` on stdin
@@ -2730,13 +2752,40 @@ installer checked. It never runs on an agent machine.
   not at all.
 - A unit from the binary cannot come from another version or another
   place: it is covered by the check of the release.
+- The firewall rules (#338) could lock the person out, or open what another
+  rule closed. They are only about the port of the broker, in a table of
+  their own, and an accept there does not undo a drop in another table. The
+  person sees them whole before the yes. An address goes into the rules only
+  after it was read as one IP address, so an answer cannot add a rule. `nft`
+  takes the file whole or not at all, and the setup compares what is loaded.
+  It reads the config again after the yes, and offers no rules while the
+  running broker can use another config, so rules for a new port do not hide
+  that the old one is open.
+  A file, table or unit with something else is never replaced, and
+  `/etc/nftables.conf`, ufw and firewalld are never changed.
 - It names the settings of a unit that differ, never their values: a
   proxy in `Environment=` can hold a password.
 - It starts `bws` only for its version, with no token, and only when
   nobody but root can change the program or the way to it, also after
   links.
 
-Risk that remains: `--check` opens every credential, where `nodkey doctor
+Risk that remains: the firewall is a second wall, after the pinned keys. When
+its unit fails at boot, when someone runs `nft flush ruleset`, or when
+`nftables.service` flushes the rules as it stops, or as it starts while the
+unit of the setup is active already, the port is open to the network again,
+and only `nodkey setup broker` and its `--check` say so. It is also open
+for a moment at each restart or reload of `nftables.service` that flushes
+the rules, until the unit loads them again: about a second in our test.
+When the rules get a new port while the broker runs, the old port is open
+until the broker stops. `--check` says then that the running broker does not
+use the saved config, and docs/setup.md section 9 has the order that avoids
+it. A broker that starts before the rules have its new port is open too: so
+`--check` has the step `firewall` before the step `service`. `--check` trusts
+the status file, which the user `nodkey` writes, about the config that the
+broker uses: so a broker that somebody took over can make this step say
+`done`. An address can be faked by a machine in the same network; it still
+needs a pinned key.
+`--check` opens every credential, where `nodkey doctor
 broker` opens none (T37). Root can do that in any case. The output holds
 names, paths, versions, lengths, the pin, errors of the config, which hold
 no value, and, when the service does not run, its last error lines, as in
@@ -2775,9 +2824,14 @@ to a list that the person reads already, or to hide one in it.
 What stops it:
 - The list is closed before the message is made, and never changes. A later
   login is in another message.
-- Each login is shown whole: its host, its host key, its user and its claimed
-  text. A long claimed text has a message of its own, so it never pushes
-  another login out. A list that does not fit is denied, not cut.
+- Each login shows its host, its host key, its user, its claimed command
+  line of `ssh` and its claimed reason, whole. A login where one of these two
+  is long has a message of its own, so it never pushes another login out. A
+  list that does not fit is denied, not cut.
+- The claimed command lines of the parents of `ssh` are not in a list, however
+  long or strange they are. Each login says how many it leaves out, and the
+  audit log has them, masked and shortened (#354). What a tap allows does not depend on them: the
+  host, its key and the user are verified.
 - The claimed texts are one clean line each, below "claimed by the agent"
   (T3), so they cannot look like another login.
 - The buttons say how many logins a tap is for. An approval on a message
@@ -2786,7 +2840,8 @@ What stops it:
 Risk that remains: a list needs more reading than one login. A person who
 looks only at the first line can approve a host in the last one. An agent
 decides what arrives together, so it can put a login that it wants to hide
-between harmless ones. So the key is off by default. Keep it off where one
+between harmless ones. A person who would have seen something odd in the
+command line of a parent does not see it in a list. So the key is off by default. Keep it off where one
 key opens hosts of a very different weight, or give those hosts a key of
 their own.
 
@@ -2919,6 +2974,54 @@ What nodkey does not do:
 Risk that remains: the program is trusted as `bws` is. Each `sops` fetch
 brings every value of the file into the memory of the broker for a moment,
 as `bws secret list` does (T51). Put only secrets for nodkey into the file.
+
+**T68. The client runs on a Mac.**
+This is being built (issue #35, DESIGN.md section 22), and no release has
+files for macOS yet. The broker does not trust
+a client on a Mac, as it trusts no client, and each request needs the same
+yes. What differs is how well the Mac keeps other programs
+and other users away from the client.
+What stops it:
+- **Other users of the Mac** cannot use the agent socket: a directory with
+  mode `0700`, and the user of each connection from the kernel
+  (`LOCAL_PEERCRED`). They cannot read the TLS key, or change it
+  or the config: the owner and the mode, as on Linux, and also the ACL of each file
+  and directory, because on macOS the mode does not show an ACL. A volume
+  that ignores owners, and any file system but `apfs` and `hfs`, is refused.
+  This does not hold for files and directories of the user `_unknown` (ID
+  99): macOS shows them to every user as their own, so nodkey cannot refuse
+  them. nodkey never makes one. Root can, and so can a disk that was used
+  with "Ignore ownership on this volume".
+- **What cannot be checked is refused.** The client stops when it cannot
+  read an owner, an ACL or a file system, or cannot take the lock.
+- **nodkey writes no value into a file.** macOS has no safe private file in
+  memory, so `--secret-file` stops before it asks. macOS can still move
+  memory to its swap, which it encrypts.
+- **Files that nodkey makes** are checked for an ACL that they inherited,
+  before a secret goes in.
+What is weaker than on Linux:
+- **Another program of the same user can get at the memory of nodkey.** Who
+  starts nodkey with `DYLD_INSERT_LIBRARIES` runs code inside it, as the
+  binary is not static as on Linux. `PT_DENY_ATTACH` stops only a debugger
+  that uses `ptrace`. A program that is signed as a debugger, and that the
+  user allowed, can still get in, and so can root. nodkey holds a value only
+  from the answer until the command starts, and with the mask on, until the
+  command has ended and its output is closed (DESIGN.md section 22.3).
+- **The claimed lines of an SSH login can be those of another process**,
+  when `ssh` ended and a new process got its number, or when another
+  process used the same connection last.
+  They are claims on every system. The verified lines do not depend on them.
+- **The message can show no reason for an SSH login**: with System Integrity
+  Protection, macOS can hide the environment of its own `/usr/bin/ssh`.
+- **The file is not signed by Apple.** The build attestation, which
+  `install.sh` checks, is the only proof of where it comes from (T20).
+Risk that remains: a hostile program of the user can get each value that
+the user's commands get after an approval, as on Linux (section 5, item 1).
+It gets none without one. So use nodkey on
+a Mac as on every agent machine: the values are short-lived or narrow, and
+the approver's Telegram account is not logged in there (T7). A Mac is often
+also the computer where that person uses Telegram: then the agent can
+approve its own requests.
 
 ## 7. Assumptions
 

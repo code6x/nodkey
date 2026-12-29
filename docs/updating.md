@@ -15,6 +15,29 @@ From 2026-11-17 on, the release notes list such a change under
 ([docs/releasing.md](releasing.md#changes-in-behavior-for-callers)).
 Older releases listed it as a normal feature.
 
+## Updating from 0.14.0 or older: more variable names are refused
+
+**What changed (#35, #371).** The broker and the client refuse more variable
+names, because a compiler, a tool of macOS or Homebrew prints their value:
+`CPATH`, `C_INCLUDE_PATH`, `CPLUS_INCLUDE_PATH`, `OBJC_INCLUDE_PATH`,
+`OBJCPLUS_INCLUDE_PATH`, `LIBRARY_PATH`, `SOURCE_DATE_EPOCH`,
+`DEVELOPER_DIR`, `SDKROOT`, `CCC_OVERRIDE_OPTIONS`, the six names that end
+with `_DEPLOYMENT_TARGET`, and `HOMEBREW_*`
+([DESIGN.md section 5](../DESIGN.md#variable-names-that-the-broker-refuses)).
+Lower case is refused too. A `HOMEBREW_` name with `TOKEN`, `PASSWORD`,
+`KEY`, `AUTH`, `COOKIE` or `PASSPHRASE` in it still passes, such as
+`HOMEBREW_GITHUB_API_TOKEN`.
+
+**Who is affected.** A call that puts a secret into one of these names, such
+as `--secret HOMEBREW_MIRROR=mirror-url`.
+
+**What to do.** Give the secret another name, one that the command reads for
+a secret, for example:
+
+```sh
+nodkey run --secret GH_TOKEN=github-token --reason "list the issues" -- gh issue list
+```
+
 ## Updating from 0.14.0 or older: `nodkey revoke --all` can fail
 
 **What changed (#246, #315).** `nodkey revoke --all` exits 1 when the grants

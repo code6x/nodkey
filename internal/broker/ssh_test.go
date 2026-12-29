@@ -17,7 +17,9 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/code6x/nodkey/internal/api"
+	"github.com/code6x/nodkey/internal/approval"
 	"github.com/code6x/nodkey/internal/audit"
+	"github.com/code6x/nodkey/internal/config"
 )
 
 // sshServer is an in-process SSH server, as in the tests of package
@@ -628,5 +630,50 @@ func TestSignAuditFailure(t *testing.T) {
 	mustEvents(t, e.audit.all(), "request")
 	if srv.loginCount() != 0 {
 		t.Error("the server accepted a login")
+	}
+}
+
+// TestSignMergedLongParents: with merge_ssh_logins, two logins at once from
+// the shell of an agent, whose own command line is very long, share one
+// message. It shows the command line of ssh of each login and how many
+// lines it leaves out; the audit entry of each login has the parents too.
+func TestSignMergedLongParents(t *testing.T) {
+	e := newEnv(t, envOptions{config: func(cfg *config.Broker) { cfg.Telegram.MergeSSHLogins = true }})
+	c := e.httpClient("laptop")
+	shell := "source ~/.profile && " + strings.Repeat("x ", 1200)
+	var runs []*pendingResult
+	for _, host := range []string{"web-1", "web-2"} {
+		req := e.signRequest(t, "deploy", host, "deploy")
+		req.Commands = append(req.Commands, []string{"bash", "-c", shell}, []string{""}, []string{"agent"})
+		runs = append(runs, e.start(c, api.PathSign, req))
+	}
+	for _, p := range runs {
+		p.waitCode(t) // both wait for the end of the second
+	}
+	e.clock.Advance(approval.MergeWait)
+	p := e.waitAsked(1)[0].Prompt
+	if len(p.Merged) != 2 {
+		t.Fatalf("prompt %+v, want 2 logins in one message", p)
+	}
+	for _, l := range p.Merged {
+		if l.Claim.Command != "ssh deploy@"+l.Host || l.LeftOut != 3 {
+			t.Errorf("login %+v, want its line of ssh and 3 left out", l)
+		}
+	}
+	e.tap(p.RequestID, audit.AnswerApproveOnce)
+	for _, r := range runs {
+		mustStatus(t, r.wait(t), http.StatusOK)
+	}
+	n := 0
+	for _, ev := range e.audit.all() {
+		if eventName(ev) == "signed" {
+			n++
+			if cmd := subjectOf(ev).Command; !strings.Contains(cmd, " ← bash -c 'source") || !strings.HasSuffix(cmd, " ← agent") {
+				t.Errorf("the signed entry has the command %q", cmd)
+			}
+		}
+	}
+	if n != 2 {
+		t.Errorf("%d signed entries, want 2", n)
 	}
 }

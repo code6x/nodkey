@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -134,6 +135,7 @@ func (e *pluginEnv) plugin(t *testing.T, req []byte) (int, string, string) {
 func runPlugin(t *testing.T, b *Broker, req []byte) (int, string, string) {
 	t.Helper()
 	r := pluginRunner{
+		notDumpable: hideNothing,
 		load: func(string) (*Broker, error) {
 			if b == nil {
 				return nil, errors.New("this test must not connect to a broker")
@@ -413,7 +415,7 @@ func TestPluginBrokerRefusals(t *testing.T) {
 		t.Errorf("%d messages, want 0", n)
 	}
 	// The config cannot be loaded.
-	r := pluginRunner{load: func(string) (*Broker, error) { return nil, errors.New("config /x: broker: missing") },
+	r := pluginRunner{notDumpable: hideNothing, load: func(string) (*Broker, error) { return nil, errors.New("config /x: broker: missing") },
 		configPath: func() (string, error) { return "/x", nil }}
 	var stdout, stderr bytes.Buffer
 	if code := r.run(t.Context(), nil, bytes.NewReader(recorded(t, "credential-resolve.json")), &stdout, &stderr); code != exitOK {
@@ -434,7 +436,7 @@ func TestPluginDeadline(t *testing.T) {
 	fb := newFakeBroker(t, func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() })
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
-	r := pluginRunner{load: func(string) (*Broker, error) { return fb.b, nil },
+	r := pluginRunner{notDumpable: hideNothing, load: func(string) (*Broker, error) { return fb.b, nil },
 		configPath: func() (string, error) { return "/x", nil }}
 	var stdout, stderr bytes.Buffer
 	_ = r.run(ctx, nil, bytes.NewReader(recorded(t, "credential-resolve.json")), &stdout, &stderr)
@@ -500,5 +502,34 @@ func TestPluginPageWithFragment(t *testing.T) {
 	_, out, _ := e.plugin(t, []byte(req))
 	if a := readAnswer(t, out); !a.Success || a.Credential.URL != recPage {
 		t.Errorf("answer %q", safe(out))
+	}
+}
+
+// hideNothing takes the place of notDumpable in the test process.
+func hideNothing() error { return nil }
+
+// TestPluginCannotHide: when nodkey cannot protect its memory, the plugin
+// asks the broker for nothing. The manifest needs no protection.
+func TestPluginCannotHide(t *testing.T) {
+	t.Parallel()
+	r := pluginRunner{
+		load: func(string) (*Broker, error) {
+			t.Error("the plugin read the client config")
+			return nil, errors.New("no")
+		},
+		configPath:  func() (string, error) { return "test", nil },
+		notDumpable: func() error { return errors.New("made-up reason") },
+	}
+	for typ, capability := range map[string]string{pluginResolve: capCredential, pluginList: capCommand, pluginTOTP: capCommand} {
+		req := fmt.Sprintf(`{"protocol":%q,"type":%q,"capability":%q,"request":{}}`, PluginProtocol, typ, capability)
+		answer, perr := r.serve(t.Context(), strings.NewReader(req), io.Discard)
+		if answer != nil || perr == nil || perr.code != exitUnavailable ||
+			perr.text != "cannot mark nodkey as not dumpable: made-up reason" {
+			t.Errorf("%s: %d bytes, %+v; want the refusal", typ, len(answer), perr)
+		}
+	}
+	req := fmt.Sprintf(`{"protocol":%q,"type":%q}`, PluginProtocol, pluginManifest)
+	if answer, perr := r.serve(t.Context(), strings.NewReader(req), io.Discard); perr != nil || len(answer) == 0 {
+		t.Errorf("the manifest: %d bytes, %+v; want an answer", len(answer), perr)
 	}
 }

@@ -58,13 +58,25 @@ type fakeHost struct {
 	needReload bool   // systemd did not read the unit yet
 	group      bool   // the group is there before the user
 	dropIn     string // what systemctl cat adds to the unit
+
+	nft       bool            // nft is installed
+	table     string          // the loaded table inet nodkey, as nft lists it
+	badLoad   bool            // nft loads something else than the file has
+	firewalld string          // the state of firewalld.service
+	enabled   map[string]bool // the enabled units
+	active    map[string]bool // the active units
+	failed    bool            // the unit of the firewall failed
+	nftConf   string          // the file that nftables.service loads
+
+	sum    string // the SHA-256 of the config that the running broker uses, "" when none runs
+	sumErr error  // the error of the look at it
 }
 
 // newHost returns a new, empty machine: nodkey is installed, nothing else.
 func newHost(t *testing.T) *fakeHost {
 	t.Helper()
 	root := t.TempDir()
-	f := &fakeHost{t: t, fail: map[string]bool{}, users: map[string]User{}, state: "inactive",
+	f := &fakeHost{t: t, fail: map[string]bool{}, users: map[string]User{}, state: "inactive", firewalld: "inactive", enabled: map[string]bool{}, active: map[string]bool{}, nftConf: "/etc/nftables.conf",
 		files: map[string]string{"/proc/swaps": "Filename\n", "/proc/sys/kernel/core_pattern": "|/usr/lib/systemd/systemd-coredump\n"}}
 	stat := func(p string) (fs.FileInfo, error) {
 		if p == "/sys/fs/cgroup/cgroup.controllers" {
@@ -81,6 +93,7 @@ func newHost(t *testing.T) *fakeHost {
 			}
 			return u, ok, nil
 		},
+		RunningSum:  func(*config.Broker) (string, bool, error) { return f.sum, f.sum != "" && f.sumErr == nil, f.sumErr },
 		Run:         f.run,
 		RootProgram: func(p string) (string, error) { return p, nil },
 		Ask: func(string) ([]byte, error) {
@@ -179,16 +192,93 @@ func (f *fakeHost) run(name string, args []string, in []byte) ([]byte, error) {
 	case "systemctl daemon-reload":
 		f.needReload = false
 		return nil, nil
+	case "systemctl is-enabled":
+		if f.enabled[args[2]] {
+			return []byte("enabled\n"), nil
+		}
+		return nil, errors.New("exit status 1")
+	case "systemctl enable":
+		unit := args[len(args)-1]
+		if _, err := os.Stat(f.Root + "/etc/systemd/system/" + unit); err != nil || f.needReload {
+			return nil, errors.New("no such unit")
+		}
+		f.enabled[unit], f.active[unit] = true, slices.Contains(args, "--now")
+		if unit == firewallUnitName {
+			f.failed = false
+		}
+		return nil, nil
 	case "systemctl show":
+		if args[1] == "--property=ExecStart" {
+			return []byte("{ path=/usr/sbin/nft ; argv[]=/usr/sbin/nft -f " + f.nftConf + " ; ignore_errors=no ; pid=0 }\n"), nil
+		}
+		if args[1] == "--property=ActiveState" {
+			if args[len(args)-1] == "firewalld.service" {
+				return []byte(f.firewalld + "\n"), nil
+			}
+			if args[len(args)-1] == firewallUnitName && f.failed {
+				return []byte("failed\n"), nil
+			}
+			if f.active[args[len(args)-1]] {
+				return []byte("active\n"), nil
+			}
+			return []byte("inactive\n"), nil
+		}
 		if f.needReload {
 			return []byte("yes\n"), nil
 		}
 		return []byte("no\n"), nil
 	}
+	if name == "nft" && f.nft {
+		return f.runNft(args, in)
+	}
 	if name == "systemd-analyze" {
 		return []byte(f.journald), nil
 	}
 	return nil, errors.New("no such program: " + name)
+}
+
+// runNft is the fake of nft. The tests never run the real one: only
+// TestSetupFirewall does, in a container in CI.
+func (f *fakeHost) runNft(args []string, in []byte) ([]byte, error) {
+	switch strings.Join(args, " ") {
+	case "list tables inet":
+		out := "table inet other\n"
+		if f.table != "" {
+			out += "table inet nodkey\n"
+		}
+		return []byte(out), nil
+	case "list table inet nodkey":
+		if f.table == "" {
+			return nil, errors.New("no such table")
+		}
+		return []byte(f.table), nil
+	case "-c -f -":
+	case "-c -f " + firewallPath, "-f " + firewallPath:
+		var err error
+		if in, err = os.ReadFile(f.Root + firewallPath); err != nil {
+			return nil, err
+		}
+	default:
+		return nil, errors.New("another command")
+	}
+	if args[0] == "-c" && !strings.Contains(string(in), "table inet nodkey") {
+		return nil, nil // a file of the person
+	}
+	_, rest, ok := strings.Cut(string(in), "\ntable inet nodkey\ndelete table inet nodkey\n")
+	if !ok {
+		return nil, errors.New("a load would add to the old table")
+	}
+	if args[0] == "-f" {
+		// nft writes tabs, and the addresses in one line.
+		text := strings.ReplaceAll(strings.TrimSpace(rest), "  ", "\t")
+		text = regexp.MustCompile(`\{\s+([0-9a-f.:]+)`).ReplaceAllString(text, "{ $1")
+		text = regexp.MustCompile(`,\s+`).ReplaceAllString(text, ", ")
+		f.table = text + "\n"
+		if f.badLoad {
+			f.table = strings.Replace(f.table, "\t\ttcp dport 7743 drop\n", "", 1)
+		}
+	}
+	return nil, nil
 }
 
 var codePattern = regexp.MustCompile(`message: ([0-9]{8})`)

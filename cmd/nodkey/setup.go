@@ -27,6 +27,7 @@ import (
 
 const setupUsage = `Usage: nodkey setup broker [--replace-unit]
        nodkey setup broker --check
+       nodkey setup key NAME
 
 Set up the broker host (docs/setup.md, sections 2 to 10). Run it as root
 on the broker host, on its console or from a trusted computer. It makes
@@ -43,6 +44,10 @@ what is missing, then says what is still to do:
     Telegram user ID, from a code that you send to the bot; and the first
     /etc/nodkey/broker.toml, with what is still to add
   - the systemd unit of this version, with a line for each credential
+  - on a terminal, with nftables and no ufw or firewalld: firewall rules
+    that let only the agent machines reach the port of the broker, and the
+    unit nodkey-firewall.service, which loads them at boot. It shows the
+    rules and asks for a yes. It never changes other rules
 
 It never replaces a key, a credential, the config or a folder that is
 there. You can stop it at any time and run it again: it goes on with what
@@ -58,6 +63,14 @@ To see that a credential opens on this machine, it runs systemd-creds
 decrypt, and keeps the value in memory only for that moment. It never
 prints a value: only the length, and the pin of the TLS key, which is
 public.
+
+nodkey setup key NAME, as root on the broker host, makes a new SSH key of
+the broker (docs/setup.md, section 6): an Ed25519 key, straight into the
+encrypted credential ssh-NAME. It writes /etc/nodkey/ssh-NAME.pub, adds the
+credential to the unit, and prints the public key, its fingerprint and the
+[key.NAME] section to add to the config. It never replaces a key: a second
+run changes nothing and prints the public key again. It does not change the
+config and does not restart the broker: it prints the commands.
 
 The exit code is 0 when the setup did its part, also when steps are left
 for you. With --check it is 0 when every step is done that is not
@@ -79,6 +92,9 @@ func realSetupEnv() setupEnv {
 // runSetup runs nodkey setup with args (after "setup") and returns the
 // exit code.
 func runSetup(args []string, stdout, stderr io.Writer, env setupEnv) int {
+	if len(args) > 0 && args[0] == "key" {
+		return runSetupKey(args[1:], stdout, stderr, env)
+	}
 	name := "setup"
 	if len(args) > 0 && args[0] == "broker" {
 		name, args = "setup broker", args[1:]
@@ -99,9 +115,9 @@ func runSetup(args []string, stdout, stderr io.Writer, env setupEnv) int {
 	}
 	switch {
 	case name == "setup" && fs.NArg() > 0:
-		return usageFail(stderr, name, fmt.Sprintf("unknown setup %.64q; give broker", fs.Arg(0)))
+		return usageFail(stderr, name, fmt.Sprintf("unknown setup %.64q; give broker or key", fs.Arg(0)))
 	case name == "setup":
-		return usageFail(stderr, name, "give broker")
+		return usageFail(stderr, name, "give broker or key")
 	case fs.NArg() > 0:
 		return usageFail(stderr, name, fmt.Sprintf("unexpected argument %.64q", fs.Arg(0)))
 	case check && opts.ReplaceUnit:
@@ -139,21 +155,72 @@ func runSetup(args []string, stdout, stderr io.Writer, env setupEnv) int {
 	if err := host.Make(opts, say); err != nil {
 		return fail(stderr, exitFailure, claim.Line(err.Error(), 1200)+"; what was made before stays, and a new run goes on from there")
 	}
-	todo := slices.DeleteFunc(host.Check(), func(s setup.Step) bool { return s.State == setup.Done })
-	if setup.Complete(todo) {
-		say("Every step of the setup is done. A last test: " + lastTest)
-	} else {
-		say("Still to do, in this order:")
-	}
-	if err := setup.Write(stdout, todo); err != nil {
+	if err := writeTodo(host.Check(), stdout, say); err != nil {
 		return exitFailure
-	}
-	if !setup.Complete(todo) {
-		say("When the config has your clients and secrets, start the broker: systemctl daemon-reload && systemctl enable --now nodkey && journalctl -u nodkey -f")
-		say("Then a last test: " + lastTest)
 	}
 	return exitOK
 }
+
+// writeTodo writes the steps that are not done, at the end of the setup, and
+// what comes after them. An optional step can say that a port is open, so the
+// text never says that it is done too.
+func writeTodo(steps []setup.Step, stdout io.Writer, say func(string)) error {
+	todo := slices.DeleteFunc(steps, func(s setup.Step) bool { return s.State == setup.Done })
+	complete := setup.Complete(todo)
+	switch {
+	case len(todo) == 0:
+		say("Every step of the setup is done. A last test: " + lastTest)
+	case complete:
+		say("Every step that the broker needs is done. A last test: " + lastTest)
+		say("Not done, and optional:")
+	default:
+		say("Still to do, in this order:")
+	}
+	if err := setup.Write(stdout, todo); err != nil {
+		return err
+	}
+	if !complete {
+		say("When the config has your clients and secrets, start the broker: systemctl daemon-reload && systemctl enable --now nodkey && journalctl -u nodkey -f")
+		say("Then a last test: " + lastTest)
+	}
+	return nil
+}
+
+// runSetupKey runs nodkey setup key with args (after "key") and returns the
+// exit code.
+func runSetupKey(args []string, stdout, stderr io.Writer, env setupEnv) int {
+	const name = "setup key"
+	fs := flag.NewFlagSet("nodkey "+name, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			_, _ = io.WriteString(stderr, setupUsage)
+		}
+		return parseErrorCode(stderr, name, err)
+	}
+	if fs.NArg() != 1 {
+		return usageFail(stderr, name, "give one NAME, such as deploy")
+	}
+	if err := config.CheckKeyName(fs.Arg(0)); err != nil {
+		return usageFail(stderr, name, "NAME must be a name that the config takes for [key.NAME]: "+err.Error())
+	}
+	if env.uid != 0 {
+		return fail(stderr, exitFailure, "nodkey setup key must run as root, on the broker host")
+	}
+	// The setup holds the private key for a moment.
+	if err := env.harden(); err != nil {
+		return fail(stderr, exitFailure, err.Error())
+	}
+	say := func(line string) { _, _ = fmt.Fprintln(stdout, keyLine(line)) }
+	if err := env.host().MakeKey(fs.Arg(0), say); err != nil {
+		return fail(stderr, exitFailure, claim.Line(err.Error(), 1200)+"; what was made before stays, and a new run goes on from there")
+	}
+	return exitOK
+}
+
+// keyLine makes one clean line of nodkey setup key. It never cuts a public
+// key: that of an RSA key with 16384 bits has 2800 characters.
+func keyLine(s string) string { return claim.Line(s, 4000) }
 
 // lastTest says how to test the whole way once.
 const lastTest = "on an agent machine, run: nodkey run --secret V=NAME --reason test -- sh -c 'echo ${#V}' and tap on the phone; " +
@@ -320,12 +387,25 @@ func ownAddresses() []netip.Addr {
 	return out
 }
 
+// readAsBroker reads the config as the broker does: "~/" in it is the home of
+// the user nodkey, and not that of root. config.ExpandPath reads HOME. Only
+// this process sees it: the programs of the setup get an environment of their
+// own.
+func readAsBroker(lookup func(string) (setup.User, bool, error)) func(string) (*config.Broker, error) {
+	return func(path string) (*config.Broker, error) {
+		if u, found, err := lookup("nodkey"); err == nil && found && u.Home != "" {
+			_ = os.Setenv("HOME", u.Home)
+		}
+		return config.ReadBroker(path)
+	}
+}
+
 // realSetupHost is the Host of a real broker host.
 func realSetupHost() *setup.Host {
 	// The files that bws makes are private, as UMask=0077 of the unit makes
 	// them. The setup sets the mode of each file that it makes itself.
 	syscall.Umask(0o077)
-	return &setup.Host{
+	h := &setup.Host{
 		Telegram: func(token []byte, method string, body []byte) (int, []byte, error) {
 			return callTelegram(telegramAPI, token, method, body)
 		},
@@ -357,6 +437,9 @@ func realSetupHost() *setup.Host {
 			out, err := runProgram(path, []string{"--version"}, nil)
 			return string(out), err
 		},
-		Doctor: realBrokerDoctorEnv(defaultBrokerConfig),
+		RunningSum: runningSum,
+		Doctor:     realBrokerDoctorEnv(defaultBrokerConfig),
 	}
+	h.Doctor.ReadConfig = readAsBroker(h.LookupUser)
+	return h
 }

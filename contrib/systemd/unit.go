@@ -9,3 +9,9 @@ import _ "embed" // for go:embed
 //
 //go:embed nodkey.service
 var BrokerUnit string
+
+// FirewallUnit is the text of nodkey-firewall.service, byte for byte. It
+// loads the rules that nodkey setup broker writes (docs/setup.md section 9).
+//
+//go:embed nodkey-firewall.service
+var FirewallUnit string

@@ -116,7 +116,7 @@ func (h *Host) makeTelegram(say func(string)) error {
 // messages would look like a stolen token to it, and stop it
 // (THREAT-MODEL.md T6).
 func (h *Host) brokerStopped() error {
-	if state, _, err := h.Doctor.Service(); h.systemdRuns() && (err != nil || state != "inactive" && state != "failed") {
+	if h.serviceRuns() {
 		return errors.New("the service nodkey runs or starts, so the setup cannot read the messages of the bot; stop it as root (systemctl stop nodkey), then run the setup again")
 	}
 	return nil

@@ -28,8 +28,10 @@ const (
 	MergeWait = time.Second
 	// MaxMerged is the most logins in one message.
 	MaxMerged = config.MaxMergedLogins
-	// MaxMergedClaim is the most UTF-16 code units of the claimed command,
-	// and of the claimed reason, of a login that shares a message. With
+	// MaxMergedClaim is the most UTF-16 code units of the claimed command
+	// line of ssh, and of the claimed reason, of a login that shares a
+	// message. The command lines of its parents do not count: the message
+	// says how many it leaves out. With
 	// MaxMerged, the whole list fits in one message of Telegram, so
 	// nothing is cut (TestMergedFits in package telegram).
 	MaxMergedClaim = 150
@@ -38,7 +40,18 @@ const (
 // MergedLogin is one login of a message for more than one.
 type MergedLogin struct {
 	ShortCode, Host, HostKey, RemoteUser string
-	Claim                                Claim
+	// Claim.Command is the command line of ssh alone, and LeftOut how many
+	// command lines of its parents the message leaves out.
+	Claim   Claim
+	LeftOut int
+}
+
+// ownLine returns the claimed command line of ssh, without its parents.
+func (c Claim) ownLine() string {
+	if c.Parents > 0 {
+		return c.SSH
+	}
+	return c.Command
 }
 
 // mergeKey names the logins that may share a message.
@@ -68,12 +81,12 @@ type merging struct {
 }
 
 // mayMerge reports whether p, which needs a tap, may share a message: an
-// SSH login with a short claimed text, and never for a strong key.
+// SSH login whose own command line and reason are short, and never for a strong key.
 func (p *pending) mayMerge() bool {
 	units := func(s string) int { return len(utf16.Encode([]rune(s))) }
 	return p.cfg.Telegram.MergeSSHLogins && p.cfg.Ntfy == nil && p.kind == audit.KindSSHLogin && !p.strong() &&
 		len(p.items) == 1 && len(p.subject.Hosts) == 1 && p.claim.Vars == "" && p.claim.Dir == "" &&
-		units(p.claim.Command) <= MaxMergedClaim && units(p.claim.Reason) <= MaxMergedClaim
+		units(p.claim.ownLine()) <= MaxMergedClaim && units(p.claim.Reason) <= MaxMergedClaim
 }
 
 // count is how many requests of clients p stands for: 1, or the logins of a
@@ -232,7 +245,8 @@ func (g *pending) showMerged(pr *Prompt) {
 	for _, m := range g.merged.members {
 		pr.Merged = append(pr.Merged, MergedLogin{
 			ShortCode: m.code, Host: m.subject.Hosts[0], HostKey: m.subject.HostKey, RemoteUser: m.subject.RemoteUser,
-			Claim: m.claim,
+			Claim:   Claim{Command: m.claim.ownLine(), Reason: m.claim.Reason, Vars: m.claim.Vars, Dir: m.claim.Dir},
+			LeftOut: m.claim.Parents,
 		})
 	}
 }

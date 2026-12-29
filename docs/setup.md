@@ -73,9 +73,10 @@ It goes step by step, and asks for what it needs. Have these ready:
 | `bws`, a pinned release, and its token | [section 5](#5-stores) |
 | the first config, and an empty `known_hosts` | [section 7](#7-the-config-file) |
 | the systemd unit of your version, with a line for each credential | [section 8](#8-the-systemd-unit) |
+| firewall rules for the port of the broker, with nftables: it asks for the address of each agent machine | [section 9](#a-firewall-for-the-broker-port) |
 
-These stay with you: the other stores, SSH keys and their hosts
-([section 6](#6-ssh-keys-and-the-brokers-known_hosts)), a `[secret.NAME]`
+These stay with you: the other stores, SSH keys (`nodkey setup key NAME`)
+and their hosts ([section 6](#6-ssh-keys-and-the-brokers-known_hosts)), a `[secret.NAME]`
 section for each secret, the safety of the accounts and the host
 ([section 9](#9-account-and-host-safety)), and the start
 ([section 10](#10-start-the-broker)). At the end, the setup lists what is
@@ -795,6 +796,10 @@ other sessions in Telegram under **Settings → Devices**.
 | `/pause` | every approver (`user_id` or `user_ids`) | pauses the broker for everyone |
 | `/resume` | only the first approver of `user_ids` (or `user_id`) | answers with a **▶️ Resume** button; only a tap on it ends the pause |
 
+After the tap, the button goes, and the message shows the result. If it
+says `Still paused`, do what it says, then send `/resume` again. Each
+button works once, and only the one of the newest answer.
+
 While the broker is paused:
 
 - It refuses every new request, also one that a "never ask" rule or the
@@ -876,8 +881,14 @@ So read every line before you tap.
 
 - Only logins of one client with one key, that need a tap and arrive
   within 1 second, share a message. At most 5 share one.
-- A login with a long command or reason, or with a
-  [strong key](#strong-keys), has its own message.
+- The message shows the command line of `ssh` itself, for example
+  `ssh deploy@web-1 uptime`. It leaves out the command lines of the programs
+  that started `ssh`, such as the shell of the agent, and says how many:
+  `not shown: 2 command lines of parent programs`. The audit log has
+  them, shortened.
+- A login has its own message when its command line of `ssh` or its reason is
+  longer than 150 characters, or when it uses a [strong key](#strong-keys).
+  The command lines of the parents do not count for this.
 - A single login gets its message 1 second later than without the key.
 - A client can then ask for up to 5 times as many logins in a minute.
 - It does not work with ntfy. A change of this key needs a restart of the
@@ -1745,9 +1756,31 @@ install -o root -g root -m 0644 /dev/null /etc/nodkey/known_hosts
 Make a new key on the broker host for each purpose. Do not use a key
 that was ever on an agent machine: the agent may have a copy
 (THREAT-MODEL.md section 5, item 8). The broker refuses a key with a
-passphrase; the encrypted credential protects the key instead. It takes
-Ed25519, ECDSA (P-256, P-384 and P-521) and RSA keys with at least 2048
-bits.
+passphrase; the encrypted credential protects the key instead.
+
+After the guided setup (`nodkey setup broker`), run this as root on the
+broker host, with a name for the key (new in 0.15.0):
+
+```sh
+nodkey setup key deploy
+```
+
+It makes an Ed25519 key in memory and stores it only as the encrypted
+credential `/etc/nodkey/credentials/ssh-deploy.cred`. It writes the public
+key to `/etc/nodkey/ssh-deploy.pub` and adds the line to the unit. Then it
+prints the public key, its fingerprint, the `[key.deploy]` section for the
+config ([section 7](#7-the-config-file)) and the commands that check the
+config and restart the broker. It does not change the config, and does not
+restart the broker. A second run changes nothing and prints the public key
+again; it never replaces a key.
+
+It stops, and makes nothing, when a drop-in sets the credentials of the
+unit but not this one. With the Ansible role, do not use this command: add
+the name to `nodkey_ssh_keys` (below). The role writes the unit again on
+each run, so a line that this command added is gone after it.
+
+**By hand**, for example for another type of key. The broker takes Ed25519,
+ECDSA (P-256, P-384 and P-521) and RSA keys with at least 2048 bits.
 
 ```sh
 ssh-keygen -t ed25519 -N '' -C nodkey-deploy -f /run/nodkey-setup/ssh-deploy
@@ -1775,7 +1808,7 @@ never replaces or removes a key. It prints each new public key and its
 fingerprint. You still add `[key.NAME]` to the config
 ([section 7](#7-the-config-file)). How:
 [contrib/ansible/README.md, "SSH keys"](../contrib/ansible/README.md#ssh-keys).
-Without the role, the steps above stay the way.
+Without the role, use `nodkey setup key` or the steps above.
 
 Add the public key, `/etc/nodkey/ssh-deploy.pub`, to
 `~deploy/.ssh/authorized_keys` on each target host. Manage
@@ -2607,8 +2640,115 @@ sysctl kernel.core_pattern
 
 Only the agent machines should reach the broker port. Any other machine
 can at least make the broker do TLS handshakes
-([THREAT-MODEL.md T28](../THREAT-MODEL.md#6-threats-and-answers)). An
-example with nftables, with the agent machines `192.0.2.21` and
+([THREAT-MODEL.md T28](../THREAT-MODEL.md#6-threats-and-answers)).
+
+**With the setup** (new in 0.15.0). `nodkey setup broker`, as root on a
+terminal, offers the rules when the config is there and the machine has
+`nft` (the package `nftables`). It asks for the address of each agent
+machine, one by one, as the broker sees it. Then it shows the whole rules,
+and does nothing without a yes. While a broker runs with another config than
+the saved one, it does not ask, and its last lines say what to do. After a
+yes:
+
+1. It checks the rules with `nft -c`, writes them to
+   `/etc/nodkey/firewall.nft`, and loads them.
+2. It makes the unit `nodkey-firewall.service`, which loads them at boot.
+   Your `/etc/nftables.conf` stays as it is. It often starts with `flush
+   ruleset`, which removes these rules too, so the unit loads them again
+   when the service `nftables` restarts or reloads. Until then, the rules
+   are away for a moment: about a second in our test. In that
+   moment every address can connect to the port, but the broker still asks
+   for the TLS key of a client that it knows.
+
+The rules can still go. Then load them again as root with `systemctl
+restart nodkey-firewall`:
+
+- after `systemctl stop nftables`, which removes all rules on Debian and
+  Ubuntu;
+- after `systemctl start nftables` while `nodkey-firewall` is active
+  already, for example the first start since the boot;
+- after `nft flush ruleset` or `nft -f /etc/nftables.conf` by hand.
+
+The rules are in a table of their own and only about the port of the
+broker, so your other rules and SSH go on working. They are for this port
+on every address of the machine: another program with the same port number
+on another address is behind them too. An agent machine that is
+not in the list cannot reach the broker any more. To add one, put its
+address into the file and load it: `nft -f /etc/nodkey/firewall.nft`.
+
+**Remove the firewall.** Look at `/etc/nodkey/firewall.nft` first. When it
+holds nothing but the rules of the setup, do this as root and in this order:
+
+1. Remove the line `include "/etc/nodkey/firewall.nft"` from
+   `/etc/nftables.conf` and from `/etc/sysconfig/nftables.conf`, if it is
+   there. With the line and without the file, the service `nftables` loads
+   none of its rules, also none of your other ones.
+2. Run `systemctl disable --now nodkey-firewall`, then `nft delete table inet
+   nodkey`.
+3. Remove the file.
+
+When the file also has rules of your own, keep the file, the unit and the
+`include` line. Take only the rules for the port of the broker out of the
+file, run `nft delete table inet nodkey`, and load the rest of the file as
+you did before.
+
+**Change the port or the address.** When you change `listen` in
+`broker.toml`, change the file too: put the new port into both rules. When
+the address changes between IPv4 and IPv6, also put the new addresses of the
+agent machines into it, with `ipv6_addr` and `ip6 saddr` for IPv6, or
+`ipv4_addr` and `ip saddr` for IPv4. Then check the rules, stop the broker,
+load the rules, and start the broker, as root and in this order:
+
+```sh
+nft -c -f /etc/nodkey/firewall.nft &&
+  systemctl stop nodkey &&
+  nft -f /etc/nodkey/firewall.nft &&
+  systemctl start nodkey
+```
+
+Each command runs only when the one before it worked. When `nft` prints an
+error, correct the file and run them again; do not start the broker with the
+new port before its rules are loaded. Do not load the rules of a new port
+while the broker runs either: it listens on the old port until it stops, and
+every address can reach that port then. `--check` says when the running
+broker does not use the saved config.
+
+Three cases have another order:
+
+- There are no rules yet: stop the broker, run `nodkey setup broker` on a
+  terminal, and start the broker.
+- ufw or firewalld is active: allow the new port there, as below, and restart
+  the broker.
+- The new address is a loopback address, such as `127.0.0.1`: stop the
+  broker, remove the firewall as above, and start the broker. The rules let
+  in only the agent machines, so they also drop the connections from the
+  broker host itself.
+
+The setup never replaces a file, a table or a unit that has something else.
+`nodkey setup broker --check` compares the loaded rules with the file, and
+says which addresses they let in. When it says that the rules are NOT
+loaded, do what its `fix:` line says. When the unit does not start,
+`systemctl status nodkey-firewall` says why. At boot, when the unit fails,
+or when its own load hangs for 30 seconds, the broker still starts, and its
+port is open. A start of `nftables.service` that hangs still holds back the
+network and the broker, as on any host.
+
+With **ufw** or **firewalld** active, the setup changes nothing. For each
+agent machine, run the command for that firewall, for example:
+
+```sh
+ufw allow proto tcp from 192.0.2.21 to any port 7743
+```
+
+```sh
+firewall-cmd --permanent --add-rich-rule='rule family="ipv4" source address="192.0.2.21" port port="7743" protocol="tcp" accept'
+firewall-cmd --reload
+```
+
+This helps only when that firewall refuses the port for all others: look
+that no other rule opens it.
+
+**By hand.** An example with the agent machines `192.0.2.21` and
 `192.0.2.22`. It only adds rules for port 7743, and leaves your other
 rules as they are. Save it as `/etc/nodkey/firewall.nft`:
 
@@ -2633,9 +2773,8 @@ table inet nodkey {
 Load it with `nft -f /etc/nodkey/firewall.nft`. To load it at boot,
 for example with the `nftables` service of Debian and Ubuntu, add the
 line `include "/etc/nodkey/firewall.nft"` at the end of
-`/etc/nftables.conf`. With ufw, allow the port for each agent machine
-only, for example
-`ufw allow proto tcp from 192.0.2.21 to any port 7743`.
+`/etc/nftables.conf`, after any `flush ruleset`. Or run `nodkey setup broker` once more: it finds the
+file, and offers its unit for the load at boot.
 
 ### The journal
 
@@ -4126,7 +4265,7 @@ max_days = 90                       # from now to the end date; at most 366
 max_window = "8h"                   # one window; at most 8h
 max_uses = 1                        # uses in each window; at most 10
 max_grants = 3                      # standing grants of one client; at most 20
-warn_days = 7                       # the warning before the end; less than max_days
+warn_days = 7                       # the first warning before the end; less than max_days
 summary = "mon 09:00"               # the weekly list, in broker local time
 ```
 
@@ -4290,9 +4429,16 @@ Things to know:
 - `warn_days` (default 7) before the end, a warning with a **Renew**
   button comes, with sound. Renew makes a new grant of the same length,
   from now, with the same secrets and windows. The job keeps its token
-  file: its next use gets the token of the new grant. A grant can be
-  renewed once, and a grant that is not longer than `warn_days` gets no
-  warning.
+  file: its next use gets the token of the new grant. The button works for
+  up to two days: after that Telegram no longer shows the message to the
+  broker, so a tap does not count. If nobody renewed the grant, a last
+  warning with a new button comes 2 days before the end. Only the button of
+  the newest warning counts. So with `warn_days = 7` you can renew on days
+  7 to 5 before the end, and on the last 2 days. With `warn_days` of 1 or
+  2, only one warning comes, and its button works until the end. After the end, make a new
+  grant with `nodkey preapprove`. A grant can be renewed once (the new grant
+  gets its own warnings), and a grant that is not longer than `warn_days`
+  gets no warning.
 - The message of the grant has a **Revoke** button: it ends the grant at
   once. `nodkey preapprove --cancel ID`, as the job user, ends it too. A
   **Deny** of another request does not end a standing grant.

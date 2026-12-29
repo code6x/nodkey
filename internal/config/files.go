@@ -100,6 +100,10 @@ func ExpandPath(p string) (string, error) {
 //     ecryptfs. Any other file system is refused, such as NFS, SMB/CIFS,
 //     9p, Ceph or FUSE. There the mode bits may not show who can read the
 //     file.
+//   - On macOS, the mode does not show an ACL. So there each file and each
+//     directory on the way is refused when its ACL gives anyone access, and
+//     when it is not on apfs or hfs, or on a volume that ignores owners
+//     (DESIGN.md section 22).
 //   - It must not be larger than 1 MiB.
 func ReadPrivateFile(path string) ([]byte, error) {
 	f, _, err := openPrivateFile(path)
@@ -186,6 +190,9 @@ func checkOpenPrivateFile(f *os.File, self uint32) (fs.FileInfo, error) {
 	if err := checkFileSystem(f); err != nil {
 		return nil, err
 	}
+	if err := checkOpenAccess(f); err != nil {
+		return nil, err
+	}
 	if err := checkPrivatePerm(fi.Mode().Perm(), func() ([]byte, error) { return fileACL(f) }, self); err != nil {
 		return nil, err
 	}
@@ -218,7 +225,8 @@ func checkPrivatePerm(perm fs.FileMode, readACL func() ([]byte, error), self uin
 // checks the open file, and reads from that same open file.
 //
 // Mode bits are enough here: with an ACL, the group bits show the ACL
-// mask, which covers every ACL entry that could give write access.
+// mask, which covers every ACL entry that could give write access. On macOS
+// they are not, and the ACL is checked too, as for ReadPrivateFile.
 func ReadConfigFile(path string) ([]byte, error) {
 	self, err := currentUser()
 	if err != nil {
@@ -278,8 +286,38 @@ func checkOpenConfigFile(f *os.File, self uint32) error {
 	if err := checkFileOwner(fi, self); err != nil {
 		return err
 	}
-	return checkNotWritable(fi.Mode().Perm())
+	if err := checkNotWritable(fi.Mode().Perm()); err != nil {
+		return err
+	}
+	return checkOpenAccess(f)
 }
+
+// CheckOpenAccess checks what the owner and the mode of the open file f do
+// not show. It is for a file that nodkey makes or reads without
+// ReadPrivateFile, such as the token file of a standing grant: call it
+// before a secret goes into the file. On macOS it refuses an ACL that gives
+// someone access, also one that a new file got from its directory, and a
+// file system where the owner means nothing. On Linux there is nothing more
+// to check. An error does not name the file.
+func CheckOpenAccess(f *os.File) error { return checkOpenAccess(f) }
+
+// CheckPathAccess is CheckOpenAccess for the file or the directory at path,
+// after its symbolic links. It tells early that a file cannot stay there; the
+// file itself still needs CheckOpenAccess once it is open. An error of an ACL
+// or a file system does not name the path.
+func CheckPathAccess(path string) error {
+	path, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return err
+	}
+	return checkPathAccess(path)
+}
+
+// CheckWayAccess checks the directories on the way to path as CheckParentDirs
+// does, but only on macOS: there an ACL can let another user change one of
+// them, or a symbolic link in it, and the mode does not show it. On Linux it
+// checks nothing.
+func CheckWayAccess(path string) error { return checkWayAccess(path) }
 
 // CheckParentDirs checks the directories on the way to path, with the same
 // walk as ReadPrivateFile: each directory must be owned by root or by the
@@ -422,6 +460,9 @@ func checkProgramAs(path string, self uint32) (fs.FileInfo, error) {
 	if err := checkNotWritable(fi.Mode().Perm()); err != nil {
 		return nil, fmt.Errorf("%s: %w", name, err)
 	}
+	if err := checkPathAccess(name); err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
 	return fi, nil
 }
 
@@ -553,6 +594,9 @@ func checkDir(dir string, self uint32) error {
 	if perm := fi.Mode().Perm(); perm&0o022 != 0 {
 		return fmt.Errorf("%s: group or others can write to this directory (mode %04o), "+
 			"so they could swap the files in it; remove that, such as with chmod go-w", dir, perm)
+	}
+	if err := checkPathAccess(dir); err != nil {
+		return fmt.Errorf("%s: %w", dir, err)
 	}
 	return nil
 }

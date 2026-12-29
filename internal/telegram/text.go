@@ -882,6 +882,9 @@ func endingText(p approval.Prompt, e approval.Ending) *text {
 // (endedBy): "you", or the name of another approver.
 func endingTextBy(p approval.Prompt, e approval.Ending, by, endedBy, extra string) *text {
 	result := "\n" + resultLineBy(p, e, by, endedBy) + goneLine(e) + extra
+	if e.Replaced {
+		result += "\n🔁 the broker sent a newer warning; Renew on this message no longer counts"
+	}
 	t := &text{}
 	if checkPromptBody(p, false) == nil {
 		fitted, err := fitBody(p, false, min(bodyLimit(p), maxTextUnits-utf16Len(result)))

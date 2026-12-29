@@ -651,8 +651,10 @@ Expected:
 1. Send `/pause` to the bot, in your private chat with it.
 2. Ask for a secret in terminal 2, as in check 2.
 3. Stop the broker, and start it again. Ask for the secret again.
-4. Send `/resume` to the bot. Wait a moment, then tap **▶️ Resume**.
+4. Send `/resume` to the bot two times. Wait a moment, then tap
+   **▶️ Resume** on the newest answer.
 5. Ask for the secret again, and tap **Deny**.
+6. Send `/grants` to the bot, and tap **Revoke all**.
 
 Expected:
 
@@ -662,10 +664,16 @@ Expected:
   the broker` and exits with 77 at once.
 - Step 3: an alert says `STILL PAUSED since` and the time. The request
   ends as in step 2.
-- Step 4: the answer to `/resume` says that the broker is paused, with
-  one button. Nothing changes before the tap. After it the phone shows
-  `Resumed.`, and an alert `RESUMED.` comes.
+- Step 4: each answer to `/resume` says that the broker is paused, with
+  one button. When the second answer comes, the first loses its button and
+  keeps its text. Nothing else changes before the tap. After it the phone
+  shows `Resumed. The broker takes requests again.`, and an alert
+  `RESUMED.` comes. The message you tapped now has the same text as the
+  phone showed, and **no button**.
 - Step 5: the message comes, as before the pause.
+- Step 6: the phone shows `Every grant ended: 0.`, and an alert says the
+  same. The answer to `/grants` now has only this text, and **no button**.
+- No alert says `Someone else changed`: the edits are the broker's own.
 
 ### Check 16: A 1Password store (optional)
 
@@ -793,16 +801,80 @@ the client secret.
 
 ### Check 19: Merged SSH logins
 
-1. Terminal 1, press Ctrl-C. Terminal 3, add `merge_ssh_logins = true` to
-   `[telegram]` in the config of the broker. Start the broker again.
-2. Terminal 2, with the `nodkey ssh-agent` and the key of the SSH check,
-   start two logins at once, to two hosts or twice to one:
-   `ssh HOST uptime & ssh HOST uptime & wait`
-3. One message comes, with `2 SSH logins` in its first line, both hosts,
-   and buttons that say `all 2`.
-4. Tap **Approve all 2 once**. Both commands run.
-5. Start two logins again, and tap **Deny all 2**. Both fail.
-6. Terminal 1, press Ctrl-C, remove the line again, and start the broker.
+This check needs `sshd` (the package `openssh-server`) on this computer. It
+runs a small SSH server of its own, as you, that only this computer can
+reach. It does not use the SSH server or the SSH keys of the system.
+
+1. Terminal 3, make the key of the broker, a host key, and the files for the
+   SSH server and for `ssh`:
+
+   ```sh
+   install -d -m 0700 "$T/ssh"
+   ssh-keygen -q -t ed25519 -N '' -C demo-key -f "$T/ssh/demo-key"
+   ssh-keygen -q -t ed25519 -N '' -C demo-host -f "$T/ssh/host-key"
+   cp "$T/ssh/demo-key.pub" "$T/ssh/authorized_keys"
+   echo "demo-host $(cut -d ' ' -f 1,2 "$T/ssh/host-key.pub")" > "$T/known_hosts"
+   cat > "$T/ssh/sshd_config" <<EOF
+   ListenAddress 127.0.0.1
+   Port 7722
+   HostKey $T/ssh/host-key
+   AuthorizedKeysFile $T/ssh/authorized_keys
+   PidFile none
+   StrictModes no
+   UsePAM no
+   PasswordAuthentication no
+   KbdInteractiveAuthentication no
+   EOF
+   cat > "$T/ssh/config" <<EOF
+   Host demo-host
+     HostName 127.0.0.1
+     Port 7722
+     HostKeyAlias demo-host
+     UserKnownHostsFile $T/known_hosts
+     IdentityAgent $T/ssh/agent.sock
+     IdentityFile none
+   EOF
+   ```
+
+2. Terminal 1, press Ctrl-C. Terminal 3, add `merge_ssh_logins = true` to
+   `[telegram]` in `$T/broker.toml`, and this section at its end. Start the
+   broker again.
+
+   ```toml
+   [key.demo-key]
+   file = "~/.config/nodkey-test/ssh/demo-key"
+   clients = ["test"]
+   ask = "always"
+   ```
+
+3. Terminal 3, start the SSH server and the agent. They write to this
+   terminal:
+
+   ```sh
+   "$(command -v sshd || echo /usr/sbin/sshd)" -D -e -f "$T/ssh/sshd_config" &
+   HOME="$T/home" "$T/nodkey" ssh-agent --socket "$T/ssh/agent.sock" &
+   ```
+
+4. Terminal 2, start two logins at once, from a shell with a long command
+   line, as an AI agent does:
+
+   ```sh
+   two_logins() {
+     bash -c "ssh -F $T/ssh/config demo-host uptime & ssh -F $T/ssh/config demo-host uptime & wait; : $(printf 'x%.0s' $(seq 300))"
+   }
+   two_logins
+   ```
+
+5. One message comes, with `2 SSH logins` in its first line, the host
+   `demo-host` two times, and buttons that say `all 2`. Each login has a line
+   `command: ssh -F ... demo-host uptime`, and below it a line `not shown:`
+   with the number of command lines of parent programs. (If the folder `$T`
+   has a very long path, the line of `ssh` can be over 150 characters. Then
+   two messages come.)
+6. Tap **Approve all 2 once**. Both commands run.
+7. Run `two_logins` again, and tap **Deny all 2**. Both fail.
+8. Terminal 1, press Ctrl-C, remove the line and the section again, and start
+   the broker. Terminal 3, stop the two programs: `kill %1 %2`
 
 ## Clean up
 
@@ -856,6 +928,9 @@ raw answer of the Bot API, and the lines of the log with `user_id` or
 | 15b | `/pause` | alert `PAUSED`; the next request exits with 77 at once, no message | | |
 | 15b | a restart while paused | alert `STILL PAUSED since ...`; still exit 77 | | |
 | 15b | `/resume` and the button | `Resumed.` only after the tap; alert `RESUMED`; the next request asks | | |
+| 15b | the message after **▶️ Resume** | the text is `Resumed. The broker takes requests again.`; button gone; no alert about a changed message | | |
+| 15b | an older answer to `/resume` | button gone when the newer answer comes; the text stays | | |
+| 15b | **Revoke all** under `/grants` | `Every grant ended: 0.` on the phone and in the message; button gone | | |
 | 18 | a strong key: the first tap | the warning is the first line; `This tap approves nothing yet.`; new buttons; the command does not run | | |
 | 18 | the second tap | the command runs; buttons gone; no alert | | |
 | 18 | a double tap, then nothing | exit 77; `expired — denied` | | |

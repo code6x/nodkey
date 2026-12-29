@@ -52,6 +52,7 @@ func noAnchorLine(t *testing.T, out string) {
 }
 
 func TestBrokerUsage(t *testing.T) {
+	onlyLinux(t, "broker")
 	for _, tt := range []struct {
 		name string
 		args []string
@@ -90,6 +91,7 @@ func TestBrokerUsage(t *testing.T) {
 // broker's logger, which escapes a line break, also one in a path. The
 // broker exits with 1.
 func TestBrokerConfigErrorIsOneLine(t *testing.T) {
+	onlyLinux(t, "broker")
 	path := filepath.Join(t.TempDir(), "missing\n"+fakeAnchor)
 	var stderr bytes.Buffer
 	if code := run([]string{"broker", "--config", path}, strings.NewReader(""), &bytes.Buffer{}, &stderr); code != exitFailure {
@@ -583,6 +585,7 @@ func TestUnitHasEachCredential(t *testing.T) {
 // TestBrokerUsageErrorIsShort: a huge flag argument gives one plain line
 // under the cap, so journald cannot split it (DESIGN.md section 15).
 func TestBrokerUsageErrorIsShort(t *testing.T) {
+	onlyLinux(t, "broker")
 	var stderr bytes.Buffer
 	args := []string{"broker", "--" + strings.Repeat("y", 49000)}
 	if code := run(args, strings.NewReader(""), &bytes.Buffer{}, &stderr); code != exitUsage {

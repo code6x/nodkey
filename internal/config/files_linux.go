@@ -3,24 +3,10 @@ package config
 import (
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"syscall"
 	"unsafe"
 )
-
-// openFlags open a file for reading without following a symbolic link,
-// and without waiting on a FIFO.
-const openFlags = os.O_RDONLY | syscall.O_NOFOLLOW | syscall.O_NONBLOCK
-
-// fileOwner returns the user ID that owns the file.
-func fileOwner(fi fs.FileInfo) (uint32, bool) {
-	st, ok := fi.Sys().(*syscall.Stat_t)
-	if !ok {
-		return 0, false
-	}
-	return st.Uid, true
-}
 
 // Magic numbers of the local file systems where the mode bits and the ACL
 // show who can read a file (see statfs(2) and include/uapi/linux/magic.h;
@@ -118,6 +104,13 @@ func checkFileSystemType(magic uint32) error {
 		"keep it on a local file system: %s", kind, localFileSystems)
 }
 
+// checkOpenAccess and checkPathAccess find nothing more here: on Linux the
+// mode bits show who can write, also with an ACL (ReadConfigFile), and
+// checkFileSystem and fileACL check a private file. macOS needs more
+// (files_darwin.go).
+func checkOpenAccess(*os.File) error { return nil }
+func checkPathAccess(string) error   { return nil }
+
 // fileACL returns the POSIX access ACL of the open file f, or nil if it has
 // none. A file has none when its ACL says no more than its mode, or when
 // its file system does not support ACLs.
@@ -136,19 +129,6 @@ func fileACL(f *os.File) ([]byte, error) {
 		return nil, err
 	}
 	return buf[:n], nil
-}
-
-// control runs fn with the file descriptor of f.
-func control(f *os.File, fn func(fd uintptr) error) error {
-	rc, err := f.SyscallConn()
-	if err != nil {
-		return err
-	}
-	var fnErr error
-	if err := rc.Control(func(fd uintptr) { fnErr = fn(fd) }); err != nil {
-		return err
-	}
-	return fnErr
 }
 
 // fgetxattr calls fgetxattr(2). The syscall package has no wrapper for it,
@@ -170,3 +150,7 @@ func fgetxattr(fd uintptr, attr string, dest []byte) (int, error) {
 	}
 	return int(n), nil
 }
+
+// checkWayAccess checks nothing here: only macOS has ACLs that the mode does
+// not show.
+func checkWayAccess(string) error { return nil }

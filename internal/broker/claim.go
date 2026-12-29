@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/code6x/nodkey/internal/api"
+	"github.com/code6x/nodkey/internal/approval"
 	"github.com/code6x/nodkey/internal/claim"
 )
 
@@ -53,14 +54,26 @@ func varsText(refs []api.SecretRef) string {
 	return freeText(strings.Join(vars, ", "), maxVarsRunes)
 }
 
-// sshCommands shows the command lines of an SSH login as one line, ssh
-// first. claim.Command masks each one and shows at most 8 arguments.
-func sshCommands(lines [][]string) string {
-	parts := make([]string, 0, len(lines))
-	for _, argv := range lines {
-		if c := claim.Command(argv, maxLineRunes); c != "" {
+// sshClaim makes the claimed text of an SSH login. Command shows the
+// command lines of ssh and its parents as one line, ssh first.
+// claim.Command masks each one and shows at most 8 arguments. SSH and
+// Parents are for a message with more than one login. A line of a parent
+// counts also when nothing of it can be shown, so none is left out without
+// a word.
+func sshClaim(req api.SignRequest) approval.Claim {
+	cl := approval.Claim{Reason: freeText(req.Reason, maxReasonRunes)}
+	parts := make([]string, 0, len(req.Commands))
+	for i, argv := range req.Commands {
+		c := claim.Command(argv, maxLineRunes)
+		if i == 0 {
+			cl.SSH = c
+		} else {
+			cl.Parents++
+		}
+		if c != "" {
 			parts = append(parts, c)
 		}
 	}
-	return claim.Line(strings.Join(parts, commandJoin), maxCommandRunes)
+	cl.Command = claim.Line(strings.Join(parts, commandJoin), maxCommandRunes)
+	return cl
 }
