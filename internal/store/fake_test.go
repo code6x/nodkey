@@ -265,7 +265,7 @@ func fakeBW(home string, sc *fakeScenario) int {
 		}
 		out, _ := json.Marshal(map[string]any{
 			"serverUrl": "https://bitwarden.example.com", "lastSync": "2026-10-14T12:00:00.000Z",
-			"userEmail": "nodkey@example.com", "userId": "00000000-0000-0000-0000-000000000000", "status": status,
+			"userEmail": "sealtap@example.com", "userId": "00000000-0000-0000-0000-000000000000", "status": status,
 		})
 		_, _ = fakeStdout.Write(out)
 		return 0

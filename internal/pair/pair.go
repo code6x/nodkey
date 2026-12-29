@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // Life is how long a code is valid.
@@ -57,7 +57,7 @@ func Parse(s string) (Code, error) {
 }
 
 var errCode = errors.New("this is not a pairing code: it has 20 letters and digits, such as the one that " +
-	"nodkey broker pair NAME printed on the broker host; copy the whole code")
+	"sealtap broker pair NAME printed on the broker host; copy the whole code")
 
 // Reveal returns the code for the terminal, in four groups.
 func (c Code) Reveal() string {

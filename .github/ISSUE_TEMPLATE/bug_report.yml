@@ -1,5 +1,5 @@
 name: Bug report
-description: Something in nodkey does not work as the docs say.
+description: Something in sealtap does not work as the docs say.
 labels: ["bug"]
 body:
   - type: markdown
@@ -10,13 +10,13 @@ body:
         `laptop`, `web-1`, `example.com` or `192.0.2.1` instead.
 
         A security problem is not a bug report: report it privately, as
-        [SECURITY.md](https://github.com/code6x/nodkey/blob/main/SECURITY.md) says.
+        [SECURITY.md](https://github.com/code6x/sealtap/blob/main/SECURITY.md) says.
   - type: input
     id: version
     attributes:
-      label: nodkey version
-      description: The output of `nodkey version`.
-      placeholder: nodkey 0.1.0
+      label: sealtap version
+      description: The output of `sealtap version`.
+      placeholder: sealtap 0.16.0
     validations:
       required: true
   - type: input
@@ -56,7 +56,7 @@ body:
       label: Log lines
       description: |
         The error, and the journal lines if you have them: on the broker,
-        `journalctl -u nodkey`; for `nodkey ssh-agent`,
-        `journalctl --user -u nodkey-ssh-agent`. Remove tokens, keys, host
+        `journalctl -u sealtap`; for `sealtap ssh-agent`,
+        `journalctl --user -u sealtap-ssh-agent`. Remove tokens, keys, host
         names and addresses first.
       render: text

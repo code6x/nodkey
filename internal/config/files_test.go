@@ -16,7 +16,7 @@ func TestExpandPath(t *testing.T) {
 		creds *string // the value of CREDENTIALS_DIRECTORY; nil means unset
 		want  string  // the result; "" means an error
 	}{
-		{name: "plain absolute path", path: "/etc/nodkey/known_hosts", want: "/etc/nodkey/known_hosts"},
+		{name: "plain absolute path", path: "/etc/sealtap/known_hosts", want: "/etc/sealtap/known_hosts"},
 		{name: "plain relative path", path: "keys/client.key", want: "keys/client.key"},
 		{name: "empty", path: "", want: ""},
 		{name: "credentials directory", path: "${CREDENTIALS_DIRECTORY}/broker-tls-key", creds: &creds, want: creds + "/broker-tls-key"},
@@ -31,10 +31,10 @@ func TestExpandPath(t *testing.T) {
 		{name: "the variable in lower case", path: "${credentials_directory}/broker-tls-key", creds: &creds},
 		{name: "a variable without braces", path: "$CREDENTIALS_DIRECTORY/broker-tls-key", creds: &creds},
 		{name: "a $ after the credentials directory", path: "${CREDENTIALS_DIRECTORY}/key$1", creds: &creds},
-		{name: "a $ at the end", path: "/etc/nodkey/$"},
+		{name: "a $ at the end", path: "/etc/sealtap/$"},
 		{name: "a $ after the home directory", path: "~/$HOME/client.key"},
 		{name: "another variable", path: "${HOME}/client.key"},
-		{name: "home", path: "~/.config/nodkey/client.key", want: home + "/.config/nodkey/client.key"},
+		{name: "home", path: "~/.config/sealtap/client.key", want: home + "/.config/sealtap/client.key"},
 		{name: "home alone", path: "~"},
 		{name: "another user's home", path: "~dev/client.key"},
 		{name: "tilde not at the start", path: "/backup/~/key", want: "/backup/~/key"},
@@ -91,7 +91,7 @@ func TestCheckPrivatePerm(t *testing.T) {
 		{"0440 when the ACL cannot be read", 0o440, acl(systemdACL(self, 0), errRead), "its group has access (mode 0440)"},
 		{"0440 with the systemd ACL", 0o440, acl(systemdACL(self, 0), nil), ""},
 		{"0440 with an ACL for another user", 0o440, acl(systemdACL(self+1, 0), nil), "gives user ID 991 access"},
-		{"0440 with a broken ACL", 0o440, acl([]byte{1, 2, 3}, nil), "in a form nodkey does not know"},
+		{"0440 with a broken ACL", 0o440, acl([]byte{1, 2, 3}, nil), "in a form sealtap does not know"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -187,11 +187,11 @@ func TestCheckACL(t *testing.T) {
 			aclEntry{aclUserObj, 6, noID}, aclEntry{aclUser, 4, self}, aclEntry{aclGroupObj, 0, noID},
 			aclEntry{aclMask, 4, noID}, aclEntry{aclOther, 4, noID}),
 			want: "gives others access"},
-		{name: "unknown version", acl: aclBytes(1, aclEntry{aclUserObj, 6, noID}), want: "in a form nodkey does not know"},
-		{name: "too short", acl: []byte{2, 0}, want: "in a form nodkey does not know"},
-		{name: "cut entry", acl: systemdACL(self, 0)[:14], want: "in a form nodkey does not know"},
+		{name: "unknown version", acl: aclBytes(1, aclEntry{aclUserObj, 6, noID}), want: "in a form sealtap does not know"},
+		{name: "too short", acl: []byte{2, 0}, want: "in a form sealtap does not know"},
+		{name: "cut entry", acl: systemdACL(self, 0)[:14], want: "in a form sealtap does not know"},
 		{name: "unknown tag", acl: aclBytes(aclVersion, aclEntry{aclUserObj, 6, noID}, aclEntry{0x40, 0, noID}),
-			want: "entry nodkey does not know"},
+			want: "entry sealtap does not know"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

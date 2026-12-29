@@ -1,5 +1,5 @@
-// Package api is the protocol between the clients (nodkey run, nodkey
-// ssh-agent and nodkey ssh-grant) and the broker (DESIGN.md section 10).
+// Package api is the protocol between the clients (sealtap run, sealtap
+// ssh-agent and sealtap ssh-grant) and the broker (DESIGN.md section 10).
 // Both sides use these types, so they agree on every field and every
 // limit.
 //
@@ -27,29 +27,29 @@ import (
 	"strings"
 	"time"
 
-	"github.com/code6x/nodkey/internal/config"
-	"github.com/code6x/nodkey/internal/version"
+	"sealtap.dev/sealtap/internal/config"
+	"sealtap.dev/sealtap/internal/version"
 )
 
 // The paths of the broker. Each takes POST only.
 const (
 	// PathKeys lists the public keys that the client may use (KeysRequest,
-	// KeysAnswer). nodkey ssh-agent asks it when ssh asks for the keys.
+	// KeysAnswer). sealtap ssh-agent asks it when ssh asks for the keys.
 	PathKeys = "/v1/keys"
 	// PathSecrets asks for secrets for one command (SecretsRequest,
-	// SecretsAnswer). nodkey run asks it.
+	// SecretsAnswer). sealtap run asks it.
 	PathSecrets = "/v1/secrets"
 	// PathSign asks for one SSH login signature (SignRequest, SignAnswer).
-	// nodkey ssh-agent asks it.
+	// sealtap ssh-agent asks it.
 	PathSign = "/v1/sign"
 	// PathSSHGrant asks for SSH grants for a list of hosts (GrantRequest,
-	// GrantAnswer). nodkey ssh-grant asks it.
+	// GrantAnswer). sealtap ssh-grant asks it.
 	PathSSHGrant = "/v1/ssh-grant"
 	// PathPreapprove asks for a scheduled grant (PreapproveRequest,
-	// PreapproveAnswer). nodkey preapprove asks it.
+	// PreapproveAnswer). sealtap preapprove asks it.
 	PathPreapprove = "/v1/preapprove"
 	// PathPreapproveCancel cancels a scheduled grant of the same client
-	// (PreapproveCancelRequest, PreapproveCancelAnswer). nodkey preapprove
+	// (PreapproveCancelRequest, PreapproveCancelAnswer). sealtap preapprove
 	// --cancel asks it.
 	PathPreapproveCancel = "/v1/preapprove/cancel"
 )
@@ -64,7 +64,7 @@ const ContentType = "application/json"
 // (DESIGN.md section 5). Read it with ShortCode.
 const ShortCodeHeader = "Nodkey-Short-Code"
 
-// VersionHeader holds the version of nodkey of the side that sends it,
+// VersionHeader holds the version of sealtap of the side that sends it,
 // such as "1.2.0" or "dev": the client's in each request, and the
 // broker's in each answer, with every status (DESIGN.md section 10). It
 // is a header, not a field of the JSON body, so that versions with other
@@ -114,7 +114,7 @@ func KeyWindow(h http.Header) (window time.Duration, ok bool) {
 }
 
 // GrantTokenHeader holds the token of a standing grant (DESIGN.md
-// sections 8 and 10). nodkey run sends it with the request for secrets. The
+// sections 8 and 10). sealtap run sends it with the request for secrets. The
 // value is a secret: never print or log it.
 const GrantTokenHeader = "Nodkey-Grant-Token" //nolint:gosec // G101: a header name, not a credential.
 
@@ -238,7 +238,8 @@ var (
 		"LC_",          // bash and perl print a locale that is not valid; ssh sends LC_ names to the server
 		"LD_",          // the dynamic loader prints LD_PRELOAD, LD_AUDIT and LD_DEBUG, and loads code
 		"NPM_CONFIG_",  // npm runs NPM_CONFIG_SCRIPT_SHELL, and makes or prints its other settings
-		"NODKEY_",      // nodkey itself: a nested call reads NODKEY_CONFIG and NODKEY_REASON, and prints them in errors
+		"NODKEY_",      // the old name of sealtap: sealtap still reads NODKEY_CONFIG and NODKEY_REASON, and a nodkey does too
+		"SEALTAP_",     // sealtap itself: a nested call reads SEALTAP_CONFIG and SEALTAP_REASON, and prints them in errors
 		"RESOLV_",      // the glibc resolver prints a RESOLV_MULTI or RESOLV_REORDER that is not valid
 		"TF_CLI_ARGS_", // terraform adds TF_CLI_ARGS_plan and the like to the options of one command
 	}

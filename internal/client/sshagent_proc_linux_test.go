@@ -12,7 +12,7 @@ import (
 )
 
 // TestClaimedContextRealProcess reads the claimed context of a real
-// process from /proc: a sleep that a shell started, with NODKEY_REASON in
+// process from /proc: a sleep that a shell started, with SEALTAP_REASON in
 // its own environment. Its parents are the shell, the test, and the
 // program that started the test. The reason of the shell and of the test
 // does not count, and nothing else of the environment is returned.
@@ -20,9 +20,9 @@ func TestClaimedContextRealProcess(t *testing.T) {
 	t.Parallel()
 	sh, sleep := needProgram(t, "sh"), needProgram(t, "sleep")
 	canary := madeUp("canary")
-	script := `NODKEY_REASON="from the sleep" NODKEY_CANARY="$1" "$0" 60 & echo "$!"; wait`
+	script := `SEALTAP_REASON="from the sleep" SEALTAP_CANARY="$1" "$0" 60 & echo "$!"; wait`
 	cmd := exec.CommandContext(t.Context(), sh, "-c", script, sleep, canary) //nolint:gosec // G204: the test runs sleep through sh.
-	cmd.Env = append(withEnv(os.Environ(), nil), "NODKEY_REASON=from the shell", "OTHER="+canary)
+	cmd.Env = append(withEnv(os.Environ(), nil), "SEALTAP_REASON=from the shell", "OTHER="+canary)
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -91,7 +91,7 @@ func TestRootPinsTheProcess(t *testing.T) {
 	t.Parallel()
 	sleep := needProgram(t, "sleep")
 	cmd := exec.CommandContext(t.Context(), sleep, "60") //nolint:gosec // G204: the test runs sleep.
-	cmd.Env = []string{"NODKEY_REASON=from the sleep"}
+	cmd.Env = []string{"SEALTAP_REASON=from the sleep"}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}

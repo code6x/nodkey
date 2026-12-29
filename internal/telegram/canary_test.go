@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/code6x/nodkey/internal/approval"
-	"github.com/code6x/nodkey/internal/audit"
+	"sealtap.dev/sealtap/internal/approval"
+	"sealtap.dev/sealtap/internal/audit"
 )
 
 // TestTokenNeverShown runs the approver with a made-up token through
@@ -122,9 +122,9 @@ func TestTokenNeverShown(t *testing.T) {
 		"closed server":   closed.URL,
 		"redirect":        redirect.URL,
 		"bad URL":         f.srv.URL + "\x7f",
-		"no such host":    "http://nodkey-test.invalid",
+		"no such host":    "http://sealtap-test.invalid",
 		"https to http":   strings.Replace(f.srv.URL, "http://", "https://", 1),
-		"unknown scheme":  "nodkey://127.0.0.1",
+		"unknown scheme":  "sealtap://127.0.0.1",
 		"empty base path": "",
 	} {
 		a.api.base = base

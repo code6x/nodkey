@@ -67,7 +67,7 @@ func TestAccessTwoMachines(t *testing.T) {
 	// A section with blocks is not in the warnings; the old form is.
 	w := strings.Join(b.Warnings(), "\n")
 	if strings.Contains(w, "[secret.crm-read]") || !strings.Contains(w, "[secret.github-token]: clients and the rule "+
-		"keys on the section are deprecated") || !strings.Contains(w, "nodkey broker config-migrate") {
+		"keys on the section are deprecated") || !strings.Contains(w, "sealtap broker config-migrate") {
 		t.Errorf("warnings:\n%s", w)
 	}
 }

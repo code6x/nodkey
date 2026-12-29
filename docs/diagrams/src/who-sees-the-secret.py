@@ -13,9 +13,9 @@ GAP = 5.0         # the space between two boxes
 
 with schemdraw.Drawing(show=False) as d:
     agent = flow.Box(w=W, h=H).at((0, 0)).anchor('center').label(
-        'Agent (chat)\n\nnodkey puts\nno value here')
+        'Agent (chat)\n\nsealtap puts\nno value here')
     cmd = flow.Box(w=W + 0.6, h=H).at((W + GAP + 0.3, 0)).anchor('center').label(
-        'nodkey client\n+ the command\n\na bad command\ncan print it')
+        'sealtap client\n+ the command\n\na bad command\ncan print it')
     broker = flow.Box(w=W, h=H).at((2 * (W + GAP) + 0.6, 0)).anchor('center').label(
         'Broker\n\nkeys and\nstore access')
     phone = flow.Box(w=W - 0.6, h=H).at((3 * (W + GAP) + 0.3, 0)).anchor('center').label(

@@ -12,12 +12,12 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 
-	"github.com/code6x/nodkey/internal/api"
-	"github.com/code6x/nodkey/internal/approval"
-	"github.com/code6x/nodkey/internal/audit"
-	"github.com/code6x/nodkey/internal/config"
-	"github.com/code6x/nodkey/internal/sshauth"
-	"github.com/code6x/nodkey/internal/transport"
+	"sealtap.dev/sealtap/internal/api"
+	"sealtap.dev/sealtap/internal/approval"
+	"sealtap.dev/sealtap/internal/audit"
+	"sealtap.dev/sealtap/internal/config"
+	"sealtap.dev/sealtap/internal/sshauth"
+	"sealtap.dev/sealtap/internal/transport"
 )
 
 // listKeys answers the list of the keys that the client may use. It is not
@@ -36,7 +36,7 @@ func (rq *request) listKeys(r *http.Request) {
 	rq.answerJSON(rq.v.keysOf[rq.client])
 }
 
-// sign answers a request for the signature of one SSH login: nodkey
+// sign answers a request for the signature of one SSH login: sealtap
 // ssh-agent (DESIGN.md section 6).
 func (rq *request) sign(ctx context.Context, r *http.Request) {
 	req, err := transport.ReadJSON[api.SignRequest](rq.w, r)
@@ -157,7 +157,7 @@ func (rq *request) signLogin(rc receipt, key sshauth.Key, login sshauth.Login) (
 	return sig, true
 }
 
-// grant answers a request for SSH grants: nodkey ssh-grant (DESIGN.md
+// grant answers a request for SSH grants: sealtap ssh-grant (DESIGN.md
 // section 13). The broker never signs for it; an approval only starts the
 // grants.
 func (rq *request) grant(ctx context.Context, r *http.Request) {

@@ -1,0 +1,137 @@
+---
+# The broker side: the user, the directories and the unit of
+# docs/setup.md sections 3, 7 and 8. The role never writes broker.toml,
+# known_hosts or a credential from outside: it only makes the SSH keys of
+# sealtap_ssh_keys on the host (ssh-keys.yml).
+
+- name: Make the group sealtap
+  ansible.builtin.group:
+    name: sealtap
+    system: true
+
+- name: Make the user sealtap
+  ansible.builtin.user:
+    name: sealtap
+    group: sealtap
+    system: true
+    home: /var/lib/sealtap
+    create_home: false
+    shell: /usr/sbin/nologin
+  register: sealtap_user
+
+- name: Make /etc/sealtap
+  ansible.builtin.file:
+    path: /etc/sealtap
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# The role writes no credential from outside into it, only the SSH keys
+# that it makes on the host.
+- name: Make /etc/sealtap/credentials
+  ansible.builtin.file:
+    path: /etc/sealtap/credentials
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+# The unit of the tag, unchanged. Fit it to the host with a drop-in in
+# /etc/systemd/system/sealtap.service.d/. The role writes only its own
+# drop-ins there, credentials.conf and ssh-keys.conf.
+# A unit changed by hand is kept as a backup file next to it. The mark
+# is a task, not a handler, so that it stays when the play fails later.
+- name: Install the unit of the tag
+  ansible.builtin.copy:
+    src: sealtap.service
+    dest: /etc/systemd/system/sealtap.service
+    owner: root
+    group: root
+    mode: "0644"
+    backup: true
+  register: sealtap_unit_copy
+
+- name: Note that a restart is due  # noqa: no-handler
+  ansible.builtin.include_tasks: restart-due.yml
+  when: sealtap_unit_copy is changed
+
+# sealtap_credentials and sealtap_memory_max: the drop-in credentials.conf.
+# Its name sorts before ssh-keys.conf, so its empty
+# LoadCredentialEncrypted= keeps the lines of the SSH keys. unit-data.yml
+# checked the files and the other drop-ins before any change.
+- name: Make the drop-in directory of the unit for the data
+  ansible.builtin.file:
+    path: /etc/systemd/system/sealtap.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: sealtap_credentials | length > 0 or sealtap_memory_max != ''
+
+- name: Write the drop-in of the credentials and MemoryMax
+  ansible.builtin.template:
+    src: sealtap-credentials.conf.j2
+    dest: /etc/systemd/system/sealtap.service.d/credentials.conf
+    owner: root
+    group: root
+    mode: "0644"
+  register: sealtap_data_dropin_write
+  when: sealtap_credentials | length > 0 or sealtap_memory_max != ''
+
+- name: Remove the drop-in of the credentials and MemoryMax
+  ansible.builtin.file:
+    path: /etc/systemd/system/sealtap.service.d/credentials.conf
+    state: absent
+  register: sealtap_data_dropin_remove
+  when: sealtap_credentials | length == 0 and sealtap_memory_max == ''
+
+- name: Note that a restart is due for the drop-in of the data  # noqa: no-handler
+  ansible.builtin.include_tasks: restart-due.yml
+  when: sealtap_data_dropin_write is changed or sealtap_data_dropin_remove is changed
+
+- name: Note the change of the drop-in of the data
+  ansible.builtin.set_fact:
+    sealtap_unit_data_changed: >-
+      {{ sealtap_data_dropin_write is changed or sealtap_data_dropin_remove is changed }}
+
+- name: Make the SSH keys of the broker
+  ansible.builtin.include_tasks: ssh-keys.yml
+
+- name: Check the config of the host
+  when: sealtap_broker_config != ''
+  block:
+    - name: Look for the config file
+      ansible.builtin.stat:
+        path: "{{ sealtap_broker_config }}"
+      register: sealtap_config_file
+
+    - name: Check that the config file is there
+      ansible.builtin.assert:
+        that:
+          - sealtap_config_file.stat.exists
+          - sealtap_config_file.stat.isreg
+        fail_msg: >-
+          sealtap role: sealtap_broker_config is {{ sealtap_broker_config }},
+          but that is not a file on the host. The role never writes it: put
+          the config there (docs/setup.md section 7), or set
+          sealtap_broker_config to "".
+        quiet: true
+
+    # In check mode before the first install, there is no sealtap and no
+    # user sealtap yet to run the check.
+    - name: Check the config with sealtap broker check
+      ansible.builtin.command:
+        argv:
+          - runuser
+          - -u
+          - sealtap
+          - --
+          - /usr/local/bin/sealtap
+          - broker
+          - check
+          - --config
+          - "{{ sealtap_broker_config }}"
+      changed_when: false
+      check_mode: false
+      when: not (ansible_check_mode and (sealtap_action == 'install' or sealtap_user is changed))

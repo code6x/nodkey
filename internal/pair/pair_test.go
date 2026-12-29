@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 func newCode(t *testing.T) Code {

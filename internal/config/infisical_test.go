@@ -116,7 +116,7 @@ func TestLoadBrokerInfisicalErrors(t *testing.T) {
 			"[store.inf] server: must be an https URL"},
 		{"without client_id", infEdits(edit{"client_id = \"11111111-2222-3333-4444-555555555555\"\n", ""}),
 			`[store.inf] client_id: is missing; type = "infisical" needs it`},
-		{"client_id is not a UUID", infEdits(edit{`"11111111-2222-3333-4444-555555555555"`, `"nodkey"`}),
+		{"client_id is not a UUID", infEdits(edit{`"11111111-2222-3333-4444-555555555555"`, `"sealtap"`}),
 			"[store.inf] client_id: must be the client ID"},
 		{"server on bws", []edit{{`type = "bws"`, "type = \"bws\"\nserver = \"https://app.infisical.com\""}},
 			`[store.main] server: is not allowed with type = "bws"`},

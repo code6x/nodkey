@@ -21,7 +21,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/code6x/nodkey/internal/pause"
+	"sealtap.dev/sealtap/internal/pause"
 )
 
 // Limits of the [telegram] timeouts.
@@ -34,21 +34,21 @@ const (
 // MaxSSHTimeout is the longest timeout of an SSH request that the broker
 // config allows (ssh_timeout in [telegram]). sshd drops a login that does
 // not finish within LoginGraceTime, 120 seconds by default (DESIGN.md
-// section 6). nodkey ssh-agent does not know the broker's own setting, so
+// section 6). sealtap ssh-agent does not know the broker's own setting, so
 // it waits this long, and a short margin.
 const MaxSSHTimeout = 110 * time.Second
 
 // MaxTimeout is the longest timeout of a request for secrets that the
-// broker config allows (timeout in [telegram]). nodkey run does not know
+// broker config allows (timeout in [telegram]). sealtap run does not know
 // the broker's own setting, so it waits this long, and a margin.
 const MaxTimeout = 10 * time.Minute
 
-// Broker is the broker config, such as /etc/nodkey/broker.toml. All paths
+// Broker is the broker config, such as /etc/sealtap/broker.toml. All paths
 // in it are expanded with ExpandPath and absolute.
 type Broker struct {
 	Path string // the config file it was loaded from
 	// Sum is the SHA-256 of the bytes of the config file that were read,
-	// in hex. nodkey broker reload compares it (DESIGN.md section 14).
+	// in hex. sealtap broker reload compares it (DESIGN.md section 14).
 	Sum string
 	// Listen is the address to listen on: one IP address, never 0.0.0.0 or
 	// ::, never a multicast or broadcast address, never an IPv6 link-local
@@ -170,7 +170,7 @@ func (b *Broker) ApproverTokenFile() string {
 // Updates is the [updates] section. Without it, each key has its
 // default.
 type Updates struct {
-	// Check turns on the broker's check for a newer release of nodkey
+	// Check turns on the broker's check for a newer release of sealtap
 	// (DESIGN.md section 15). The default is true.
 	Check bool
 }
@@ -504,20 +504,63 @@ func LoadBroker(path string) (*Broker, error) {
 	return b, nil
 }
 
-// ReadBroker is LoadBroker without CheckFiles: nodkey doctor broker
+// ReadBroker is LoadBroker without CheckFiles: sealtap doctor broker
 // checks the files itself, with CheckFilesAs.
 func ReadBroker(path string) (*Broker, error) { return loadBroker(path, "") }
 
 // ReadBrokerFiles is ReadBroker, but it reads known_hosts from the
 // directory dir, by the base name of the known_hosts path in the config,
-// and not from that path (nodkey broker check --files). So a new config is
+// and not from that path (sealtap broker check --files). So a new config is
 // checked with its own new known_hosts. The config keeps the path that it
 // names in KnownHostsFile. An empty dir is ReadBroker.
 func ReadBrokerFiles(path, dir string) (*Broker, error) { return loadBroker(path, dir) }
 
+// brokerSections are the sections of the broker config with names below them.
+var brokerSections = []string{"client", "store", "secret", "key", "logins", "project", "access"}
+
+// PeekBroker returns two things from the text of a broker config, for sealtap
+// setup move (DESIGN.md section 15): the address to listen on, and the keys
+// with a path that begins with "~/". It works also when no file is there that
+// the config names. When the text is no broker config, it returns nothing:
+// ReadBroker says what is wrong.
+func PeekBroker(data []byte) (listen netip.AddrPort, home []string) {
+	var f brokerFile
+	if decode(data, &f, brokerSections...) != nil {
+		return netip.AddrPort{}, nil
+	}
+	look := func(key string, path *string) {
+		if path != nil && strings.HasPrefix(*path, "~/") {
+			home = append(home, key)
+		}
+	}
+	look("tls_key", &f.TLSKey)
+	look("audit_log", &f.AuditLog)
+	look("known_hosts", &f.KnownHosts)
+	if f.Telegram != nil {
+		look("token_file", &f.Telegram.TokenFile)
+	}
+	if f.Ntfy != nil {
+		look("token_file", &f.Ntfy.TokenFile)
+	}
+	for _, s := range f.Store {
+		look("program", &s.Program)
+		look("token_file", s.TokenFile)
+		look("password_file", s.PasswordFile)
+		look("client_secret_file", s.ClientSecret)
+		look("file", s.File)
+		look("age_key_file", s.AgeKeyFile)
+	}
+	for _, k := range f.Key {
+		look("file", &k.File)
+	}
+	slices.Sort(home)
+	listen, _ = parseListen(f.Listen)
+	return listen, slices.Compact(home)
+}
+
 // loadBroker is LoadBroker without CheckFiles. When filesDir is not
 // empty, known_hosts is read from it (see ReadBrokerFiles). The start,
-// a reload, nodkey doctor broker and nodkey broker check all parse the
+// a reload, sealtap doctor broker and sealtap broker check all parse the
 // config here, so they make the same checks.
 func loadBroker(path, filesDir string) (*Broker, error) {
 	data, err := ReadConfigFile(path)
@@ -526,7 +569,7 @@ func loadBroker(path, filesDir string) (*Broker, error) {
 		return nil, fmt.Errorf("config %s: %w", path, err)
 	}
 	var f brokerFile
-	if err := decode(data, &f, "client", "store", "secret", "key", "logins", "project", "access"); err != nil {
+	if err := decode(data, &f, brokerSections...); err != nil {
 		return nil, fmt.Errorf("config %s: %w", path, err)
 	}
 	b, err := newBroker(&f, filesDir)
@@ -640,7 +683,7 @@ var ipv4Broadcast = netip.AddrFrom4([4]byte{255, 255, 255, 255})
 // (link-local multicast too) and the IPv4 broadcast address: neither is an
 // address of one machine. It refuses an IPv6 zone, such as "%eth0", and an
 // IPv6 link-local address (fe80::/10), which works only with a zone: a zone
-// is the name of a network interface, and nodkey does not check those
+// is the name of a network interface, and sealtap does not check those
 // names. An IPv4 link-local address (169.254.0.0/16) is allowed. An IPv4
 // address written in IPv6 form, such as ::ffff:192.0.2.10, is taken as the
 // IPv4 address. Errors do not repeat the text.
@@ -1386,11 +1429,11 @@ func (b *Broker) addSecret(name, sec string, s secretSection, secret Secret, nev
 			}
 			if r.FromBlock() {
 				return fmt.Errorf(`%s: %s has %s; a secret with totp = true takes only blocks with ask = "always" `+
-					`and no standing grants; use "nodkey preapprove" for a batch (DESIGN.md section 5, "TOTP codes")`,
+					`and no standing grants; use "sealtap preapprove" for a batch (DESIGN.md section 5, "TOTP codes")`,
 					place(sec, "access"), sectionName("access", r.Access), has)
 			}
 			return fmt.Errorf(`%s: a secret with totp = true needs ask = "always" and no standing grants; `+
-				`use "nodkey preapprove" for a batch (DESIGN.md section 5, "TOTP codes")`, place(sec, key))
+				`use "sealtap preapprove" for a batch (DESIGN.md section 5, "TOTP codes")`, place(sec, key))
 		}
 	}
 	if rule.Ask == AskNever && len(clients) != 1 {
@@ -1590,12 +1633,12 @@ func checkList(section, key string, items []string, unknown string, known func(s
 //     file passes this check; the broker refuses two [key.*] sections with
 //     the same public key when it loads the keys.
 //   - Each store's program gets a token from the broker. It must be a
-//     regular file owned by root or by the user that runs nodkey, and group
+//     regular file owned by root or by the user that runs sealtap, and group
 //     and others must not be able to write to it. Every directory on the
 //     way to it must pass the checks of CheckPrivateFile.
 //   - The directories on the way to audit_log must pass CheckParentDirs.
 //     The audit log may be missing. If it is there, it must be a regular
-//     file, not a symbolic link, owned by the user that runs nodkey, and
+//     file, not a symbolic link, owned by the user that runs sealtap, and
 //     its mode may give only read and write to its owner, such as 0600. It
 //     must not be another file that the broker reads or runs: a file above
 //     that holds a key, a token or a password, a store's program, the
@@ -1659,7 +1702,7 @@ func (b *Broker) PrivateFiles() ([]PrivateFile, error) {
 }
 
 // CheckFilesAs is CheckFiles for the user ID self, the user that runs the
-// broker, such as when root runs nodkey doctor broker. It skips each file
+// broker, such as when root runs sealtap doctor broker. It skips each file
 // that holds a key, a token or a password, and the config file and
 // known_hosts, when skip reports true for its path: the credentials of
 // the unit are there only while the service runs.
@@ -1697,7 +1740,7 @@ func (b *Broker) CheckFilesAs(self uint32, skip func(path string) bool) error {
 	}
 	for _, name := range slices.Sorted(maps.Keys(b.Stores)) {
 		if t := b.Stores[name].Type; t == StoreOnePassword || t == StoreInfisical {
-			continue // no program: the SDK is part of nodkey
+			continue // no program: the SDK is part of sealtap
 		}
 		where := place(sectionName("store", name), "program")
 		fi, err := checkProgramAs(b.Stores[name].Program, self)

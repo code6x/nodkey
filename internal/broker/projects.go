@@ -7,10 +7,10 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/code6x/nodkey/internal/approval"
-	"github.com/code6x/nodkey/internal/audit"
-	"github.com/code6x/nodkey/internal/config"
-	"github.com/code6x/nodkey/internal/store"
+	"sealtap.dev/sealtap/internal/approval"
+	"sealtap.dev/sealtap/internal/audit"
+	"sealtap.dev/sealtap/internal/config"
+	"sealtap.dev/sealtap/internal/store"
 )
 
 // secretAllowed is the broker's first check of a secret name that client
@@ -92,7 +92,7 @@ func (rq *request) resolveProjects(ctx context.Context, names []string) bool {
 			rq.pre.Secrets = append(rq.pre.Secrets, name)
 			if config.IsUUID(pn.Key) {
 				// IDs are unique in Bitwarden: the list of the store is wrong.
-				rq.refuseProject("the store listed two or more secrets with this ID; check the store with \"nodkey doctor broker\"", name)
+				rq.refuseProject("the store listed two or more secrets with this ID; check the store with \"sealtap doctor broker\"", name)
 				return false
 			}
 			// Bitwarden does not keep keys unique in a project. The broker

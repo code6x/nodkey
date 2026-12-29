@@ -1,4 +1,4 @@
-// Package setup is nodkey setup broker: the guided setup of the broker
+// Package setup is sealtap setup broker: the guided setup of the broker
 // host (DESIGN.md section 15). Each step says whether it is done, missing
 // or different. The package prints nothing, and no text that it returns
 // holds a secret value.
@@ -7,12 +7,13 @@ package setup
 import (
 	"fmt"
 	"io"
+	"io/fs"
 	"net/netip"
 	"strings"
 
-	"github.com/code6x/nodkey/internal/claim"
-	"github.com/code6x/nodkey/internal/config"
-	"github.com/code6x/nodkey/internal/doctor"
+	"sealtap.dev/sealtap/internal/claim"
+	"sealtap.dev/sealtap/internal/config"
+	"sealtap.dev/sealtap/internal/doctor"
 )
 
 // State is the state of one step.
@@ -42,14 +43,14 @@ type Step struct {
 // The paths of the broker host, as docs/setup.md and the example unit
 // have them.
 const (
-	binaryPath = "/usr/local/bin/nodkey"
+	binaryPath = "/usr/local/bin/sealtap"
 	bwsPath    = "/usr/local/bin/bws"
-	etcDir     = "/etc/nodkey"
+	etcDir     = "/etc/sealtap"
 	credDir    = etcDir + "/credentials"
 	unitPath   = "/etc/systemd/system/" + doctor.Unit
-	stateDir   = "/var/lib/nodkey"
+	stateDir   = "/var/lib/sealtap"
 	journalDir = "/var/log/journal"
-	userName   = "nodkey"
+	userName   = "sealtap"
 )
 
 // The names of the credentials that every setup has.
@@ -79,7 +80,7 @@ type Host struct {
 	Root string
 	// RootUID is the owner that the files must have: 0 on a real host.
 	RootUID uint32
-	// Version is the version of the running nodkey.
+	// Version is the version of the running sealtap.
 	Version string
 	// Unit is the example unit of this version.
 	Unit string
@@ -118,8 +119,18 @@ type Host struct {
 	// cfg uses, in hex. runs is false when it finds none that runs. Its error
 	// names the file that it cannot read, and holds nothing of it.
 	RunningSum func(cfg *config.Broker) (sum string, runs bool, err error)
-	// Doctor makes the checks of nodkey doctor broker.
+	// Doctor makes the checks of sealtap doctor broker.
 	Doctor doctor.BrokerEnv
+	// MoveEnv is what sealtap setup move needs more.
+	MoveEnv MoveEnv
+
+	changed func(what string) // a test stops the move here, after each change
+	// synced is called after the sync of the disk of a folder, so that a test
+	// can look at it, or let it fail.
+	synced func(dir string) error
+	// device returns the file system of a file, in place of fileDevice in a
+	// test.
+	device func(path string, fi fs.FileInfo) uint64
 }
 
 // Complete reports whether every step that is not optional is done.

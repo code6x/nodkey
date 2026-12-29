@@ -52,7 +52,7 @@ func ReadForRestore(path string, wall time.Time) (RestoreLog, ResetCause, error)
 
 // restoreFix ends each error of ReadForRestore.
 const restoreFix = "; no grant from before this start is open again, and each must be approved again. " +
-	"Check the log with \"nodkey audit verify --anchors\" (DESIGN.md section 15)"
+	"Check the log with \"sealtap audit verify --anchors\" (DESIGN.md section 15)"
 
 func readForRestore(path string, wall time.Time) (RestoreLog, ResetCause, error) {
 	if isBroken(path) {

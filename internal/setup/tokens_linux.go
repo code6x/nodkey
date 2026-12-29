@@ -17,9 +17,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/code6x/nodkey/internal/claim"
-	"github.com/code6x/nodkey/internal/config"
-	"github.com/code6x/nodkey/internal/doctor"
+	"sealtap.dev/sealtap/internal/claim"
+	"sealtap.dev/sealtap/internal/config"
+	"sealtap.dev/sealtap/internal/doctor"
 )
 
 // maxTries is how often the setup asks for one token.
@@ -110,7 +110,7 @@ func (h *Host) missingBWS() ([]bwsStore, error) {
 		if step.State != Missing || !missing(bwsTokenName) {
 			return nil, nil
 		}
-		use, err := h.yes("Will nodkey hand out secrets from Bitwarden Secrets Manager (bws)?")
+		use, err := h.yes("Will sealtap hand out secrets from Bitwarden Secrets Manager (bws)?")
 		if err != nil || !use {
 			return nil, err
 		}
@@ -217,7 +217,7 @@ func (h *Host) installBWS(path string, say func(string)) (done bool, err error) 
 		return false, errors.New("cannot download " + from + "; check the network of this machine, or install bws by hand (docs/setup.md section 5)")
 	}
 	if sum := sha256.Sum256(data); hex.EncodeToString(sum[:]) != pin.sha256 {
-		return false, errors.New("the download of bws has another SHA-256 than the one in nodkey, so it was not installed; do not use this file, and try again later")
+		return false, errors.New("the download of bws has another SHA-256 than the one in sealtap, so it was not installed; do not use this file, and try again later")
 	}
 	program, err := unzipBWS(data)
 	if err != nil {
@@ -226,7 +226,7 @@ func (h *Host) installBWS(path string, say func(string)) (done bool, err error) 
 	if err := h.writeFile(bwsPath, program, 0o755, false); err != nil {
 		return false, err
 	}
-	say("installed bws " + bwsVersion + " in " + bwsPath + "; its SHA-256 is the one in nodkey")
+	say("installed bws " + bwsVersion + " in " + bwsPath + "; its SHA-256 is the one in sealtap")
 	if s.State, s.Detail = h.checkBWSProgram(path); s.State != Done {
 		return false, stepError(s)
 	}
@@ -291,7 +291,7 @@ func (h *Host) makeStoreHome(store string) (User, string, error) {
 func (h *Host) makeState() (User, error) {
 	u, found, err := h.LookupUser(userName)
 	if err != nil || !found || u.UID == 0 {
-		return User{}, errors.New("cannot look up the user " + userName + "; run nodkey setup broker --check")
+		return User{}, errors.New("cannot look up the user " + userName + "; run sealtap setup broker --check")
 	}
 	if _, err := os.Lstat(h.Root + stateDir); errors.Is(err, fs.ErrNotExist) {
 		if err := h.makeStateDir(u); err != nil {
@@ -379,7 +379,7 @@ func (h *Host) listBWS(st bwsStore, u User, home string, token []byte) ([]string
 		Key string `json:"key"`
 	}
 	if err := json.Unmarshal(out, &secrets); err != nil {
-		return nil, errors.New("the answer of bws has another form than nodkey knows") // never the error: it can hold a part of the answer
+		return nil, errors.New("the answer of bws has another form than sealtap knows") // never the error: it can hold a part of the answer
 	}
 	list := make([]string, len(secrets))
 	for i, s := range secrets {

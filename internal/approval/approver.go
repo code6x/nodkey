@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/code6x/nodkey/internal/audit"
+	"sealtap.dev/sealtap/internal/audit"
 )
 
 // Approver shows requests to the person and gets the person's answers.
@@ -118,7 +118,7 @@ type Claim struct {
 	// Vars are the names of the environment variables of a secrets
 	// request, such as "GH_TOKEN".
 	Vars string
-	// Command is the command line: the command of nodkey run, or the
+	// Command is the command line: the command of sealtap run, or the
 	// ssh command and its parents for an SSH login.
 	Command string
 	// SSH is, for an SSH login with command lines of parents, the command

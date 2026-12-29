@@ -1,4 +1,4 @@
-package nodkey
+package sealtap
 
 import (
 	"context"
@@ -13,15 +13,15 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // The tests of the pullgate recipe in contrib/pullgate run the four
 // scripts with /bin/sh, as pullgate runs them, against a fake broker:
 //
-//   - the real nodkey, built from this module, for nodkey broker check and
-//     nodkey broker config-diff;
-//   - a fake nodkey broker reload, which takes the config or refuses it,
+//   - the real sealtap, built from this module, for sealtap broker check and
+//     sealtap broker config-diff;
+//   - a fake sealtap broker reload, which takes the config or refuses it,
 //     and writes the broker's status file, reload-status.json;
 //   - a fake systemctl, whose restart starts a new "process" (a new PID in
 //     the status file) or fails.
@@ -35,7 +35,7 @@ var (
 	pgBuildErr error
 )
 
-// TestMain removes the folder of the build of pgNodkey. All the tests
+// TestMain removes the folder of the build of pgSealtap. All the tests
 // share it, so no t.Cleanup can remove it. A test binary that panics or
 // times out ends before this.
 func TestMain(m *testing.M) {
@@ -43,30 +43,30 @@ func TestMain(m *testing.M) {
 	if pgBinary != "" {
 		if err := os.RemoveAll(filepath.Dir(pgBinary)); err != nil {
 			stderr := os.Stderr //nolint:forbidigo // TestMain reports on stderr, as the testing package does.
-			_, _ = fmt.Fprintln(stderr, "cannot remove the folder of the build of nodkey:", err)
+			_, _ = fmt.Fprintln(stderr, "cannot remove the folder of the build of sealtap:", err)
 			code = 1
 		}
 	}
 	os.Exit(code)
 }
 
-// pgNodkey builds nodkey once for all the tests.
-func pgNodkey(t *testing.T) string {
+// pgSealtap builds sealtap once for all the tests.
+func pgSealtap(t *testing.T) string {
 	t.Helper()
 	pgBuild.Do(func() {
-		dir, err := os.MkdirTemp("", "nodkey-pullgate-test-")
+		dir, err := os.MkdirTemp("", "sealtap-pullgate-test-")
 		if err != nil {
 			pgBuildErr = err
 			return
 		}
-		pgBinary = filepath.Join(dir, "nodkey")
-		out, err := exec.CommandContext(context.Background(), "go", "build", "-o", pgBinary, "./cmd/nodkey").CombinedOutput() //nolint:gosec // G204: the test's own build.
+		pgBinary = filepath.Join(dir, "sealtap")
+		out, err := exec.CommandContext(context.Background(), "go", "build", "-o", pgBinary, "./cmd/sealtap").CombinedOutput() //nolint:gosec // G204: the test's own build.
 		if err != nil {
 			pgBuildErr = &buildError{out: string(out), err: err}
 		}
 	})
 	if pgBuildErr != nil {
-		t.Fatalf("build nodkey: %v", pgBuildErr)
+		t.Fatalf("build sealtap: %v", pgBuildErr)
 	}
 	return pgBinary
 }
@@ -158,7 +158,7 @@ func pgWrite(t *testing.T, path, data string) {
 
 // pgFakeStatus is a shell function that writes the status file as the
 // broker does: one line of JSON, in the order of the fields of
-// reloadStatus in cmd/nodkey/brokerreload.go.
+// reloadStatus in cmd/sealtap/brokerreload.go.
 const pgFakeStatus = `status() {
 	sha=$(sha256sum < "$NKP_ETC/broker.toml"); sha=${sha%% *}
 	printf '{"pid":%s,"start":7,"reloads":1,"result":"%s","config_sha256":"%s","grants_ended":0,"at":"2026-11-17T00:00:00Z"}\n' \
@@ -177,22 +177,22 @@ func newPGEnv(t *testing.T) *pgEnv {
 	if os.Getuid() == 0 {
 		t.Skip("runs as root; the fakes in PATH are for a user that is not root")
 	}
-	real := pgNodkey(t)
+	real := pgSealtap(t)
 	dir := pgTestDir(t)
 	e := &pgEnv{dir: dir, etc: filepath.Join(dir, "etc"), audit: filepath.Join(dir, "var"),
 		fake: filepath.Join(dir, "fake"), bin: filepath.Join(dir, "bin"), creds: filepath.Join(dir, "credentials"),
-		settings: filepath.Join(dir, "pullgate-recipes", "nodkey-broker", "settings.toml")}
+		settings: filepath.Join(dir, "pullgate-recipes", "sealtap-broker", "settings.toml")}
 	for _, d := range []string{e.etc, e.audit, e.fake, e.bin} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
 	vars := "FAKE='" + e.fake + "'\nAUDIT='" + e.audit + "'\n"
-	pgScript(t, filepath.Join(e.bin, "nodkey"), vars+pgFakeStatus+`if [ "$1 $2" = "broker reload" ]; then
+	pgScript(t, filepath.Join(e.bin, "sealtap"), vars+pgFakeStatus+`if [ "$1 $2" = "broker reload" ]; then
 	echo reload >> "$FAKE/calls"
-	[ -f "$FAKE/active" ] || { echo "nodkey broker reload: no broker runs" >&2; exit 1; }
+	[ -f "$FAKE/active" ] || { echo "sealtap broker reload: no broker runs" >&2; exit 1; }
 	if fails reload-fails; then
-		echo "nodkey broker reload: the broker refused the new config" >&2
+		echo "sealtap broker reload: the broker refused the new config" >&2
 		exit 1
 	fi
 	status loaded
@@ -231,8 +231,8 @@ esac
 }
 
 // pgTestDir returns a new directory for one test, on a path that passes
-// the file checks of nodkey: the system temporary directory fails them
-// (see privateTestDir in cmd/nodkey). It is made in $XDG_RUNTIME_DIR or
+// the file checks of sealtap: the system temporary directory fails them
+// (see privateTestDir in cmd/sealtap). It is made in $XDG_RUNTIME_DIR or
 // in the user's cache directory. The test is skipped if there is no such
 // place, or fails when CI is set.
 func pgTestDir(t *testing.T) string {
@@ -245,7 +245,7 @@ func pgTestDir(t *testing.T) string {
 		bases = append(bases, d)
 	}
 	for _, base := range bases {
-		dir, err := os.MkdirTemp(base, "nodkey-pullgate-test-")
+		dir, err := os.MkdirTemp(base, "sealtap-pullgate-test-")
 		if err != nil {
 			continue
 		}
@@ -257,9 +257,9 @@ func pgTestDir(t *testing.T) string {
 		}
 	}
 	if os.Getenv("CI") != "" {
-		t.Fatalf("no directory passes the file checks of nodkey: tried %q", bases)
+		t.Fatalf("no directory passes the file checks of sealtap: tried %q", bases)
 	}
-	t.Skipf("no directory passes the file checks of nodkey: tried %q", bases)
+	t.Skipf("no directory passes the file checks of sealtap: tried %q", bases)
 	return ""
 }
 
@@ -299,12 +299,16 @@ func (e *pgEnv) run(t *testing.T, script, tree, oldTree string) (int, string) {
 	cmd.Dir = tree
 	cmd.Env = []string{
 		"PATH=" + e.bin + ":/usr/local/bin:/usr/bin:/bin",
-		"PULLGATE_INSTANCE=nodkey-broker",
+		"PULLGATE_INSTANCE=sealtap-broker",
 		"PULLGATE_SHA=" + pgCommit,
 		"PULLGATE_TREE=" + tree,
 		"PULLGATE_OLD_TREE=" + oldTree,
 		"NKP_ETC=" + e.etc,
-		"NKP_UNIT=nodkey.service",
+		// The scripts look for nodkey, the old name, there, and not on this
+		// machine.
+		"NKP_OLD_ETC=" + filepath.Join(e.dir, "etc-nodkey"),
+		"NKM_ROOT=" + filepath.Join(e.dir, "root"),
+		"NKP_UNIT=sealtap.service",
 		"NKP_CREDENTIALS=" + filepath.Join(e.dir, "no-credentials"),
 		"NKP_HEALTH_TIMEOUT=2",
 	}
@@ -563,13 +567,13 @@ var (
 // restarts exactly when the broker refuses a reload, also for a new order
 // of a list there, which config-diff does not list (issue #297). The
 // summary says it in the same cases. When the answer cannot be had, such
-// as from an older nodkey, both say restart.
+// as from an older sealtap, both say restart.
 func TestPullgateLoginsAction(t *testing.T) {
 	const restart = "⚠ needs a broker restart: short grants end\n"
 	for _, c := range []struct {
 		name  string
 		edits [][2]string
-		noAsk bool // nodkey does not know config-diff --reload
+		noAsk bool // sealtap does not know config-diff --reload
 		// rollback sets PULLGATE_ROLLBACK=1.
 		rollback bool
 		want     string
@@ -579,7 +583,7 @@ func TestPullgateLoginsAction(t *testing.T) {
 		{name: "a new order", edits: [][2]string{pgLoginsOrder}, want: "restart"},
 		{name: "a secret and a new order", edits: [][2]string{pgReloadSafe, pgLoginsOrder}, want: "restart"},
 		{name: "a rollback of a secret and a new order", edits: [][2]string{pgReloadSafe, pgLoginsOrder}, rollback: true, want: "restart"},
-		{name: "a secret, an older nodkey", edits: [][2]string{pgReloadSafe}, noAsk: true, want: "restart"},
+		{name: "a secret, an older sealtap", edits: [][2]string{pgReloadSafe}, noAsk: true, want: "restart"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e := newPGEnv(t)
@@ -587,7 +591,7 @@ func TestPullgateLoginsAction(t *testing.T) {
 			pgWrite(t, filepath.Join(e.etc, "broker.toml"), live)
 			e.runFake(t, "status", "started")
 			if c.noAsk {
-				fake := filepath.Join(e.bin, "nodkey")
+				fake := filepath.Join(e.bin, "sealtap")
 				if err := os.Rename(fake, fake+"-new"); err != nil {
 					t.Fatal(err)
 				}
@@ -599,7 +603,7 @@ exec '`+fake+`-new' "$@"
 			tree, old := e.pgTree(t, "new", cfg), e.pgTree(t, "old", live)
 			if c.name == "a secret and a new order" {
 				// The reason is the order, not an error of the compare.
-				out, err := exec.CommandContext(t.Context(), pgNodkey(t), "broker", "config-diff", "--reload", old, tree).CombinedOutput() //nolint:gosec // G204: the test's own build.
+				out, err := exec.CommandContext(t.Context(), pgSealtap(t), "broker", "config-diff", "--reload", old, tree).CombinedOutput() //nolint:gosec // G204: the test's own build.
 				if err == nil || !strings.HasPrefix(string(out), "[logins.*]: is changed") {
 					t.Errorf("config-diff --reload: %v: %s", err, out)
 				}
@@ -639,7 +643,7 @@ func TestPullgateActionUnclear(t *testing.T) {
 	} {
 		// The fake says yes to --reload, and gives the line as the list.
 		script := `. "$1"; ` + "\n" + c.grep + `
-nodkey() { [ "$3" = --reload ] && return 0; printf '%s\n' "$LINE"; return 1; }
+sealtap() { [ "$3" = --reload ] && return 0; printf '%s\n' "$LINE"; return 1; }
 nkp_action old new`
 		cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", script, "sh", lib) //nolint:gosec // G204: the test's own script.
 		cmd.Env = []string{"PATH=/usr/bin:/bin", "LINE=" + c.line}
@@ -650,7 +654,7 @@ nkp_action old new`
 }
 
 // TestPullgateApplyRefusesBadFiles: apply.sh installs nothing when a file
-// of the commit is a symlink, or nodkey broker check refuses the config.
+// of the commit is a symlink, or sealtap broker check refuses the config.
 func TestPullgateApplyRefusesBadFiles(t *testing.T) {
 	e := newPGEnv(t)
 	before := e.liveSum(t)
@@ -699,14 +703,14 @@ func TestPullgateHealth(t *testing.T) {
 		setup func(e *pgEnv)
 		want  string
 	}{
-		{"another process", func(e *pgEnv) { pgWrite(t, filepath.Join(e.fake, "pid"), "101\n") }, "but nodkey.service runs process 101"},
+		{"another process", func(e *pgEnv) { pgWrite(t, filepath.Join(e.fake, "pid"), "101\n") }, "but sealtap.service runs process 101"},
 		{"another config", func(e *pgEnv) { pgWrite(t, filepath.Join(e.etc, "broker.toml"), e.pgConfig(t, pgReloadSafe)) },
 			"the broker runs another config"},
 		{"not running", func(e *pgEnv) {
 			if err := os.Remove(filepath.Join(e.fake, "active")); err != nil {
 				t.Fatal(err)
 			}
-		}, "nodkey.service does not run"},
+		}, "sealtap.service does not run"},
 		{"a refused reload", func(e *pgEnv) { e.runFake(t, "status", "refused") }, "says no good start or reload"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -732,7 +736,7 @@ func TestPullgateFirstStartFails(t *testing.T) {
 		t.Fatalf("first apply: %d %s", code, out)
 	}
 	if code, out := e.run(t, "apply.sh", e.dir, ""); code != 1 || !strings.Contains(out, "compare it") ||
-		!strings.Contains(out, "pullgate status nodkey-broker --resume --ask-again") {
+		!strings.Contains(out, "pullgate status sealtap-broker --resume --ask-again") {
 		t.Fatalf("retry: %d %s", code, out)
 	}
 	e.runFake(t, "status", "refused")

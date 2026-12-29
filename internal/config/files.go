@@ -71,14 +71,14 @@ func ExpandPath(p string) (string, error) {
 }
 
 // ReadPrivateFile reads a file that holds a key, a token or a password.
-// nodkey reads such files only through it (DESIGN.md sections 11 and 14).
+// sealtap reads such files only through it (DESIGN.md sections 11 and 14).
 //
 // It opens the file once, checks the open file, and reads from that same
 // open file, so the file cannot be swapped between the check and the read.
 // The checks:
 //
 //   - Every directory on the way to the file must be owned by root or by
-//     the user that runs nodkey, and group and others must not be able to
+//     the user that runs sealtap, and group and others must not be able to
 //     write to it. Otherwise someone else could swap the file. This holds
 //     for the directories that hold a symbolic link on the way, too (see
 //     walkPath). The credentials directory of a systemd service passes:
@@ -86,16 +86,16 @@ func ExpandPath(p string) (string, error) {
 //   - The file must not be a symbolic link, even one that points to a
 //     private file. It is opened with O_NOFOLLOW.
 //   - It must be a regular file, owned by root or by the user that runs
-//     nodkey, and group and others must have no access: no read, write or
+//     sealtap, and group and others must have no access: no read, write or
 //     execute bit.
 //   - POSIX ACLs: systemd gives a service its credentials as files owned
 //     by root, mode 0400, with an ACL entry that lets the service's user
 //     read them. The group bits of the mode then show the ACL mask, as in
 //     0440. So when the group bits are set, the ACL of the open file is
 //     read, and the file passes only if no entry gives access to anyone but
-//     the owner and the user that runs nodkey. If the ACL cannot be read,
+//     the owner and the user that runs sealtap. If the ACL cannot be read,
 //     the file does not pass.
-//   - It must be on a local file system that nodkey knows: ext2, ext3,
+//   - It must be on a local file system that sealtap knows: ext2, ext3,
 //     ext4, xfs, btrfs, zfs, tmpfs, ramfs, f2fs, bcachefs, overlayfs or
 //     ecryptfs. Any other file system is refused, such as NFS, SMB/CIFS,
 //     9p, Ceph or FUSE. There the mode bits may not show who can read the
@@ -219,7 +219,7 @@ func checkPrivatePerm(perm fs.FileMode, readACL func() ([]byte, error), self uin
 // ReadConfigFile reads a file that decides what the broker allows: the
 // config file or known_hosts. It follows symbolic links. Every directory on
 // the way must pass the checks of ReadPrivateFile. The file must be a
-// regular file owned by root or by the user that runs nodkey, and group and
+// regular file owned by root or by the user that runs sealtap, and group and
 // others must not be able to write to it; anyone may read it. It must not
 // be larger than 1 MiB. Like ReadPrivateFile, it opens the file once,
 // checks the open file, and reads from that same open file.
@@ -293,7 +293,7 @@ func checkOpenConfigFile(f *os.File, self uint32) error {
 }
 
 // CheckOpenAccess checks what the owner and the mode of the open file f do
-// not show. It is for a file that nodkey makes or reads without
+// not show. It is for a file that sealtap makes or reads without
 // ReadPrivateFile, such as the token file of a standing grant: call it
 // before a secret goes into the file. On macOS it refuses an ACL that gives
 // someone access, also one that a new file got from its directory, and a
@@ -321,7 +321,7 @@ func CheckWayAccess(path string) error { return checkWayAccess(path) }
 
 // CheckParentDirs checks the directories on the way to path, with the same
 // walk as ReadPrivateFile: each directory must be owned by root or by the
-// user that runs nodkey, and group and others must not be able to write to
+// user that runs sealtap, and group and others must not be able to write to
 // it. Otherwise someone else could swap the file at path, or a symbolic
 // link on the way. Symbolic links in the directories are followed, and the
 // directory that holds each link is checked too.
@@ -331,7 +331,7 @@ func CheckWayAccess(path string) error { return checkWayAccess(path) }
 // It does not look at the last part of path: that part may be missing, a
 // symbolic link, or a file that anyone can read or write.
 //
-// So CheckParentDirs is only the first step before nodkey makes or opens a
+// So CheckParentDirs is only the first step before sealtap makes or opens a
 // file that is not read with ReadPrivateFile or ReadConfigFile:
 //
 //   - The audit log: open it with O_NOFOLLOW, and check the open file.
@@ -392,7 +392,7 @@ func checkAuditLogFile(fi fs.FileInfo, self uint32) error {
 		return errors.New("cannot check the owner on this system")
 	}
 	if owner != self {
-		return fmt.Errorf("is owned by user ID %d; it must be owned by the user that runs nodkey (ID %d)", owner, self)
+		return fmt.Errorf("is owned by user ID %d; it must be owned by the user that runs sealtap (ID %d)", owner, self)
 	}
 	// Only read and write for the owner: 0600 and less. A bit for group or
 	// others, or an execute bit, points to a file that is not an audit log.
@@ -410,7 +410,7 @@ func checkAuditLogFile(fi fs.FileInfo, self uint32) error {
 // the program at path. It follows symbolic links. Every directory on the
 // way, also each one that holds a link, must pass the checks of
 // ReadPrivateFile. The program must be a regular file owned by root or by
-// the user that runs nodkey, and group and others must not be able to
+// the user that runs sealtap, and group and others must not be able to
 // write to it. The store package checks with it the other programs that
 // get a secret, such as the node that a bw script starts.
 func CheckProgram(path string) error {
@@ -437,7 +437,7 @@ func CheckRootProgram(path string) (string, error) {
 // checkProgram checks a program that the broker runs and gives a token to.
 // It follows symbolic links. Every directory on the way must pass the
 // checks of ReadPrivateFile. The program must be a regular file owned by
-// root or by the user that runs nodkey, and group and others must not be
+// root or by the user that runs sealtap, and group and others must not be
 // able to write to it. It returns the Lstat information of the program,
 // after the links.
 func checkProgram(path string) (fs.FileInfo, error) {
@@ -629,7 +629,7 @@ func readAndClose(f io.ReadCloser, path string) ([]byte, error) {
 	return data, nil
 }
 
-// currentUser returns the user ID that runs nodkey.
+// currentUser returns the user ID that runs sealtap.
 func currentUser() (uint32, error) {
 	euid := os.Geteuid()
 	if euid < 0 || uint64(euid) > math.MaxUint32 {
@@ -654,7 +654,7 @@ func checkFileOwner(fi fs.FileInfo, self uint32) error {
 // user self: root or self must own it. Another owner can change it.
 func checkOwner(owner, self uint32) error {
 	if owner != 0 && owner != self {
-		return fmt.Errorf("is owned by user ID %d; it must be owned by the user that runs nodkey (ID %d) or by root",
+		return fmt.Errorf("is owned by user ID %d; it must be owned by the user that runs sealtap (ID %d) or by root",
 			owner, self)
 	}
 	return nil
@@ -682,7 +682,7 @@ const (
 func checkACL(acl []byte, self uint32) error {
 	if len(acl) < aclHeader || (len(acl)-aclHeader)%aclEntrySize != 0 ||
 		binary.LittleEndian.Uint32(acl) != aclVersion {
-		return errors.New("has an access control list (ACL) in a form nodkey does not know")
+		return errors.New("has an access control list (ACL) in a form sealtap does not know")
 	}
 	entries := acl[aclHeader:]
 	mask := uint16(0o7)
@@ -711,7 +711,7 @@ func checkACL(acl []byte, self uint32) error {
 				return errors.New("its access control list (ACL) gives others access")
 			}
 		default:
-			return errors.New("has an access control list (ACL) entry nodkey does not know")
+			return errors.New("has an access control list (ACL) entry sealtap does not know")
 		}
 	}
 	return nil

@@ -77,19 +77,19 @@ func (k *Key) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// SecretsRequest asks for secrets for one command: nodkey run (DESIGN.md
+// SecretsRequest asks for secrets for one command: sealtap run (DESIGN.md
 // section 5).
 type SecretsRequest struct {
 	// Secrets are the variables to set, each with the name of a secret,
 	// in the order of --secret. One secret may be there for more than one
 	// variable. The broker needs 1 to MaxSecrets of them.
 	Secrets []SecretRef `json:"secrets"`
-	// Command is the command line that nodkey run starts: the program and
+	// Command is the command line that sealtap run starts: the program and
 	// its arguments, at most MaxArgs. It is claimed.
 	Command []string `json:"command"`
 	// Dir is the working directory. It is claimed.
 	Dir string `json:"dir"`
-	// Reason is the reason from --reason or NODKEY_REASON, or "". It is
+	// Reason is the reason from --reason or SEALTAP_REASON, or "". It is
 	// claimed.
 	Reason string `json:"reason"`
 }
@@ -380,7 +380,7 @@ func (s SecretValue) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, s.St
 // LogValue returns a text without the value, so slog never logs it.
 func (s SecretValue) LogValue() slog.Value { return slog.StringValue(s.String()) }
 
-// SignRequest asks for the signature of one SSH login: nodkey ssh-agent
+// SignRequest asks for the signature of one SSH login: sealtap ssh-agent
 // (DESIGN.md section 6). The broker checks it with package sshauth.
 type SignRequest struct {
 	// PublicKey is the key that ssh asked to sign with, in SSH wire form.
@@ -396,7 +396,7 @@ type SignRequest struct {
 	// Commands are the command lines of ssh and of at most 3 of its parent
 	// processes, ssh first. They are claimed.
 	Commands [][]string `json:"commands"`
-	// Reason is NODKEY_REASON from the environment of ssh, or "". It is
+	// Reason is SEALTAP_REASON from the environment of ssh, or "". It is
 	// claimed.
 	Reason string `json:"reason"`
 }
@@ -529,7 +529,7 @@ func (a *SignAnswer) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// GrantRequest asks for SSH grants: nodkey ssh-grant (DESIGN.md section
+// GrantRequest asks for SSH grants: sealtap ssh-grant (DESIGN.md section
 // 13).
 type GrantRequest struct {
 	// Key is the name of a [key.*] section.
@@ -606,9 +606,9 @@ func (a *GrantAnswer) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// PreapproveRequest asks for a scheduled grant: nodkey preapprove
+// PreapproveRequest asks for a scheduled grant: sealtap preapprove
 // (DESIGN.md section 8). It names secrets, or a key with a remote user and
-// hosts, as nodkey ssh-grant does.
+// hosts, as sealtap ssh-grant does.
 type PreapproveRequest struct {
 	// Secrets are secret names: at most MaxSecrets. Empty for a key.
 	Secrets []string `json:"secrets"`

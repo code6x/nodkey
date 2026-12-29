@@ -12,7 +12,7 @@ import (
 // peerCredentials returns the user ID and the process ID of the process
 // that connected to c, as the kernel recorded them at connect(2)
 // (SO_PEERCRED). The process cannot change them. The process ID is 0 when
-// the process is in a PID namespace that nodkey cannot see. On Linux 6.5
+// the process is in a PID namespace that sealtap cannot see. On Linux 6.5
 // and newer it also returns a pidfd of the process; the caller closes it
 // (peer.close).
 func peerCredentials(c *net.UnixConn) (peer, error) {
@@ -131,7 +131,7 @@ func waitHangUp(c *net.UnixConn) bool {
 }
 
 // Linux numbers that the syscall package of Go does not have. They are the
-// same on amd64 and arm64, the systems that nodkey is released for.
+// same on amd64 and arm64, the systems that sealtap is released for.
 const (
 	soPeerPidfd        = 77  // SO_PEERPIDFD, Linux 6.5
 	sysPidfdSendSignal = 424 // pidfd_send_signal(2), Linux 5.1

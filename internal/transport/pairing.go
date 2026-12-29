@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/code6x/nodkey/internal/config"
-	"github.com/code6x/nodkey/internal/pair"
+	"sealtap.dev/sealtap/internal/config"
+	"sealtap.dev/sealtap/internal/pair"
 )
 
 // Pairing (DESIGN.md section 10, "Pairing a new client"): while a window is
@@ -34,7 +34,7 @@ const (
 // Errors of OpenPairing.
 var (
 	ErrPairingOpen = errors.New("another pairing is open; wait for its end (at most 5 minutes), or stop it with Ctrl-C")
-	errPairKey     = errors.New("nodkey: the peer sent the broker's own key")
+	errPairKey     = errors.New("sealtap: the peer sent the broker's own key")
 )
 
 // PairPeer is the peer of one pairing request.
@@ -273,7 +273,7 @@ func SendPair(ctx context.Context, addr string, key tls.Certificate, proof func(
 	if err != nil {
 		return config.Pin{}, nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://nodkey"+pair.Path, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://sealtap"+pair.Path, bytes.NewReader(body))
 	if err != nil {
 		return config.Pin{}, nil, err
 	}

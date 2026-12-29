@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/code6x/nodkey/internal/api"
-	"github.com/code6x/nodkey/internal/version"
+	"sealtap.dev/sealtap/internal/api"
+	"sealtap.dev/sealtap/internal/version"
 )
 
 // waitSecurityTry waits until no try of the notice about a security
@@ -41,27 +41,27 @@ func securityOf(res answer) []string { return res.header.Values(api.SecurityUpda
 // gets no header, and neither does any client when the check found no
 // security release.
 func TestSecurityHeader(t *testing.T) {
-	e := newEnv(t, envOptions{version: "0.3.0"})
+	e := newEnv(t, envOptions{version: "0.18.0"})
 	laptop := e.httpClient("laptop")
-	if got := securityOf(e.claim(laptop, api.PathKeys, api.KeysRequest{}, "0.2.0")); got != nil {
+	if got := securityOf(e.claim(laptop, api.PathKeys, api.KeysRequest{}, "0.17.0")); got != nil {
 		t.Errorf("no security release known: header %q, want none", got)
 	}
-	e.svc.SetSecurity(version.Release{Major: 0, Minor: 3, Patch: 1}, true)
+	e.svc.SetSecurity(version.Release{Major: 0, Minor: 18, Patch: 1}, true)
 	for _, path := range []string{api.PathKeys, "/v1/nope"} {
-		for _, c := range []string{"0.3.0", "0.2.0", "0.1.0"} {
-			if got := securityOf(e.claim(laptop, path, api.KeysRequest{}, c)); !slices.Equal(got, []string{"0.3.1"}) {
-				t.Errorf("%s, client %s: header %q, want 0.3.1", path, c, got)
+		for _, c := range []string{"0.18.0", "0.17.0", "0.16.0"} {
+			if got := securityOf(e.claim(laptop, path, api.KeysRequest{}, c)); !slices.Equal(got, []string{"0.18.1"}) {
+				t.Errorf("%s, client %s: header %q, want 0.18.1", path, c, got)
 			}
 		}
 	}
-	for _, c := range [][]string{{"0.3.1"}, {"0.4.0"}, {"0.10.0"}, nil, {"dev"}, {"1a2b3c4"}, {"v0.3.0"},
-		{"0.3.0-rc.1"}, {"0.3"}, {"0.3.0", "0.3.0"}} {
+	for _, c := range [][]string{{"0.18.1"}, {"0.19.0"}, {"0.100.0"}, nil, {"dev"}, {"1a2b3c4"}, {"v0.18.0"},
+		{"0.18.0-rc.1"}, {"0.18"}, {"0.18.0", "0.18.0"}} {
 		if got := securityOf(e.claim(laptop, api.PathKeys, api.KeysRequest{}, c...)); got != nil {
 			t.Errorf("client %q: header %q, want none", c, got)
 		}
 	}
 	e.svc.SetSecurity(version.Release{}, false)
-	if got := securityOf(e.claim(laptop, api.PathKeys, api.KeysRequest{}, "0.2.0")); got != nil {
+	if got := securityOf(e.claim(laptop, api.PathKeys, api.KeysRequest{}, "0.17.0")); got != nil {
 		t.Errorf("after the check found none: header %q, want none", got)
 	}
 	if len(e.audit.all()) != 0 || len(e.approver.Asked()) != 0 {
@@ -75,15 +75,15 @@ func TestSecurityHeader(t *testing.T) {
 // call that found none, starts no round; the next daily check starts one.
 // A client on the security release gets none.
 func TestSecurityNotice(t *testing.T) {
-	e := newEnv(t, envOptions{version: "0.3.0"})
+	e := newEnv(t, envOptions{version: "0.18.0"})
 	e.svc.setNow(e.clock.Now)
 	laptop, ci := e.httpClient("laptop"), e.httpClient("ci")
-	fix := version.Release{Major: 0, Minor: 3, Patch: 1}
+	fix := version.Release{Major: 0, Minor: 18, Patch: 1}
 	request := func() {
 		t.Helper()
-		mustAnswer(t, e.claim(laptop, api.PathKeys, api.KeysRequest{}, "0.3.0"), http.StatusOK)
+		mustAnswer(t, e.claim(laptop, api.PathKeys, api.KeysRequest{}, "0.18.0"), http.StatusOK)
 		e.svc.waitSecurityTry(t, "laptop")
-		mustAnswer(t, e.claim(ci, api.PathKeys, api.KeysRequest{}, "0.3.1"), http.StatusOK)
+		mustAnswer(t, e.claim(ci, api.PathKeys, api.KeysRequest{}, "0.18.1"), http.StatusOK)
 		e.svc.waitSecurityTry(t, "ci")
 	}
 	request() // nothing known yet
@@ -103,18 +103,18 @@ func TestSecurityNotice(t *testing.T) {
 	// ci, on a newer release than the broker, gets only the notice about
 	// its version.
 	got := slices.DeleteFunc(e.waitNotices(), func(n string) bool { return !strings.HasPrefix(n, "SECURITY UPDATE") })
-	text := "SECURITY UPDATE: the client laptop says that it runs nodkey 0.3.0, which is older than nodkey " +
-		"0.3.1, a security release. This flag comes from GitHub's answer and is not checked: read the " +
-		"checked notes with nodkey update --notes. To update laptop, run there as root: nodkey update. This " +
-		"notice comes again after the next daily check while laptop runs an older nodkey."
+	text := "SECURITY UPDATE: the client laptop says that it runs sealtap 0.18.0, which is older than sealtap " +
+		"0.18.1, a security release. This flag comes from GitHub's answer and is not checked: read the " +
+		"checked notes with sealtap update --notes. To update laptop, run there as root: sealtap update. This " +
+		"notice comes again after the next daily check while laptop runs an older sealtap."
 	if !slices.Equal(got, []string{text, text}) {
 		t.Errorf("notices:\n%s\nwant 2 of:\n%s", strings.Join(got, "\n"), text)
 	}
 	logs := e.logs.String()
-	if n := strings.Count(logs, `client=laptop client_version=0.3.0 newest_security=0.3.1`); n != 2 {
+	if n := strings.Count(logs, `client=laptop client_version=0.18.0 newest_security=0.18.1`); n != 2 {
 		t.Errorf("%d log lines about laptop, want 2:\n%s", n, logs)
 	}
-	if strings.Contains(logs, "security release; update nodkey there\" client=ci") || strings.Contains(text, "sudo") {
+	if strings.Contains(logs, "security release; update sealtap there\" client=ci") || strings.Contains(text, "sudo") {
 		t.Errorf("the log:\n%s", logs)
 	}
 }
@@ -123,16 +123,16 @@ func TestSecurityNotice(t *testing.T) {
 // request of that client at least versionRetry later. Once it went out,
 // no more tries come until the next call of SetSecurity.
 func TestSecurityNoticeRetry(t *testing.T) {
-	e := newEnv(t, envOptions{version: "0.3.0"})
+	e := newEnv(t, envOptions{version: "0.18.0"})
 	e.svc.setNow(e.clock.Now)
 	var failing atomic.Bool
 	failing.Store(true)
 	e.notices.set(func(n *noticeLog) { n.fail = failWith(&failing) })
-	e.svc.SetSecurity(version.Release{Major: 0, Minor: 3, Patch: 1}, true)
+	e.svc.SetSecurity(version.Release{Major: 0, Minor: 18, Patch: 1}, true)
 	laptop := e.httpClient("laptop")
 	request := func() {
 		t.Helper()
-		mustAnswer(t, e.claim(laptop, api.PathKeys, api.KeysRequest{}, "0.3.0"), http.StatusOK)
+		mustAnswer(t, e.claim(laptop, api.PathKeys, api.KeysRequest{}, "0.18.0"), http.StatusOK)
 		e.svc.waitSecurityTry(t, "laptop")
 	}
 	tries := func(want int) {
@@ -165,11 +165,11 @@ func TestSecurityNoticeRetry(t *testing.T) {
 // TestSecurityNoticeNeedsRun: before Run there is no notice, but the
 // header still comes.
 func TestSecurityNoticeNeedsRun(t *testing.T) {
-	e := newEnv(t, envOptions{version: "0.3.0", noRun: true})
-	e.svc.SetSecurity(version.Release{Major: 0, Minor: 3, Patch: 1}, true)
-	res := e.claim(e.httpClient("laptop"), api.PathKeys, api.KeysRequest{}, "0.3.0")
-	if got := securityOf(res); !slices.Equal(got, []string{"0.3.1"}) {
-		t.Errorf("before Run: header %q, want 0.3.1", got)
+	e := newEnv(t, envOptions{version: "0.18.0", noRun: true})
+	e.svc.SetSecurity(version.Release{Major: 0, Minor: 18, Patch: 1}, true)
+	res := e.claim(e.httpClient("laptop"), api.PathKeys, api.KeysRequest{}, "0.18.0")
+	if got := securityOf(res); !slices.Equal(got, []string{"0.18.1"}) {
+		t.Errorf("before Run: header %q, want 0.18.1", got)
 	}
 	if got := e.waitNotices(); len(got) != 0 {
 		t.Errorf("before Run: notices %q, want none", got)
@@ -179,34 +179,34 @@ func TestSecurityNoticeNeedsRun(t *testing.T) {
 // TestSecurityNoticeNewRelease: a newer security release starts a new
 // round at once.
 func TestSecurityNoticeNewRelease(t *testing.T) {
-	e := newEnv(t, envOptions{version: "0.3.0"})
+	e := newEnv(t, envOptions{version: "0.18.0"})
 	e.svc.setNow(e.clock.Now)
 	laptop := e.httpClient("laptop")
-	for _, fix := range []version.Release{{Major: 0, Minor: 3, Patch: 1}, {Major: 0, Minor: 3, Patch: 2}} {
+	for _, fix := range []version.Release{{Major: 0, Minor: 18, Patch: 1}, {Major: 0, Minor: 18, Patch: 2}} {
 		e.svc.SetSecurity(fix, true)
-		res := e.claim(laptop, api.PathKeys, api.KeysRequest{}, "0.3.0")
+		res := e.claim(laptop, api.PathKeys, api.KeysRequest{}, "0.18.0")
 		if got := securityOf(res); !slices.Equal(got, []string{fix.String()}) {
 			t.Errorf("header %q, want %s", got, fix)
 		}
 		e.svc.waitSecurityTry(t, "laptop")
 	}
 	got := e.waitNotices()
-	if len(got) != 2 || !strings.Contains(got[0], "nodkey 0.3.1, a security") ||
-		!strings.Contains(got[1], "nodkey 0.3.2, a security") {
-		t.Errorf("notices %q, want one for 0.3.1 and one for 0.3.2", got)
+	if len(got) != 2 || !strings.Contains(got[0], "sealtap 0.18.1, a security") ||
+		!strings.Contains(got[1], "sealtap 0.18.2, a security") {
+		t.Errorf("notices %q, want one for 0.18.1 and one for 0.18.2", got)
 	}
 }
 
 // TestSecurityNoticeHangs: a try that hangs does not hold the requests,
 // and Close ends it. Its log line says that no new try comes.
 func TestSecurityNoticeHangs(t *testing.T) {
-	e := newEnv(t, envOptions{version: "0.3.0"})
+	e := newEnv(t, envOptions{version: "0.18.0"})
 	e.notices.set(func(n *noticeLog) { n.gate = make(chan struct{}) }) // never opens
-	e.svc.SetSecurity(version.Release{Major: 0, Minor: 3, Patch: 1}, true)
+	e.svc.SetSecurity(version.Release{Major: 0, Minor: 18, Patch: 1}, true)
 	laptop := e.httpClient("laptop")
 	start := time.Now()
 	for range 3 {
-		mustAnswer(t, e.claim(laptop, api.PathKeys, api.KeysRequest{}, "0.3.0"), http.StatusOK)
+		mustAnswer(t, e.claim(laptop, api.PathKeys, api.KeysRequest{}, "0.18.0"), http.StatusOK)
 	}
 	if d := time.Since(start); d > waitLimit/2 {
 		t.Errorf("the requests took %s while the notice hung", d)
@@ -225,5 +225,23 @@ func TestSecurityNoticeHangs(t *testing.T) {
 		"stopping, so no new try comes")
 	if got, _ := e.notices.tried(); len(got) != 1 {
 		t.Errorf("%d tries of the notice, want 1", len(got))
+	}
+}
+
+// TestSecurityNoticeNodkeyClient: a client up to 0.15.x is a nodkey, the
+// old name of sealtap. The notice does not tell it to run sealtap update,
+// which it does not have, or nodkey update, which cannot install sealtap.
+func TestSecurityNoticeNodkeyClient(t *testing.T) {
+	e := newEnv(t, envOptions{version: "0.16.1"})
+	e.svc.SetSecurity(version.Release{Major: 0, Minor: 16, Patch: 1}, true)
+	mustAnswer(t, e.claim(e.httpClient("laptop"), api.PathKeys, api.KeysRequest{}, "0.15.0"), http.StatusOK)
+	e.svc.waitSecurityTry(t, "laptop")
+	got := slices.DeleteFunc(e.waitNotices(), func(n string) bool { return !strings.HasPrefix(n, "SECURITY UPDATE") })
+	want := "SECURITY UPDATE: the client laptop says that it runs nodkey 0.15.0, which is older than sealtap 0.16.1, a " +
+		"security release. This flag comes from GitHub's answer and is not checked: read the checked notes with sealtap " +
+		"update --notes. To update laptop: " + version.FromNodkey + ". This notice comes again after the next daily " +
+		"check while laptop runs an older sealtap."
+	if !slices.Equal(got, []string{want}) {
+		t.Errorf("notices %q, want %q", got, want)
 	}
 }

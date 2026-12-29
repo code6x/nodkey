@@ -6,25 +6,25 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 const goodUnit = `[Service]
-User=nodkey
-ExecStart=/usr/local/bin/nodkey broker --config /etc/nodkey/broker.toml
-LoadCredentialEncrypted=broker-tls-key:/etc/nodkey/credentials/broker-tls-key.cred
+User=sealtap
+ExecStart=/usr/local/bin/sealtap broker --config /etc/sealtap/broker.toml
+LoadCredentialEncrypted=broker-tls-key:/etc/sealtap/credentials/broker-tls-key.cred
 LoadCredentialEncrypted=telegram-token
 `
 
 // goodBroker returns a BrokerEnv in which every check passes.
 func goodBroker() BrokerEnv {
-	creds := "/run/credentials/nodkey.service"
+	creds := "/run/credentials/sealtap.service"
 	return BrokerEnv{
-		ConfigPath: "/etc/nodkey/broker.toml",
+		ConfigPath: "/etc/sealtap/broker.toml",
 		CredDir:    creds,
 		ReadConfig: func(string) (*config.Broker, error) {
-			return &config.Broker{TLSKey: creds + "/broker-tls-key", AuditLog: "/var/lib/nodkey/audit.log",
-				KnownHostsFile: "/etc/nodkey/known_hosts",
+			return &config.Broker{TLSKey: creds + "/broker-tls-key", AuditLog: "/var/lib/sealtap/audit.log",
+				KnownHostsFile: "/etc/sealtap/known_hosts",
 				Telegram:       config.Telegram{TokenFile: creds + "/telegram-token"}}, nil
 		},
 		UnitText:   func() (string, error) { return goodUnit, nil },
@@ -32,7 +32,7 @@ func goodBroker() BrokerEnv {
 		CheckFiles: func(*config.Broker, uint32, func(string) bool) error { return nil },
 		Stat: func(p string) (fs.FileInfo, error) {
 			switch p {
-			case "/sys/fs/cgroup/cgroup.controllers", "/etc/nodkey/credentials/broker-tls-key.cred",
+			case "/sys/fs/cgroup/cgroup.controllers", "/etc/sealtap/credentials/broker-tls-key.cred",
 				"/etc/credstore.encrypted/telegram-token":
 				return fakeInfo{}, nil
 			}
@@ -60,7 +60,7 @@ func TestBrokerAllPass(t *testing.T) {
 	env := goodBroker()
 	env.CheckFiles = func(_ *config.Broker, uid uint32, skip func(string) bool) error {
 		gotUID = uid
-		for _, p := range []string{env.CredDir + "/broker-tls-key", "/etc/nodkey/known_hosts"} {
+		for _, p := range []string{env.CredDir + "/broker-tls-key", "/etc/sealtap/known_hosts"} {
 			if skip(p) {
 				skipped = append(skipped, p)
 			}
@@ -173,8 +173,8 @@ func TestBrokerFails(t *testing.T) {
 		{"no unit", "unit", func(e *BrokerEnv) {
 			e.UnitText = func() (string, error) { return "", errors.New("exit status 1") }
 		}, "cannot read the unit", []string{"files"}},
-		{"no user", "unit", unit(strings.Replace(goodUnit, "User=nodkey\n", "", 1)), "no User=", []string{"files"}},
-		{"root", "unit", unit(strings.Replace(goodUnit, "User=nodkey", "User=root", 1)), "runs as root", []string{"files"}},
+		{"no user", "unit", unit(strings.Replace(goodUnit, "User=sealtap\n", "", 1)), "no User=", []string{"files"}},
+		{"root", "unit", unit(strings.Replace(goodUnit, "User=sealtap", "User=root", 1)), "runs as root", []string{"files"}},
 		{"user with ID 0", "unit", func(e *BrokerEnv) {
 			e.LookupUser = func(string) (uint32, error) { return 0, nil }
 		}, "user ID 0", []string{"files"}},
@@ -184,7 +184,7 @@ func TestBrokerFails(t *testing.T) {
 		{"no credential line", "unit", unit(strings.Replace(goodUnit, "LoadCredentialEncrypted=telegram-token\n", "", 1)),
 			"no LoadCredentialEncrypted=telegram-token line", []string{"files"}},
 		{"plain credential", "unit", unit(strings.Replace(goodUnit, "LoadCredentialEncrypted=telegram-token",
-			"LoadCredential=telegram-token:/etc/nodkey/token", 1)), "telegram-token", []string{"files"}},
+			"LoadCredential=telegram-token:/etc/sealtap/token", 1)), "telegram-token", []string{"files"}},
 		{"credential file missing", "unit", func(e *BrokerEnv) {
 			old := e.Stat
 			e.Stat = func(p string) (fs.FileInfo, error) {
@@ -214,7 +214,7 @@ func TestBrokerFails(t *testing.T) {
 				return old(p)
 			}
 		}, "cgroup v2", nil},
-		{"LVM swap", "swap", read("/proc/swaps", "Filename\n/dev/dm-0 partition 1 0 -2\n"), "nodkey cannot tell", nil},
+		{"LVM swap", "swap", read("/proc/swaps", "Filename\n/dev/dm-0 partition 1 0 -2\n"), "sealtap cannot tell", nil},
 		{"plain swap", "swap", read("/proc/swaps", "Filename\n/dev/sda2 partition 1 0 -2\n"), "not encrypted", nil},
 		{"no /proc/swaps", "swap", func(e *BrokerEnv) {
 			old := e.ReadFile
@@ -236,11 +236,11 @@ func TestBrokerFails(t *testing.T) {
 		{"socket core_pattern", "core_pattern", read("/proc/sys/kernel/core_pattern", "@/run/core.sock\n"), "socket", nil},
 		{"service stopped", "service", func(e *BrokerEnv) {
 			e.Service = func() (string, []string, error) {
-				return "failed", []string{"a", "b", "c", "d", "e", "nodkey broker: listen: bind: address in use\x1b[31m"}, nil
+				return "failed", []string{"a", "b", "c", "d", "e", "sealtap broker: listen: bind: address in use\x1b[31m"}, nil
 			}
-		}, "(failed); journal: b; journal: c; journal: d; journal: e; journal: nodkey broker: listen: bind: address in use?[31m", nil},
+		}, "(failed); journal: b; journal: c; journal: d; journal: e; journal: sealtap broker: listen: bind: address in use?[31m", nil},
 		{"paused", "pause", func(e *BrokerEnv) {
-			e.Paused = func(log string) (string, bool) { return " since noon", log == "/var/lib/nodkey/audit.log" }
+			e.Paused = func(log string) (string, bool) { return " since noon", log == "/var/lib/sealtap/audit.log" }
 		}, "the broker is paused since noon", nil},
 		{"no systemd", "service", func(e *BrokerEnv) {
 			e.Service = func() (string, []string, error) { return "", nil, errors.New("no bus") }
@@ -270,7 +270,7 @@ func TestBrokerFails(t *testing.T) {
 	}
 }
 
-// TestBrokerAccessWarning: nodkey doctor broker shows the deprecation
+// TestBrokerAccessWarning: sealtap doctor broker shows the deprecation
 // warning of a section in the old form, with the section's name, and the
 // check still passes (issue #264).
 func TestBrokerAccessWarning(t *testing.T) {

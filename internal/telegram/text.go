@@ -9,10 +9,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/code6x/nodkey/internal/approval"
-	"github.com/code6x/nodkey/internal/audit"
-	"github.com/code6x/nodkey/internal/claim"
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/approval"
+	"sealtap.dev/sealtap/internal/audit"
+	"sealtap.dev/sealtap/internal/claim"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // This file makes the text of each message (DESIGN.md section 7):
@@ -450,7 +450,7 @@ func allNames(names []string) bool {
 
 // pairLine says what to compare before a tap on a pairing (THREAT-MODEL.md
 // T67).
-const pairLine = "Approve only if the agent machine shows exactly this pin. If nodkey pair failed there, tap Deny."
+const pairLine = "Approve only if the agent machine shows exactly this pin. If sealtap pair failed there, tap Deny."
 
 // pinPattern is the pin of a TLS key (config.Pin).
 var pinPattern = regexp.MustCompile(`^sha256:[A-Za-z0-9+/]{43}$`)
@@ -930,7 +930,7 @@ func resultLineBy(p approval.Prompt, e approval.Ending, by, endedBy string) stri
 				p.Until.Format(dateTimeFormat)
 		}
 		if p.Kind == audit.KindPair {
-			return "👍 approved by " + by + " at " + at + "; nodkey broker pair on the broker host says if the client was added"
+			return "👍 approved by " + by + " at " + at + "; sealtap broker pair on the broker host says if the client was added"
 		}
 		return "👍 approved once by " + by + " at " + at
 	case audit.AnswerApproveWindow:

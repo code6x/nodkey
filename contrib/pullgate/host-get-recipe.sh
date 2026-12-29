@@ -1,14 +1,14 @@
 #!/bin/sh
-# host-get-recipe.sh X.Y.Z [--with-pullgate]: get the recipes of a nodkey
+# host-get-recipe.sh X.Y.Z [--with-pullgate]: get the recipes of a sealtap
 # release, check them, and unpack them (docs/setup.md, "The host
 # instance"). Run as root: setup.sh runs it at the bootstrap, and
 # host-apply.sh when host.yml names a new version.
 #
-# - The Ansible recipe, nodkey_X.Y.Z_ansible.tar.gz, goes to
-#   /opt/nodkey-ansible-X.Y.Z. The checks are those of docs/releasing.md,
+# - The Ansible recipe, sealtap_X.Y.Z_ansible.tar.gz, goes to
+#   /opt/sealtap-ansible-X.Y.Z. The checks are those of docs/releasing.md,
 #   "Verify a download": the SHA-256 in SHA256SUMS, and the build
 #   attestation: gh attestation verify says that the release workflow of
-#   code6x/nodkey on main built the file, on a runner that GitHub hosts,
+#   code6x/sealtap on main built the file, on a runner that GitHub hosts,
 #   and its signed statement names the file with its SHA-256. Nothing is
 #   unpacked unless every check passes. A recipe that is there already is
 #   kept as it is (after the check that only root can change it).
@@ -46,12 +46,12 @@ fi
 gh_version=2.102.0
 gh_sha256_amd64=bb766f710eef8ede859c18578c72c327597cd4c8a85b06001b1f3843c6019386
 gh_sha256_arm64=7862c86c72f43df3a2d93ddde6f473285b4e2af61b494849846827e513ef6484
-identity=https://github.com/code6x/nodkey/.github/workflows/release.yml@refs/heads/main
+identity=https://github.com/code6x/sealtap/.github/workflows/release.yml@refs/heads/main
 base=$NKH_RELEASES/v$v
-ansible=nodkey_${v}_ansible.tar.gz
+ansible=sealtap_${v}_ansible.tar.gz
 
 # role_ok DIR: the role in DIR is the one of release $v.
-role_ok() { grep -qx "nodkey_role_version: \"$v\"" "$1/roles/nodkey/vars/main.yml"; }
+role_ok() { grep -qx "sealtap_role_version: \"$v\"" "$1/roles/sealtap/vars/main.yml"; }
 have() {
 	a=$(nkh_recipe "$v" 2>/dev/null) && role_ok "$a"
 }
@@ -77,7 +77,7 @@ get_gh() {
 	x86_64) arch=amd64 gh_sha=$gh_sha256_amd64 ;;
 	aarch64 | arm64) arch=arm64 gh_sha=$gh_sha256_arm64 ;;
 	*)
-		echo "host-get-recipe.sh: no gh for the CPU $(uname -m); nodkey runs on amd64 and arm64"
+		echo "host-get-recipe.sh: no gh for the CPU $(uname -m); sealtap runs on amd64 and arm64"
 		exit 1
 		;;
 	esac
@@ -95,22 +95,22 @@ get_gh() {
 	gh=$tmp/gh/gh_${gh_version}_linux_${arch}/bin/gh
 }
 
-d=$NKH_OPT/nodkey-ansible-$v
+d=$NKH_OPT/sealtap-ansible-$v
 if have; then
-	echo "host-get-recipe.sh: the Ansible recipe of nodkey $v is there already"
+	echo "host-get-recipe.sh: the Ansible recipe of sealtap $v is there already"
 elif [ -e "$d" ] || [ -L "$d" ]; then
 	echo "host-get-recipe.sh: $d is there but not safe, or not the recipe of $v: $(nkh_recipe "$v" | head -n 1); look at it, remove it as root, and run host-get-recipe.sh $v again"
 	exit 1
 else
 	get "$ansible" 67108864 "$base/$ansible" || {
-		echo "host-get-recipe.sh: cannot download $ansible of v$v; is $v a release of nodkey?"
+		echo "host-get-recipe.sh: cannot download $ansible of v$v; is $v a release of sealtap?"
 		exit 1
 	}
 	get SHA256SUMS 1048576 "$base/SHA256SUMS" || {
 		echo "host-get-recipe.sh: cannot download SHA256SUMS of v$v"
 		exit 1
 	}
-	get bundle.json 1048576 "$base/nodkey_${v}.sigstore.json" || {
+	get bundle.json 1048576 "$base/sealtap_${v}.sigstore.json" || {
 		echo "host-get-recipe.sh: cannot download the bundle of v$v"
 		exit 1
 	}
@@ -127,7 +127,7 @@ else
 	env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME="$tmp/home" XDG_CONFIG_HOME="$tmp/home" \
 		XDG_CACHE_HOME="$tmp/home" XDG_DATA_HOME="$tmp/home" XDG_STATE_HOME="$tmp/home" \
 		GH_NO_UPDATE_NOTIFIER=1 GH_PROMPT_DISABLED=1 \
-		"$gh" attestation verify "$ansible" --bundle bundle.json --repo code6x/nodkey \
+		"$gh" attestation verify "$ansible" --bundle bundle.json --repo code6x/sealtap \
 		--cert-identity "$identity" --deny-self-hosted-runners --format json >att.json || {
 		echo "host-get-recipe.sh: gh attestation verify failed for $ansible: it is not proven that the release workflow built it; nothing was changed"
 		exit 1
@@ -158,16 +158,16 @@ else
 		echo "host-get-recipe.sh: the Ansible recipe of $v is not safe after the unpack; look at $d"
 		exit 1
 	}
-	echo "host-get-recipe.sh: the Ansible recipe of nodkey $v is checked and in $d"
+	echo "host-get-recipe.sh: the Ansible recipe of sealtap $v is checked and in $d"
 fi
 
 if [ -n "$with_pullgate" ]; then
 	get_gh
 	# pullgate prints the folder last. It checks the SHA-256 and the
 	# attestation, and that the manifest names version $v.
-	"$NKH_PULLGATE" recipe fetch "$base/nodkey_${v}_pullgate.tar.gz" --gh "$gh" || {
-		echo "host-get-recipe.sh: pullgate recipe fetch of nodkey_${v}_pullgate.tar.gz failed (above); no pullgate instance was changed"
+	"$NKH_PULLGATE" recipe fetch "$base/sealtap_${v}_pullgate.tar.gz" --gh "$gh" || {
+		echo "host-get-recipe.sh: pullgate recipe fetch of sealtap_${v}_pullgate.tar.gz failed (above); no pullgate instance was changed"
 		exit 1
 	}
-	echo "host-get-recipe.sh: the pullgate recipe of nodkey $v is checked; pullgate recipe use switches an instance to it"
+	echo "host-get-recipe.sh: the pullgate recipe of sealtap $v is checked; pullgate recipe use switches an instance to it"
 fi

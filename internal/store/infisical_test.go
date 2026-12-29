@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 const (
@@ -728,7 +728,7 @@ func TestInfisicalConfig(t *testing.T) {
 		"http server":        func(s *config.Store) { s.Server = "http://app.infisical.com" },
 		"server with a /":    func(s *config.Store) { s.Server = infCloud + "/" },
 		"server with a user": func(s *config.Store) { s.Server = "https://u:p@app.infisical.com" },
-		"client ID":          func(s *config.Store) { s.ClientID = "nodkey" },
+		"client ID":          func(s *config.Store) { s.ClientID = "sealtap" },
 		"relative file":      func(s *config.Store) { s.ClientSecretFile = "infisical-secret" },
 	} {
 		bad := cfg

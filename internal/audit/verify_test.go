@@ -154,7 +154,7 @@ func mustEncode(t *testing.T, ev Event) []byte {
 	return body
 }
 
-// TestVerifyAcceptsUnknownFields: a newer nodkey may add events and
+// TestVerifyAcceptsUnknownFields: a newer sealtap may add events and
 // fields. Verify checks the chain, not each event.
 func TestVerifyAcceptsUnknownFields(t *testing.T) {
 	line := changed(t, `"event":"broker_started"`, `"event":"some_new_event","extra":{"a":[1,2,null]}`)

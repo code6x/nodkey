@@ -9,11 +9,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/code6x/nodkey/internal/approval"
-	"github.com/code6x/nodkey/internal/audit"
-	"github.com/code6x/nodkey/internal/config"
-	"github.com/code6x/nodkey/internal/pair"
-	"github.com/code6x/nodkey/internal/transport"
+	"sealtap.dev/sealtap/internal/approval"
+	"sealtap.dev/sealtap/internal/audit"
+	"sealtap.dev/sealtap/internal/config"
+	"sealtap.dev/sealtap/internal/pair"
+	"sealtap.dev/sealtap/internal/transport"
 )
 
 // Pairing a new client (DESIGN.md section 10).
@@ -33,7 +33,7 @@ var (
 	ErrPairName    = errors.New("the name must be 1 to 64 letters, digits, \".\", \"_\" and \"-\", and start with a letter or a digit")
 	ErrPairKnown   = errors.New("the config has a client with this name already; to give it a new key, change its pin in the config by hand (docs/setup.md section 13)")
 	ErrPairEnded   = errors.New("no machine was paired: the 5 minutes are over, or the broker stopped or loaded a new config; run the command again for a new code")
-	ErrPairRefused = errors.New("no machine was paired: the request was not approved on the phone, or it failed (journalctl -u nodkey says why); the code is used up")
+	ErrPairRefused = errors.New("no machine was paired: the request was not approved on the phone, or it failed (journalctl -u sealtap says why); the code is used up")
 	ErrPairPaused  = errors.New("no machine was paired: an approver paused the broker, so it pairs nobody until the pause ends; once it is safe, " +
 		"the first approver sends /resume to the bot in Telegram, and taps Resume (with ntfy: DESIGN.md section 8, \"The pause\"); then run the " +
 		"command again for a new code")

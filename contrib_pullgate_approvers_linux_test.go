@@ -1,4 +1,4 @@
-package nodkey
+package sealtap
 
 // Tests of the approvers from the config repo (issue #300): the host
 // setting approvers_from_repo of the pullgate recipe (docs/setup.md,
@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 const pgApproversOn = "approvers_from_repo = true  # commits may change the approvers\n"
@@ -224,7 +224,7 @@ func TestPullgateApproversLines(t *testing.T) {
 	if err := os.Mkdir(bin, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	pgScript(t, filepath.Join(bin, "nodkey"), "[ \"$4\" != old ] || exit 0\nprintf '%s\\n' \"$FAKE_DIFF\"\nexit 1\n")
+	pgScript(t, filepath.Join(bin, "sealtap"), "[ \"$4\" != old ] || exit 0\nprintf '%s\\n' \"$FAKE_DIFF\"\nexit 1\n")
 	lib, err := filepath.Abs(filepath.Join("contrib", "pullgate", "lib.sh"))
 	if err != nil {
 		t.Fatal(err)
@@ -503,7 +503,7 @@ func TestPullgateApproversHelpersFail(t *testing.T) {
 		if err := os.Mkdir(bin, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		pgScript(t, filepath.Join(bin, "nodkey"), "printf '%s\\n' \"$FAKE_DIFF\"\nexit "+c.diffCode+"\n")
+		pgScript(t, filepath.Join(bin, "sealtap"), "printf '%s\\n' \"$FAKE_DIFF\"\nexit "+c.diffCode+"\n")
 		if c.fake != "" {
 			pgScript(t, filepath.Join(bin, c.fake), "exit 2\n")
 		}

@@ -14,7 +14,7 @@ import (
 
 // JournalPrefix starts each line that Append writes to the journal. The
 // rest of the line is the entry's anchor and the log ID, such as
-// "audit anchor 12:9f86d081… 3a7bd3e2…", ready for nodkey audit verify.
+// "audit anchor 12:9f86d081… 3a7bd3e2…", ready for sealtap audit verify.
 // Earlier versions wrote the anchor only, without the log ID; ReadJournal
 // still reads that old form.
 const JournalPrefix = "audit anchor "

@@ -3,7 +3,7 @@ package approval
 import (
 	"testing"
 
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // TestScopeDigestKnown: the digest of a fixed grant, which the audit log

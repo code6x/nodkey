@@ -4,8 +4,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/code6x/nodkey/internal/audit"
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/audit"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // Reload makes next the config of the core (DESIGN.md section 14,

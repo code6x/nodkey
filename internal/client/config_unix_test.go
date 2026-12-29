@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/code6x/nodkey/internal/audit"
+	"sealtap.dev/sealtap/internal/audit"
 )
 
-// TestChosenConfigFileChecks: a file from --config or NODKEY_CONFIG gets
+// TestChosenConfigFileChecks: a file from --config or SEALTAP_CONFIG gets
 // the checks of the default file. A missing file and a file that others
 // can change are errors that name the path and what chose it.
 func TestChosenConfigFileChecks(t *testing.T) {
@@ -33,21 +33,26 @@ func TestChosenConfigFileChecks(t *testing.T) {
 		{writable, "the client config %q (from %s) cannot be used", "group or others can write"},
 	} {
 		for _, src := range []ConfigSource{FromFlag, FromVar} {
-			_, err := loadChosen(Load, ConfigChoice{Path: c.path, Source: src})
+			_, err := loadChosen(Load, ConfigChoice{Path: c.path, Source: src}, noWarning(t))
 			if err == nil || !strings.HasPrefix(err.Error(), fmt.Sprintf(c.first, c.path, src)) ||
 				!strings.Contains(err.Error(), c.want) {
 				t.Errorf("%s from %v: %v", c.path, src, err)
 			}
 		}
 	}
-	if _, err := loadChosen(Load, ConfigChoice{Path: missing}); err == nil || strings.Contains(err.Error(), "(from ") {
+	if _, err := loadChosen(Load, ConfigChoice{Path: missing}, noWarning(t)); err == nil || strings.Contains(err.Error(), "(from ") {
 		t.Errorf("the default file: %v", err)
 	}
 }
 
+// noWarning returns a warn that fails the test.
+func noWarning(t *testing.T) func(string) {
+	return func(text string) { t.Errorf("the warning %q, want none", text) }
+}
+
 // TestTwoBrokers: one machine, two brokers. Each client config has its
-// own broker and its own TLS key. nodkey run with --config or
-// NODKEY_CONFIG asks the broker of that config, and only that one. The
+// own broker and its own TLS key. sealtap run with --config or
+// SEALTAP_CONFIG asks the broker of that config, and only that one. The
 // command is not started: exec is a fake.
 func TestTwoBrokers(t *testing.T) {
 	dir := checkedDir(t)
@@ -86,10 +91,10 @@ func TestTwoBrokers(t *testing.T) {
 	}
 	run([]string{ConfigVar + "=" + teamPath}, "--config", ownPath)
 	if len(team.approver.Asked()) != 1 || len(own.approver.Asked()) != 1 {
-		t.Fatal("--config did not win over NODKEY_CONFIG")
+		t.Fatal("--config did not win over SEALTAP_CONFIG")
 	}
 	run([]string{ConfigVar + "=" + teamPath})
 	if len(team.approver.Asked()) != 2 || len(own.approver.Asked()) != 1 {
-		t.Fatalf("NODKEY_CONFIG did not choose the team broker: %d, %d", len(team.approver.Asked()), len(own.approver.Asked()))
+		t.Fatalf("SEALTAP_CONFIG did not choose the team broker: %d, %d", len(team.approver.Asked()), len(own.approver.Asked()))
 	}
 }

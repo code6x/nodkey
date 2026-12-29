@@ -6,9 +6,9 @@
 #   sh scripts/release-check/configs.sh OLD_BIN NEW_BIN [CORPUS_DIR]
 #
 # CORPUS_DIR (default test/compat/configs) holds broker configs, each
-# checked with "nodkey broker check --files". An ok-*.toml must pass the
-# old nodkey, and a bad-*.toml must fail it: so the corpus itself is
-# right. Then the new nodkey must give the same result for each. Other
+# checked with "sealtap broker check --files". An ok-*.toml must pass the
+# old sealtap, and a bad-*.toml must fail it: so the corpus itself is
+# right. Then the new sealtap must give the same result for each. Other
 # files in the folder are the files that the configs name (known_hosts).
 #
 # It prints one line per config, "ok: FILE" or "FAILED: FILE: why", and
@@ -28,20 +28,20 @@ old=$1
 new=$2
 corpus=${3:-test/compat/configs}
 if [ ! -x "$old" ] || [ ! -x "$new" ]; then
-	die "OLD_BIN and NEW_BIN must be nodkey binaries that can run"
+	die "OLD_BIN and NEW_BIN must be sealtap binaries that can run"
 fi
 [ -d "$corpus" ] || die "$corpus is not a folder; run it at the root of the repository"
 
-# nodkey refuses a config in a folder that others can write to, also
+# sealtap refuses a config in a folder that others can write to, also
 # /tmp, so the corpus goes to a private folder in $HOME first. The ok-*
-# configs prove that nodkey accepts that folder.
-work=$(mktemp -d "${HOME:?}/nodkey-configs.XXXXXX")
+# configs prove that sealtap accepts that folder.
+work=$(mktemp -d "${HOME:?}/sealtap-configs.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 chmod 700 "$work"
 cp "$corpus"/* "$work/"
 chmod -R go-w "$work"
 
-# result BIN FILE prints the exit code of nodkey broker check.
+# result BIN FILE prints the exit code of sealtap broker check.
 result() {
 	code=0
 	"$1" broker check --files "$work" --config "$2" >/dev/null 2>&1 || code=$?
@@ -65,10 +65,10 @@ for f in "$work"/*.toml; do
 		;;
 	esac
 	if [ "$a" != "$want" ]; then
-		echo "FAILED: $name: the old nodkey exits with $a, want $want; fix the corpus"
+		echo "FAILED: $name: the old sealtap exits with $a, want $want; fix the corpus"
 		failed=1
 	elif [ "$b" != "$a" ]; then
-		echo "FAILED: $name: the old nodkey exits with $a, the new one with $b"
+		echo "FAILED: $name: the old sealtap exits with $a, the new one with $b"
 		failed=1
 	else
 		echo "ok: $name (exit $a with both)"

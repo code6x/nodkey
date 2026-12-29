@@ -1,4 +1,4 @@
-package nodkey
+package sealtap
 
 import (
 	"bytes"
@@ -23,7 +23,7 @@ import (
 
 // The tests of the host instance of the pullgate recipe (contrib/pullgate,
 // host-*.sh and setup.sh) run the scripts with /bin/sh, with the
-// environment that pullgate gives them, against fakes: a nodkey that
+// environment that pullgate gives them, against fakes: a sealtap that
 // prints its version, ansible-playbook and pullgate that log their calls,
 // and the Ansible recipe of two versions, built from contrib/ansible.
 // The scripts get the paths of the test in the NKH_ values, and
@@ -38,7 +38,7 @@ type hostEnv struct {
 }
 
 const (
-	hostReleases = "https://127.0.0.1:1/code6x/nodkey/releases/download"
+	hostReleases = "https://127.0.0.1:1/code6x/sealtap/releases/download"
 	hostOld      = "1.2.3"
 	hostNew      = "1.2.4"
 )
@@ -60,8 +60,8 @@ func newHostEnv(t *testing.T) *hostEnv {
 		}
 	}
 	fake := "FAKE='" + e.fake + "'\n"
-	pgScript(t, filepath.Join(e.bin, "nodkey"), fake+`[ "$1 $2" = "version --offline" ] || exit 2
-echo "nodkey $(cat "$FAKE/version")"
+	pgScript(t, filepath.Join(e.bin, "sealtap"), fake+`[ "$1 $2" = "version --offline" ] || exit 2
+echo "sealtap $(cat "$FAKE/version")"
 `)
 	pgScript(t, filepath.Join(e.bin, "ansible-playbook"), fake+`echo "ansible-playbook $*" >> "$FAKE/calls"
 [ ! -e "$FAKE/playbook-fails" ] || { echo "fatal: the fake playbook fails"; exit 2; }
@@ -85,9 +85,9 @@ esac
 	for _, v := range []string{hostOld, hostNew} {
 		e.recipe(t, v)
 	}
-	unit := readFile(t, filepath.Join(e.recipes[hostOld], "roles", "nodkey", "files", "nodkey.service"))
-	pgWrite(t, filepath.Join(dir, "nodkey.service"), string(unit))
-	for _, name := range []string{"nodkey-broker", "nodkey-host"} {
+	unit := readFile(t, filepath.Join(e.recipes[hostOld], "roles", "sealtap", "files", "sealtap.service"))
+	pgWrite(t, filepath.Join(dir, "sealtap.service"), string(unit))
+	for _, name := range []string{"sealtap-broker", "sealtap-host"} {
 		e.record(t, name, hostOld)
 	}
 	// A record of another recipe: never moved.
@@ -99,7 +99,7 @@ esac
 // host-get-recipe.sh leaves it: nobody but its owner can write it.
 func (e *hostEnv) recipe(t *testing.T, v string) {
 	t.Helper()
-	d := filepath.Join(e.opt, "nodkey-ansible-"+v)
+	d := filepath.Join(e.opt, "sealtap-ansible-"+v)
 	out, err := exec.CommandContext(t.Context(), "sh", "contrib/ansible/build.sh", v, ".", d).CombinedOutput() //nolint:gosec // G204: the test's own build.
 	if err != nil {
 		t.Fatalf("build the Ansible recipe %s: %v: %s", v, err, out)
@@ -111,11 +111,11 @@ func (e *hostEnv) recipe(t *testing.T, v string) {
 }
 
 // record writes the record of pullgate for an instance on the recipe of
-// nodkey version v.
+// sealtap version v.
 func (e *hostEnv) record(t *testing.T, name, v string) {
 	t.Helper()
-	pgWrite(t, filepath.Join(e.pgetc, name+".recipe"), "url = \"https://github.com/code6x/nodkey/releases/download/v"+v+
-		"/nodkey_"+v+"_pullgate.tar.gz\"\nrepo = \"code6x/nodkey\"\nversion = \""+v+"\"\nfile = \"nodkey_"+v+"_pullgate.tar.gz\"\n")
+	pgWrite(t, filepath.Join(e.pgetc, name+".recipe"), "url = \"https://github.com/code6x/sealtap/releases/download/v"+v+
+		"/sealtap_"+v+"_pullgate.tar.gz\"\nrepo = \"code6x/sealtap\"\nversion = \""+v+"\"\nfile = \"sealtap_"+v+"_pullgate.tar.gz\"\n")
 }
 
 // tree writes the tree of a commit: host.yml with these lines, and the
@@ -137,7 +137,7 @@ func (e *hostEnv) tree(t *testing.T, hostYML string, files ...string) string {
 }
 
 func hostYML(version string, more ...string) string {
-	return "nodkey_version: \"" + version + "\"\nnodkey_broker_config: /etc/nodkey/broker.toml\n" + strings.Join(more, "")
+	return "sealtap_version: \"" + version + "\"\nsealtap_broker_config: /etc/sealtap/broker.toml\n" + strings.Join(more, "")
 }
 
 // changed writes the list of changed paths as pullgate does: each path
@@ -198,20 +198,21 @@ func (e *hostEnv) run(t *testing.T, script string, r hostRun) (int, string) {
 	}
 	cmd.Env = append([]string{
 		"PATH=" + e.bin + ":/usr/local/bin:/usr/bin:/bin",
-		"PULLGATE_INSTANCE=nodkey-host",
+		"PULLGATE_INSTANCE=sealtap-host",
 		"PULLGATE_TREE=" + r.tree,
 		"PULLGATE_OLD_TREE=" + r.old,
 		"PULLGATE_CHANGED_FILES=" + r.changed,
 		"PULLGATE_FAILED_SHA=" + r.failed,
 		"NKH_ROOT_UID=" + strconv.Itoa(os.Getuid()),
-		"NKH_NODKEY=" + filepath.Join(e.bin, "nodkey"),
+		"NKH_SEALTAP=" + filepath.Join(e.bin, "sealtap"),
 		"NKH_PULLGATE=" + filepath.Join(e.bin, "pullgate"),
 		"NKH_ANSIBLE_PLAYBOOK=" + filepath.Join(e.bin, "ansible-playbook"),
 		"NKH_GH=" + filepath.Join(e.bin, "gh"),
 		"NKH_OPT=" + e.opt,
+		"NKM_ROOT=" + filepath.Join(e.dir, "root"),
 		"NKH_PGETC=" + e.pgetc,
 		"NKH_WORK=" + filepath.Join(e.dir, "work"),
-		"NKH_UNIT_FILE=" + filepath.Join(e.dir, "nodkey.service"),
+		"NKH_UNIT_FILE=" + filepath.Join(e.dir, "sealtap.service"),
 		// No test reaches the network: a download fails at once.
 		"NKH_RELEASES=" + hostReleases,
 	}, r.env...)
@@ -248,7 +249,7 @@ func (e *hostEnv) check(t *testing.T, tree, old string, changed ...string) (int,
 func TestPullgateHostCheck(t *testing.T) {
 	e := newHostEnv(t)
 	good := e.tree(t, hostYML(hostOld), "README.md", "schema/host.schema.json", ".github/workflows/check.yml", ".github/pull_request_template.md")
-	if code, out := e.check(t, good, ""); code != 0 || !strings.Contains(out, "host.yml passed check-data of nodkey "+hostOld) {
+	if code, out := e.check(t, good, ""); code != 0 || !strings.Contains(out, "host.yml passed check-data of sealtap "+hostOld) {
 		t.Fatalf("a good commit: exit %d, output:\n%s", code, out)
 	}
 	for _, c := range []struct {
@@ -268,16 +269,16 @@ func TestPullgateHostCheck(t *testing.T) {
 			"host.yml?README.md is not an allowed file of the data repo"},
 		{"an empty list on the first apply", good, "", []string{},
 			"the list of changed files is empty on the first apply"},
-		{"another nodkey_broker_config", e.tree(t, "nodkey_version: \""+hostOld+"\"\nnodkey_broker_config: /etc/nodkey/other.toml\n"), "", nil,
-			"nodkey_broker_config must be /etc/nodkey/broker.toml"},
-		{"an empty nodkey_broker_config", e.tree(t, "nodkey_version: \""+hostOld+"\"\nnodkey_broker_config: \"\"\n"), "", nil,
-			"nodkey_broker_config must be /etc/nodkey/broker.toml"},
-		{"no nodkey_broker_config", e.tree(t, "nodkey_version: \""+hostOld+"\"\n"), "", nil,
-			"nodkey_broker_config must be /etc/nodkey/broker.toml"},
-		{"a new version with another key", e.tree(t, hostYML(hostNew, "nodkey_restart: false\n")), e.tree(t, hostYML(hostOld)), nil,
-			"nodkey_version changes, and so does nodkey_restart"},
-		{"an unknown key", e.tree(t, hostYML(hostOld, "nodkey_firewall: allow\n")), "", nil,
-			"Fix host.yml in the data repo. Only the keys of nodkey " + hostOld},
+		{"another sealtap_broker_config", e.tree(t, "sealtap_version: \""+hostOld+"\"\nsealtap_broker_config: /etc/sealtap/other.toml\n"), "", nil,
+			"sealtap_broker_config must be /etc/sealtap/broker.toml"},
+		{"an empty sealtap_broker_config", e.tree(t, "sealtap_version: \""+hostOld+"\"\nsealtap_broker_config: \"\"\n"), "", nil,
+			"sealtap_broker_config must be /etc/sealtap/broker.toml"},
+		{"no sealtap_broker_config", e.tree(t, "sealtap_version: \""+hostOld+"\"\n"), "", nil,
+			"sealtap_broker_config must be /etc/sealtap/broker.toml"},
+		{"a new version with another key", e.tree(t, hostYML(hostNew, "sealtap_restart: false\n")), e.tree(t, hostYML(hostOld)), nil,
+			"sealtap_version changes, and so does sealtap_restart"},
+		{"an unknown key", e.tree(t, hostYML(hostOld, "sealtap_firewall: allow\n")), "", nil,
+			"Fix host.yml in the data repo. Only the keys of sealtap " + hostOld},
 		{"an older version", e.tree(t, hostYML("1.2.2")), "", nil,
 			"never to an older version than " + hostOld},
 		{"host.yml as a link", e.linkTree(t), "", []string{"host.yml"},
@@ -296,11 +297,11 @@ func TestPullgateHostCheck(t *testing.T) {
 			t.Errorf("exit %d, output:\n%s", code, out)
 		}
 	})
-	t.Run("a nodkey that others can change", func(t *testing.T) {
-		if err := os.Chmod(filepath.Join(e.bin, "nodkey"), 0o722); err != nil { //nolint:gosec // G302: the test makes it unsafe on purpose.
+	t.Run("a sealtap that others can change", func(t *testing.T) {
+		if err := os.Chmod(filepath.Join(e.bin, "sealtap"), 0o722); err != nil { //nolint:gosec // G302: the test makes it unsafe on purpose.
 			t.Fatal(err)
 		}
-		defer func() { _ = os.Chmod(filepath.Join(e.bin, "nodkey"), 0o700) }() //nolint:gosec // G302: back to the mode of pgScript.
+		defer func() { _ = os.Chmod(filepath.Join(e.bin, "sealtap"), 0o700) }() //nolint:gosec // G302: back to the mode of pgScript.
 		code, out := e.check(t, good, "")
 		if code != 1 || !strings.Contains(out, "can be written by a group or others") {
 			t.Errorf("exit %d, output:\n%s", code, out)
@@ -309,7 +310,7 @@ func TestPullgateHostCheck(t *testing.T) {
 	// The same key change without a new version passes; and after a
 	// failed update (the new version installed, the applied file still
 	// names the one before) a fix may change other keys.
-	same := e.tree(t, hostYML(hostOld, "nodkey_restart: false\n"))
+	same := e.tree(t, hostYML(hostOld, "sealtap_restart: false\n"))
 	if code, out := e.check(t, same, e.tree(t, hostYML(hostOld))); code != 0 {
 		t.Errorf("a key change without a new version: exit %d, output:\n%s", code, out)
 	}
@@ -329,7 +330,7 @@ func (e *hostEnv) linkTree(t *testing.T) string {
 	if err := os.Remove(p); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(filepath.Join(e.dir, "nodkey.service"), p); err != nil {
+	if err := os.Symlink(filepath.Join(e.dir, "sealtap.service"), p); err != nil {
 		t.Fatal(err)
 	}
 	return d
@@ -346,26 +347,26 @@ func TestPullgateHostSummary(t *testing.T) {
 		first                   []string // the first lines
 		has                     string
 	}{
-		{"a key change", e.tree(t, hostYML(hostOld, "nodkey_restart: false\n")), old, "",
-			[]string{"  nodkey_restart: (not set) → false"}, ""},
-		{"a held commit", e.tree(t, hostYML(hostOld, "nodkey_restart: false\n")), old, failed,
-			[]string{"⚠ the last apply failed part way: a broker restart may be due"}, "  nodkey_restart: (not set) → false"},
+		{"a key change", e.tree(t, hostYML(hostOld, "sealtap_restart: false\n")), old, "",
+			[]string{"  sealtap_restart: (not set) → false"}, ""},
+		{"a held commit", e.tree(t, hostYML(hostOld, "sealtap_restart: false\n")), old, failed,
+			[]string{"⚠ the last apply failed part way: a broker restart may be due"}, "  sealtap_restart: (not set) → false"},
 		{"a new version", e.tree(t, hostYML(hostNew)), old, "",
-			[]string{"⚠ broker restart: short grants end"}, "  nodkey_version: " + hostOld + " → " + hostNew},
+			[]string{"⚠ broker restart: short grants end"}, "  sealtap_version: " + hostOld + " → " + hostNew},
 		{"a new version while a commit is held", e.tree(t, hostYML(hostNew)), old, failed,
 			[]string{"⚠ the last apply failed part way: a broker restart may be due", "⚠ broker restart: short grants end"},
-			"nodkey update --version " + hostNew},
+			"sealtap update --version " + hostNew},
 		{"an update from 0.14.0 that did not finish", e.tree(t, hostYML(hostOld)), e.tree(t, hostYML("0.14.0")), failed,
 			[]string{"⚠ the last apply failed part way: a broker restart may be due", "⚠ broker restart: all grants end"},
-			"The last apply did not finish after nodkey " + hostOld + " was installed"},
+			"sealtap " + hostOld + " was installed after the last apply that passed"},
 		{"the first apply", e.tree(t, hostYML(hostOld)), "", "",
-			[]string{"First apply: the values in host.yml."}, "  nodkey_version: " + hostOld},
-		{"a new SSH key", e.tree(t, hostYML(hostOld, "nodkey_ssh_keys:\n  - name: deploy\n")), old, "",
-			[]string{"⚠ broker restart: short grants end", "⚠ new SSH keys for the broker: deploy (made now, unless their file is on the host)"}, "  nodkey_ssh_keys: (not set) → "},
-		{"an SSH key on the first apply", e.tree(t, hostYML(hostOld, "nodkey_ssh_keys:\n  - name: deploy\n")), "", "",
+			[]string{"First apply: the values in host.yml."}, "  sealtap_version: " + hostOld},
+		{"a new SSH key", e.tree(t, hostYML(hostOld, "sealtap_ssh_keys:\n  - name: deploy\n")), old, "",
+			[]string{"⚠ broker restart: short grants end", "⚠ new SSH keys for the broker: deploy (made now, unless their file is on the host)"}, "  sealtap_ssh_keys: (not set) → "},
+		{"an SSH key on the first apply", e.tree(t, hostYML(hostOld, "sealtap_ssh_keys:\n  - name: deploy\n")), "", "",
 			[]string{"⚠ broker restart: short grants end", "⚠ new SSH keys for the broker: deploy (made now, unless their file is on the host)"}, "First apply"},
-		{"an SSH key change without a restart", e.tree(t, hostYML(hostOld, "nodkey_restart: false\nnodkey_ssh_keys:\n  - name: deploy\n")), e.tree(t, hostYML(hostOld, "nodkey_restart: false\n")), "",
-			[]string{"⚠ a broker restart is due, but nodkey_restart is false: the broker runs as before until you restart it by hand; then short grants end"}, "deploy"},
+		{"an SSH key change without a restart", e.tree(t, hostYML(hostOld, "sealtap_restart: false\nsealtap_ssh_keys:\n  - name: deploy\n")), e.tree(t, hostYML(hostOld, "sealtap_restart: false\n")), "",
+			[]string{"⚠ a broker restart is due, but sealtap_restart is false: the broker runs as before until you restart it by hand; then short grants end"}, "deploy"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			code, out := e.run(t, "host-summary.sh", hostRun{tree: c.tree, old: c.old, failed: c.failed})
@@ -393,12 +394,12 @@ func TestPullgateHostSummary(t *testing.T) {
 // playbook passed; a failed playbook leaves the old scripts in place; a
 // refused file never reaches the playbook.
 func TestPullgateHostApply(t *testing.T) {
-	playbook := regexp.MustCompile(`(?m)^ansible-playbook -i localhost, --connection local --diff \S+/nodkey-ansible-(\S+)/playbooks/broker-host\.yml -e nodkey_data_file=\S+/host\.yml$`)
+	playbook := regexp.MustCompile(`(?m)^ansible-playbook -i localhost, --connection local --diff \S+/sealtap-ansible-(\S+)/playbooks/broker-host\.yml -e sealtap_data_file=\S+/host\.yml$`)
 	t.Run("the same version", func(t *testing.T) {
 		e := newHostEnv(t)
-		code, out := e.run(t, "host-apply.sh", hostRun{tree: e.tree(t, hostYML(hostOld, "nodkey_restart: false\n"))})
+		code, out := e.run(t, "host-apply.sh", hostRun{tree: e.tree(t, hostYML(hostOld, "sealtap_restart: false\n"))})
 		calls := e.calls(t)
-		if code != 0 || !strings.Contains(out, "nodkey host apply: done, nodkey "+hostOld) {
+		if code != 0 || !strings.Contains(out, "sealtap host apply: done, sealtap "+hostOld) {
 			t.Fatalf("exit %d, output:\n%s", code, out)
 		}
 		if m := playbook.FindStringSubmatch(calls); m == nil || m[1] != hostOld || strings.Contains(calls, "pullgate ") {
@@ -413,10 +414,10 @@ func TestPullgateHostApply(t *testing.T) {
 		}
 		lines := strings.Split(strings.TrimSpace(e.calls(t)), "\n")
 		want := []string{
-			"pullgate recipe fetch " + hostReleases + "/v" + hostNew + "/nodkey_" + hostNew + "_pullgate.tar.gz --gh " + filepath.Join(e.bin, "gh"),
+			"pullgate recipe fetch " + hostReleases + "/v" + hostNew + "/sealtap_" + hostNew + "_pullgate.tar.gz --gh " + filepath.Join(e.bin, "gh"),
 			"", // the playbook
-			"pullgate recipe use nodkey-broker " + hostNew,
-			"pullgate recipe use nodkey-host " + hostNew,
+			"pullgate recipe use sealtap-broker " + hostNew,
+			"pullgate recipe use sealtap-host " + hostNew,
 		}
 		if len(lines) != len(want) {
 			t.Fatalf("calls:\n%s", strings.Join(lines, "\n"))
@@ -444,14 +445,14 @@ func TestPullgateHostApply(t *testing.T) {
 		}
 	})
 	t.Run("a later apply moves the instances that stayed behind", func(t *testing.T) {
-		// nodkey update ran, then the playbook failed: the next commit has
+		// sealtap update ran, then the playbook failed: the next commit has
 		// the installed version, and the instances still run the old recipe.
 		e := newHostEnv(t)
 		pgWrite(t, filepath.Join(e.fake, "version"), hostNew+"\n")
-		code, out := e.run(t, "host-apply.sh", hostRun{tree: e.tree(t, hostYML(hostNew, "nodkey_restart: true\n")), old: e.tree(t, hostYML(hostNew))})
+		code, out := e.run(t, "host-apply.sh", hostRun{tree: e.tree(t, hostYML(hostNew, "sealtap_restart: true\n")), old: e.tree(t, hostYML(hostNew))})
 		calls := e.calls(t)
 		if code != 0 || !strings.Contains(calls, "pullgate recipe fetch") ||
-			!strings.HasSuffix(calls, "pullgate recipe use nodkey-broker "+hostNew+"\npullgate recipe use nodkey-host "+hostNew+"\n") {
+			!strings.HasSuffix(calls, "pullgate recipe use sealtap-broker "+hostNew+"\npullgate recipe use sealtap-host "+hostNew+"\n") {
 			t.Errorf("exit %d, output:\n%s\ncalls:\n%s", code, out, calls)
 		}
 	})
@@ -461,20 +462,20 @@ func TestPullgateHostApply(t *testing.T) {
 		yml   string
 		want  string
 	}{
-		{"another broker config", nil, "nodkey_version: \"" + hostOld + "\"\nnodkey_broker_config: /etc/nodkey/other.toml\n",
-			"nodkey_broker_config must be /etc/nodkey/broker.toml"},
-		{"an older version", nil, hostYML("1.2.2"), "host.yml did not pass check-data of nodkey " + hostOld},
+		{"another broker config", nil, "sealtap_version: \"" + hostOld + "\"\nsealtap_broker_config: /etc/sealtap/other.toml\n",
+			"sealtap_broker_config must be /etc/sealtap/broker.toml"},
+		{"an older version", nil, hostYML("1.2.2"), "host.yml did not pass check-data of sealtap " + hostOld},
 		{"no record of this instance", func(t *testing.T, e *hostEnv) {
-			if err := os.Remove(filepath.Join(e.pgetc, "nodkey-host.recipe")); err != nil {
+			if err := os.Remove(filepath.Join(e.pgetc, "sealtap-host.recipe")); err != nil {
 				t.Fatal(err)
 			}
-		}, hostYML(hostNew), "the pullgate instance nodkey-host does not run the recipe of nodkey"},
+		}, hostYML(hostNew), "the pullgate instance sealtap-host does not run the recipe of sealtap"},
 		{"a record that cannot be read", func(t *testing.T, e *hostEnv) {
-			pgWrite(t, filepath.Join(e.pgetc, "nodkey-broker.recipe"), "repo = \n")
+			pgWrite(t, filepath.Join(e.pgetc, "sealtap-broker.recipe"), "repo = \n")
 		}, hostYML(hostNew), "cannot read the pullgate record"},
 		{"the fetch fails", func(t *testing.T, e *hostEnv) {
 			pgWrite(t, filepath.Join(e.fake, "pullgate-fails"), "")
-		}, hostYML(hostNew), "the recipes of nodkey " + hostNew + " did not pass their checks; nothing was changed"},
+		}, hostYML(hostNew), "the recipes of sealtap " + hostNew + " did not pass their checks; nothing was changed"},
 		{"the Ansible recipe of the new version is not safe", func(t *testing.T, e *hostEnv) {
 			if err := os.Chmod(filepath.Join(e.recipes[hostNew], "check-data"), 0o777); err != nil { //nolint:gosec // G302: unsafe on purpose.
 				t.Fatal(err)
@@ -509,20 +510,20 @@ func TestPullgateHostGetRecipe(t *testing.T) {
 		}
 	}
 	code, out := e.run(t, "host-get-recipe.sh", hostRun{args: []string{hostNew, "--with-pullgate"}})
-	if code != 0 || !strings.Contains(out, "the Ansible recipe of nodkey "+hostNew+" is there already") ||
-		!strings.Contains(e.calls(t), "pullgate recipe fetch "+hostReleases+"/v"+hostNew+"/nodkey_"+hostNew+"_pullgate.tar.gz") {
+	if code != 0 || !strings.Contains(out, "the Ansible recipe of sealtap "+hostNew+" is there already") ||
+		!strings.Contains(e.calls(t), "pullgate recipe fetch "+hostReleases+"/v"+hostNew+"/sealtap_"+hostNew+"_pullgate.tar.gz") {
 		t.Errorf("exit %d, output:\n%s\ncalls:\n%s", code, out, e.calls(t))
 	}
 	// No recipe: the download fails, and nothing is made.
 	code, out = e.run(t, "host-get-recipe.sh", hostRun{args: []string{"1.9.8"}})
-	if code != 1 || !strings.Contains(out, "cannot download nodkey_1.9.8_ansible.tar.gz") {
+	if code != 1 || !strings.Contains(out, "cannot download sealtap_1.9.8_ansible.tar.gz") {
 		t.Errorf("no release: exit %d, output:\n%s", code, out)
 	}
-	if _, err := os.Lstat(filepath.Join(e.opt, "nodkey-ansible-1.9.8")); !os.IsNotExist(err) {
+	if _, err := os.Lstat(filepath.Join(e.opt, "sealtap-ansible-1.9.8")); !os.IsNotExist(err) {
 		t.Errorf("a failed download left a folder: %v", err)
 	}
 	// A recipe of another version in the folder of this one is refused.
-	if err := os.Rename(e.recipes[hostOld], filepath.Join(e.opt, "nodkey-ansible-1.9.9")); err != nil {
+	if err := os.Rename(e.recipes[hostOld], filepath.Join(e.opt, "sealtap-ansible-1.9.9")); err != nil {
 		t.Fatal(err)
 	}
 	code, out = e.run(t, "host-get-recipe.sh", hostRun{args: []string{"1.9.9"}})
@@ -548,7 +549,7 @@ func TestPullgateHostGetRecipeChecks(t *testing.T) {
 		skipOrFail(t, "curl is missing: %v", err)
 	}
 	const v = "1.3.0"
-	name := "nodkey_" + v + "_ansible.tar.gz"
+	name := "sealtap_" + v + "_ansible.tar.gz"
 	// tarOf packs the Ansible recipe of version rv as the release does.
 	tarOf := func(t *testing.T, rv string) []byte {
 		t.Helper()
@@ -572,7 +573,7 @@ func TestPullgateHostGetRecipeChecks(t *testing.T) {
 		gh      string // the output of the fake gh; "fail" makes it fail
 		want    string
 	}{
-		{"good", good, nil, "", "the Ansible recipe of nodkey " + v + " is checked and in"},
+		{"good", good, nil, "", "the Ansible recipe of sealtap " + v + " is checked and in"},
 		{"a wrong SHA-256", good, func(string) string { return strings.Repeat("0", 64) + "  " + name + "\n" }, "",
 			"the SHA-256 of " + name + " is not the one in SHA256SUMS"},
 		{"no line in SHA256SUMS", good, func(string) string { return strings.Repeat("0", 64) + "  other.tar.gz\n" }, "",
@@ -580,7 +581,7 @@ func TestPullgateHostGetRecipeChecks(t *testing.T) {
 		{"two lines in SHA256SUMS", good, func(sum string) string { return sum + "  " + name + "\n" + sum + "  " + name + "\n" }, "",
 			"SHA256SUMS has no single line for " + name},
 		{"the attestation fails", good, nil, "fail", "gh attestation verify failed for " + name},
-		{"the statement names another file", good, nil, `[{"verificationResult":{"statement":{"subject":[{"name":"nodkey_1.2.9_ansible.tar.gz","digest":{"sha256":"SUM"}}]}}}]`,
+		{"the statement names another file", good, nil, `[{"verificationResult":{"statement":{"subject":[{"name":"sealtap_1.2.9_ansible.tar.gz","digest":{"sha256":"SUM"}}]}}}]`,
 			"the signed statement does not name " + name + " with its SHA-256"},
 		{"the statement names another SHA-256", good, nil, `[{"verificationResult":{"statement":{"subject":[{"name":"` + name + `","digest":{"sha256":"` + strings.Repeat("1", 64) + `"}}]}}}]`,
 			"the signed statement does not name " + name + " with its SHA-256"},
@@ -595,11 +596,11 @@ func TestPullgateHostGetRecipeChecks(t *testing.T) {
 			}
 			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
-				case "/code6x/nodkey/releases/download/v" + v + "/" + name:
+				case "/code6x/sealtap/releases/download/v" + v + "/" + name:
 					_, _ = w.Write(c.tarball)
-				case "/code6x/nodkey/releases/download/v" + v + "/SHA256SUMS":
+				case "/code6x/sealtap/releases/download/v" + v + "/SHA256SUMS":
 					_, _ = w.Write([]byte(sums))
-				case "/code6x/nodkey/releases/download/v" + v + "/nodkey_" + v + ".sigstore.json":
+				case "/code6x/sealtap/releases/download/v" + v + "/sealtap_" + v + ".sigstore.json":
 					_, _ = w.Write([]byte("{}"))
 				default:
 					http.NotFound(w, r)
@@ -619,18 +620,18 @@ func TestPullgateHostGetRecipeChecks(t *testing.T) {
 				// The fake gh checks the flags of the real check, and
 				// prints the statement with the SHA-256 of the file.
 				pgScript(t, gh, `[ "$1 $2 $3" = "attestation verify `+name+`" ] || exit 9
-case " $* " in *" --repo code6x/nodkey "*) ;; *) exit 8 ;; esac
-case " $* " in *" --cert-identity https://github.com/code6x/nodkey/.github/workflows/release.yml@refs/heads/main "*) ;; *) exit 8 ;; esac
+case " $* " in *" --repo code6x/sealtap "*) ;; *) exit 8 ;; esac
+case " $* " in *" --cert-identity https://github.com/code6x/sealtap/.github/workflows/release.yml@refs/heads/main "*) ;; *) exit 8 ;; esac
 case " $* " in *" --deny-self-hosted-runners "*) ;; *) exit 8 ;; esac
 sum=$(sha256sum "$3"); sum=${sum%% *}
 printf '%s' '`+out+`' | sed "s/SUM/$sum/"
 `)
 			}
 			code, got := e.run(t, "host-get-recipe.sh", hostRun{args: []string{v}, env: []string{
-				"NKH_RELEASES=" + srv.URL + "/code6x/nodkey/releases/download",
+				"NKH_RELEASES=" + srv.URL + "/code6x/sealtap/releases/download",
 				"CURL_CA_BUNDLE=" + ca,
 			}})
-			d := filepath.Join(e.opt, "nodkey-ansible-"+v)
+			d := filepath.Join(e.opt, "sealtap-ansible-"+v)
 			if c.name == "good" {
 				if code != 0 || !strings.Contains(got, c.want) {
 					t.Fatalf("exit %d, output:\n%s", code, got)
@@ -652,8 +653,15 @@ printf '%s' '`+out+`' | sed "s/SUM/$sum/"
 	}
 }
 
+// sharedLock is the lock of the applies of both instances. Every recipe of
+// nodkey, the old name of sealtap, takes the same one: with another name,
+// two applies could run at once while only one of the two instances has the
+// recipe of sealtap. Never change it.
+const sharedLock = "/run/nodkey-broker-apply.lock"
+
 // TestPullgateSharedLock: the apply commands of both templates take the
-// same lock, so the two applies never run at the same time.
+// same lock, so the two applies never run at the same time. The move from
+// nodkey takes it too.
 func TestPullgateSharedLock(t *testing.T) {
 	if _, err := exec.LookPath("flock"); err != nil {
 		skipOrFail(t, "flock is missing: %v", err)
@@ -670,11 +678,14 @@ func TestPullgateSharedLock(t *testing.T) {
 		}
 		return c.Commands.Apply
 	}
-	host, broker := apply("nodkey-host.toml.in"), apply("nodkey-broker.toml.in")
+	host, broker := apply("sealtap-host.toml.in"), apply("sealtap-broker.toml.in")
 	for _, argv := range [][]string{host, broker} {
-		if len(argv) != 5 || argv[0] != "/usr/bin/flock" || argv[1] != "-w" || argv[3] != "/run/nodkey-broker-apply.lock" {
+		if len(argv) != 5 || argv[0] != "/usr/bin/flock" || argv[1] != "-w" || argv[3] != sharedLock {
 			t.Fatalf("the apply commands do not take the shared lock: %q and %q", host, broker)
 		}
+	}
+	if move := string(readFile(t, filepath.Join("internal", "setup", "movecheck_linux.go"))); !strings.Contains(move, `"`+sharedLock+`"`) {
+		t.Errorf("sealtap setup move does not take %s", sharedLock)
 	}
 	// The broker config waits longer for the lock than an apply of the
 	// host instance may run, so its apply and its rollback do not fail
@@ -684,7 +695,7 @@ func TestPullgateSharedLock(t *testing.T) {
 			ApplyTimeout string `toml:"apply_timeout"`
 		} `toml:"commands"`
 	}
-	if _, err := toml.Decode(strings.ReplaceAll(string(readFile(t, filepath.Join("contrib", "pullgate", "nodkey-host.toml.in"))), "@", "x"), &hostCfg); err != nil {
+	if _, err := toml.Decode(strings.ReplaceAll(string(readFile(t, filepath.Join("contrib", "pullgate", "sealtap-host.toml.in"))), "@", "x"), &hostCfg); err != nil {
 		t.Fatal(err)
 	}
 	limit, err := time.ParseDuration(hostCfg.Commands.ApplyTimeout)
@@ -726,14 +737,14 @@ func TestPullgateSetup(t *testing.T) {
 	// The version of the manifest of contrib/pullgate.
 	e.recipe(t, "0.0.0")
 	pgWrite(t, filepath.Join(e.fake, "version"), "0.0.0\n")
-	unit := readFile(t, filepath.Join(e.recipes["0.0.0"], "roles", "nodkey", "files", "nodkey.service"))
-	pgWrite(t, filepath.Join(e.dir, "nodkey.service"), string(unit))
+	unit := readFile(t, filepath.Join(e.recipes["0.0.0"], "roles", "sealtap", "files", "sealtap.service"))
+	pgWrite(t, filepath.Join(e.dir, "sealtap.service"), string(unit))
 	run := func(t *testing.T, role string) (int, string) {
 		t.Helper()
 		code, out := e.run(t, "setup.sh", hostRun{args: []string{role}, env: []string{
 			"PATH=" + pg.bin + ":" + e.bin + ":/usr/local/bin:/usr/bin:/bin",
-			"PULLGATE_INSTANCE=nodkey-" + role,
-			"NKP_ETC=" + pg.etc, "NKP_UNIT=nodkey.service", "NKP_HEALTH_TIMEOUT=2",
+			"PULLGATE_INSTANCE=sealtap-" + role,
+			"NKP_ETC=" + pg.etc, "NKP_UNIT=sealtap.service", "NKP_HEALTH_TIMEOUT=2",
 			// The credentials and the host settings of the broker config
 			// instance (setup.sh makes the age identity and the settings).
 			"NKP_CREDENTIALS=" + pg.creds, "NKP_SETTINGS=" + pg.settings, "NKP_ROOT_UID=" + strconv.Itoa(os.Getuid()),
@@ -748,7 +759,7 @@ func TestPullgateSetup(t *testing.T) {
 	}
 	user := string(bytes.TrimSpace(me))
 	for _, role := range []string{"broker", "host"} {
-		pgWrite(t, filepath.Join(e.pgetc, "nodkey-"+role+".toml"), "[commands]\ncheck_user = \""+user+"\"\n")
+		pgWrite(t, filepath.Join(e.pgetc, "sealtap-"+role+".toml"), "[commands]\ncheck_user = \""+user+"\"\n")
 	}
 	for _, role := range []string{"broker", "host"} {
 		if code, out := run(t, role); code != 0 || !strings.Contains(out, "every check passed") {
@@ -761,9 +772,9 @@ func TestPullgateSetup(t *testing.T) {
 		want       string
 	}{
 		{"another version", "host", func(t *testing.T) { pgWrite(t, filepath.Join(e.fake, "version"), hostOld+"\n") },
-			"this is the recipe of nodkey 0.0.0, but nodkey " + hostOld + " is installed"},
-		{"another unit", "host", func(t *testing.T) { pgWrite(t, filepath.Join(e.dir, "nodkey.service"), "[Unit]\n") },
-			"is not the unit of nodkey 0.0.0"},
+			"this is the recipe of sealtap 0.0.0, but sealtap " + hostOld + " is installed"},
+		{"another unit", "host", func(t *testing.T) { pgWrite(t, filepath.Join(e.dir, "sealtap.service"), "[Unit]\n") },
+			"is not the unit of sealtap 0.0.0"},
 		{"no known_hosts line", "broker", func(t *testing.T) {
 			pgWrite(t, filepath.Join(pg.etc, "broker.toml"), strings.Replace(pg.pgConfig(t), "known_hosts = ", "# known_hosts = ", 1))
 		}, "broker.toml needs the line known_hosts"},
@@ -778,18 +789,18 @@ func TestPullgateSetup(t *testing.T) {
 			}
 		}, "health.sh: no good answer"},
 		{"no check user", "host", func(t *testing.T) {
-			pgWrite(t, filepath.Join(e.pgetc, "nodkey-host.toml"), "[commands]\ncheck_user = \"nodkey-no-such-user\"\n")
-		}, "the check user nodkey-no-such-user does not exist"},
+			pgWrite(t, filepath.Join(e.pgetc, "sealtap-host.toml"), "[commands]\ncheck_user = \"sealtap-no-such-user\"\n")
+		}, "the check user sealtap-no-such-user does not exist"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			// Each case on a host that is ready again.
 			pgWrite(t, filepath.Join(e.fake, "version"), "0.0.0\n")
-			pgWrite(t, filepath.Join(e.dir, "nodkey.service"), string(unit))
+			pgWrite(t, filepath.Join(e.dir, "sealtap.service"), string(unit))
 			pgWrite(t, filepath.Join(pg.etc, "broker.toml"), pg.pgConfig(t))
 			pgWrite(t, filepath.Join(pg.etc, "known_hosts"), "")
 			pgWrite(t, filepath.Join(pg.fake, "active"), "")
 			pg.runFake(t, "status", "started")
-			pgWrite(t, filepath.Join(e.pgetc, "nodkey-host.toml"), "[commands]\ncheck_user = \""+user+"\"\n")
+			pgWrite(t, filepath.Join(e.pgetc, "sealtap-host.toml"), "[commands]\ncheck_user = \""+user+"\"\n")
 			c.change(t)
 			code, out := run(t, c.role)
 			if code != 1 || !strings.Contains(out, "PROBLEM: ") || !strings.Contains(out, c.want) ||
@@ -802,27 +813,27 @@ func TestPullgateSetup(t *testing.T) {
 	// what the first Apply checks. Any other difference: refused, with
 	// the name of the setting and never its value.
 	pgWrite(t, filepath.Join(e.fake, "version"), "0.0.0\n")
-	pgWrite(t, filepath.Join(e.pgetc, "nodkey-host.toml"), "[commands]\ncheck_user = \""+user+"\"\n")
-	pgWrite(t, filepath.Join(e.dir, "nodkey.service"), e.unitWith(t, "0.0.0", "LoadCredentialEncrypted=ssh-example:/etc/nodkey/credentials/ssh-example.cred\n", "2G"))
+	pgWrite(t, filepath.Join(e.pgetc, "sealtap-host.toml"), "[commands]\ncheck_user = \""+user+"\"\n")
+	pgWrite(t, filepath.Join(e.dir, "sealtap.service"), e.unitWith(t, "0.0.0", "LoadCredentialEncrypted=ssh-example:/etc/sealtap/credentials/ssh-example.cred\n", "2G"))
 	if code, out := run(t, "host"); code != 0 ||
-		!strings.Contains(out, "differs from the unit of nodkey 0.0.0 only in LoadCredentialEncrypted= and MemoryMax= lines") ||
-		!strings.Contains(out, "ssh-deploy ssh-example; MemoryMax: 2G.") || !strings.Contains(out, "nodkey_credentials") {
+		!strings.Contains(out, "differs from the unit of sealtap 0.0.0 only in LoadCredentialEncrypted= and MemoryMax= lines") ||
+		!strings.Contains(out, "ssh-deploy ssh-example; MemoryMax: 2G.") || !strings.Contains(out, "sealtap_credentials") {
 		t.Errorf("a unit with data lines only: exit %d, output:\n%s", code, out)
 	}
-	pgWrite(t, filepath.Join(e.dir, "nodkey.service"), e.unitWith(t, "0.0.0", "Environment=EXAMPLE_TOKEN=do-not-show\n", "2G"))
+	pgWrite(t, filepath.Join(e.dir, "sealtap.service"), e.unitWith(t, "0.0.0", "Environment=EXAMPLE_TOKEN=do-not-show\n", "2G"))
 	if code, out := run(t, "host"); code != 1 || !strings.Contains(out, "it differs in other lines than LoadCredentialEncrypted= and MemoryMax= (Environment)") ||
 		strings.Contains(out, "do-not-show") {
 		t.Errorf("a unit with another setting: exit %d, output:\n%s", code, out)
 	}
-	pgWrite(t, filepath.Join(e.dir, "nodkey.service"), string(unit))
+	pgWrite(t, filepath.Join(e.dir, "sealtap.service"), string(unit))
 
-	e.dropIn(t, "local.conf", "[Service]\nLoadCredentialEncrypted=example-local:/etc/nodkey/credentials/example-local.cred\n")
-	pgWrite(t, filepath.Join(e.dir, "nodkey.service"), strings.Replace(string(unit), "MemoryMax=1G", "MemoryMax=2G", 1))
+	e.dropIn(t, "local.conf", "[Service]\nLoadCredentialEncrypted=example-local:/etc/sealtap/credentials/example-local.cred\n")
+	pgWrite(t, filepath.Join(e.dir, "sealtap.service"), strings.Replace(string(unit), "MemoryMax=1G", "MemoryMax=2G", 1))
 	if code, out := run(t, "host"); code != 0 || !strings.Contains(out, "ssh-deploy example-local; MemoryMax: 2G.") {
 		t.Errorf("a unit with a drop-in: exit %d, output:\n%s", code, out)
 	}
 	e.dropIn(t, "local.conf", "")
-	pgWrite(t, filepath.Join(e.dir, "nodkey.service"), string(unit))
+	pgWrite(t, filepath.Join(e.dir, "sealtap.service"), string(unit))
 
 	if code, out := run(t, "other"); code != 64 {
 		t.Errorf("an unknown role: exit %d, output:\n%s", code, out)
@@ -834,8 +845,8 @@ func TestPullgateSetup(t *testing.T) {
 // after the stock credential lines, and mem replaces MemoryMax=1G.
 func (e *hostEnv) unitWith(t *testing.T, v, extra, mem string) string {
 	t.Helper()
-	unit := string(readFile(t, filepath.Join(e.recipes[v], "roles", "nodkey", "files", "nodkey.service")))
-	stockLine := "LoadCredentialEncrypted=ssh-deploy:/etc/nodkey/credentials/ssh-deploy.cred\n"
+	unit := string(readFile(t, filepath.Join(e.recipes[v], "roles", "sealtap", "files", "sealtap.service")))
+	stockLine := "LoadCredentialEncrypted=ssh-deploy:/etc/sealtap/credentials/ssh-deploy.cred\n"
 	if !strings.Contains(unit, stockLine) || !strings.Contains(unit, "\nMemoryMax=1G\n") {
 		t.Fatal("the stock unit has no ssh-deploy line or no MemoryMax=1G")
 	}
@@ -850,7 +861,7 @@ func (e *hostEnv) unitWith(t *testing.T, v, extra, mem string) string {
 // removes it.
 func (e *hostEnv) dropIn(t *testing.T, name, text string) {
 	t.Helper()
-	p := filepath.Join(e.dir, "nodkey.service.d", name)
+	p := filepath.Join(e.dir, "sealtap.service.d", name)
 	if text == "" {
 		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
 			t.Fatal(err)
@@ -877,11 +888,11 @@ func TestPullgateHostUnitDataNewVersion(t *testing.T) {
 	if err := os.RemoveAll(e.recipes[hostNew]); err != nil {
 		t.Fatal(err)
 	}
-	pgWrite(t, filepath.Join(e.dir, "nodkey.service"), e.unitWith(t, hostOld, "LoadCredentialEncrypted=example-extra:/etc/nodkey/credentials/example-extra.cred\n", ""))
+	pgWrite(t, filepath.Join(e.dir, "sealtap.service"), e.unitWith(t, hostOld, "LoadCredentialEncrypted=example-extra:/etc/sealtap/credentials/example-extra.cred\n", ""))
 	old := e.tree(t, hostYML(hostOld))
 	tree := e.tree(t, hostYML(hostNew))
 	code, out := e.check(t, tree, old)
-	if code != 1 || !strings.Contains(out, "which nodkey_credentials does not list") {
+	if code != 1 || !strings.Contains(out, "which sealtap_credentials does not list") {
 		t.Fatalf("check: exit %d, want 1; output:\n%s", code, out)
 	}
 }
@@ -889,8 +900,8 @@ func TestPullgateHostUnitDataNewVersion(t *testing.T) {
 // sshDropIn is the drop-in of the SSH keys, from the template of the role.
 func sshDropIn(t *testing.T, names ...string) string {
 	t.Helper()
-	template := string(readFile(t, filepath.Join("contrib", "ansible", "roles", "nodkey", "templates", "nodkey-ssh-keys.conf.j2")))
-	text, loop, ok := strings.Cut(template, "{% for key in nodkey_ssh_keys %}\n")
+	template := string(readFile(t, filepath.Join("contrib", "ansible", "roles", "sealtap", "templates", "sealtap-ssh-keys.conf.j2")))
+	text, loop, ok := strings.Cut(template, "{% for key in sealtap_ssh_keys %}\n")
 	line, rest, ok2 := strings.Cut(loop, "{% endfor %}\n")
 	if !ok || !ok2 || rest != "" {
 		t.Fatalf("the template of ssh-keys.conf has another form:\n%s", template)
@@ -906,12 +917,12 @@ func sshDropIn(t *testing.T, names ...string) string {
 func TestPullgateHostSSHKeysUnclear(t *testing.T) {
 	const (
 		restart = "⚠ broker restart: short grants end\n"
-		listed  = "nodkey_ssh_keys:\n  - name: example\n"
+		listed  = "sealtap_ssh_keys:\n  - name: example\n"
 		lost    = "⚠ SSH keys that the broker loses at the restart: example (their files stay on the host)\n"
 		maybe   = "⚠ SSH keys of the last applied commit that the broker does not load after the next restart: example (their files stay on the host)\n"
 		unsure  = "This question cannot tell whether an earlier run of the role stopped before its broker restart: "
 	)
-	dir := func(e *hostEnv) string { return filepath.Join(e.dir, "nodkey.service.d") }
+	dir := func(e *hostEnv) string { return filepath.Join(e.dir, "sealtap.service.d") }
 	chmod := func(t *testing.T, path string, mode os.FileMode) {
 		t.Helper()
 		if err := os.Chmod(path, mode); err != nil {
@@ -960,7 +971,7 @@ func TestPullgateHostSSHKeysUnclear(t *testing.T) {
 		{name: "no unit file", dropin: "example", tree: "", old: "",
 			prepare: func(t *testing.T, e *hostEnv) {
 				t.Helper()
-				if err := os.Remove(filepath.Join(e.dir, "nodkey.service")); err != nil {
+				if err := os.Remove(filepath.Join(e.dir, "sealtap.service")); err != nil {
 					t.Fatal(err)
 				}
 			},
@@ -992,26 +1003,26 @@ func TestPullgateHostSSHKeysUnclear(t *testing.T) {
 	}
 }
 
-// TestPullgateHostUnitData: nodkey_credentials, nodkey_memory_max and
-// nodkey_ssh_keys in
+// TestPullgateHostUnitData: sealtap_credentials, sealtap_memory_max and
+// sealtap_ssh_keys in
 // the summary and in the check: the restart line first, the credentials
 // that come and go, a drop-in of the host or a unit changed by hand that
 // would stop the Apply, and a second commit with no change.
 func TestPullgateHostUnitData(t *testing.T) {
 	e := newHostEnv(t)
-	unitFile := filepath.Join(e.dir, "nodkey.service")
+	unitFile := filepath.Join(e.dir, "sealtap.service")
 	stock := e.unitWith(t, hostOld, "", "")
-	two := "nodkey_credentials: [broker-tls-key, telegram-token]\n"
-	three := "nodkey_credentials: [broker-tls-key, telegram-token, bws-token]\n"
+	two := "sealtap_credentials: [broker-tls-key, telegram-token]\n"
+	three := "sealtap_credentials: [broker-tls-key, telegram-token, bws-token]\n"
 	// An old stock unit: its SHA-256 is in the list of the role, as
 	// build.sh writes it from stock-units.txt.
-	oldStock := "# an old stock unit\n[Service]\nExecStart=/usr/local/bin/nodkey broker\n"
+	oldStock := "# an old stock unit\n[Service]\nExecStart=/usr/local/bin/sealtap broker\n"
 	sum := sha256.Sum256([]byte(oldStock))
-	vars := filepath.Join(e.recipes[hostOld], "roles", "nodkey", "vars", "main.yml")
+	vars := filepath.Join(e.recipes[hostOld], "roles", "sealtap", "vars", "main.yml")
 	pgWrite(t, vars, string(readFile(t, vars))+"  - \""+hex.EncodeToString(sum[:])+"\"\n")
-	roleDropIn := "[Service]\nLoadCredentialEncrypted=\nLoadCredentialEncrypted=broker-tls-key:/etc/nodkey/credentials/broker-tls-key.cred\n" +
-		"LoadCredentialEncrypted=telegram-token:/etc/nodkey/credentials/telegram-token.cred\n" +
-		"LoadCredentialEncrypted=bws-token:/etc/nodkey/credentials/bws-token.cred\n"
+	roleDropIn := "[Service]\nLoadCredentialEncrypted=\nLoadCredentialEncrypted=broker-tls-key:/etc/sealtap/credentials/broker-tls-key.cred\n" +
+		"LoadCredentialEncrypted=telegram-token:/etc/sealtap/credentials/telegram-token.cred\n" +
+		"LoadCredentialEncrypted=bws-token:/etc/sealtap/credentials/bws-token.cred\n"
 	for _, c := range []struct {
 		name          string
 		unit, dropins string // the live unit ("" is stock); a drop-in credentials.conf, local.conf
@@ -1026,128 +1037,128 @@ func TestPullgateHostUnitData(t *testing.T) {
 			first: []string{"⚠ broker restart: short grants end",
 				"⚠ credentials that the broker loses at the restart: ntfy-token bws-token bws-token-backup bw-master-password op-token infisical-secret ssh-deploy"},
 			has: []string{"Apply writes the drop-in credentials.conf: it loads only the credentials broker-tls-key telegram-token.",
-				"  nodkey_credentials: broker-tls-key telegram-token"}},
-		{name: "a changed list", dropins: roleDropIn, tree: "nodkey_credentials: [broker-tls-key, telegram-token, op-token]\n", old: three,
+				"  sealtap_credentials: broker-tls-key telegram-token"}},
+		{name: "a changed list", dropins: roleDropIn, tree: "sealtap_credentials: [broker-tls-key, telegram-token, op-token]\n", old: three,
 			first: []string{"⚠ broker restart: short grants end", "⚠ credentials that the broker loses at the restart: bws-token"},
-			has:   []string{"  nodkey_credentials: added op-token; removed bws-token"}},
-		{name: "a second commit with no change", dropins: roleDropIn, tree: three + "nodkey_restart: false\n", old: three,
-			first: []string{"  nodkey_restart: (not set) → false"}, hasNot: []string{"⚠", "credentials.conf"}},
-		{name: "only MemoryMax", tree: "nodkey_memory_max: \"2G\"\n", old: "",
+			has:   []string{"  sealtap_credentials: added op-token; removed bws-token"}},
+		{name: "a second commit with no change", dropins: roleDropIn, tree: three + "sealtap_restart: false\n", old: three,
+			first: []string{"  sealtap_restart: (not set) → false"}, hasNot: []string{"⚠", "credentials.conf"}},
+		{name: "only MemoryMax", tree: "sealtap_memory_max: \"2G\"\n", old: "",
 			first: []string{"⚠ broker restart: short grants end", "Apply writes the drop-in credentials.conf: it sets MemoryMax=2G."},
-			has:   []string{"  nodkey_memory_max: (not set) → 2G"}, hasNot: []string{"loses"}},
+			has:   []string{"  sealtap_memory_max: (not set) → 2G"}, hasNot: []string{"loses"}},
 		{name: "the keys removed", dropins: roleDropIn, tree: "", old: three,
 			first: []string{"⚠ broker restart: short grants end", "Apply removes the drop-in credentials.conf: the lines of the unit count again."},
-			has:   []string{"  nodkey_credentials: added none; removed broker-tls-key telegram-token bws-token"}, hasNot: []string{"loses"}},
+			has:   []string{"  sealtap_credentials: added none; removed broker-tls-key telegram-token bws-token"}, hasNot: []string{"loses"}},
 		{name: "SSH keys of the host that no commit lists", sshKeys: sshDropIn(t, "deploy", "example", "spare"), tree: "", old: "-",
 			// The stock unit loads ssh-deploy itself.
 			first: []string{"⚠ broker restart: short grants end", "⚠ SSH keys that the broker loses at the restart: example spare (their files stay on the host)"},
 			has:   []string{"Apply removes the drop-in ssh-keys.conf."}, hasNot: []string{"new SSH keys", "credentials that"}},
-		{name: "SSH keys of the host that neither commit lists", sshKeys: sshDropIn(t, "example", "spare"), tree: "nodkey_ssh_keys:\n  - name: example\n", old: "nodkey_ssh_keys:\n  - name: example\n",
+		{name: "SSH keys of the host that neither commit lists", sshKeys: sshDropIn(t, "example", "spare"), tree: "sealtap_ssh_keys:\n  - name: example\n", old: "sealtap_ssh_keys:\n  - name: example\n",
 			first: []string{"⚠ broker restart: short grants end", "⚠ SSH keys that the broker loses at the restart: spare (their files stay on the host)"},
 			has:   []string{"Apply writes the drop-in ssh-keys.conf.", "host.yml: no key changed."}, hasNot: []string{"new SSH keys"}},
-		{name: "SSH keys lost, a restart by hand", sshKeys: sshDropIn(t, "example"), tree: "nodkey_restart: false\n", old: "-",
-			first: []string{"⚠ a broker restart is due, but nodkey_restart is false: the broker runs as before until you restart it by hand; then short grants end",
+		{name: "SSH keys lost, a restart by hand", sshKeys: sshDropIn(t, "example"), tree: "sealtap_restart: false\n", old: "-",
+			first: []string{"⚠ a broker restart is due, but sealtap_restart is false: the broker runs as before until you restart it by hand; then short grants end",
 				"⚠ SSH keys that the broker loses at the restart: example (their files stay on the host)"}},
-		{name: "SSH keys that the drop-in has, the first apply", sshKeys: sshDropIn(t, "example", "spare"), tree: "nodkey_ssh_keys:\n  - name: example\n  - name: spare\n", old: "-",
+		{name: "SSH keys that the drop-in has, the first apply", sshKeys: sshDropIn(t, "example", "spare"), tree: "sealtap_ssh_keys:\n  - name: example\n  - name: spare\n", old: "-",
 			first: []string{"SSH keys that the drop-in ssh-keys.conf has already: example spare. Apply makes a new key only when the file of a key is gone, and that needs a broker restart too.",
-				"This question cannot tell whether an earlier run of the role stopped before its broker restart: if so, the restart is still due, and Apply does it unless nodkey_restart is false."}, hasNot: []string{"⚠", "Apply writes"}},
-		{name: "SSH keys that the drop-in has, a later commit", sshKeys: sshDropIn(t, "example"), tree: "nodkey_ssh_key_with_key: host\nnodkey_ssh_keys:\n  - name: example\n", old: "nodkey_ssh_keys:\n  - name: example\n",
+				"This question cannot tell whether an earlier run of the role stopped before its broker restart: if so, the restart is still due, and Apply does it unless sealtap_restart is false."}, hasNot: []string{"⚠", "Apply writes"}},
+		{name: "SSH keys that the drop-in has, a later commit", sshKeys: sshDropIn(t, "example"), tree: "sealtap_ssh_key_with_key: host\nsealtap_ssh_keys:\n  - name: example\n", old: "sealtap_ssh_keys:\n  - name: example\n",
 			hasNot: []string{"⚠", "ssh-keys.conf"}},
-		{name: "an SSH key more than the drop-in has", sshKeys: sshDropIn(t, "example"), tree: "nodkey_ssh_keys:\n  - name: example\n  - name: spare\n", old: "-",
+		{name: "an SSH key more than the drop-in has", sshKeys: sshDropIn(t, "example"), tree: "sealtap_ssh_keys:\n  - name: example\n  - name: spare\n", old: "-",
 			first: []string{"⚠ broker restart: short grants end", "⚠ new SSH keys for the broker: spare (made now, unless their file is on the host)"}, hasNot: []string{"loses"}},
-		{name: "the drop-in of the SSH keys was changed by hand", sshKeys: sshDropIn(t, "example") + "# by hand\n", tree: "nodkey_ssh_keys:\n  - name: example\n", old: "nodkey_ssh_keys:\n  - name: example\n",
+		{name: "the drop-in of the SSH keys was changed by hand", sshKeys: sshDropIn(t, "example") + "# by hand\n", tree: "sealtap_ssh_keys:\n  - name: example\n", old: "sealtap_ssh_keys:\n  - name: example\n",
 			first: []string{"⚠ broker restart: short grants end"}, has: []string{"Apply writes the drop-in ssh-keys.conf."}, hasNot: []string{"loses", "new SSH keys"}},
-		{name: "an SSH key from another file", sshKeys: strings.Replace(sshDropIn(t, "example"), "ssh-example.cred", "hand.cred", 1), tree: "nodkey_ssh_keys:\n  - name: example\n", old: "-",
+		{name: "an SSH key from another file", sshKeys: strings.Replace(sshDropIn(t, "example"), "ssh-example.cred", "hand.cred", 1), tree: "sealtap_ssh_keys:\n  - name: example\n", old: "-",
 			first:  []string{"⚠ broker restart: short grants end", "⚠ SSH keys that ssh-keys.conf, changed by hand, loads from another file now: example. Apply goes back to the file of the role, or stops part way when that file is not there"},
 			hasNot: []string{"loses", "new SSH keys", "hand.cred"}},
-		{name: "an SSH key with no path", sshKeys: strings.Replace(sshDropIn(t, "example"), ":/etc/nodkey/credentials/ssh-example.cred", "", 1), tree: "nodkey_ssh_keys:\n  - name: example\n", old: "nodkey_ssh_keys:\n  - name: example\n",
+		{name: "an SSH key with no path", sshKeys: strings.Replace(sshDropIn(t, "example"), ":/etc/sealtap/credentials/ssh-example.cred", "", 1), tree: "sealtap_ssh_keys:\n  - name: example\n", old: "sealtap_ssh_keys:\n  - name: example\n",
 			first: []string{"⚠ broker restart: short grants end"}, has: []string{"from another file now: example. "}},
-		{name: "an SSH key line with spaces", sshKeys: strings.Replace(sshDropIn(t, "example"), "Encrypted=", "Encrypted = ", 1), tree: "nodkey_ssh_keys:\n  - name: example\n", old: "-",
+		{name: "an SSH key line with spaces", sshKeys: strings.Replace(sshDropIn(t, "example"), "Encrypted=", "Encrypted = ", 1), tree: "sealtap_ssh_keys:\n  - name: example\n", old: "-",
 			first: []string{"⚠ broker restart: short grants end"}, hasNot: []string{"another file", "new SSH keys", "loses"}},
-		{name: "an SSH key line that a later line resets", sshKeys: sshDropIn(t, "example") + "LoadCredentialEncrypted=ssh-example:/etc/example/x.cred\nLoadCredentialEncrypted=\n", tree: "nodkey_ssh_keys:\n  - name: example\n", old: "-",
+		{name: "an SSH key line that a later line resets", sshKeys: sshDropIn(t, "example") + "LoadCredentialEncrypted=ssh-example:/etc/example/x.cred\nLoadCredentialEncrypted=\n", tree: "sealtap_ssh_keys:\n  - name: example\n", old: "-",
 			first: []string{"⚠ broker restart: short grants end", "⚠ new SSH keys for the broker: example (made now, unless their file is on the host)"}, hasNot: []string{"another file"}},
 		{name: "a value of the drop-in that goes on after a comment", sshKeys: "[Service]\nEnvironment=A=1 \\\n# a comment\nLoadCredentialEncrypted=ssh-hunter2:x\n", tree: "", old: "-",
 			first: []string{"⚠ broker restart: short grants end"}, hasNot: []string{"loses"}},
 		{name: "a hand-edited unit, an SSH key of the drop-in", sshKeys: sshDropIn(t, "example"),
-			unit: e.unitWith(t, hostOld, "", "2G"), tree: "nodkey_credentials: " + stockCreds + "\n", old: "-",
+			unit: e.unitWith(t, hostOld, "", "2G"), tree: "sealtap_credentials: " + stockCreds + "\n", old: "-",
 			has: []string{"⚠ SSH keys that the broker loses at the restart: example (their files stay on the host)"}},
-		{name: "SSH keys are listed", tree: "nodkey_credentials: [broker-tls-key]\nnodkey_ssh_keys:\n  - name: deploy\n", old: "-",
+		{name: "SSH keys are listed", tree: "sealtap_credentials: [broker-tls-key]\nsealtap_ssh_keys:\n  - name: deploy\n", old: "-",
 			has: []string{"⚠ credentials that the broker loses at the restart: telegram-token ntfy-token"}, hasNot: []string{"ssh-deploy"}},
-		{name: "a drop-in of the host sets MemoryMax", local: "[Service]\nMemoryMax=3G\n", tree: "nodkey_memory_max: \"2G\"\n", old: "",
+		{name: "a drop-in of the host sets MemoryMax", local: "[Service]\nMemoryMax=3G\n", tree: "sealtap_memory_max: \"2G\"\n", old: "",
 			checkFails: "⚠ the drop-in local.conf sets MemoryMax=: Apply stops before any change."},
-		{name: "a drop-in of the host loads a credential", local: "[Service]\nLoadCredentialEncrypted=x:/etc/nodkey/credentials/x.cred\n", tree: two, old: "",
+		{name: "a drop-in of the host loads a credential", local: "[Service]\nLoadCredentialEncrypted=x:/etc/sealtap/credentials/x.cred\n", tree: two, old: "",
 			checkFails: "⚠ the drop-in local.conf loads credentials: Apply stops before any change."},
 		{name: "a drop-in of the host loads a plain credential", local: "[Service]\nLoadCredential=telegram-token:/etc/example/token\n", tree: two, old: "",
 			checkFails: "⚠ the drop-in local.conf loads credentials: Apply stops before any change."},
-		{name: "a drop-in of the host without these settings", local: "[Service]\nEnvironment=SSL_CERT_FILE=/etc/nodkey/ca.pem\n", tree: "nodkey_memory_max: \"2G\"\n", old: "",
+		{name: "a drop-in of the host without these settings", local: "[Service]\nEnvironment=SSL_CERT_FILE=/etc/sealtap/ca.pem\n", tree: "sealtap_memory_max: \"2G\"\n", old: "",
 			has: []string{"⚠ broker restart: short grants end"}, hasNot: []string{"local.conf"}},
 		{name: "a hand-edited unit, listed in full",
-			unit: e.unitWith(t, hostOld, "LoadCredentialEncrypted=ssh-example:/etc/nodkey/credentials/ssh-example.cred\n", "2G"),
-			tree: "nodkey_credentials: " + strings.TrimSuffix(stockCreds, "]") + ", ssh-example]\n", old: "-",
-			has:    []string{"⚠ MemoryMax goes back to 1G of the unit: the live unit has 2G. Set nodkey_memory_max to keep it", "is not the unit of nodkey " + hostOld + ": Apply installs it."},
+			unit: e.unitWith(t, hostOld, "LoadCredentialEncrypted=ssh-example:/etc/sealtap/credentials/ssh-example.cred\n", "2G"),
+			tree: "sealtap_credentials: " + strings.TrimSuffix(stockCreds, "]") + ", ssh-example]\n", old: "-",
+			has:    []string{"⚠ MemoryMax goes back to 1G of the unit: the live unit has 2G. Set sealtap_memory_max to keep it", "is not the unit of sealtap " + hostOld + ": Apply installs it."},
 			hasNot: []string{"loses", "Apply stops"}},
 		{name: "a hand-edited unit, with its size",
-			unit: e.unitWith(t, hostOld, "LoadCredentialEncrypted=ssh-example:/etc/nodkey/credentials/ssh-example.cred\n", "2G"),
-			tree: "nodkey_memory_max: \"2G\"\nnodkey_credentials: " + strings.TrimSuffix(stockCreds, "]") + ", ssh-example]\n", old: "-",
+			unit: e.unitWith(t, hostOld, "LoadCredentialEncrypted=ssh-example:/etc/sealtap/credentials/ssh-example.cred\n", "2G"),
+			tree: "sealtap_memory_max: \"2G\"\nsealtap_credentials: " + strings.TrimSuffix(stockCreds, "]") + ", ssh-example]\n", old: "-",
 			hasNot: []string{"MemoryMax goes back", "loses", "Apply stops"}},
 		{name: "a hand-edited unit, a credential not listed",
-			unit: e.unitWith(t, hostOld, "LoadCredentialEncrypted=ssh-example:/etc/nodkey/credentials/ssh-example.cred\n", ""),
-			tree: "nodkey_credentials: " + stockCreds + "\n", old: "-",
-			checkFails: "was changed by hand and loads ssh-example, which nodkey_credentials does not list"},
+			unit: e.unitWith(t, hostOld, "LoadCredentialEncrypted=ssh-example:/etc/sealtap/credentials/ssh-example.cred\n", ""),
+			tree: "sealtap_credentials: " + stockCreds + "\n", old: "-",
+			checkFails: "was changed by hand and loads ssh-example, which sealtap_credentials does not list"},
 		{name: "a hand-edited unit, no keys",
-			unit: e.unitWith(t, hostOld, "LoadCredentialEncrypted=ssh-example:/etc/nodkey/credentials/ssh-example.cred\n", ""),
+			unit: e.unitWith(t, hostOld, "LoadCredentialEncrypted=ssh-example:/etc/sealtap/credentials/ssh-example.cred\n", ""),
 			tree: "", old: "-",
-			checkFails: "infisical-secret ssh-deploy ssh-example, which nodkey_credentials does not list"},
+			checkFails: "infisical-secret ssh-deploy ssh-example, which sealtap_credentials does not list"},
 		{name: "a hand-edited unit with fewer lines, no keys",
-			unit: strings.Replace(stock, "LoadCredentialEncrypted=op-token:/etc/nodkey/credentials/op-token.cred\n", "", 1),
+			unit: strings.Replace(stock, "LoadCredentialEncrypted=op-token:/etc/sealtap/credentials/op-token.cred\n", "", 1),
 			tree: "", old: "-",
 			checkFails: "was changed by hand and loads broker-tls-key telegram-token"},
 		{name: "a hand-edited unit with fewer lines, only MemoryMax",
-			unit: strings.Replace(stock, "LoadCredentialEncrypted=op-token:/etc/nodkey/credentials/op-token.cred\n", "", 1),
-			tree: "nodkey_memory_max: \"2G\"\n", old: "-",
-			checkFails: "which nodkey_credentials does not list"},
+			unit: strings.Replace(stock, "LoadCredentialEncrypted=op-token:/etc/sealtap/credentials/op-token.cred\n", "", 1),
+			tree: "sealtap_memory_max: \"2G\"\n", old: "-",
+			checkFails: "which sealtap_credentials does not list"},
 		{name: "a hand-edited unit with fewer lines, listed",
-			unit: strings.Replace(stock, "LoadCredentialEncrypted=op-token:/etc/nodkey/credentials/op-token.cred\n", "", 1),
-			tree: "nodkey_credentials: [broker-tls-key, telegram-token, ntfy-token, bws-token, bws-token-backup, bw-master-password, infisical-secret, ssh-deploy]\n", old: "-",
+			unit: strings.Replace(stock, "LoadCredentialEncrypted=op-token:/etc/sealtap/credentials/op-token.cred\n", "", 1),
+			tree: "sealtap_credentials: [broker-tls-key, telegram-token, ntfy-token, bws-token, bws-token-backup, bw-master-password, infisical-secret, ssh-deploy]\n", old: "-",
 			hasNot: []string{"Apply stops", "loses", "does not list"}},
 		{name: "a hand-edited unit, another setting, no keys",
 			unit: e.unitWith(t, hostOld, "Environment=EXAMPLE_TOKEN=do-not-show\n", ""), tree: "", old: "-",
 			checkFails: "was changed by hand in Environment: Apply stops before any change."},
 		{name: "a hand-edited unit, another name in ssh-keys.conf",
-			unit:    e.unitWith(t, hostOld, "LoadCredentialEncrypted=ssh-example:/etc/nodkey/credentials/ssh-example.cred\n", ""),
-			sshKeys: "[Service]\nLoadCredentialEncrypted=example-other:/etc/nodkey/credentials/example-other.cred\n",
-			tree:    "nodkey_credentials: " + strings.TrimSuffix(stockCreds, "]") + ", ssh-example]\n", old: "-",
-			checkFails: "loads example-other, which nodkey_credentials does not list"},
+			unit:    e.unitWith(t, hostOld, "LoadCredentialEncrypted=ssh-example:/etc/sealtap/credentials/ssh-example.cred\n", ""),
+			sshKeys: "[Service]\nLoadCredentialEncrypted=example-other:/etc/sealtap/credentials/example-other.cred\n",
+			tree:    "sealtap_credentials: " + strings.TrimSuffix(stockCreds, "]") + ", ssh-example]\n", old: "-",
+			checkFails: "loads example-other, which sealtap_credentials does not list"},
 		{name: "a hand-edited unit, an SSH key of the data",
-			unit: e.unitWith(t, hostOld, "LoadCredentialEncrypted=ssh-example:/etc/nodkey/credentials/ssh-example.cred\n", ""),
-			tree: "nodkey_credentials: " + stockCreds + "\nnodkey_ssh_keys:\n  - name: example\n", old: "-",
+			unit: e.unitWith(t, hostOld, "LoadCredentialEncrypted=ssh-example:/etc/sealtap/credentials/ssh-example.cred\n", ""),
+			tree: "sealtap_credentials: " + stockCreds + "\nsealtap_ssh_keys:\n  - name: example\n", old: "-",
 			hasNot: []string{"loses", "Apply stops"}},
 		{name: "a hand-edited unit, a value that goes on in the next line",
 			unit: e.unitWith(t, hostOld, "Environment=EXAMPLE=do-not-show \\\n  c2VjcmV0dG9rZW52YWx1ZTEyMzQ1Njc4OTA=\n", ""),
-			tree: "nodkey_credentials: " + stockCreds + "\n", old: "-",
+			tree: "sealtap_credentials: " + stockCreds + "\n", old: "-",
 			checkFails: "was changed by hand in Environment: Apply stops"},
 		{name: "a hand-edited unit, a credential setting that goes on from a value",
 			unit: e.unitWith(t, hostOld, "Environment=A=1 \\\nLoadCredentialEncrypted=hunter2SECRET\n", ""),
-			tree: "nodkey_credentials: " + stockCreds + "\n", old: "-",
+			tree: "sealtap_credentials: " + stockCreds + "\n", old: "-",
 			checkFails: "was changed by hand in Environment: Apply stops"},
 		{name: "a hand-edited unit, a size that goes on from a value",
-			unit: e.unitWith(t, hostOld, "LoadCredentialEncrypted=ssh-example:/etc/nodkey/credentials/ssh-example.cred \\\nMemoryMax=topsecret42\n", ""),
-			tree: "nodkey_credentials: " + strings.TrimSuffix(stockCreds, "]") + ", ssh-example]\n", old: "-",
+			unit: e.unitWith(t, hostOld, "LoadCredentialEncrypted=ssh-example:/etc/sealtap/credentials/ssh-example.cred \\\nMemoryMax=topsecret42\n", ""),
+			tree: "sealtap_credentials: " + strings.TrimSuffix(stockCreds, "]") + ", ssh-example]\n", old: "-",
 			hasNot: []string{"topsecret42", "MemoryMax goes back"}},
 		{name: "the drop-in of the role is there already, the same", dropins: roleDropIn, tree: three, old: "-",
 			hasNot: []string{"⚠", "Apply writes"}},
 		{name: "the drop-in of the role is there, no keys", dropins: roleDropIn, tree: "", old: "",
 			first: []string{"⚠ broker restart: short grants end"}, has: []string{"Apply removes the drop-in credentials.conf"}},
 		{name: "the drop-in of the role was changed by hand",
-			dropins: strings.Replace(roleDropIn, "/etc/nodkey/credentials/bws-token.cred", "/tmp/example.cred", 1), tree: three, old: three,
+			dropins: strings.Replace(roleDropIn, "/etc/sealtap/credentials/bws-token.cred", "/tmp/example.cred", 1), tree: three, old: three,
 			first: []string{"⚠ broker restart: short grants end"}, has: []string{"Apply writes the drop-in credentials.conf"}},
 		{name: "an old stock unit of the list",
 			unit: oldStock,
-			tree: "nodkey_credentials: [broker-tls-key]\n", old: "-",
+			tree: "sealtap_credentials: [broker-tls-key]\n", old: "-",
 			has: []string{"Apply writes the drop-in credentials.conf"}, hasNot: []string{"Apply stops", "changed by hand"}},
 		{name: "a hand-edited unit, another setting",
 			unit: e.unitWith(t, hostOld, "Environment=EXAMPLE_TOKEN=do-not-show\n", ""),
-			tree: "nodkey_credentials: " + stockCreds + "\n", old: "-",
+			tree: "sealtap_credentials: " + stockCreds + "\n", old: "-",
 			checkFails: "was changed by hand in Environment: Apply stops before any change."},
 	} {
 		t.Run(c.name, func(t *testing.T) {

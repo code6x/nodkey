@@ -5,7 +5,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/code6x/nodkey/internal/audit"
+	"sealtap.dev/sealtap/internal/audit"
 )
 
 // missedAlarm is the alarm of a window that ended with no use (DESIGN.md

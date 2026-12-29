@@ -10,7 +10,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // TestNewMakesTheRealChecks shows that New uses the checks of the config
@@ -70,13 +70,13 @@ func TestNewRefusesBadConfig(t *testing.T) {
 		"program with ..":     {func(c *config.Store, _ *string) { c.Program = "/usr/local/../local/bin/bws" }, "program: must be an absolute path without"},
 		"program with //":     {func(c *config.Store, _ *string) { c.Program = "/usr/local//bin/bws" }, "program: must be an absolute path without"},
 		"relative token file": {func(c *config.Store, _ *string) { c.TokenFile = "bws-token" }, "token_file: must be an absolute path"},
-		"token file with .":   {func(c *config.Store, _ *string) { c.TokenFile = "/etc/nodkey/./bws-token" }, "token_file: must be an absolute path without"},
+		"token file with .":   {func(c *config.Store, _ *string) { c.TokenFile = "/etc/sealtap/./bws-token" }, "token_file: must be an absolute path without"},
 		"no token file":       {func(c *config.Store, _ *string) { c.TokenFile = "" }, "token_file: must be an absolute path"},
 		"bw, relative password file": {func(c *config.Store, _ *string) {
 			c.Type, c.PasswordFile = config.StoreBW, "-password"
 		}, "password_file: must be an absolute path"},
 		"bw, password file with ..": {func(c *config.Store, _ *string) {
-			c.Type, c.PasswordFile = config.StoreBW, "/etc/nodkey/../nodkey/password"
+			c.Type, c.PasswordFile = config.StoreBW, "/etc/sealtap/../sealtap/password"
 		}, "password_file: must be an absolute path without"},
 		"bw, no password file": {func(c *config.Store, _ *string) { c.Type = config.StoreBW }, "password_file: must be an absolute path"},
 		"unknown type":         {func(c *config.Store, _ *string) { c.Type = "no-such-type" }, "unknown store type"},
@@ -198,7 +198,7 @@ func TestNoInheritedEnvironment(t *testing.T) {
 	t.Setenv("NODE_OPTIONS", "--require=/made-up/module.js")
 	t.Setenv("BW_CLEANEXIT", "true")
 	t.Setenv("BWS_SERVER_URL", "https://made-up.example.com")
-	t.Setenv("NODKEY_TEST_MADE_UP", "x")
+	t.Setenv("SEALTAP_TEST_MADE_UP", "x")
 	for _, typ := range []config.StoreType{config.StoreBWS, config.StoreBW} {
 		value := madeUp("value")
 		sc := bwsScenario(madeUp("token"), value)

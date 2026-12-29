@@ -4,6 +4,9 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"sealtap.dev/sealtap/internal/approval"
+	"sealtap.dev/sealtap/internal/audit"
 )
 
 // TestListStanding: a live standing grant is listed with its windows,
@@ -38,4 +41,47 @@ func TestListStanding(t *testing.T) {
 			t.Errorf("an ended grant is listed: %+v", l)
 		}
 	})
+}
+
+// TestGrantEndInTheZoneOfTheBroker: a client sends the times of a grant
+// with an offset of its own. The list and the message of the ended grant
+// show the end in the zone of the broker's clock.
+func TestGrantEndInTheZoneOfTheBroker(t *testing.T) {
+	inLocalZone(t)
+	for _, zone := range []*time.Location{time.UTC, time.FixedZone("UTC-5", -5*60*60)} {
+		for _, tc := range []struct {
+			name string
+			env  func(*testing.T) *env
+			req  func(*testing.T) *approval.Request
+		}{
+			{"standing", func(t *testing.T) *env { return standEnv(t) },
+				func(t *testing.T) *approval.Request { return standReq("laptop", newToken(t), "github-token") }},
+			{"scheduled", func(t *testing.T) *env { return preEnv(t) },
+				func(*testing.T) *approval.Request { return preSecrets("laptop", 1, 0, 2*time.Hour, "github-token") }},
+		} {
+			t.Run(tc.name+" "+zone.String(), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					e := tc.env(t)
+					defer e.stop()
+					r := tc.req(t)
+					end := r.NotAfter // in the zone of the broker
+					r.NotBefore, r.NotAfter = r.NotBefore.In(zone), r.NotAfter.In(zone)
+					e.grant(r, 1)
+					if r.Kind == audit.KindStanding {
+						l := e.core.ListStanding()
+						if len(l) != 1 {
+							t.Fatalf("%d grants in the list, want 1", len(l))
+						}
+						checkShown(t, "the end in the list", l[0].End, end)
+					}
+					e.pass(end.Sub(noon))
+					got := e.endingOf(e.fake.Asked()[0].Message)
+					if got.GrantEnd != audit.EndEnded {
+						t.Fatalf("the message shows %+v, want the end of the grant", got)
+					}
+					checkShown(t, "the end in the message", got.At, end)
+				})
+			})
+		}
+	}
 }

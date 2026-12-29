@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/code6x/nodkey/internal/api"
-	"github.com/code6x/nodkey/internal/transport"
+	"sealtap.dev/sealtap/internal/api"
+	"sealtap.dev/sealtap/internal/transport"
 )
 
 // answer writes a final answer: status, and body as it is, as JSON.
@@ -43,7 +43,7 @@ func secretsAnswer(t testing.TB, pairs ...string) string {
 // exactly one valid value for each variable in order, starts the command.
 // 403 and 429 exit with 77; every other answer, also a redirect, a body
 // that api.ReadAnswer refuses, and an answer that does not fit the
-// request, with 69. nodkey run sends each request once, and never prints
+// request, with 69. sealtap run sends each request once, and never prints
 // an answer body, a header or a value.
 func TestRunAnswers(t *testing.T) {
 	t.Parallel()
@@ -53,7 +53,7 @@ func TestRunAnswers(t *testing.T) {
 		name    string
 		handler func(t *testing.T) http.HandlerFunc
 		code    int
-		want    string // the last line, without "nodkey: " and " (exit N)"
+		want    string // the last line, without "sealtap: " and " (exit N)"
 	}{
 		{"403 with text in the body and a header", func(*testing.T) http.HandlerFunc {
 			return func(w http.ResponseWriter, _ *http.Request) {
@@ -79,7 +79,7 @@ func TestRunAnswers(t *testing.T) {
 		}, exitUnavailable, "the broker answered 500 Internal Server Error"},
 		{"503", func(*testing.T) http.HandlerFunc {
 			return answer(http.StatusServiceUnavailable, `{"error":"Service Unavailable"}`)
-		}, exitUnavailable, "the broker answered 503 Service Unavailable; the broker could not finish the request; its journal says why (journalctl -u nodkey)"},
+		}, exitUnavailable, "the broker answered 503 Service Unavailable; the broker could not finish the request; its journal says why (journalctl -u sealtap)"},
 		{"a status without a name", func(*testing.T) http.HandlerFunc { return answer(299, `{}`) },
 			exitUnavailable, "the broker answered 299"},
 		{"201 with a valid answer", func(t *testing.T) http.HandlerFunc {
@@ -163,7 +163,7 @@ func TestRunAnswers(t *testing.T) {
 			code, stderr := runIn(t.Context(), testRunner(fb.b, nil, fx), "--secret", "GH_TOKEN=github-token", "--",
 				self(t))
 			last := lastLine(stderr)
-			if code != tt.code || !strings.HasPrefix(last, "nodkey: ") || !strings.Contains(last, tt.want) ||
+			if code != tt.code || !strings.HasPrefix(last, "sealtap: ") || !strings.Contains(last, tt.want) ||
 				!strings.HasSuffix(last, " (exit "+itoa(tt.code)+")") {
 				t.Errorf("exit code %d, stderr %q; want %d and %q in the last line", code, safe(stderr), tt.code, tt.want)
 			}
@@ -219,7 +219,7 @@ func TestRunAnswerOrder(t *testing.T) {
 	}
 }
 
-// TestRunShortCode: nodkey run prints the short code of the first
+// TestRunShortCode: sealtap run prints the short code of the first
 // 102 Processing once, and only a code that has the form of a short code.
 // It never prints another header, or a code from another status.
 func TestRunShortCode(t *testing.T) {
@@ -271,7 +271,7 @@ func TestRunShortCode(t *testing.T) {
 				self(t))
 			want := ""
 			if tt.want != "" {
-				want = "nodkey: waiting for approval (request " + tt.want + ")\n"
+				want = "sealtap: waiting for approval (request " + tt.want + ")\n"
 			}
 			if code != exitOK || stderr != want {
 				t.Errorf("exit code %d, stderr %q; want 0 and %q", code, safe(stderr), want)
@@ -298,7 +298,7 @@ func TestRunRequest(t *testing.T) {
 		got = req
 		transport.WriteError(w, http.StatusForbidden)
 	})
-	code, _ := runIn(t.Context(), testRunner(fb.b, []string{"NODKEY_REASON=because"}, &fakeExec{}),
+	code, _ := runIn(t.Context(), testRunner(fb.b, []string{"SEALTAP_REASON=because"}, &fakeExec{}),
 		"--secret", "GH_TOKEN=github-token", "--secret", "GITHUB_TOKEN=github-token", "--", self(t), "a b", "")
 	if code != exitDenied || got == nil {
 		t.Fatalf("exit code %d; the broker could not read the request", code)

@@ -6,7 +6,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/code6x/nodkey/internal/audit"
+	"sealtap.dev/sealtap/internal/audit"
 )
 
 // Warning is what the approver shows warnDays before the end of a standing

@@ -1,6 +1,6 @@
 package approval_test
 
-// Tests of scheduled grants (DESIGN.md section 8): nodkey preapprove.
+// Tests of scheduled grants (DESIGN.md section 8): sealtap preapprove.
 // Times are relative to noon, the start of the fake clock.
 
 import (
@@ -12,9 +12,9 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/code6x/nodkey/internal/approval"
-	"github.com/code6x/nodkey/internal/audit"
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/approval"
+	"sealtap.dev/sealtap/internal/audit"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // preEnv starts a core whose limits are the defaults of [preapprove], and

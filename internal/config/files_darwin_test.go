@@ -185,7 +185,7 @@ func TestRealVolumeWithoutOwners(t *testing.T) {
 		}
 		return nil
 	}
-	if err := run("create", "-quiet", "-size", "8m", "-fs", "HFS+", "-volname", "nodkeytest", image); err != nil {
+	if err := run("create", "-quiet", "-size", "8m", "-fs", "HFS+", "-volname", "sealtaptest", image); err != nil {
 		t.Fatal(err)
 	}
 	if err := run("attach", "-quiet", "-nobrowse", "-owners", "off", "-mountpoint", mount, image); err != nil {

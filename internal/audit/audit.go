@@ -37,7 +37,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // MaxLineSize is the longest line of the log, in bytes, without its
@@ -95,7 +95,7 @@ type file interface {
 // hooks are the parts of Open that tests replace.
 type hooks struct {
 	checkDirs func(path string) error // checks the directories on the way to the log
-	euid      func() int              // the user ID that runs nodkey
+	euid      func() int              // the user ID that runs sealtap
 	wrap      func(*os.File) file     // the file that Append writes to and syncs
 	syncDir   func(dir string) error  // syncs a directory to disk
 	now       func() time.Time        // the clock
@@ -136,7 +136,7 @@ type Logger struct {
 // It checks the file and fails closed:
 //
 //   - Every directory on the way must pass config.CheckParentDirs: owned
-//     by root or by the user that runs nodkey, and not writable by group
+//     by root or by the user that runs sealtap, and not writable by group
 //     or others.
 //   - It opens the file with O_WRONLY, O_APPEND, O_CREAT, O_NOFOLLOW and
 //     O_CLOEXEC, and mode 0600 for a new file. O_NOFOLLOW refuses a
@@ -144,7 +144,7 @@ type Logger struct {
 //     the open wait, and turns it off once the file is known to be a
 //     regular file.
 //   - The open file must be a regular file, owned by the user that runs
-//     nodkey. Its mode may give only read and write to the owner, such as
+//     sealtap. Its mode may give only read and write to the owner, such as
 //     0600: an execute bit, or any bit for group or others, is refused.
 //   - It takes an exclusive flock on the open file, without waiting. If
 //     another process holds it, such as a second broker, Open fails.
@@ -172,7 +172,7 @@ func Open(path string, opts Options) (*Logger, error) {
 
 func open(path string, opts Options, h hooks) (*Logger, error) {
 	if !supported {
-		return nil, fmt.Errorf("audit log: %w: nodkey version 1 runs on Linux only", errors.ErrUnsupported)
+		return nil, fmt.Errorf("audit log: %w: sealtap version 1 runs on Linux only", errors.ErrUnsupported)
 	}
 	if opts.Journal == nil || opts.Alert == nil {
 		return nil, errors.New("audit log: Options.Journal and Options.Alert are required")
@@ -242,7 +242,7 @@ func (l *Logger) start(path string, self uint32, h hooks) (Recovery, bool, error
 		e, bad := parseEntry(t.last)
 		if bad != "" {
 			return Recovery{}, false, fmt.Errorf("audit log %s: the last complete line is not a valid entry: it %s; "+
-				"check the log with nodkey audit verify", path, bad)
+				"check the log with sealtap audit verify", path, bad)
 		}
 		l.last = Anchor{Seq: e.seq, Hash: sha256.Sum256(t.last)}
 		if e.event == eventLogRecovered {
@@ -299,7 +299,7 @@ func checkOpenFile(fi fs.FileInfo, self uint32) error {
 		return errors.New("cannot check the owner on this system")
 	}
 	if owner != self {
-		return fmt.Errorf("is owned by user ID %d; it must be owned by the user that runs nodkey (ID %d)", owner, self)
+		return fmt.Errorf("is owned by user ID %d; it must be owned by the user that runs sealtap (ID %d)", owner, self)
 	}
 	switch perm := fi.Mode().Perm(); {
 	case perm&0o077 != 0:
@@ -355,7 +355,7 @@ func readFirstLine(r io.ReaderAt, size int64) (LogID, error) {
 		return sha256.Sum256(buf[:i]), nil
 	case n > MaxLineSize:
 		return LogID{}, fmt.Errorf("its first line is longer than %d bytes; "+
-			"check the log with nodkey audit verify", MaxLineSize)
+			"check the log with sealtap audit verify", MaxLineSize)
 	default:
 		return LogID{}, nil // no newline: readTail found one torn line
 	}
@@ -387,7 +387,7 @@ func readTail(r io.ReaderAt, size int64) (tail, error) {
 	if i := bytes.LastIndexByte(buf, '\n'); i != end {
 		if (i < 0 && start > 0) || len(buf)-1-i > MaxLineSize {
 			return t, fmt.Errorf("it ends in more than %d bytes without a newline; that is not a torn line, "+
-				"so the broker does not start; check the log with nodkey audit verify", MaxLineSize)
+				"so the broker does not start; check the log with sealtap audit verify", MaxLineSize)
 		}
 		t.torn = buf[i+1:]
 		if i < 0 {
@@ -398,7 +398,7 @@ func readTail(r io.ReaderAt, size int64) (tail, error) {
 	j := bytes.LastIndexByte(buf[:end], '\n')
 	if (j < 0 && start > 0) || end-1-j > MaxLineSize {
 		return t, fmt.Errorf("its last complete line is longer than %d bytes; "+
-			"check the log with nodkey audit verify", MaxLineSize)
+			"check the log with sealtap audit verify", MaxLineSize)
 	}
 	t.last, t.hasLast = buf[j+1:end], true
 	return t, nil
@@ -542,7 +542,7 @@ func (l *Logger) fail(ev Event, err error) error {
 	}
 	if merr := markBroken(l.path, l.syncDir); merr != nil {
 		l.err = fmt.Errorf("%w; the log could not be marked, so a grant that ends now may be open again after "+
-			"a restart: after it, run nodkey revoke --all, as root (%w)", l.err, merr)
+			"a restart: after it, run sealtap revoke --all, as root (%w)", l.err, merr)
 	}
 	return l.err
 }

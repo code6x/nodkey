@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/code6x/nodkey/internal/api"
-	"github.com/code6x/nodkey/internal/audit"
+	"sealtap.dev/sealtap/internal/api"
+	"sealtap.dev/sealtap/internal/audit"
 )
 
 // TestSecretFile: the command, and a program that it starts, read the
@@ -49,7 +49,7 @@ echo "path $F"`
 			}
 			sum := sha256Hex(value) + "  -"
 			lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
-			want := []string{sum, sum, "400 regular file", "/memfd:nodkey (deleted)", "sealed", sum}
+			want := []string{sum, sum, "400 regular file", "/memfd:sealtap (deleted)", "sealed", sum}
 			if len(lines) != len(want)+1 || !slices.Equal(lines[:len(want)], want) {
 				t.Errorf("the command saw %q, want %q", lines, want)
 			}
@@ -92,7 +92,7 @@ func TestSecretFileMaskTrimmed(t *testing.T) {
 	}
 }
 
-// TestSecretFileKilled: SIGKILL of the command, or of nodkey while it
+// TestSecretFileKilled: SIGKILL of the command, or of sealtap while it
 // masks, leaves no file: the file never had a name, and no process holds
 // it any more.
 func TestSecretFileKilled(t *testing.T) {
@@ -125,12 +125,12 @@ func TestSecretFileKilled(t *testing.T) {
 			pid := strings.TrimSpace(string(buf[:n]))
 			held := memFDs(pid)
 			if held != 1 {
-				t.Errorf("the command holds %d files of nodkey, want 1", held)
+				t.Errorf("the command holds %d files of sealtap, want 1", held)
 			}
 			if err := cmd.Process.Kill(); err != nil {
 				t.Fatal(err)
 			}
-			_ = stdin.Close() // a masked command goes on after nodkey dies; it ends now
+			_ = stdin.Close() // a masked command goes on after sealtap dies; it ends now
 			_ = cmd.Wait()
 			for deadline := time.Now().Add(10 * time.Second); memFDs(pid) != 0; time.Sleep(10 * time.Millisecond) {
 				if time.Now().After(deadline) {
@@ -139,7 +139,7 @@ func TestSecretFileKilled(t *testing.T) {
 			}
 			_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 				if err != nil || path != dir {
-					t.Errorf("nodkey left %q (%v)", path, err)
+					t.Errorf("sealtap left %q (%v)", path, err)
 				}
 				return nil
 			})
@@ -147,7 +147,7 @@ func TestSecretFileKilled(t *testing.T) {
 	}
 }
 
-// TestSecretFileCannot: when the system cannot make the file, nodkey says
+// TestSecretFileCannot: when the system cannot make the file, sealtap says
 // so before anyone is asked, and the command does not run. Here no file
 // descriptor from 100 on is allowed, or the longest value is over the file
 // size limit.
@@ -180,7 +180,7 @@ func TestSecretFileCannot(t *testing.T) {
 	}
 }
 
-// TestSecretFileAfterNotDumpable: nodkey makes no file before it is marked
+// TestSecretFileAfterNotDumpable: sealtap makes no file before it is marked
 // as not dumpable. Until then, another process of the user could open the
 // file through /proc/PID/fd, and read the value from it later.
 func TestSecretFileAfterNotDumpable(t *testing.T) {

@@ -22,7 +22,7 @@ func TestProbeWarnsAboutVersions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(warnings) != 1 || !strings.Contains(warnings[0], "older than nodkey 0.3.0") {
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "older than sealtap 0.3.0") {
 		t.Errorf("warnings %q, want one about the older broker", warnings)
 	}
 }

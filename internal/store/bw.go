@@ -9,7 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // bwPath is the PATH of bw. A bw that npm installed is a script that
@@ -82,7 +82,7 @@ func newBW(cfg config.Store, r runner, d deps) (*bwStore, error) {
 //
 //   - Each directory must pass checkDirs (config.CheckParentDirs), like
 //     the directories on the way to a store's program: owned by root or by
-//     the user that runs nodkey, and not writable by group or others. A
+//     the user that runs sealtap, and not writable by group or others. A
 //     directory that is not there passes when the directories on the way
 //     to it pass: then only root or that user can make it.
 //   - A node in a directory, also a link, must pass checkProgram
@@ -155,7 +155,7 @@ func checkNoBWData(program, path string) error {
 
 // checkPasswordFile checks the bw password file with check
 // (config.CheckPrivateFile), then that it is a regular file of 1 byte to
-// 1 MiB. bw reads it by its path, so nodkey checks only the file there,
+// 1 MiB. bw reads it by its path, so sealtap checks only the file there,
 // without reading it.
 func checkPasswordFile(path string, check func(string) error) error {
 	if err := check(path); err != nil {
@@ -235,7 +235,7 @@ func (s *bwStore) Fetch(ctx context.Context, id string) (Value, error) {
 
 // unlock runs "bw unlock --passwordfile FILE --raw" and keeps the session
 // key that it prints. bw reads the password file itself, so the password
-// never passes through nodkey. The file is checked right before, as at
+// never passes through sealtap. The file is checked right before, as at
 // start. The caller holds lock.
 func (s *bwStore) unlock(ctx context.Context) error {
 	if err := checkPasswordFile(s.passwordFile, s.checkPrivateFile); err != nil {

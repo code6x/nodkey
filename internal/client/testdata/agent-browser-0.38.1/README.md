@@ -4,7 +4,12 @@ These are the exact requests that agent-browser 0.38.1 (npm package
 `agent-browser@0.38.1`, binary `agent-browser-linux-x64`) wrote to the
 stdin of a recording plugin, on 2026-11-13. The page was a local test
 page on 127.0.0.1. `abplugin_test.go` sends them to
-`nodkey agent-browser-plugin`.
+`sealtap agent-browser-plugin`.
+
+sealtap had the name nodkey then, so the requests have the old types
+`nodkey.list` and `nodkey.totp`, which still work. They stay as they were
+recorded. For `sealtap.list` and `sealtap.totp`, the tests change only the
+type in them.
 
 | file | command |
 |---|---|

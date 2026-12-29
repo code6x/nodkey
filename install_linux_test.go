@@ -1,4 +1,4 @@
-package nodkey
+package sealtap
 
 import (
 	"archive/tar"
@@ -41,13 +41,13 @@ import (
 
 // Paths on the fake GitHub, without "https://".
 const (
-	latestPath  = "api.github.com/repos/code6x/nodkey/releases/latest"
-	releasePath = "github.com/code6x/nodkey/releases/download/v" // and VERSION/FILE
-	ghPath      = "github.com/cli/cli/releases/download/v"       // and VERSION/FILE
+	latestPath  = "api.github.com/repos/code6x/sealtap/releases/latest"
+	releasePath = "github.com/code6x/sealtap/releases/download/v" // and VERSION/FILE
+	ghPath      = "github.com/cli/cli/releases/download/v"        // and VERSION/FILE
 )
 
 // certIdentity is the identity of the release workflow (docs/releasing.md).
-const certIdentity = "https://github.com/code6x/nodkey/.github/workflows/release.yml@refs/heads/main"
+const certIdentity = "https://github.com/code6x/sealtap/.github/workflows/release.yml@refs/heads/main"
 
 // tokenVars are the variables that must not reach gh.
 var tokenVars = []string{"GH_TOKEN", "GITHUB_TOKEN", "GH_HOST", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"}
@@ -143,23 +143,23 @@ fi
 exit "${FAKE_GH_EXIT:-0}"
 `
 
-// fakeNodkey returns a fake nodkey. "nodkey version" prints the lines.
+// fakeSealtap returns a fake sealtap. "sealtap version" prints the lines.
 // The note tells copies apart, such as the CPU of a tarball. Each run
-// writes the note to $FAKE_LOGS/nodkey-runs, so a test can see which
+// writes the note to $FAKE_LOGS/sealtap-runs, so a test can see which
 // copies ran.
-func fakeNodkey(note string, lines ...string) []byte {
-	return fmt.Appendf(nil, "#!/bin/sh\n# A fake nodkey (%s).\necho '%s' >>\"$FAKE_LOGS/nodkey-runs\"\n"+
+func fakeSealtap(note string, lines ...string) []byte {
+	return fmt.Appendf(nil, "#!/bin/sh\n# A fake sealtap (%s).\necho '%s' >>\"$FAKE_LOGS/sealtap-runs\"\n"+
 		"if [ \"$1\" = version ]; then\n\tprintf '%%s\\n' '%s'\nfi\n",
 		note, note, strings.Join(lines, "' '"))
 }
 
-// failingNodkey is a fake nodkey that does not run.
-var failingNodkey = []byte("#!/bin/sh\necho 'cannot run' >&2\nexit 1\n")
+// failingSealtap is a fake sealtap that does not run.
+var failingSealtap = []byte("#!/bin/sh\necho 'cannot run' >&2\nexit 1\n")
 
-// says returns the fake nodkey of each CPU of a release, for
+// says returns the fake sealtap of each CPU of a release, for
 // installer.release.
 func says(lines ...string) func(arch string) []byte {
-	return func(arch string) []byte { return fakeNodkey(arch, lines...) }
+	return func(arch string) []byte { return fakeSealtap(arch, lines...) }
 }
 
 // tarFile is a file in a tarball of tarGz.
@@ -205,7 +205,7 @@ type installer struct {
 	fakes  string   // the fake curl and uname, first in PATH
 	gh     string   // the fake gh, for --gh
 	binArg string   // the value of --bin-dir, if it is not bin
-	update bool     // run the script as nodkey update does: as sh -c, with $0 nodkey-install
+	update bool     // run the script as sealtap update does: as sh -c, with $0 sealtap-install
 	env    []string // more environment for the script
 }
 
@@ -277,27 +277,27 @@ func mkdir(t *testing.T, path string, mode os.FileMode) {
 // latest makes the answer of the fake GitHub API for the newest release,
 // in the form of the real one.
 func (in *installer) latest(tag string) {
-	in.serve(latestPath, fmt.Appendf(nil, "{\n  \"url\": \"https://api.github.com/repos/code6x/nodkey/releases/1\",\n"+
+	in.serve(latestPath, fmt.Appendf(nil, "{\n  \"url\": \"https://api.github.com/repos/code6x/sealtap/releases/1\",\n"+
 		"  \"tag_name\": %q,\n  \"name\": %q,\n  \"draft\": false\n}\n", tag, tag))
 }
 
 // release puts a release on the fake GitHub: for each CPU a tarball with
-// nodkey, LICENSE and README.md, and SHA256SUMS and the bundle. nodkey
-// returns the file nodkey of each CPU. release returns the tarballs.
-func (in *installer) release(version string, nodkey func(arch string) []byte) map[string][]byte {
+// sealtap, LICENSE and README.md, and SHA256SUMS and the bundle. sealtap
+// returns the file sealtap of each CPU. release returns the tarballs.
+func (in *installer) release(version string, sealtap func(arch string) []byte) map[string][]byte {
 	tarballs := map[string][]byte{}
 	var sums strings.Builder
 	for _, arch := range []string{"amd64", "arm64"} {
-		name := "nodkey_" + version + "_linux_" + arch + ".tar.gz"
+		name := "sealtap_" + version + "_linux_" + arch + ".tar.gz"
 		tarballs[arch] = tarGz(in.t,
-			tarFile{"nodkey", 0o755, nodkey(arch)},
+			tarFile{"sealtap", 0o755, sealtap(arch)},
 			tarFile{"LICENSE", 0o644, []byte("a made-up license\n")},
 			tarFile{"README.md", 0o644, []byte("# a made-up readme\n")})
 		in.serve(releasePath+version+"/"+name, tarballs[arch])
 		fmt.Fprintf(&sums, "%x  %s\n", sha256.Sum256(tarballs[arch]), name)
 	}
 	in.serve(releasePath+version+"/SHA256SUMS", []byte(sums.String()))
-	in.serve(releasePath+version+"/nodkey_"+version+".sigstore.json", []byte(bundle(version)))
+	in.serve(releasePath+version+"/sealtap_"+version+".sigstore.json", []byte(bundle(version)))
 	return tarballs
 }
 
@@ -334,9 +334,9 @@ func (in *installer) unserve(path string) {
 	}
 }
 
-// installed makes data the installed nodkey.
+// installed makes data the installed sealtap.
 func (in *installer) installed(data []byte) {
-	writeFile(in.t, filepath.Join(in.bin, "nodkey"), data, 0o755)
+	writeFile(in.t, filepath.Join(in.bin, "sealtap"), data, 0o755)
 }
 
 // result is the end of a run of the script.
@@ -374,7 +374,7 @@ func (in *installer) command(args ...string) *exec.Cmd {
 	}
 	start := []string{in.script}
 	if in.update {
-		start = []string{"-c", string(readFile(in.t, in.script)), "nodkey-install"}
+		start = []string{"-c", string(readFile(in.t, in.script)), "sealtap-install"}
 	}
 	cmd := exec.CommandContext(in.t.Context(), "/bin/sh", append(append(start, "--bin-dir", bin), args...)...) //nolint:gosec // G204: the test runs install.sh with its own arguments.
 	cmd.Dir = in.dir
@@ -436,7 +436,7 @@ func (in *installer) checkFailed(r result, code int, want string, before map[str
 		end = "; nothing was installed" + end
 	}
 	last := lastLine(r.stderr)
-	if r.code != code || !strings.HasPrefix(last, "nodkey: ") || !strings.Contains(last, want) || !strings.HasSuffix(last, end) {
+	if r.code != code || !strings.HasPrefix(last, "sealtap: ") || !strings.Contains(last, want) || !strings.HasSuffix(last, end) {
 		in.t.Errorf("exit code %d, last line %q; want %d and a line with %q and %q\nstdout:\n%s\nstderr:\n%s",
 			r.code, last, code, want, end, r.stdout, r.stderr)
 	}
@@ -487,17 +487,17 @@ func (in *installer) ghChecked() bool {
 // releaseURLs are the URLs of the files of a release, for amd64.
 func releaseURLs(version string) []string {
 	base := "https://" + releasePath + version + "/"
-	return []string{base + "nodkey_" + version + "_linux_amd64.tar.gz", base + "SHA256SUMS", base + "nodkey_" + version + ".sigstore.json"}
+	return []string{base + "sealtap_" + version + "_linux_amd64.tar.gz", base + "SHA256SUMS", base + "sealtap_" + version + ".sigstore.json"}
 }
 
 const latestURL = "https://" + latestPath
 
-// TestInstall installs a release where no nodkey is, and checks how the
+// TestInstall installs a release where no sealtap is, and checks how the
 // script ran curl and gh.
 func TestInstall(t *testing.T) {
 	in := newInstaller(t)
-	in.latest("v0.2.0")
-	in.release("0.2.0", says("nodkey 0.2.0"))
+	in.latest("v0.17.0")
+	in.release("0.17.0", says("sealtap 0.17.0"))
 	// Tokens, a host and other places for the config of gh: none of them
 	// may reach gh.
 	token := "made-up-token-" + rand.Text()
@@ -518,14 +518,14 @@ func TestInstall(t *testing.T) {
 	if r.code != 0 {
 		t.Fatalf("exit code %d\nstdout:\n%s\nstderr:\n%s", r.code, r.stdout, r.stderr)
 	}
-	// Only nodkey of amd64 is in the bin directory, with mode 0755.
-	want := map[string]string{"nodkey": "-rwxr-xr-x " + string(fakeNodkey("amd64", "nodkey 0.2.0"))}
+	// Only sealtap of amd64 is in the bin directory, with mode 0755.
+	want := map[string]string{"sealtap": "-rwxr-xr-x " + string(fakeSealtap("amd64", "sealtap 0.17.0"))}
 	if got := files(t, in.bin); !maps.Equal(got, want) {
 		t.Errorf("the bin directory holds %q, want %q", got, want)
 	}
 	in.checkTmpGone()
-	for _, s := range []string{"Installing nodkey 0.2.0 as " + in.bin + "/nodkey.", "version says: nodkey 0.2.0",
-		"systemctl restart nodkey", "A restart ends the grants of an Approve tap", "each nodkey ssh-agent"} {
+	for _, s := range []string{"Installing sealtap 0.17.0 as " + in.bin + "/sealtap.", "version says: sealtap 0.17.0",
+		"systemctl restart sealtap", "A restart ends the grants of an Approve tap", "each sealtap ssh-agent"} {
 		if !strings.Contains(r.stdout, s) {
 			t.Errorf("stdout does not say %q:\n%s", s, r.stdout)
 		}
@@ -537,7 +537,7 @@ func TestInstall(t *testing.T) {
 	// curl: the newest release, then the files of the release, each with
 	// no .curlrc, over HTTPS only, with TLS 1.2 or newer, failing on an
 	// HTTP error, with retries, a time limit and a size limit.
-	wantURLs := append([]string{latestURL}, releaseURLs("0.2.0")...)
+	wantURLs := append([]string{latestURL}, releaseURLs("0.17.0")...)
 	if got := in.urls(); !slices.Equal(got, wantURLs) {
 		t.Errorf("curl got the URLs\n%q\nwant\n%q", got, wantURLs)
 	}
@@ -567,21 +567,21 @@ func TestInstall(t *testing.T) {
 		t.Fatalf("gh got %q", args)
 	}
 	tmp := filepath.Dir(args[2]) // the temporary directory of the script
-	if filepath.Dir(tmp) != in.tmp || !strings.HasPrefix(filepath.Base(tmp), "nodkey-install.") {
+	if filepath.Dir(tmp) != in.tmp || !strings.HasPrefix(filepath.Base(tmp), "sealtap-install.") {
 		t.Errorf("gh checked %s, not a file in a new directory in TMPDIR %s", args[2], in.tmp)
 	}
-	wantArgs := []string{"attestation", "verify", filepath.Join(tmp, "nodkey_0.2.0_linux_amd64.tar.gz"),
-		"--bundle", filepath.Join(tmp, "nodkey_0.2.0.sigstore.json"),
-		"--repo", "code6x/nodkey", "--cert-identity", certIdentity, "--deny-self-hosted-runners"}
+	wantArgs := []string{"attestation", "verify", filepath.Join(tmp, "sealtap_0.17.0_linux_amd64.tar.gz"),
+		"--bundle", filepath.Join(tmp, "sealtap_0.17.0.sigstore.json"),
+		"--repo", "code6x/sealtap", "--cert-identity", certIdentity, "--deny-self-hosted-runners"}
 	if !slices.Equal(args, wantArgs) {
 		t.Errorf("gh got the arguments\n%q\nwant\n%q", args, wantArgs)
 	}
-	served := readFile(t, filepath.Join(in.web, releasePath+"0.2.0", "nodkey_0.2.0_linux_amd64.tar.gz"))
+	served := readFile(t, filepath.Join(in.web, releasePath+"0.17.0", "sealtap_0.17.0_linux_amd64.tar.gz"))
 	if checked := readFile(t, filepath.Join(in.logs, "gh-file")); !bytes.Equal(checked, served) {
 		t.Error("gh checked another file than the tarball of the release")
 	}
-	if checked := readFile(t, filepath.Join(in.logs, "gh-bundle")); string(checked) != bundle("0.2.0") {
-		t.Errorf("gh checked with the bundle %q, want %q", checked, bundle("0.2.0"))
+	if checked := readFile(t, filepath.Join(in.logs, "gh-bundle")); string(checked) != bundle("0.17.0") {
+		t.Errorf("gh checked with the bundle %q, want %q", checked, bundle("0.17.0"))
 	}
 
 	// The environment of gh, for both calls: no token and no host, its
@@ -617,51 +617,51 @@ func TestInstall(t *testing.T) {
 	}
 }
 
-// TestInstallReplaces replaces an installed nodkey: an older version, one
+// TestInstallReplaces replaces an installed sealtap: an older version, one
 // whose version is not known, the same one with --reinstall, and with
 // --version an older one. It also installs with paths that the script
 // takes as safe.
 func TestInstallReplaces(t *testing.T) {
-	all := append([]string{latestURL}, releaseURLs("0.2.0")...)
+	all := append([]string{latestURL}, releaseURLs("0.17.0")...)
 	for _, tt := range []struct {
 		name      string
-		installed []byte              // the nodkey that is installed before
+		installed []byte              // the sealtap that is installed before
 		setup     func(in *installer) // more changes before the run
 		args      []string            // after --gh
 		arch      string              // the CPU of the tarball that must be installed
 		say       string              // a part of stdout
 		urls      []string            // what curl gets
 	}{
-		{name: "an older version", installed: fakeNodkey("installed", "nodkey 0.1.0"), arch: "amd64",
-			say: "Updating BIN/nodkey from nodkey 0.1.0 to nodkey 0.2.0.", urls: all},
-		{name: "a build from the source", installed: fakeNodkey("installed", "nodkey dev"), arch: "amd64",
-			say: "BIN/nodkey has an unknown version. nodkey 0.2.0 will replace it.", urls: all},
-		{name: "a build of a commit", installed: fakeNodkey("installed", "nodkey 1a2b3c4"), arch: "amd64",
+		{name: "an older version", installed: fakeSealtap("installed", "sealtap 0.16.0"), arch: "amd64",
+			say: "Updating BIN/sealtap from sealtap 0.16.0 to sealtap 0.17.0.", urls: all},
+		{name: "a build from the source", installed: fakeSealtap("installed", "sealtap dev"), arch: "amd64",
+			say: "BIN/sealtap has an unknown version. sealtap 0.17.0 will replace it.", urls: all},
+		{name: "a build of a commit", installed: fakeSealtap("installed", "sealtap 1a2b3c4"), arch: "amd64",
 			say: "has an unknown version", urls: all},
-		{name: "a file that does not run", installed: failingNodkey, arch: "amd64", say: "has an unknown version", urls: all},
-		{name: "the same version, with --reinstall", installed: fakeNodkey("installed", "nodkey 0.2.0"),
+		{name: "a file that does not run", installed: failingSealtap, arch: "amd64", say: "has an unknown version", urls: all},
+		{name: "the same version, with --reinstall", installed: fakeSealtap("installed", "sealtap 0.17.0"),
 			args: []string{"--reinstall"}, arch: "amd64",
-			say: "Installing nodkey 0.2.0 again as BIN/nodkey, as --reinstall asks.", urls: all},
-		{name: "a newer version, with --version", installed: fakeNodkey("installed", "nodkey 0.3.0"),
-			args: []string{"--version", "0.2.0"}, arch: "amd64",
-			say: "Replacing nodkey 0.3.0 with the older nodkey 0.2.0, as --version asks.", urls: releaseURLs("0.2.0")},
-		{name: "on arm64", setup: env("FAKE_UNAME_M=aarch64"), arch: "arm64", say: "Installing nodkey 0.2.0",
-			urls: []string{latestURL, "https://" + releasePath + "0.2.0/nodkey_0.2.0_linux_arm64.tar.gz",
-				"https://" + releasePath + "0.2.0/SHA256SUMS", "https://" + releasePath + "0.2.0/nodkey_0.2.0.sigstore.json"}},
+			say: "Installing sealtap 0.17.0 again as BIN/sealtap, as --reinstall asks.", urls: all},
+		{name: "a newer version, with --version", installed: fakeSealtap("installed", "sealtap 0.18.0"),
+			args: []string{"--version", "0.17.0"}, arch: "amd64",
+			say: "Replacing sealtap 0.18.0 with the older sealtap 0.17.0, as --version asks.", urls: releaseURLs("0.17.0")},
+		{name: "on arm64", setup: env("FAKE_UNAME_M=aarch64"), arch: "arm64", say: "Installing sealtap 0.17.0",
+			urls: []string{latestURL, "https://" + releasePath + "0.17.0/sealtap_0.17.0_linux_arm64.tar.gz",
+				"https://" + releasePath + "0.17.0/SHA256SUMS", "https://" + releasePath + "0.17.0/sealtap_0.17.0.sigstore.json"}},
 		{name: "on amd64, when uname -m says amd64", setup: env("FAKE_UNAME_M=amd64"), arch: "amd64",
-			say: "Installing nodkey 0.2.0", urls: all},
+			say: "Installing sealtap 0.17.0", urls: all},
 		{name: "with gh 2.93.0, the oldest that counts", setup: env("FAKE_GH_VERSION=2.93.0"), arch: "amd64",
 			say: "with gh 2.93.0.", urls: all},
 		// A directory with the sticky bit, as /tmp, may let others write.
 		{name: "a TMPDIR with the sticky bit", setup: func(in *installer) {
 			in.tmp = filepath.Join(in.dir, "shared-tmp")
 			mkdir(in.t, in.tmp, 0o777|os.ModeSticky)
-		}, arch: "amd64", say: "Installing nodkey 0.2.0", urls: all},
+		}, arch: "amd64", say: "Installing sealtap 0.17.0", urls: all},
 		{name: "a bin directory in a directory with the sticky bit", setup: func(in *installer) {
 			mkdir(in.t, filepath.Join(in.dir, "shared"), 0o777|os.ModeSticky)
 			in.bin = filepath.Join(in.dir, "shared", "bin")
 			mkdir(in.t, in.bin, 0o755)
-		}, arch: "amd64", say: "Installing nodkey 0.2.0", urls: all},
+		}, arch: "amd64", say: "Installing sealtap 0.17.0", urls: all},
 		// A link in the path of the bin directory is followed once, and the
 		// script uses the real path from then on.
 		{name: "a bin directory behind a link", setup: func(in *installer) {
@@ -669,12 +669,12 @@ func TestInstallReplaces(t *testing.T) {
 			if err := os.Symlink(in.bin, in.binArg); err != nil {
 				in.t.Fatal(err)
 			}
-		}, arch: "amd64", say: "Installing nodkey 0.2.0 as BIN/nodkey.", urls: all},
+		}, arch: "amd64", say: "Installing sealtap 0.17.0 as BIN/sealtap.", urls: all},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			in := newInstaller(t)
-			in.latest("v0.2.0")
-			in.release("0.2.0", says("nodkey 0.2.0"))
+			in.latest("v0.17.0")
+			in.release("0.17.0", says("sealtap 0.17.0"))
 			if tt.installed != nil {
 				in.installed(tt.installed)
 			}
@@ -685,7 +685,7 @@ func TestInstallReplaces(t *testing.T) {
 			if r.code != 0 {
 				t.Fatalf("exit code %d\nstdout:\n%s\nstderr:\n%s", r.code, r.stdout, r.stderr)
 			}
-			want := map[string]string{"nodkey": "-rwxr-xr-x " + string(fakeNodkey(tt.arch, "nodkey 0.2.0"))}
+			want := map[string]string{"sealtap": "-rwxr-xr-x " + string(fakeSealtap(tt.arch, "sealtap 0.17.0"))}
 			if got := files(t, in.bin); !maps.Equal(got, want) {
 				t.Errorf("the bin directory holds %q, want %q", got, want)
 			}
@@ -697,6 +697,76 @@ func TestInstallReplaces(t *testing.T) {
 			}
 			in.checkTmpGone()
 		})
+	}
+}
+
+// TestInstallNextToNodkey: on a machine with nodkey, the script puts
+// sealtap next to it, changes nothing of it, and names the next step. With
+// the link that sealtap setup move leaves, it says what to restart, as on
+// any other machine.
+func TestInstallNextToNodkey(t *testing.T) {
+	const next = "Next step, as root: sealtap setup move --check\n"
+	nodkey := "#!/bin/sh\necho ran >>\"$FAKE_LOGS/nodkey\"\necho 'nodkey 0.15.0'\n"
+	for _, tt := range []struct {
+		name      string
+		installed string // of sealtap, or ""
+		link      bool   // nodkey is a link to sealtap
+		move      bool   // the script names the next step
+		restart   bool   // the script says what to restart
+	}{
+		{"nodkey only", "", false, true, false},
+		{"nodkey and an older sealtap", "0.16.0", false, true, true},
+		{"nodkey and a sealtap from the source", "dev", false, true, true},
+		{"nodkey and this sealtap", "0.17.0", false, true, false},
+		{"after the move", "0.16.0", true, false, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			in := newInstaller(t)
+			in.latest("v0.17.0")
+			in.release("0.17.0", says("sealtap 0.17.0"))
+			if tt.installed != "" {
+				in.installed(fakeSealtap("installed", "sealtap "+tt.installed))
+			}
+			old := filepath.Join(in.bin, "nodkey")
+			if tt.link {
+				if err := os.Symlink("sealtap", old); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				writeFile(t, old, []byte(nodkey), 0o755)
+			}
+			before := files(t, in.bin)["nodkey"]
+			r := in.run("--gh", in.gh)
+			if r.code != 0 || r.stderr != "" {
+				t.Fatalf("exit code %d, stderr %q", r.code, r.stderr)
+			}
+			if strings.Contains(r.stdout, next) != tt.move || strings.Contains(r.stdout, "systemctl restart sealtap\n") != tt.restart ||
+				strings.Contains(r.stdout, "each sealtap ssh-agent") != tt.restart {
+				t.Errorf("stdout:\n%s", r.stdout)
+			}
+			after := files(t, in.bin)
+			if after["nodkey"] != before || !strings.Contains(after["sealtap"], "sealtap 0.17.0") || len(after) != 2 {
+				t.Errorf("the bin directory holds %q", after)
+			}
+			if ran := in.log("nodkey"); len(ran) != 0 {
+				t.Error("the script ran nodkey")
+			}
+			in.checkTmpGone()
+		})
+	}
+}
+
+// TestInstallFirstRelease: the first release with the name sealtap is not
+// too old, with --version and as the newest one.
+func TestInstallFirstRelease(t *testing.T) {
+	for _, args := range [][]string{nil, {"--version", "0.16.0"}} {
+		in := newInstaller(t)
+		in.latest("v0.16.0")
+		in.release("0.16.0", says("sealtap 0.16.0"))
+		r := in.run(append([]string{"--gh", in.gh}, args...)...)
+		if r.code != 0 || r.stderr != "" || !strings.Contains(files(t, in.bin)["sealtap"], "sealtap 0.16.0") {
+			t.Errorf("%q: exit code %d, stderr %q", args, r.code, r.stderr)
+		}
 	}
 }
 
@@ -712,23 +782,23 @@ func TestInstallNothingToDo(t *testing.T) {
 		say       string
 		urls      []string
 	}{
-		{"the newest release", "0.2.0", nil, "BIN/nodkey says that it is nodkey 0.2.0 already. Nothing to do.\n" +
+		{"the newest release", "0.17.0", nil, "BIN/sealtap says that it is sealtap 0.17.0 already. Nothing to do.\n" +
 			"This did not check the installed file. To replace it with a checked copy, run this again with --reinstall.",
 			[]string{latestURL}},
-		{"the version of --version", "0.2.0", []string{"--version", "0.2.0"}, "says that it is nodkey 0.2.0 already", nil},
-		{"a newer version", "0.3.0", nil,
-			"BIN/nodkey says that it is nodkey 0.3.0, which is newer than 0.2.0, the newest release. Nothing to do.\n" +
-				"This did not check the installed file. To install 0.2.0 anyway, run this again with --version 0.2.0.",
+		{"the version of --version", "0.17.0", []string{"--version", "0.17.0"}, "says that it is sealtap 0.17.0 already", nil},
+		{"a newer version", "0.18.0", nil,
+			"BIN/sealtap says that it is sealtap 0.18.0, which is newer than 0.17.0, the newest release. Nothing to do.\n" +
+				"This did not check the installed file. To install 0.17.0 anyway, run this again with --version 0.17.0.",
 			[]string{latestURL}},
-		{"a newer version in the second number", "0.10.0", nil, "which is newer than 0.2.0", []string{latestURL}},
-		{"a newer version in the first number", "1.0.0", nil, "which is newer than 0.2.0", []string{latestURL}},
-		{"a newer version, with --reinstall", "0.3.0", []string{"--reinstall"}, "which is newer than 0.2.0", []string{latestURL}},
+		{"a newer version in the second number", "0.100.0", nil, "which is newer than 0.17.0", []string{latestURL}},
+		{"a newer version in the first number", "1.0.0", nil, "which is newer than 0.17.0", []string{latestURL}},
+		{"a newer version, with --reinstall", "0.18.0", []string{"--reinstall"}, "which is newer than 0.17.0", []string{latestURL}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			in := newInstaller(t)
-			in.latest("v0.2.0")
-			in.release("0.2.0", says("nodkey 0.2.0"))
-			in.installed(fakeNodkey("installed", "nodkey "+tt.installed))
+			in.latest("v0.17.0")
+			in.release("0.17.0", says("sealtap 0.17.0"))
+			in.installed(fakeSealtap("installed", "sealtap "+tt.installed))
 			before := files(t, in.bin)
 			r := in.run(append([]string{"--gh", in.gh}, tt.args...)...)
 			if r.code != 0 || r.stderr != "" {
@@ -752,29 +822,29 @@ func TestInstallNothingToDo(t *testing.T) {
 }
 
 // TestInstallDenies: each failed step stops the script with exit code 1
-// and a last line that says why. Nothing is installed: the old nodkey
+// and a last line that says why. Nothing is installed: the old sealtap
 // stays, and no new file is left next to it.
 func TestInstallDenies(t *testing.T) {
-	const tarball = "nodkey_0.2.0_linux_amd64.tar.gz"
+	const tarball = "sealtap_0.17.0_linux_amd64.tar.gz"
 	sums := func(lines ...string) func(in *installer) {
 		return func(in *installer) {
-			in.serve(releasePath+"0.2.0/SHA256SUMS", []byte(strings.Join(lines, "")))
+			in.serve(releasePath+"0.17.0/SHA256SUMS", []byte(strings.Join(lines, "")))
 		}
 	}
 	sumOf := func(in *installer, arch string) string {
-		data := readFile(in.t, filepath.Join(in.web, releasePath+"0.2.0", "nodkey_0.2.0_linux_"+arch+".tar.gz"))
+		data := readFile(in.t, filepath.Join(in.web, releasePath+"0.17.0", "sealtap_0.17.0_linux_"+arch+".tar.gz"))
 		return fmt.Sprintf("%x", sha256.Sum256(data))
 	}
 	for _, tt := range []struct {
 		name    string
-		setup   func(in *installer) // after the newest release 0.2.0 is on the fake GitHub
+		setup   func(in *installer) // after the newest release 0.17.0 is on the fake GitHub
 		args    []string            // nil: --gh with the fake gh
 		want    string              // a part of the last line
 		checked bool                // whether gh attestation verify ran
 		noCurl  bool                // whether the script must stop before any download
-		noRun   bool                // whether the script must run no nodkey and no gh
+		noRun   bool                // whether the script must run no sealtap and no gh
 	}{
-		{name: "another system", setup: env("FAKE_UNAME_S=Darwin"), noCurl: true, want: "nodkey runs on Linux only, and this is Darwin"},
+		{name: "another system", setup: env("FAKE_UNAME_S=Darwin"), noCurl: true, want: "sealtap runs on Linux only, and this is Darwin"},
 		{name: "another CPU", setup: env("FAKE_UNAME_M=riscv64"), noCurl: true, want: "amd64 and arm64 only, and this machine is riscv64"},
 
 		// The paths that the script runs programs from and writes to.
@@ -793,23 +863,23 @@ func TestInstallDenies(t *testing.T) {
 			mkdir(in.t, open, 0o777)
 			in.bin = filepath.Join(open, "bin")
 			mkdir(in.t, in.bin, 0o700)
-			in.installed(fakeNodkey("installed", "nodkey 0.1.0"))
+			in.installed(fakeSealtap("installed", "sealtap 0.16.0"))
 		}, noCurl: true, noRun: true, want: "group or others can write to DIR/open;"},
-		{name: "an old file that others can write to", setup: func(in *installer) { chmod(in.t, filepath.Join(in.bin, "nodkey"), 0o777) },
-			noCurl: true, noRun: true, want: "group or others can write to BIN/nodkey;"},
+		{name: "an old file that others can write to", setup: func(in *installer) { chmod(in.t, filepath.Join(in.bin, "sealtap"), 0o777) },
+			noCurl: true, noRun: true, want: "group or others can write to BIN/sealtap;"},
 		{name: "an old file that is a link", setup: func(in *installer) {
 			mkdir(in.t, filepath.Join(in.dir, "elsewhere"), 0o700)
-			writeFile(in.t, filepath.Join(in.dir, "elsewhere", "nodkey"), fakeNodkey("elsewhere", "nodkey 0.1.0"), 0o755)
-			replace(in.t, filepath.Join(in.bin, "nodkey"), func(path string) error {
-				return os.Symlink(filepath.Join(in.dir, "elsewhere", "nodkey"), path)
+			writeFile(in.t, filepath.Join(in.dir, "elsewhere", "sealtap"), fakeSealtap("elsewhere", "sealtap 0.16.0"), 0o755)
+			replace(in.t, filepath.Join(in.bin, "sealtap"), func(path string) error {
+				return os.Symlink(filepath.Join(in.dir, "elsewhere", "sealtap"), path)
 			})
-		}, noCurl: true, noRun: true, want: "BIN/nodkey is a link; the script replaces only a file"},
+		}, noCurl: true, noRun: true, want: "BIN/sealtap is a link; the script replaces only a file"},
 		{name: "an old file that is a directory", setup: func(in *installer) {
-			replace(in.t, filepath.Join(in.bin, "nodkey"), func(path string) error { return os.Mkdir(path, 0o700) })
-		}, noCurl: true, noRun: true, want: "BIN/nodkey is not a file"},
+			replace(in.t, filepath.Join(in.bin, "sealtap"), func(path string) error { return os.Mkdir(path, 0o700) })
+		}, noCurl: true, noRun: true, want: "BIN/sealtap is not a file"},
 		{name: "an old file that is a pipe", setup: func(in *installer) {
-			replace(in.t, filepath.Join(in.bin, "nodkey"), func(path string) error { return syscall.Mkfifo(path, 0o600) })
-		}, noCurl: true, noRun: true, want: "BIN/nodkey is not a file"},
+			replace(in.t, filepath.Join(in.bin, "sealtap"), func(path string) error { return syscall.Mkfifo(path, 0o600) })
+		}, noCurl: true, noRun: true, want: "BIN/sealtap is not a file"},
 		{name: "a TMPDIR that others can write to", setup: func(in *installer) {
 			in.tmp = filepath.Join(in.dir, "open-tmp")
 			mkdir(in.t, in.tmp, 0o777)
@@ -849,33 +919,39 @@ func TestInstallDenies(t *testing.T) {
 		{name: "an answer of the API that is too big", setup: func(in *installer) {
 			in.serve(latestPath, bytes.Repeat([]byte(" "), 1<<20+1))
 		}, want: "cannot ask GitHub for the newest release"},
-		{name: "a tag without v", setup: latest("0.2.0"), want: "GitHub does not name the newest release in the form vX.Y.Z"},
+		// Before 0.16.0, the files of a release have the name nodkey.
+		{name: "a newest release from before the name", setup: latest("v0.15.9"),
+			want: "the newest release on GitHub is 0.15.9, and there is no sealtap before 0.16.0"},
+		{name: "a --version from before the name", args: []string{"--version", "0.15.9"}, noCurl: true, noRun: true,
+			want: "there is no sealtap 0.15.9: before 0.16.0, sealtap was nodkey, and its releases have files with other names, " +
+				"which this script does not install; give --version 0.16.0 or newer"},
+		{name: "a tag without v", setup: latest("0.17.0"), want: "GitHub does not name the newest release in the form vX.Y.Z"},
 		{name: "a tag with two numbers", setup: latest("v0.2"), want: "in the form vX.Y.Z"},
-		{name: "a tag with four numbers", setup: latest("v0.2.0.1"), want: "in the form vX.Y.Z"},
+		{name: "a tag with four numbers", setup: latest("v0.17.0.1"), want: "in the form vX.Y.Z"},
 		{name: "a tag with a leading zero", setup: latest("v0.02.0"), want: "in the form vX.Y.Z"},
-		{name: "a tag of a pre-release", setup: latest("v0.2.0-rc.1"), want: "in the form vX.Y.Z"},
+		{name: "a tag of a pre-release", setup: latest("v0.17.0-rc.1"), want: "in the form vX.Y.Z"},
 		{name: "a tag with a long number", setup: latest("v0.2.1234567890"), want: "in the form vX.Y.Z"},
-		{name: "a tag with a space", setup: latest("v0.2.0 "), want: "in the form vX.Y.Z"},
+		{name: "a tag with a space", setup: latest("v0.17.0 "), want: "in the form vX.Y.Z"},
 		{name: "two tags", setup: func(in *installer) {
-			in.serve(latestPath, []byte("{\n  \"tag_name\": \"v0.2.0\",\n  \"tag_name\": \"v0.3.0\"\n}\n"))
+			in.serve(latestPath, []byte("{\n  \"tag_name\": \"v0.17.0\",\n  \"tag_name\": \"v0.18.0\"\n}\n"))
 		}, want: "in the form vX.Y.Z"},
 		{name: "no tag", setup: func(in *installer) {
-			in.serve(latestPath, []byte("{\n  \"name\": \"v0.2.0\"\n}\n"))
+			in.serve(latestPath, []byte("{\n  \"name\": \"v0.17.0\"\n}\n"))
 		}, want: "in the form vX.Y.Z"},
-		{name: "no tarball", setup: func(in *installer) { in.unserve(releasePath + "0.2.0/" + tarball) },
-			want: "cannot download https://" + releasePath + "0.2.0/" + tarball},
-		{name: "no SHA256SUMS", setup: func(in *installer) { in.unserve(releasePath + "0.2.0/SHA256SUMS") },
-			want: "cannot download https://" + releasePath + "0.2.0/SHA256SUMS"},
+		{name: "no tarball", setup: func(in *installer) { in.unserve(releasePath + "0.17.0/" + tarball) },
+			want: "cannot download https://" + releasePath + "0.17.0/" + tarball},
+		{name: "no SHA256SUMS", setup: func(in *installer) { in.unserve(releasePath + "0.17.0/SHA256SUMS") },
+			want: "cannot download https://" + releasePath + "0.17.0/SHA256SUMS"},
 		{name: "a SHA256SUMS that is too big", setup: func(in *installer) {
 			sums(sumOf(in, "amd64")+"  "+tarball+"\n", strings.Repeat("#", 1<<20))(in)
-		}, want: "cannot download https://" + releasePath + "0.2.0/SHA256SUMS"},
-		{name: "no bundle", setup: func(in *installer) { in.unserve(releasePath + "0.2.0/nodkey_0.2.0.sigstore.json") },
-			want: "cannot download https://" + releasePath + "0.2.0/nodkey_0.2.0.sigstore.json (0.1.0 has no such file"},
+		}, want: "cannot download https://" + releasePath + "0.17.0/SHA256SUMS"},
+		{name: "no bundle", setup: func(in *installer) { in.unserve(releasePath + "0.17.0/sealtap_0.17.0.sigstore.json") },
+			want: "cannot download https://" + releasePath + "0.17.0/sealtap_0.17.0.sigstore.json (see docs/setup.md section 2)"},
 		{name: "a bad checksum", setup: func(in *installer) {
-			sums(sumOf(in, "arm64")+"  "+tarball+"\n", sumOf(in, "arm64")+"  nodkey_0.2.0_linux_arm64.tar.gz\n")(in)
+			sums(sumOf(in, "arm64")+"  "+tarball+"\n", sumOf(in, "arm64")+"  sealtap_0.17.0_linux_arm64.tar.gz\n")(in)
 		}, want: "the SHA-256 of " + tarball + " is not the one in SHA256SUMS"},
 		{name: "no line in SHA256SUMS", setup: func(in *installer) {
-			sums(sumOf(in, "arm64") + "  nodkey_0.2.0_linux_arm64.tar.gz\n")(in)
+			sums(sumOf(in, "arm64") + "  sealtap_0.17.0_linux_arm64.tar.gz\n")(in)
 		}, want: "SHA256SUMS has no line for " + tarball},
 		{name: "a line for a longer name", setup: func(in *installer) {
 			sums(sumOf(in, "amd64") + "  " + tarball + ".old\n")(in)
@@ -896,30 +972,30 @@ func TestInstallDenies(t *testing.T) {
 			want: "the SHA-256 of gh_2.102.0_linux_amd64.tar.gz is not the one in this script"},
 		{name: "no gh to download", args: []string{}, want: "cannot download gh_2.102.0_linux_amd64.tar.gz"},
 
-		// The new nodkey. The attestation proves which workflow built a
-		// file, not which version it is. A release 0.3.0 with an attested
-		// build of 0.2.0 passes the checksum and the attestation, and must
+		// The new sealtap. The attestation proves which workflow built a
+		// file, not which version it is. A release 0.18.0 with an attested
+		// build of 0.17.0 passes the checksum and the attestation, and must
 		// still fail.
 		{name: "an attested older build under a newer name", setup: func(in *installer) {
-			in.latest("v0.3.0")
-			in.release("0.3.0", says("nodkey 0.2.0"))
-		}, checked: true, want: "the new nodkey does not say that it is nodkey 0.3.0"},
-		{name: "a new nodkey of another version", setup: rel(says("nodkey 0.1.0")), checked: true,
-			want: "the new nodkey does not say that it is nodkey 0.2.0"},
-		{name: "a new nodkey with more output", setup: rel(says("nodkey 0.2.0", "nodkey 0.3.0")), checked: true,
-			want: "the new nodkey does not say that it is nodkey 0.2.0"},
-		{name: "a new nodkey with a v", setup: rel(says("nodkey v0.2.0")), checked: true,
-			want: "the new nodkey does not say that it is nodkey 0.2.0"},
-		{name: "a new nodkey that does not run", setup: rel(func(string) []byte { return failingNodkey }), checked: true,
-			want: "the new nodkey does not run"},
-		{name: "a tarball without nodkey", setup: func(in *installer) {
+			in.latest("v0.18.0")
+			in.release("0.18.0", says("sealtap 0.17.0"))
+		}, checked: true, want: "the new sealtap does not say that it is sealtap 0.18.0"},
+		{name: "a new sealtap of another version", setup: rel(says("sealtap 0.16.0")), checked: true,
+			want: "the new sealtap does not say that it is sealtap 0.17.0"},
+		{name: "a new sealtap with more output", setup: rel(says("sealtap 0.17.0", "sealtap 0.18.0")), checked: true,
+			want: "the new sealtap does not say that it is sealtap 0.17.0"},
+		{name: "a new sealtap with a v", setup: rel(says("sealtap v0.17.0")), checked: true,
+			want: "the new sealtap does not say that it is sealtap 0.17.0"},
+		{name: "a new sealtap that does not run", setup: rel(func(string) []byte { return failingSealtap }), checked: true,
+			want: "the new sealtap does not run"},
+		{name: "a tarball without sealtap", setup: func(in *installer) {
 			data := tarGz(in.t, tarFile{"LICENSE", 0o644, []byte("a made-up license\n")})
-			in.serve(releasePath+"0.2.0/"+tarball, data)
+			in.serve(releasePath+"0.17.0/"+tarball, data)
 			sums(fmt.Sprintf("%x  %s\n", sha256.Sum256(data), tarball))(in)
-		}, checked: true, want: "cannot take nodkey out of " + tarball},
+		}, checked: true, want: "cannot take sealtap out of " + tarball},
 	} {
 		// Each check denies in the same way with --notes, which installs
-		// nothing and must run no new nodkey before the checks pass.
+		// nothing and must run no new sealtap before the checks pass.
 		for _, notes := range []bool{false, true} {
 			name := tt.name
 			if notes {
@@ -927,9 +1003,9 @@ func TestInstallDenies(t *testing.T) {
 			}
 			t.Run(name, func(t *testing.T) {
 				in := newInstaller(t)
-				in.latest("v0.2.0")
-				in.release("0.2.0", says("nodkey 0.2.0"))
-				in.installed(fakeNodkey("installed", "nodkey 0.1.0"))
+				in.latest("v0.17.0")
+				in.release("0.17.0", says("sealtap 0.17.0"))
+				in.installed(fakeSealtap("installed", "sealtap 0.16.0"))
 				if tt.setup != nil {
 					tt.setup(in)
 				}
@@ -950,12 +1026,12 @@ func TestInstallDenies(t *testing.T) {
 				if urls := in.urls(); tt.noCurl && len(urls) != 0 {
 					t.Errorf("curl got %q, want no call", urls)
 				}
-				if runs := append(in.log("nodkey-runs"), in.log("gh")...); tt.noRun && len(runs) != 0 {
-					t.Errorf("the script ran a nodkey or a gh: %q", runs)
+				if runs := append(in.log("sealtap-runs"), in.log("gh")...); tt.noRun && len(runs) != 0 {
+					t.Errorf("the script ran a sealtap or a gh: %q", runs)
 				}
-				// The new nodkey runs only after the attestation passed.
-				if ranNew := slices.ContainsFunc(in.log("nodkey-runs"), func(s string) bool { return s == "amd64" }); ranNew && !tt.checked {
-					t.Error("the new nodkey ran, but the attestation was not checked")
+				// The new sealtap runs only after the attestation passed.
+				if ranNew := slices.ContainsFunc(in.log("sealtap-runs"), func(s string) bool { return s == "amd64" }); ranNew && !tt.checked {
+					t.Error("the new sealtap ran, but the attestation was not checked")
 				}
 			})
 		}
@@ -964,35 +1040,35 @@ func TestInstallDenies(t *testing.T) {
 
 // TestInstallTmpHint: when a program does not run in the temporary
 // directory, the advice of the script works for the way it was started.
-// nodkey update passes no TMPDIR on, so for it the advice is install.sh
+// sealtap update passes no TMPDIR on, so for it the advice is install.sh
 // with TMPDIR, not TMPDIR alone. (The test gives TMPDIR in both ways: only
-// $0 tells the script that nodkey update runs it.) For the downloaded gh,
-// --gh helps too; for --notes, which runs the new nodkey there, it does
+// $0 tells the script that sealtap update runs it.) For the downloaded gh,
+// --gh helps too; for --notes, which runs the new sealtap there, it does
 // not.
 func TestInstallTmpHint(t *testing.T) {
 	const (
 		plain  = "set TMPDIR to a directory that only root can write, such as /root)"
-		update = "run install.sh as root with TMPDIR set to a directory that only root can write, such as /root, as nodkey update always uses /tmp)"
+		update = "run install.sh as root with TMPDIR set to a directory that only root can write, such as /root, as sealtap update always uses /tmp)"
 	)
 	for _, tt := range []struct {
 		name   string
 		update bool
-		gh     bool // the downloaded gh does not run, else the new nodkey of --notes
+		gh     bool // the downloaded gh does not run, else the new sealtap of --notes
 		want   string
 	}{
-		{"install.sh, gh", false, true, "cannot run @TMP/nodkey-install.*/gh/gh_2.102.0_linux_amd64/bin/gh --version (if programs cannot run in @TMP, use --gh, or " + plain},
-		{"nodkey update, gh", true, true, "cannot run @TMP/nodkey-install.*/gh/gh_2.102.0_linux_amd64/bin/gh --version (if programs cannot run in @TMP, use --gh, or " + update},
-		{"install.sh, --notes", false, false, "the new nodkey does not run (if programs cannot run in @TMP, " + plain},
-		{"nodkey update, --notes", true, false, "the new nodkey does not run (if programs cannot run in @TMP, " + update},
+		{"install.sh, gh", false, true, "cannot run @TMP/sealtap-install.*/gh/gh_2.102.0_linux_amd64/bin/gh --version (if programs cannot run in @TMP, use --gh, or " + plain},
+		{"sealtap update, gh", true, true, "cannot run @TMP/sealtap-install.*/gh/gh_2.102.0_linux_amd64/bin/gh --version (if programs cannot run in @TMP, use --gh, or " + update},
+		{"install.sh, --notes", false, false, "the new sealtap does not run (if programs cannot run in @TMP, " + plain},
+		{"sealtap update, --notes", true, false, "the new sealtap does not run (if programs cannot run in @TMP, " + update},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			in := newInstaller(t)
 			in.update = tt.update
-			in.latest("v0.2.0")
-			in.installed(fakeNodkey("installed", "nodkey 0.1.0"))
+			in.latest("v0.17.0")
+			in.installed(fakeSealtap("installed", "sealtap 0.16.0"))
 			args := []string{"--gh", in.gh, "--notes"}
 			if tt.gh {
-				in.release("0.2.0", says("nodkey 0.2.0"))
+				in.release("0.17.0", says("sealtap 0.17.0"))
 				pin := regexp.MustCompile(`(?m)^gh_sha256_amd64=[0-9a-f]{64}$`)
 				script := pin.ReplaceAllString(string(readFile(t, in.script)), "gh_sha256_amd64="+in.ghRelease())
 				in.script = filepath.Join(in.dir, "install-with-fake-gh.sh")
@@ -1000,12 +1076,12 @@ func TestInstallTmpHint(t *testing.T) {
 				in.env = append(in.env, "FAKE_GH_VERSION_EXIT=1")
 				args = nil
 			} else {
-				in.release("0.2.0", func(string) []byte { return failingNodkey })
+				in.release("0.17.0", func(string) []byte { return failingSealtap })
 			}
 			before := files(t, in.bin)
 			r := in.run(args...)
 			in.checkFailed(r, 1, "", before)
-			want := "^nodkey: " + strings.ReplaceAll(regexp.QuoteMeta(tt.want), regexp.QuoteMeta("@TMP"), regexp.QuoteMeta(in.tmp))
+			want := "^sealtap: " + strings.ReplaceAll(regexp.QuoteMeta(tt.want), regexp.QuoteMeta("@TMP"), regexp.QuoteMeta(in.tmp))
 			want = strings.ReplaceAll(want, regexp.QuoteMeta(".*"), "[^/]+") + "; nothing was installed \\(exit 1\\)\n$"
 			if !regexp.MustCompile(want).MatchString(lastLine(r.stderr)) {
 				t.Errorf("last line %q, want it to match %q", lastLine(r.stderr), want)
@@ -1015,37 +1091,37 @@ func TestInstallTmpHint(t *testing.T) {
 }
 
 // TestInstallRunsNoNewFileBeforeTheCheck: when the attestation fails, the
-// new nodkey never runs, not even for its version.
+// new sealtap never runs, not even for its version.
 func TestInstallRunsNoNewFileBeforeTheCheck(t *testing.T) {
 	in := newInstaller(t)
-	in.latest("v0.2.0")
-	in.release("0.2.0", says("nodkey 0.2.0"))
-	in.installed(fakeNodkey("installed", "nodkey 0.1.0"))
+	in.latest("v0.17.0")
+	in.release("0.17.0", says("sealtap 0.17.0"))
+	in.installed(fakeSealtap("installed", "sealtap 0.16.0"))
 	in.env = append(in.env, "FAKE_GH_EXIT=1")
 	for i, args := range [][]string{{"--gh", in.gh}, {"--gh", in.gh, "--notes"}} {
 		before := files(t, in.bin)
 		r := in.run(args...)
 		in.checkFailed(r, 1, "gh attestation verify failed", before)
-		// Only the installed nodkey ran, for its version.
+		// Only the installed sealtap ran, for its version.
 		want := slices.Repeat([]string{"installed"}, i+1)
-		if runs := in.log("nodkey-runs"); !slices.Equal(runs, want) {
-			t.Errorf("%q: these copies of nodkey ran: %q, want only the installed one", args, runs)
+		if runs := in.log("sealtap-runs"); !slices.Equal(runs, want) {
+			t.Errorf("%q: these copies of sealtap ran: %q, want only the installed one", args, runs)
 		}
 	}
 }
 
-// changesNodkey is a fake nodkey of version that logs each run with its
+// changesSealtap is a fake sealtap of version that logs each run with its
 // arguments, and for "changes" prints a line with them and exits with
 // code.
-func changesNodkey(note, version string, code int) []byte {
-	return fmt.Appendf(nil, "#!/bin/sh\n# A fake nodkey (%[1]s).\n"+
-		"echo \"%[1]s $*\" >>\"$FAKE_LOGS/nodkey-runs\"\n"+
-		"case $1 in\nversion) echo 'nodkey %[2]s' ;;\nchanges) echo \"CHANGES $*\"; exit %[3]d ;;\nesac\n",
+func changesSealtap(note, version string, code int) []byte {
+	return fmt.Appendf(nil, "#!/bin/sh\n# A fake sealtap (%[1]s).\n"+
+		"echo \"%[1]s $*\" >>\"$FAKE_LOGS/sealtap-runs\"\n"+
+		"case $1 in\nversion) echo 'sealtap %[2]s' ;;\nchanges) echo \"CHANGES $*\"; exit %[3]d ;;\nesac\n",
 		note, version, code)
 }
 
 // TestInstallNotes: --notes checks the release as an install does, runs
-// the new nodkey from the temporary directory to print its changes, and
+// the new sealtap from the temporary directory to print its changes, and
 // installs nothing.
 func TestInstallNotes(t *testing.T) {
 	for _, tt := range []struct {
@@ -1053,21 +1129,21 @@ func TestInstallNotes(t *testing.T) {
 		args []string
 		want string // a part of stdout
 	}{
-		{name: "the newest release", want: "Nothing was installed. To install it, run as root (docs/setup.md section 2): nodkey update\n"},
-		{name: "a release with --version", args: []string{"--version", "0.2.0"},
-			want: "Nothing was installed. To install it, run as root (docs/setup.md section 2): nodkey update --version 0.2.0\n"},
+		{name: "the newest release", want: "Nothing was installed. To install it, run as root (docs/setup.md section 2): sealtap update\n"},
+		{name: "a release with --version", args: []string{"--version", "0.17.0"},
+			want: "Nothing was installed. To install it, run as root (docs/setup.md section 2): sealtap update --version 0.17.0\n"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			in := newInstaller(t)
-			in.latest("v0.2.0")
-			in.release("0.2.0", func(arch string) []byte { return changesNodkey(arch, "0.2.0", 0) })
-			in.installed(fakeNodkey("installed", "nodkey 0.1.0"))
+			in.latest("v0.17.0")
+			in.release("0.17.0", func(arch string) []byte { return changesSealtap(arch, "0.17.0", 0) })
+			in.installed(fakeSealtap("installed", "sealtap 0.16.0"))
 			before := files(t, in.bin)
 			r := in.run(append([]string{"--gh", in.gh, "--notes"}, tt.args...)...)
 			if r.code != 0 {
 				t.Fatalf("exit code %d\nstdout:\n%s\nstderr:\n%s", r.code, r.stdout, r.stderr)
 			}
-			for _, want := range []string{"This installs nothing.", "The checked nodkey 0.2.0 says what is new:\n\nCHANGES changes --since 0.1.0\n", tt.want} {
+			for _, want := range []string{"This installs nothing.", "The checked sealtap 0.17.0 says what is new:\n\nCHANGES changes --since 0.16.0\n", tt.want} {
 				if !strings.Contains(r.stdout, want) {
 					t.Errorf("stdout does not say %q:\n%s", want, r.stdout)
 				}
@@ -1078,8 +1154,8 @@ func TestInstallNotes(t *testing.T) {
 			if !in.ghChecked() {
 				t.Error("gh attestation verify did not run")
 			}
-			if runs, want := in.log("nodkey-runs"), []string{"installed", "amd64 version", "amd64 changes --since 0.1.0"}; !slices.Equal(runs, want) {
-				t.Errorf("runs of nodkey %q, want %q", runs, want)
+			if runs, want := in.log("sealtap-runs"), []string{"installed", "amd64 version", "amd64 changes --since 0.16.0"}; !slices.Equal(runs, want) {
+				t.Errorf("runs of sealtap %q, want %q", runs, want)
 			}
 			in.checkTmpGone()
 		})
@@ -1087,7 +1163,7 @@ func TestInstallNotes(t *testing.T) {
 }
 
 // TestInstallNotesDenies: --notes shows nothing for an installed version
-// that is unknown, the same or newer; and fails when the new nodkey
+// that is unknown, the same or newer; and fails when the new sealtap
 // cannot print its changes. It installs nothing.
 func TestInstallNotesDenies(t *testing.T) {
 	for _, tt := range []struct {
@@ -1097,22 +1173,22 @@ func TestInstallNotesDenies(t *testing.T) {
 		code      int
 		want      string // a part of stdout, or of the last line of stderr
 	}{
-		{name: "the same version", installed: fakeNodkey("installed", "nodkey 0.2.0"),
-			want: "BIN/nodkey says that it is nodkey 0.2.0, and nodkey 0.2.0 is not newer. No changes to show."},
-		{name: "a newer version", installed: fakeNodkey("installed", "nodkey 0.3.0"),
-			want: "and nodkey 0.2.0 is not newer"},
-		{name: "an older --version", installed: fakeNodkey("installed", "nodkey 0.3.0"), args: []string{"--version", "0.2.0"},
-			want: "and nodkey 0.2.0 is not newer"},
-		{name: "an unknown version", installed: fakeNodkey("installed", "nodkey dev"), code: 1,
-			want: "BIN/nodkey has an unknown version, so it is not known which changes are new"},
-		{name: "no installed file", code: 1, want: "BIN/nodkey has an unknown version"},
-		{name: "a failed changes", installed: fakeNodkey("installed", "nodkey 0.1.0"), code: 1,
-			want: "the new nodkey cannot print its changes"},
+		{name: "the same version", installed: fakeSealtap("installed", "sealtap 0.17.0"),
+			want: "BIN/sealtap says that it is sealtap 0.17.0, and sealtap 0.17.0 is not newer. No changes to show."},
+		{name: "a newer version", installed: fakeSealtap("installed", "sealtap 0.18.0"),
+			want: "and sealtap 0.17.0 is not newer"},
+		{name: "an older --version", installed: fakeSealtap("installed", "sealtap 0.18.0"), args: []string{"--version", "0.17.0"},
+			want: "and sealtap 0.17.0 is not newer"},
+		{name: "an unknown version", installed: fakeSealtap("installed", "sealtap dev"), code: 1,
+			want: "BIN/sealtap has an unknown version, so it is not known which changes are new"},
+		{name: "no installed file", code: 1, want: "BIN/sealtap has an unknown version"},
+		{name: "a failed changes", installed: fakeSealtap("installed", "sealtap 0.16.0"), code: 1,
+			want: "the new sealtap cannot print its changes"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			in := newInstaller(t)
-			in.latest("v0.2.0")
-			in.release("0.2.0", func(arch string) []byte { return changesNodkey(arch, "0.2.0", 3) })
+			in.latest("v0.17.0")
+			in.release("0.17.0", func(arch string) []byte { return changesSealtap(arch, "0.17.0", 3) })
 			if tt.installed != nil {
 				in.installed(tt.installed)
 			}
@@ -1129,7 +1205,7 @@ func TestInstallNotesDenies(t *testing.T) {
 			if after := files(t, in.bin); !maps.Equal(after, before) {
 				t.Errorf("the bin directory changed: %v", slices.Sorted(maps.Keys(after)))
 			}
-			if in.ghChecked() || slices.ContainsFunc(in.log("nodkey-runs"), func(s string) bool { return strings.HasPrefix(s, "amd64") }) {
+			if in.ghChecked() || slices.ContainsFunc(in.log("sealtap-runs"), func(s string) bool { return strings.HasPrefix(s, "amd64") }) {
 				t.Error("the release was checked or run, with nothing to show")
 			}
 			in.checkTmpGone()
@@ -1137,7 +1213,7 @@ func TestInstallNotesDenies(t *testing.T) {
 	}
 	// --notes and --reinstall do not go together.
 	in := newInstaller(t)
-	in.installed(fakeNodkey("installed", "nodkey 0.1.0"))
+	in.installed(fakeSealtap("installed", "sealtap 0.16.0"))
 	in.checkFailed(in.run("--gh", in.gh, "--notes", "--reinstall"), 64, "--notes installs nothing", files(t, in.bin))
 }
 
@@ -1150,25 +1226,25 @@ func TestInstallPrintsChanges(t *testing.T) {
 		name      string
 		installed string
 		args      []string
-		code      int // the exit code of the new nodkey changes
+		code      int // the exit code of the new sealtap changes
 		want      string
 		runs      []string // the runs of the new file
 	}{
-		{name: "an update", installed: "0.1.0", want: "What is new since nodkey 0.1.0:\n\nCHANGES changes --since 0.1.0\n",
-			runs: []string{"amd64 version", "amd64 changes --since 0.1.0", "amd64 version"}},
-		{name: "a failed changes", installed: "0.1.0", code: 64,
-			want: "The new nodkey cannot print its changes. Read the release notes: https://github.com/code6x/nodkey/releases/tag/v0.2.0\n",
-			runs: []string{"amd64 version", "amd64 changes --since 0.1.0", "amd64 version"}},
-		{name: "a reinstall", installed: "0.2.0", args: []string{"--reinstall"},
+		{name: "an update", installed: "0.16.0", want: "What is new since sealtap 0.16.0:\n\nCHANGES changes --since 0.16.0\n",
+			runs: []string{"amd64 version", "amd64 changes --since 0.16.0", "amd64 version"}},
+		{name: "a failed changes", installed: "0.16.0", code: 64,
+			want: "The new sealtap cannot print its changes. Read the release notes: https://github.com/code6x/sealtap/releases/tag/v0.17.0\n",
+			runs: []string{"amd64 version", "amd64 changes --since 0.16.0", "amd64 version"}},
+		{name: "a reinstall", installed: "0.17.0", args: []string{"--reinstall"},
 			runs: []string{"amd64 version", "amd64 version"}},
-		{name: "a downgrade", installed: "0.3.0", args: []string{"--version", "0.2.0"},
+		{name: "a downgrade", installed: "0.18.0", args: []string{"--version", "0.17.0"},
 			runs: []string{"amd64 version", "amd64 version"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			in := newInstaller(t)
-			in.latest("v0.2.0")
-			in.release("0.2.0", func(arch string) []byte { return changesNodkey(arch, "0.2.0", tt.code) })
-			in.installed(fakeNodkey("installed", "nodkey "+tt.installed))
+			in.latest("v0.17.0")
+			in.release("0.17.0", func(arch string) []byte { return changesSealtap(arch, "0.17.0", tt.code) })
+			in.installed(fakeSealtap("installed", "sealtap "+tt.installed))
 			r := in.run(append([]string{"--gh", in.gh}, tt.args...)...)
 			if r.code != 0 || !strings.Contains(r.stdout, tt.want) || !strings.Contains(r.stdout, "Restart what still runs the old version") {
 				t.Errorf("exit code %d, stdout:\n%s\nwant 0 and %q", r.code, r.stdout, tt.want)
@@ -1176,12 +1252,12 @@ func TestInstallPrintsChanges(t *testing.T) {
 			if tt.want == "" && strings.Contains(r.stdout, "CHANGES") {
 				t.Errorf("changes were printed:\n%s", r.stdout)
 			}
-			if got := readFile(t, filepath.Join(in.bin, "nodkey")); string(got) != string(changesNodkey("amd64", "0.2.0", tt.code)) {
-				t.Error("the new nodkey is not installed")
+			if got := readFile(t, filepath.Join(in.bin, "sealtap")); string(got) != string(changesSealtap("amd64", "0.17.0", tt.code)) {
+				t.Error("the new sealtap is not installed")
 			}
-			runs := slices.DeleteFunc(in.log("nodkey-runs"), func(s string) bool { return s == "installed" })
+			runs := slices.DeleteFunc(in.log("sealtap-runs"), func(s string) bool { return s == "installed" })
 			if !slices.Equal(runs, tt.runs) {
-				t.Errorf("runs of the new nodkey %q, want %q", runs, tt.runs)
+				t.Errorf("runs of the new sealtap %q, want %q", runs, tt.runs)
 			}
 			in.checkTmpGone()
 		})
@@ -1199,10 +1275,10 @@ func latest(tag string) func(in *installer) {
 	return func(in *installer) { in.latest(tag) }
 }
 
-// rel returns a setup that makes the release 0.2.0 again, with these
-// files nodkey.
-func rel(nodkey func(arch string) []byte) func(in *installer) {
-	return func(in *installer) { in.release("0.2.0", nodkey) }
+// rel returns a setup that makes the release 0.17.0 again, with these
+// files sealtap.
+func rel(sealtap func(arch string) []byte) func(in *installer) {
+	return func(in *installer) { in.release("0.17.0", sealtap) }
 }
 
 // chmod sets the mode of path, and sets it back to 0700 at the end of the
@@ -1235,14 +1311,14 @@ func TestInstallUsage(t *testing.T) {
 		want string
 	}{
 		{[]string{"--bogus"}, "unknown argument: --bogus"},
-		{[]string{"0.2.0"}, "unknown argument: 0.2.0"},
-		{[]string{"--version=0.2.0"}, "unknown argument: --version=0.2.0"},
+		{[]string{"0.17.0"}, "unknown argument: 0.17.0"},
+		{[]string{"--version=0.17.0"}, "unknown argument: --version=0.17.0"},
 		{[]string{"--reinstall=yes"}, "unknown argument: --reinstall=yes"},
-		{[]string{"--version"}, "--version needs a version, such as 0.2.0"},
-		{[]string{"--version", "0.2"}, "--version must be X.Y.Z, such as 0.2.0"},
-		{[]string{"--version", "v0.2.0"}, "--version must be X.Y.Z"},
-		{[]string{"--version", "0.2.0.1"}, "--version must be X.Y.Z"},
-		{[]string{"--version", "00.2.0"}, "--version must be X.Y.Z"},
+		{[]string{"--version"}, "--version needs a version, such as 0.17.0"},
+		{[]string{"--version", "0.17"}, "--version must be X.Y.Z, such as 0.17.0"},
+		{[]string{"--version", "v0.17.0"}, "--version must be X.Y.Z"},
+		{[]string{"--version", "0.17.0.1"}, "--version must be X.Y.Z"},
+		{[]string{"--version", "00.17.0"}, "--version must be X.Y.Z"},
 		{[]string{"--version", "0.-2.0"}, "--version must be X.Y.Z"},
 		{[]string{"--version", ""}, "--version must be X.Y.Z"},
 		{[]string{"--version", "--bin-dir"}, "--version must be X.Y.Z"},
@@ -1253,9 +1329,9 @@ func TestInstallUsage(t *testing.T) {
 	} {
 		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
 			in := newInstaller(t)
-			in.latest("v0.2.0")
-			in.release("0.2.0", says("nodkey 0.2.0"))
-			in.installed(fakeNodkey("installed", "nodkey 0.1.0"))
+			in.latest("v0.17.0")
+			in.release("0.17.0", says("sealtap 0.17.0"))
+			in.installed(fakeSealtap("installed", "sealtap 0.16.0"))
 			before := files(t, in.bin)
 			r := in.run(tt.args...)
 			in.checkFailed(r, 64, tt.want, before)
@@ -1281,8 +1357,8 @@ func TestInstallUsage(t *testing.T) {
 // takes gh out of it and checks the attestation with it.
 func TestInstallDownloadsGh(t *testing.T) {
 	in := newInstaller(t)
-	in.latest("v0.2.0")
-	in.release("0.2.0", says("nodkey 0.2.0"))
+	in.latest("v0.17.0")
+	in.release("0.17.0", says("sealtap 0.17.0"))
 	sum := in.ghRelease()
 	script := string(readFile(t, in.script))
 	pin := regexp.MustCompile(`(?m)^gh_sha256_amd64=[0-9a-f]{64}$`)
@@ -1296,7 +1372,7 @@ func TestInstallDownloadsGh(t *testing.T) {
 	if r.code != 0 {
 		t.Fatalf("exit code %d\nstdout:\n%s\nstderr:\n%s", r.code, r.stdout, r.stderr)
 	}
-	want := append([]string{latestURL}, releaseURLs("0.2.0")...)
+	want := append([]string{latestURL}, releaseURLs("0.17.0")...)
 	want = append(want, "https://"+ghPath+"2.102.0/gh_2.102.0_linux_amd64.tar.gz")
 	if got := in.urls(); !slices.Equal(got, want) {
 		t.Errorf("curl got the URLs\n%q\nwant\n%q", got, want)
@@ -1314,7 +1390,7 @@ func TestInstallDownloadsGh(t *testing.T) {
 	if got, want := in.log("gh-path"), filepath.Join(tmp, "gh", "gh_2.102.0_linux_amd64", "bin", "gh"); len(got) != 1 || got[0] != want {
 		t.Errorf("the gh that ran is %q, want %s", got, want)
 	}
-	if got := files(t, in.bin); got["nodkey"] != "-rwxr-xr-x "+string(fakeNodkey("amd64", "nodkey 0.2.0")) {
+	if got := files(t, in.bin); got["sealtap"] != "-rwxr-xr-x "+string(fakeSealtap("amd64", "sealtap 0.17.0")) {
 		t.Errorf("the bin directory holds %q", got)
 	}
 	in.checkTmpGone()
@@ -1325,9 +1401,9 @@ func TestInstallDownloadsGh(t *testing.T) {
 // exits with 1, installs nothing, and removes its temporary directory.
 func TestInstallStopsOnSIGTERM(t *testing.T) {
 	in := newInstaller(t)
-	in.latest("v0.2.0")
-	in.release("0.2.0", says("nodkey 0.2.0"))
-	in.installed(fakeNodkey("installed", "nodkey 0.1.0"))
+	in.latest("v0.17.0")
+	in.release("0.17.0", says("sealtap 0.17.0"))
+	in.installed(fakeSealtap("installed", "sealtap 0.16.0"))
 	before := files(t, in.bin)
 	marker := filepath.Join(in.dir, "gh-waits")
 	in.env = append(in.env, "FAKE_GH_WAIT="+marker)
@@ -1413,10 +1489,10 @@ func TestInstallChecksAsRoot(t *testing.T) {
 		code string
 		want string // the last line, or "" for exit code 0
 	}{
-		{"check_tree " + own + " own", "nodkey: " + own + " is owned by user " + strconv.Itoa(os.Geteuid()) +
+		{"check_tree " + own + " own", "sealtap: " + own + " is owned by user " + strconv.Itoa(os.Geteuid()) +
 			"; it must be owned by root; nothing was installed (exit 1)\n"},
 		{"check_tree " + dir + " shared", "it must be owned by root;"},
-		{"check_entry /tmp own", "nodkey: group or others can write to /tmp; only root may; nothing was installed (exit 1)\n"},
+		{"check_entry /tmp own", "sealtap: group or others can write to /tmp; only root may; nothing was installed (exit 1)\n"},
 	} {
 		r := runFunctions(t, lib, env, asRoot+tt.code)
 		if r.code != 1 || !strings.Contains(lastLine(r.stderr), tt.want) {
@@ -1495,7 +1571,7 @@ func TestInstallChecksTheUserID(t *testing.T) {
 		mkdir(t, fakes, 0o700)
 		writeFile(t, filepath.Join(fakes, "id"), []byte("#!/bin/sh\n"+tt.id+"\n"), 0o700)
 		r := runFunctions(t, lib, []string{"PATH=" + os.Getenv("PATH")}, "root_path="+fakes+"\nclean_env\necho passed")
-		if want := "nodkey: " + tt.want + "; nothing was installed (exit 1)\n"; r.code != 1 || lastLine(r.stderr) != want || r.stdout != "" {
+		if want := "sealtap: " + tt.want + "; nothing was installed (exit 1)\n"; r.code != 1 || lastLine(r.stderr) != want || r.stdout != "" {
 			t.Errorf("id that runs %q: exit code %d, stdout %q, stderr %q; want 1 and %q", tt.id, r.code, r.stdout, r.stderr, want)
 		}
 	}
@@ -1546,7 +1622,7 @@ func skipOrFail(t *testing.T, format string, args ...any) {
 func writeFile(t *testing.T, path string, data []byte, mode os.FileMode) {
 	t.Helper()
 	syscall.ForkLock.RLock()
-	err := os.WriteFile(path, data, 0o600)
+	err := os.WriteFile(path, data, 0o600) //nolint:gosec // G703: a file of the test.
 	syscall.ForkLock.RUnlock()
 	if err != nil {
 		t.Fatal(err)

@@ -1,6 +1,6 @@
 // Package approvaltest has a fake clock and a fake approver for tests of
 // the approval core and of the broker (DESIGN.md section 17). Only tests
-// import it, so it is not part of the nodkey binary.
+// import it, so it is not part of the sealtap binary.
 package approvaltest
 
 import (
@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/code6x/nodkey/internal/approval"
+	"sealtap.dev/sealtap/internal/approval"
 )
 
 // Clock is a fake approval.Clock. Its time moves only when Advance or

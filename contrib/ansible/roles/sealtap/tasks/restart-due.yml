@@ -1,0 +1,19 @@
+---
+# Mark that a restart is due: the handlers remove the mark after the
+# restart. The directory is the role's own, and only root can enter it.
+
+- name: Make /var/lib/sealtap-ansible
+  ansible.builtin.file:
+    path: /var/lib/sealtap-ansible
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Mark that a restart is due
+  ansible.builtin.copy:
+    content: "sealtap {{ sealtap_version }}\n"
+    dest: /var/lib/sealtap-ansible/restart-due
+    owner: root
+    group: root
+    mode: "0600"

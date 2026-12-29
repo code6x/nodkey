@@ -13,10 +13,10 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/code6x/nodkey/internal/claim"
+	"sealtap.dev/sealtap/internal/claim"
 )
 
-// The diff of two broker configs by meaning (nodkey broker config-diff,
+// The diff of two broker configs by meaning (sealtap broker config-diff,
 // issue #174, DESIGN.md section 15). It compares two configs that
 // LoadBroker's parser read, not their text: comments, order and spaces do
 // not count. A change that widens access or weakens a control is marked.
@@ -243,7 +243,7 @@ func (d *differ) channel(old, next *Broker) {
 // approvers by these names. Its list of lines must fit the texts here. The
 // texts of a new approver and of another order differ from those of 0.14.0
 // and older, whose lines say less: so the recipe refuses them when the
-// nodkey of the host is older than the recipe.
+// sealtap of the host is older than the recipe.
 func (d *differ) approvers(o, n Telegram, next *Broker) {
 	oa, na := o.Approvers(), n.Approvers()
 	if len(oa) == 1 && len(na) == 1 {

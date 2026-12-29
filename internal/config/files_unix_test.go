@@ -366,7 +366,7 @@ func TestCheckAuditLogFile(t *testing.T) {
 	// cannot make a file that another user owns, so they ask for another
 	// user instead.
 	checkError(t, checkAuditLogFile(lstat(t, private), self+1), fmt.Sprintf("is owned by user ID %d; "+
-		"it must be owned by the user that runs nodkey (ID %d)", self, self+1), "")
+		"it must be owned by the user that runs sealtap (ID %d)", self, self+1), "")
 }
 
 // TestCheckAuditLog checks the audit log by its path. CheckParentDirs lets
@@ -473,7 +473,7 @@ func TestCheckDir(t *testing.T) {
 	// A directory owned by another user is refused. (Root may own any.)
 	if self != 0 {
 		checkError(t, checkDir(dir, self+1), fmt.Sprintf("%s: is owned by user ID %d; "+
-			"it must be owned by the user that runs nodkey (ID %d) or by root", dir, self, self+1), "")
+			"it must be owned by the user that runs sealtap (ID %d) or by root", dir, self, self+1), "")
 	}
 	// A name next to trustedDir that starts with its name is not above it.
 	checkError(t, checkDir(trusted+"-other", self), "no such file or directory", "")
@@ -525,7 +525,7 @@ func TestCheckOpenFileOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := fmt.Sprintf("is owned by user ID %d; it must be owned by the user that runs nodkey (ID %d) or by root", self, self+1)
+	want := fmt.Sprintf("is owned by user ID %d; it must be owned by the user that runs sealtap (ID %d) or by root", self, self+1)
 	_, err = checkOpenPrivateFile(f, self+1)
 	checkError(t, err, want, "made-up")
 	checkError(t, checkOpenConfigFile(f, self+1), want, "made-up")

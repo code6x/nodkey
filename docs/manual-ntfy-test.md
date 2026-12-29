@@ -1,6 +1,6 @@
 # Manual test with a real ntfy server
 
-The tests of nodkey use a fake ntfy server. It cannot prove that the real
+The tests of sealtap use a fake ntfy server. It cannot prove that the real
 server and the real phone apps behave the same. This test runs a
 throwaway broker with a self-hosted ntfy server, and you tap the buttons
 on an Android phone and on an iPhone. It is the manual test of issue
@@ -48,7 +48,7 @@ on the iPhone.
 
   The examples use `https://ntfy.example.com`.
 - An Android phone and an iPhone, each with the ntfy app.
-- A Linux machine with the nodkey source at the commit that you test,
+- A Linux machine with the sealtap source at the commit that you test,
   Go 1.26 or newer, `git`, `curl` and `jq`. It does not need systemd.
 - Three terminals on that machine: **terminal 1** runs the broker,
   **terminal 2** runs the client, and **terminal 3** is for the rest.
@@ -61,13 +61,13 @@ On the ntfy server:
 
 ```sh
 # asks for a password
-ntfy user add nodkey-test-broker
-ntfy user add nodkey-test-phone
-ntfy access nodkey-test-broker nodkey-test-requests write-only
-ntfy access nodkey-test-broker nodkey-test-answers read-only
-ntfy access nodkey-test-phone nodkey-test-requests read-only
-ntfy access everyone nodkey-test-answers write-only
-ntfy token add --label="nodkey manual test" nodkey-test-broker
+ntfy user add sealtap-test-broker
+ntfy user add sealtap-test-phone
+ntfy access sealtap-test-broker sealtap-test-requests write-only
+ntfy access sealtap-test-broker sealtap-test-answers read-only
+ntfy access sealtap-test-phone sealtap-test-requests read-only
+ntfy access everyone sealtap-test-answers write-only
+ntfy token add --label="sealtap manual test" sealtap-test-broker
 ```
 
 The last command prints the token of the broker.
@@ -77,7 +77,7 @@ The last command prints the token of the broker.
 In terminal 3:
 
 ```sh
-T=~/.config/nodkey-test
+T=~/.config/sealtap-test
 install -d -m 0700 "$T"
 # paste the token, then press Enter; it is not shown
 read -rs TOKEN
@@ -91,8 +91,8 @@ Check the access rules, without a token:
 
 ```sh
 S=https://ntfy.example.com
-curl -sS -o /dev/null -w '%{http_code}\n' "$S/nodkey-test-requests/json?poll=1"
-curl -sS -o /dev/null -w '%{http_code}\n' "$S/nodkey-test-answers/json?poll=1"
+curl -sS -o /dev/null -w '%{http_code}\n' "$S/sealtap-test-requests/json?poll=1"
+curl -sS -o /dev/null -w '%{http_code}\n' "$S/sealtap-test-answers/json?poll=1"
 ```
 
 Both must print `403`: nobody may read the topics without a login.
@@ -100,28 +100,28 @@ Both must print `403`: nobody may read the topics without a login.
 ### 3. The phones
 
 On each phone, in the settings of the ntfy app, add the user
-`nodkey-test-phone` with its password for `https://ntfy.example.com`.
-Then subscribe to `nodkey-test-requests` on that server. On Android, turn
+`sealtap-test-phone` with its password for `https://ntfy.example.com`.
+Then subscribe to `sealtap-test-requests` on that server. On Android, turn
 on instant delivery for the subscription. Do not subscribe to
-`nodkey-test-answers`.
+`sealtap-test-answers`.
 
-### 4. Build nodkey, and make the files of the broker
+### 4. Build sealtap, and make the files of the broker
 
-Do [step 5 of the Telegram test](manual-telegram-test.md#5-build-nodkey-and-make-the-files-of-the-broker)
+Do [step 5 of the Telegram test](manual-telegram-test.md#5-build-sealtap-and-make-the-files-of-the-broker)
 up to the config of the broker. Then use this config of the broker,
 `$T/broker.toml`, with the pin of the client:
 
 ```toml
 listen = "127.0.0.1:7743"
-tls_key = "~/.config/nodkey-test/broker.key"
-audit_log = "~/.config/nodkey-test/state/audit.jsonl"
-known_hosts = "~/.config/nodkey-test/known_hosts"
+tls_key = "~/.config/sealtap-test/broker.key"
+audit_log = "~/.config/sealtap-test/state/audit.jsonl"
+known_hosts = "~/.config/sealtap-test/known_hosts"
 
 [ntfy]
 server = "https://ntfy.example.com"
-request_topic = "nodkey-test-requests"
-answer_topic = "nodkey-test-answers"
-token_file = "~/.config/nodkey-test/ntfy-token"
+request_topic = "sealtap-test-requests"
+answer_topic = "sealtap-test-answers"
+token_file = "~/.config/sealtap-test/ntfy-token"
 timeout = "60s"
 
 [preapprove]
@@ -131,8 +131,8 @@ pin = "sha256:...client..."  # the pin of the client
 
 [store.fake]
 type = "bws"
-program = "~/.config/nodkey-test/bin/fake-bws"
-token_file = "~/.config/nodkey-test/bws-token"
+program = "~/.config/sealtap-test/bin/fake-bws"
+token_file = "~/.config/sealtap-test/bws-token"
 
 [secret.demo-always]
 store = "fake"
@@ -223,17 +223,17 @@ Expected:
 
 Expected:
 
-- Step 1: terminal 2 prints `nodkey: denied (exit 77)`. The message
+- Step 1: terminal 2 prints `sealtap: denied (exit 77)`. The message
   shows `⛔ denied at HH:MM:SS`, without buttons.
 - Step 2: no message. Terminal 2 prints
-  `nodkey: denied by a limit of the broker (exit 77)` at once.
+  `sealtap: denied by a limit of the broker (exit 77)` at once.
 
 ### Check 5: Expiry
 
 1. Terminal 2: `ask demo-always "check 5"`. Do not tap.
 2. Wait 60 seconds.
 
-Expected: terminal 2 prints `nodkey: denied (exit 77)`. The message
+Expected: terminal 2 prints `sealtap: denied (exit 77)`. The message
 shows `⌛ expired — denied`, without buttons.
 
 ### Check 6: Second tap
@@ -258,7 +258,7 @@ Expected:
    message:
 
    ```sh
-   pkill -KILL -f "nodkey broker --config $T/broker.toml"
+   pkill -KILL -f "sealtap broker --config $T/broker.toml"
    ```
 
    Terminal 1 prints `the broker exited with 137`. Terminal 2 prints an
@@ -286,7 +286,7 @@ value, as an attacker could.
    ID=$(jq -r 'select(.event == "request") | .request_id' "$T/state/audit.jsonl" | tail -1)
    curl -sS -o /dev/null -w '%{http_code}\n' \
      -d "{\"request\":\"$ID\",\"action\":\"once\",\"value\":\"AAAAAAAAAAAAAAAAAAAAAA\"}" \
-     "$S/nodkey-test-answers"
+     "$S/sealtap-test-answers"
    ```
 
 3. Tap **Deny** on the phone.
@@ -296,7 +296,7 @@ Expected:
 - Step 2: curl prints `200`: anyone may write. Terminal 2 still waits.
   The log has `ntfy: refused an answer`, with
   `why="the value is not the value of this button of the request"`.
-- Step 3: terminal 2 prints `nodkey: denied (exit 77)`.
+- Step 3: terminal 2 prints `sealtap: denied (exit 77)`.
 
 ### Check 9: Revoke on a scheduled grant
 
@@ -305,7 +305,7 @@ With `NOW` and `LATER` as times in the next 10 minutes (for example
 broker), terminal 2:
 
 ```sh
-HOME="$T/home" "$T/nodkey" preapprove --secret demo-always \
+HOME="$T/home" "$T/sealtap" preapprove --secret demo-always \
   --from NOW --until LATER --uses 2 --reason "check 9"
 ```
 
@@ -328,7 +328,7 @@ Expected:
    audit log in half, as a power cut could:
 
    ```sh
-   pkill -TERM -f "nodkey broker --config $T/broker.toml"
+   pkill -TERM -f "sealtap broker --config $T/broker.toml"
    printf '{"seq":' >> "$T/state/audit.jsonl"
    ```
 
@@ -355,13 +355,13 @@ Write down what each phone did. Do check 11 after this check, so that
 Terminal 3:
 
 ```sh
-"$T/nodkey" audit verify "$T/state/audit.jsonl" --anchors "$T/broker.log"
+"$T/sealtap" audit verify "$T/state/audit.jsonl" --anchors "$T/broker.log"
 jq -c '{seq, event, answer, cause, user_id, channel} | with_entries(select(.value != null))' "$T/state/audit.jsonl"
 ```
 
 Expected: `audit verify` prints `ok:` and `anchors: ... checked, all
 match`. Each `decision` entry has `user_id` 0 and
-`channel` `ntfy:nodkey-test-answers`. There is no `foreign_tap` entry:
+`channel` `ntfy:sealtap-test-answers`. There is no `foreign_tap` entry:
 refused answers are only in the log of the broker.
 
 ### Check 12: The token in the logs
@@ -377,7 +377,7 @@ Expected: it prints `0` for both files.
 ### Check 13: A token that the server refuses (optional)
 
 1. Terminal 1: start the broker again, if it does not run.
-2. On the ntfy server: `ntfy token remove nodkey-test-broker <token>`.
+2. On the ntfy server: `ntfy token remove sealtap-test-broker <token>`.
    Type the token on the server, not on the test machine.
 
 Expected: within about 2 minutes, the log has
@@ -390,15 +390,15 @@ and terminal 1 prints `the broker exited with 77`.
 2. On the ntfy server:
 
    ```sh
-   ntfy access --reset nodkey-test-broker
-   ntfy access --reset nodkey-test-phone
-   ntfy access --reset everyone nodkey-test-answers
-   ntfy user del nodkey-test-broker
-   ntfy user del nodkey-test-phone
+   ntfy access --reset sealtap-test-broker
+   ntfy access --reset sealtap-test-phone
+   ntfy access --reset everyone sealtap-test-answers
+   ntfy user del sealtap-test-broker
+   ntfy user del sealtap-test-phone
    ```
 
 3. Remove the files of the test, with the token:
-   `rm -rf ~/.config/nodkey-test`.
+   `rm -rf ~/.config/sealtap-test`.
 4. On each phone, remove the subscription and the user.
 
 ## Results
@@ -408,7 +408,7 @@ public. Leave out the token, the name of the server, and every raw
 answer of the server.
 
 - Date:
-- nodkey commit:
+- sealtap commit:
 - ntfy server version:
 - Android phone, Android version, ntfy app version:
 - iPhone, iOS version, ntfy app version:

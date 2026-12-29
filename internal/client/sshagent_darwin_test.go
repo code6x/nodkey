@@ -1,10 +1,10 @@
 package client
 
-// The tests of nodkey ssh-agent do not run on macOS yet: the agent does not
+// The tests of sealtap ssh-agent do not run on macOS yet: the agent does not
 // (issue #35). TestMain needs these names.
 const (
-	childAgent     = "NODKEY_TEST_CHILD_AGENT"
-	agentClientArg = "nodkey-test-agent-client"
+	childAgent     = "SEALTAP_TEST_CHILD_AGENT"
+	agentClientArg = "sealtap-test-agent-client"
 )
 
 func childSSHAgent([]string) int { return 2 }

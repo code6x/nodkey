@@ -1,4 +1,4 @@
-package nodkey
+package sealtap
 
 import (
 	"bytes"
@@ -20,7 +20,7 @@ import (
 // "Credentials from the config repo"). They add to the fakes of
 // contrib_pullgate_linux_test.go:
 //
-//   - the host's age identity, made by the real nodkey broker age-keygen,
+//   - the host's age identity, made by the real sealtap broker age-keygen,
 //     and values encrypted to it in the test with filippo.io/age;
 //   - a fake systemd-creds, whose "credential" holds the name and the
 //     SHA-256 of the value it got on stdin, never the value. So the test
@@ -98,9 +98,9 @@ var pgUnitNames = []string{"broker-tls-key", "telegram-token", "bws-token", "ntf
 func newCredEnv(t *testing.T) *credEnv {
 	t.Helper()
 	pg := newPGEnv(t)
-	e := &credEnv{pgEnv: pg, unit: filepath.Join(pg.dir, "nodkey.service")}
+	e := &credEnv{pgEnv: pg, unit: filepath.Join(pg.dir, "sealtap.service")}
 	pgFakeCredsInstall(t, pg)
-	unit := "[Service]\nExecStart=/usr/local/bin/nodkey broker\n"
+	unit := "[Service]\nExecStart=/usr/local/bin/sealtap broker\n"
 	for _, n := range pgUnitNames {
 		unit += "LoadCredentialEncrypted=" + n + ":" + pg.creds + "/" + n + ".cred\n"
 	}
@@ -120,7 +120,7 @@ func newCredEnv(t *testing.T) *credEnv {
 	}
 	// The host settings and the identity, as setup.sh makes them.
 	pgWrite(t, pg.settings, "credential_signers = []\ncredential_with_key = \"host\"\n")
-	keygen := exec.CommandContext(t.Context(), pgNodkey(t), "broker", "age-keygen", "--with-key", "host", //nolint:gosec // G204: the test's own build.
+	keygen := exec.CommandContext(t.Context(), pgSealtap(t), "broker", "age-keygen", "--with-key", "host", //nolint:gosec // G204: the test's own build.
 		"--identity", filepath.Join(pg.creds, "age-identity.cred"))
 	keygen.Env = []string{"PATH=" + pg.bin + ":/usr/bin:/bin"}
 	out, err := keygen.Output()
@@ -457,7 +457,7 @@ func TestPullgateCredsApply(t *testing.T) {
 		}
 	}
 	e.noValue(t, check, summary, out, health)
-	if !strings.Contains(out, "+ nodkey broker age-to-cred") {
+	if !strings.Contains(out, "+ sealtap broker age-to-cred") {
 		t.Errorf("the output has no trace; the test of the trace does not work:\n%s", out)
 	}
 
@@ -774,7 +774,7 @@ func TestPullgateCredsSigners(t *testing.T) {
 
 // TestPullgateCredsSetup: setup.sh broker makes the age identity and the
 // host settings once, and prints the recipient; a second run keeps them,
-// and nodkey broker age-recipient prints the same recipient.
+// and sealtap broker age-recipient prints the same recipient.
 func TestPullgateCredsSetup(t *testing.T) {
 	pg := newPGEnv(t)
 	pgFakeCredsInstall(t, pg)
@@ -785,12 +785,12 @@ func TestPullgateCredsSetup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pgWrite(t, filepath.Join(e.pgetc, "nodkey-broker.toml"), "[commands]\ncheck_user = \""+string(bytes.TrimSpace(me))+"\"\n")
+	pgWrite(t, filepath.Join(e.pgetc, "sealtap-broker.toml"), "[commands]\ncheck_user = \""+string(bytes.TrimSpace(me))+"\"\n")
 	run := func() (int, string) {
 		return e.run(t, "setup.sh", hostRun{args: []string{"broker"}, env: []string{
 			"PATH=" + pg.bin + ":" + e.bin + ":/usr/local/bin:/usr/bin:/bin",
-			"PULLGATE_INSTANCE=nodkey-broker",
-			"NKP_ETC=" + pg.etc, "NKP_UNIT=nodkey.service", "NKP_HEALTH_TIMEOUT=2",
+			"PULLGATE_INSTANCE=sealtap-broker",
+			"NKP_ETC=" + pg.etc, "NKP_UNIT=sealtap.service", "NKP_HEALTH_TIMEOUT=2",
 			"NKP_CREDENTIALS=" + pg.creds, "NKP_SETTINGS=" + pg.settings, "NKP_ROOT_UID=" + strconv.Itoa(os.Getuid()),
 		}})
 	}
@@ -803,7 +803,7 @@ func TestPullgateCredsSetup(t *testing.T) {
 	if err != nil || fi.Mode().Perm() != 0o600 {
 		t.Fatalf("the identity: %v", err)
 	}
-	recipientCmd := exec.CommandContext(t.Context(), pgNodkey(t), "broker", "age-recipient", "--identity", identity) //nolint:gosec // G204: the test's own build.
+	recipientCmd := exec.CommandContext(t.Context(), pgSealtap(t), "broker", "age-recipient", "--identity", identity) //nolint:gosec // G204: the test's own build.
 	recipientCmd.Env = []string{"PATH=" + pg.bin + ":/usr/bin:/bin"}
 	rec, err := recipientCmd.Output()
 	if err != nil {

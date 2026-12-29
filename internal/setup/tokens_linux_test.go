@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/code6x/nodkey/internal/config"
-	"github.com/code6x/nodkey/internal/doctor"
+	"sealtap.dev/sealtap/internal/config"
+	"sealtap.dev/sealtap/internal/doctor"
 )
 
 // bwsHost is a new machine with bws, a person at the terminal and an
@@ -117,7 +117,7 @@ func TestMakeBWSStoresNothing(t *testing.T) {
 			f.write(stateDir+"/stores/main/x", "", 0o600)
 		}},
 		{"a config with another store", "", func(f *fakeHost) {
-			f.write("/etc/nodkey/broker.toml", "x = 1\n", 0o644)
+			f.write("/etc/sealtap/broker.toml", "x = 1\n", 0o644)
 			f.Doctor.ReadConfig = func(string) (*config.Broker, error) {
 				return &config.Broker{TLSKey: f.Doctor.CredDir + "/broker-tls-key"}, nil
 			}
@@ -147,14 +147,14 @@ func TestMakeBWSStoresNothing(t *testing.T) {
 // config that has none.
 func TestMakeBWSOfTheConfig(t *testing.T) {
 	f, token, _ := bwsHost(t)
-	f.write("/etc/nodkey/broker.toml", "x = 1\n", 0o644)
+	f.write("/etc/sealtap/broker.toml", "x = 1\n", 0o644)
 	creds := f.Doctor.CredDir
 	f.Doctor.ReadConfig = func(string) (*config.Broker, error) {
 		return &config.Broker{TLSKey: creds + "/broker-tls-key", Stores: map[string]config.Store{
 			"backup": {Name: "backup", Type: config.StoreBWS, Program: bwsPath, TokenFile: creds + "/bws-token-backup"},
 			"second": {Name: "second", Type: config.StoreBWS, Program: bwsPath, TokenFile: creds + "/bws-token-backup"},
 			"other":  {Name: "other", Type: config.StoreBWS, Program: "/opt/bws", TokenFile: creds + "/bws-token-other"},
-			"plain":  {Name: "plain", Type: config.StoreBWS, Program: bwsPath, TokenFile: "/etc/nodkey/token"}, //nolint:gosec // G101: a path.
+			"plain":  {Name: "plain", Type: config.StoreBWS, Program: bwsPath, TokenFile: "/etc/sealtap/token"}, //nolint:gosec // G101: a path.
 		}}, nil
 	}
 	// The config names the TLS key, which is not there yet.
@@ -215,7 +215,7 @@ func TestRefusedBWS(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.write("/opt/bws", "binary", 0o755)
-	f.write("/etc/nodkey/broker.toml", "x = 1\n", 0o644)
+	f.write("/etc/sealtap/broker.toml", "x = 1\n", 0o644)
 	creds := f.Doctor.CredDir
 	f.Doctor.ReadConfig = func(string) (*config.Broker, error) {
 		return &config.Broker{TLSKey: creds + "/broker-tls-key", Stores: map[string]config.Store{

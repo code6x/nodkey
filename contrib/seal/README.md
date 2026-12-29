@@ -1,15 +1,15 @@
-# nodkey-seal: put a secret into an encrypted file
+# sealtap-seal: put a secret into an encrypted file
 
 A git repo with the config of your hosts often keeps secrets encrypted
 with [age](https://github.com/FiloSottile/age) or
 [sops](https://github.com/getsops/sops). Someone has to encrypt each
-value. `nodkey-seal` does that under `nodkey run`: you put the value into a
+value. `sealtap-seal` does that under `sealtap run`: you put the value into a
 store, the agent runs one command, you tap once, and the agent sees only
 the encrypted file.
 
 ```sh
-nodkey run --secret SEAL_VALUE=db-password --reason "seal the new password of db-1" -- \
-  nodkey-seal --recipient age1HOST_KEY --recipient age1RECOVERY_KEY secrets/db-1.age
+sealtap run --secret SEAL_VALUE=db-password --reason "seal the new password of db-1" -- \
+  sealtap-seal --recipient age1HOST_KEY --recipient age1RECOVERY_KEY secrets/db-1.age
 ```
 
 It prints the path and the size of the encrypted file and the public
@@ -21,7 +21,7 @@ It keeps the value out of the chat, the logs and the files of an agent that
 does what it should. **It does not stop a hostile agent that gets a tap.**
 The phone shows the machine and the secret as checked by the broker, but
 the command only as the agent claims it. The agent can name
-`nodkey-seal` and run something else. For a short time, the value is in
+`sealtap-seal` and run something else. For a short time, the value is in
 the environment of a process on the agent machine, and each process of
 the same user can read it there. See [THREAT-MODEL.md](../../THREAT-MODEL.md),
 T63 and section 5.
@@ -36,9 +36,9 @@ script from a release that you trust, look at it, and install it as root:
 
 ```sh
 VERSION=X.Y.Z
-curl -fL -o nodkey-seal "https://raw.githubusercontent.com/code6x/nodkey/refs/tags/v$VERSION/contrib/seal/nodkey-seal"
-less nodkey-seal
-install -o root -g root -m 0755 nodkey-seal /usr/local/bin/nodkey-seal
+curl -fL -o sealtap-seal "https://raw.githubusercontent.com/code6x/sealtap/refs/tags/v$VERSION/contrib/seal/sealtap-seal"
+less sealtap-seal
+install -o root -g root -m 0755 sealtap-seal /usr/local/bin/sealtap-seal
 ```
 
 The script must belong to root, so that the agent cannot change it.
@@ -57,7 +57,7 @@ in the `PATH`.
 2. Put the value into your store, from the phone or a trusted computer
    ([docs/setup.md section 5](../../docs/setup.md#5-stores)).
 3. Let the agent machine ask for it, with a tap each time, in
-   `/etc/nodkey/broker.toml` on the broker host:
+   `/etc/sealtap/broker.toml` on the broker host:
 
    ```toml
    [access.seal]
@@ -76,17 +76,17 @@ in the `PATH`.
 the secret are the right ones, and that the command is the one that you
 expect. The command is what the agent claims. When you are not sure, deny.
 
-The phone does not show the public keys: nodkey hides long random text in
+The phone does not show the public keys: sealtap hides long random text in
 a command, so you see `--recipient ***`. **Before you commit or deploy the
-file,** compare the keys that `nodkey-seal` printed with your list in git.
+file,** compare the keys that `sealtap-seal` printed with your list in git.
 A file of age does not hold them, only how many there are. A file of sops
 holds them.
 
 ## The arguments
 
 ```text
-nodkey-seal [--sops KEY] [--replace] --recipient AGE_PUBKEY... OUT_FILE
-nodkey-seal --random [--sops KEY] [--replace] --recipient AGE_PUBKEY... OUT_FILE
+sealtap-seal [--sops KEY] [--replace] --recipient AGE_PUBKEY... OUT_FILE
+sealtap-seal --random [--sops KEY] [--replace] --recipient AGE_PUBKEY... OUT_FILE
 ```
 
 - `--recipient AGE_PUBKEY`: a public key of age, `age1...`. Give it once for
@@ -106,7 +106,7 @@ exit code is 0 when the file was written, 64 for wrong arguments, and 1 for
 any other error. After an error there is no new file, and an old file is as
 it was.
 
-**sops and `.sops.yaml`.** `nodkey-seal` does not read `.sops.yaml`, and it
+**sops and `.sops.yaml`.** `sealtap-seal` does not read `.sops.yaml`, and it
 takes no setting of sops from the environment. The file has only the
 recipients that you give, and the value is always encrypted. When you
 change the file with sops later, sops uses what the file itself says.
@@ -117,7 +117,7 @@ For a password that only your own services use, no store and no tap is
 needed:
 
 ```sh
-nodkey-seal --random --recipient age1HOST_KEY --recipient age1RECOVERY_KEY secrets/queue.age
+sealtap-seal --random --recipient age1HOST_KEY --recipient age1RECOVERY_KEY secrets/queue.age
 ```
 
 It makes 32 random bytes, as 43 letters, digits, `-` and `_`, and encrypts

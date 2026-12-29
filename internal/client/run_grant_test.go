@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/code6x/nodkey/internal/api"
+	"sealtap.dev/sealtap/internal/api"
 )
 
 // grantRunBroker answers a secrets request with one value and the token
@@ -226,7 +226,7 @@ func TestRunGrantTokenCancel(t *testing.T) {
 		t.Fatal("the broker got no request")
 	}
 	cancel(interrupted{sig: syscall.SIGINT})
-	if code := <-done; code != 130 || lastLine(stderr) != "nodkey: cancelled by SIGINT (exit 130)" {
+	if code := <-done; code != 130 || lastLine(stderr) != "sealtap: cancelled by SIGINT (exit 130)" {
 		t.Errorf("exit code %d, stderr %q", code, safe(stderr))
 	}
 	if len(fx.ran()) != 0 {

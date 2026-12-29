@@ -6,8 +6,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/code6x/nodkey/internal/api"
-	"github.com/code6x/nodkey/internal/version"
+	"sealtap.dev/sealtap/internal/api"
+	"sealtap.dev/sealtap/internal/version"
 )
 
 // versionRetry is the shortest time from a failed try of the notice about
@@ -114,22 +114,29 @@ func (s *Service) noteVersion(notice NoticeFunc, n *versionNote, client, claimed
 // versionTexts returns the log line and the text of the notice about the
 // version that client claimed. claimed and own are release versions, so
 // they hold only digits and dots; claimed is "" when the client sent no
-// version. The client name comes from the config. A client that sends no
-// version runs nodkey 0.1, which has no nodkey update: the text points to
-// the steps of docs/setup.md instead.
+// version. The client name comes from the config. A client up to 0.15.x
+// is a nodkey (version.IsNodkey): it has no sealtap update, so the texts
+// say how to get from nodkey to sealtap. A client that sends no version
+// runs nodkey 0.1: the texts point to the steps too.
 func versionTexts(client, claimed, own string, diff version.Diff) (line, text string) {
-	switch diff {
-	case version.NotSent:
-		return "broker: a client sent no version of nodkey, so it may run an older nodkey; update nodkey there",
-			"The client " + client + " sent no version of nodkey, so it may run an older nodkey. The broker " +
-				"runs nodkey " + own + ". To update " + client + ", follow section 13 of docs/setup.md."
-	case version.OtherOlder:
-		return "broker: a client says that it runs an older nodkey than the broker; update nodkey there",
-			"The client " + client + " says that it runs nodkey " + claimed + ", which is older than nodkey " +
-				own + " on the broker. To update it, run as root there: nodkey update"
+	switch {
+	case diff == version.NotSent:
+		return "broker: a client sent no valid version, so it may run nodkey 0.1, a very old sealtap; install sealtap there " +
+				"(docs/setup.md section 13)",
+			"The client " + client + " sent no valid version, so it may run nodkey 0.1, a very old sealtap. The broker runs " +
+				"sealtap " + own + ". To update " + client + `, follow docs/setup.md section 13, "From nodkey to sealtap".`
+	case diff == version.OtherOlder && version.IsNodkey(claimed):
+		return "broker: a client says that it runs nodkey, the old name of sealtap; install sealtap there " +
+				"(docs/setup.md section 13)",
+			"The client " + client + " says that it runs nodkey " + claimed + ", which is older than sealtap " +
+				own + " on the broker. " + version.FromNodkey + "."
+	case diff == version.OtherOlder:
+		return "broker: a client says that it runs an older sealtap than the broker; update sealtap there",
+			"The client " + client + " says that it runs sealtap " + claimed + ", which is older than sealtap " +
+				own + " on the broker. To update it, run as root there: sealtap update"
 	default: // version.OtherNewer
-		return "broker: a client says that it runs a newer nodkey than the broker; update nodkey on the broker host",
-			"The client " + client + " says that it runs nodkey " + claimed + ", which is newer than nodkey " +
-				own + " on the broker. To update the broker, run as root on the broker host: nodkey update"
+		return "broker: a client says that it runs a newer sealtap than the broker; update sealtap on the broker host",
+			"The client " + client + " says that it runs sealtap " + claimed + ", which is newer than sealtap " +
+				own + " on the broker. To update the broker, run as root on the broker host: sealtap update"
 	}
 }

@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/code6x/nodkey/internal/api"
-	"github.com/code6x/nodkey/internal/approval"
-	"github.com/code6x/nodkey/internal/audit"
-	"github.com/code6x/nodkey/internal/broker"
+	"sealtap.dev/sealtap/internal/api"
+	"sealtap.dev/sealtap/internal/approval"
+	"sealtap.dev/sealtap/internal/audit"
+	"sealtap.dev/sealtap/internal/broker"
 )
 
 // These tests come from the security review of issue #14. They act as a
@@ -51,7 +51,7 @@ func TestSSHGrantHostSpellings(t *testing.T) {
 }
 
 // TestSSHGrantDuplicateHosts: a hostile client lists a host twice, which
-// nodkey ssh-grant never does. The broker counts it once: the message
+// sealtap ssh-grant never does. The broker counts it once: the message
 // lists each host once, in the order of the request, and the grants
 // cover exactly those hosts.
 func TestSSHGrantDuplicateHosts(t *testing.T) {
@@ -155,7 +155,7 @@ func (s *slowDecision) Append(ev audit.Event) (audit.Anchor, error) {
 }
 
 // TestSSHGrantCancelAfterTheTap: the person taps Approve, and SIGINT comes
-// while the broker writes the decision entry. nodkey ssh-grant says
+// while the broker writes the decision entry. sealtap ssh-grant says
 // "cancelled by SIGINT (exit 130)", and so no grant may start: the broker
 // sees the hang-up before it starts the grants, and writes a denied entry
 // with cause cancelled. A login to a listed host still asks.
@@ -207,7 +207,7 @@ func TestSSHGrantCancelAfterTheTap(t *testing.T) {
 	// context has ended too.
 	_ = context.Cause(reqCtx)
 	release()
-	if res.code != 130 || lastLine(res.stderr) != "nodkey: cancelled by SIGINT (exit 130)" {
+	if res.code != 130 || lastLine(res.stderr) != "sealtap: cancelled by SIGINT (exit 130)" {
 		t.Errorf("exit code %d, stderr %q; want 130", res.code, res.stderr)
 	}
 	p := gb.waitAsked(t, 1)[0].Prompt

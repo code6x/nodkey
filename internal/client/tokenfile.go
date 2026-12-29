@@ -9,14 +9,14 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/code6x/nodkey/internal/config"
-	"github.com/code6x/nodkey/internal/grantkey"
+	"sealtap.dev/sealtap/internal/config"
+	"sealtap.dev/sealtap/internal/grantkey"
 )
 
 // The token file of a standing grant (DESIGN.md sections 8 and 15) holds
 // one token and a line feed. Only its owner may read and write it. These
-// helpers are for nodkey preapprove, which writes the first token, and for
-// nodkey run, which writes each new token.
+// helpers are for sealtap preapprove, which writes the first token, and for
+// sealtap run, which writes each new token.
 
 // ErrTokenFile is returned for a token file that the client refuses, or
 // cannot save. Errors that wrap it never hold the token.

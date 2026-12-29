@@ -13,9 +13,11 @@ import (
 	"time"
 )
 
-// The socket of nodkey ssh-agent (DESIGN.md section 15). It is in a
+// The sockets of sealtap ssh-agent (DESIGN.md section 15): the one of
+// --socket, or the default one and the default one of the old name, nodkey
+// (listenOld). All of them follow the same rules. A socket is in a
 // directory with mode 0700, owned by the user that runs the agent, such
-// as $XDG_RUNTIME_DIR/nodkey; nodkey makes the directory when it is
+// as $XDG_RUNTIME_DIR/sealtap; sealtap makes the directory when it is
 // missing. The socket has mode 0600. Every directory on the way passes
 // config.CheckParentDirs, so no other user can swap the directory or the
 // socket. The directory keeps other users away from the socket, and the
@@ -25,7 +27,7 @@ import (
 
 // socketDirName is the directory of the default socket, in
 // $XDG_RUNTIME_DIR.
-const socketDirName = "nodkey"
+const socketDirName = "sealtap"
 
 // socketName is the name of the default socket.
 const socketName = "agent.sock"
@@ -38,7 +40,7 @@ const maxSocketPath = 107
 // there, to learn whether a program serves it.
 const staleCheckTimeout = 2 * time.Second
 
-// defaultSocket returns the default socket: $XDG_RUNTIME_DIR/nodkey/agent.sock.
+// defaultSocket returns the default socket: $XDG_RUNTIME_DIR/sealtap/agent.sock.
 // systemd makes XDG_RUNTIME_DIR for each user who logs in, with mode 0700.
 func defaultSocket(getenv func(string) string) (string, error) {
 	dir := getenv("XDG_RUNTIME_DIR")
@@ -46,6 +48,44 @@ func defaultSocket(getenv func(string) string) (string, error) {
 		return "", errors.New("XDG_RUNTIME_DIR is not set, or not an absolute path; give the socket with --socket PATH")
 	}
 	return filepath.Join(dir, socketDirName, socketName), nil
+}
+
+// oldSocket returns the default socket of the old name, nodkey, for path,
+// the one of defaultSocket: $XDG_RUNTIME_DIR/nodkey/agent.sock.
+func oldSocket(path string) string {
+	return filepath.Join(filepath.Dir(filepath.Dir(path)), oldSocketDirName, socketName)
+}
+
+// socketInUse is the error of a path whose socket another program uses: it
+// holds the lock, or it serves the socket.
+type socketInUse struct{ text string }
+
+func (e *socketInUse) Error() string { return e.text }
+
+// listenOld makes the default socket of the old name at path, next to the
+// one at main, for an ssh whose SSH_AUTH_SOCK or IdentityAgent still has
+// the old path. It has every check of listenAgent. So a nodkey ssh-agent
+// that still runs keeps its socket. A failure never stops the agent: a
+// line says why, and listenOld returns nil.
+func listenOld(ctx context.Context, path, main string, self uint32, checkDirs func(string) error,
+	log *agentLog) *agentSocket {
+	s, err := listenAgent(ctx, path, self, checkDirs)
+	var inUse *socketInUse
+	switch {
+	case err == nil:
+		log.say("the SSH agent also listens on %s, the socket of nodkey, the old name of sealtap", path)
+		return s
+	case ctx.Err() != nil:
+		return nil // a signal came while the agent started
+	case errors.As(err, &inUse):
+		log.say("the SSH agent does not listen on %s, the socket of nodkey, the old name of sealtap: another "+
+			"program serves it, such as a nodkey ssh-agent that still runs, and it stays as it is; stop that "+
+			"program and restart sealtap ssh-agent, or set SSH_AUTH_SOCK to %s", path, main)
+	default:
+		log.say("the SSH agent does not listen on %s, the socket of nodkey, the old name of sealtap: %s; fix this "+
+			"and restart sealtap ssh-agent, or set SSH_AUTH_SOCK to %s", path, err.Error(), main)
+	}
+	return nil
 }
 
 // checkSocketPath checks the form of the socket's path: absolute, clean
@@ -65,7 +105,7 @@ func checkSocketPath(path string) error {
 	return nil
 }
 
-// agentSocket is the listening socket of nodkey ssh-agent.
+// agentSocket is the listening socket of sealtap ssh-agent.
 type agentSocket struct {
 	path string
 	ln   *net.UnixListener
@@ -82,7 +122,7 @@ type agentSocket struct {
 //     write to them. So no other user can swap the directory.
 //  2. The socket's directory is made with mode 0700 if it is missing. If
 //     it is there, it must be a directory, not a symbolic link, owned by
-//     self, with mode 0700, such as $XDG_RUNTIME_DIR itself. nodkey never
+//     self, with mode 0700, such as $XDG_RUNTIME_DIR itself. sealtap never
 //     changes a directory that it did not make.
 //  3. The agent takes the lock of the socket (lockSocket) and holds it
 //     until close. A second agent on the same path stops here, so two
@@ -172,10 +212,10 @@ func (s *agentSocket) close() {
 }
 
 // lockSocket takes the lock of the socket at path: an flock on the file
-// PATH.lock, in the socket's directory. nodkey makes that file with mode
+// PATH.lock, in the socket's directory. sealtap makes that file with mode
 // 0600 if it is missing. If it is there, it must be a regular file of
 // self, not a symbolic link. If another process holds the lock, such as a
-// second nodkey ssh-agent on the same path, lockSocket fails at once. The
+// second sealtap ssh-agent on the same path, lockSocket fails at once. The
 // lock ends when the returned file is closed, also when the agent ends in
 // a crash. The file stays: removing it would let two agents lock two
 // different files.
@@ -207,13 +247,12 @@ func lockSocket(path string, self uint32) (*os.File, error) {
 	}
 	if owner, ok := ownerOf(fi); !fi.Mode().IsRegular() || !ok || owner != self {
 		_ = f.Close()
-		return nil, fmt.Errorf("%s: is not a regular file of the user; nodkey does not use it as a lock", name)
+		return nil, fmt.Errorf("%s: is not a regular file of the user; sealtap does not use it as a lock", name)
 	}
 	if err := lockFile(f); err != nil {
 		_ = f.Close()
 		if errors.Is(err, syscall.EWOULDBLOCK) {
-			return nil, fmt.Errorf("%s: another nodkey ssh-agent uses this socket; stop it, or give another --socket",
-				path)
+			return nil, &socketInUse{path + ": another sealtap ssh-agent uses this socket; stop it, or give another --socket"}
 		}
 		return nil, fmt.Errorf("cannot lock the socket: %w", err)
 	}
@@ -230,7 +269,7 @@ func makeSocketDir(dir string, self uint32) error {
 	switch {
 	case err == nil:
 		// The umask may have taken bits away. The directory is new and
-		// nodkey's own.
+		// sealtap's own.
 		if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // G302: a directory needs the execute bit; 0700 gives nothing to group and others.
 			return err
 		}
@@ -253,7 +292,7 @@ func makeSocketDir(dir string, self uint32) error {
 		return fmt.Errorf("%s: cannot check the owner on this system", dir)
 	case owner != self:
 		return fmt.Errorf("%s: is owned by user ID %d; the directory of the socket must be owned by the user that "+
-			"runs nodkey ssh-agent (ID %d)", dir, owner, self)
+			"runs sealtap ssh-agent (ID %d)", dir, owner, self)
 	}
 	if perm := fi.Mode().Perm(); perm != 0o700 {
 		return fmt.Errorf("%s: has mode %04o; the directory of the socket must have mode 0700, so that no other "+
@@ -263,7 +302,7 @@ func makeSocketDir(dir string, self uint32) error {
 }
 
 // removeStale removes a socket at path that no program serves. It must be
-// a socket owned by self. If a program serves it, such as another nodkey
+// a socket owned by self. If a program serves it, such as another sealtap
 // ssh-agent, or anything else is at path, it stays, and the agent does not
 // start.
 func removeStale(ctx context.Context, path string, self uint32) error {
@@ -274,18 +313,18 @@ func removeStale(ctx context.Context, path string, self uint32) error {
 	case err != nil:
 		return err
 	case fi.Mode().Type() != fs.ModeSocket:
-		return fmt.Errorf("%s: is there, and it is not a socket; nodkey does not remove it", path)
+		return fmt.Errorf("%s: is there, and it is not a socket; sealtap does not remove it", path)
 	}
 	if owner, ok := ownerOf(fi); !ok || owner != self {
-		return fmt.Errorf("%s: is a socket of another user; nodkey does not remove it", path)
+		return fmt.Errorf("%s: is a socket of another user; sealtap does not remove it", path)
 	}
 	dialCtx, cancel := context.WithTimeout(ctx, staleCheckTimeout)
 	defer cancel()
 	c, err := (&net.Dialer{}).DialContext(dialCtx, "unix", path)
 	if err == nil {
 		_ = c.Close()
-		return fmt.Errorf("%s: another program serves this socket, such as another nodkey ssh-agent; stop it, "+
-			"or give another --socket", path)
+		return &socketInUse{path + ": another program serves this socket, such as another sealtap ssh-agent; stop it, " +
+			"or give another --socket"}
 	}
 	if !errors.Is(err, syscall.ECONNREFUSED) {
 		return fmt.Errorf("%s: cannot check the socket that is there: %w", path, err)

@@ -7,18 +7,18 @@ import (
 	"log/slog"
 	"net/http"
 
-	"github.com/code6x/nodkey/internal/api"
-	"github.com/code6x/nodkey/internal/approval"
-	"github.com/code6x/nodkey/internal/audit"
-	"github.com/code6x/nodkey/internal/claim"
-	"github.com/code6x/nodkey/internal/config"
-	"github.com/code6x/nodkey/internal/grantkey"
-	"github.com/code6x/nodkey/internal/store"
-	"github.com/code6x/nodkey/internal/totp"
-	"github.com/code6x/nodkey/internal/transport"
+	"sealtap.dev/sealtap/internal/api"
+	"sealtap.dev/sealtap/internal/approval"
+	"sealtap.dev/sealtap/internal/audit"
+	"sealtap.dev/sealtap/internal/claim"
+	"sealtap.dev/sealtap/internal/config"
+	"sealtap.dev/sealtap/internal/grantkey"
+	"sealtap.dev/sealtap/internal/store"
+	"sealtap.dev/sealtap/internal/totp"
+	"sealtap.dev/sealtap/internal/transport"
 )
 
-// secrets answers a request for secrets: nodkey run (DESIGN.md section
+// secrets answers a request for secrets: sealtap run (DESIGN.md section
 // 5).
 func (rq *request) secrets(ctx context.Context, r *http.Request) {
 	req, err := transport.ReadJSON[api.SecretsRequest](rq.w, r)
@@ -321,7 +321,7 @@ func (rq *request) decideStanding(ctx context.Context, sr approval.StandingReque
 
 // errBadTOTPSeed is the error of a login.totp field that internal/totp
 // does not read. It never holds the field.
-var errBadTOTPSeed = errors.New("the TOTP seed in the item's login.totp field is not in a form nodkey reads; " +
+var errBadTOTPSeed = errors.New("the TOTP seed in the item's login.totp field is not in a form sealtap reads; " +
 	"see DESIGN.md section 21.5")
 
 // totpCode makes the current TOTP code of the secret sec, a secret with
