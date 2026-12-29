@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -235,6 +236,7 @@ func TestFragmentRefusesAnUnknownResult(t *testing.T) {
 type releaseFacts struct {
 	version, repository, identity, module, program, files string
 	instances                                             [2]string
+	binaries                                              string // the systems, as linux_amd64
 }
 
 // file is the name of a file of the release: a tarball or a bundle.
@@ -244,22 +246,34 @@ func (r releaseFacts) file(end string) string { return r.files + "_" + r.version
 // up to 0.15.x.
 var oldName = regexp.MustCompile(`^0\.([0-9]|1[0-5])\.`)
 
+// noMac matches the releases without files for macOS: up to 0.16.x.
+var noMac = regexp.MustCompile(`^0\.([0-9]|1[0-6])\.`)
+
+const (
+	linuxBinaries = "linux_amd64 linux_arm64"
+	allBinaries   = linuxBinaries + " darwin_amd64 darwin_arm64"
+)
+
 // codeFacts returns the facts about the release version, as the code of
 // that release has them.
 func codeFacts(version string) releaseFacts {
+	binaries := allBinaries
+	if noMac.MatchString(version) {
+		binaries = linuxBinaries
+	}
 	if oldName.MatchString(version) {
 		return releaseFacts{
 			version: version, repository: "code6x/nodkey",
 			identity: "https://github.com/code6x/nodkey/.github/workflows/release.yml@refs/heads/main",
 			module:   "github.com/code6x/nodkey", program: "nodkey", files: "nodkey",
-			instances: [2]string{"nodkey-broker", "nodkey-host"},
+			instances: [2]string{"nodkey-broker", "nodkey-host"}, binaries: binaries,
 		}
 	}
 	return releaseFacts{
 		version: version, repository: "code6x/sealtap",
 		identity: "https://github.com/code6x/sealtap/.github/workflows/release.yml@refs/heads/main",
 		module:   "sealtap.dev/sealtap", program: "sealtap", files: "sealtap",
-		instances: [2]string{"sealtap-broker", "sealtap-host"},
+		instances: [2]string{"sealtap-broker", "sealtap-host"}, binaries: binaries,
 	}
 }
 
@@ -269,7 +283,7 @@ var otherFacts = releaseFacts{
 	version: "0.9.1", repository: "example/othertool",
 	identity: "https://github.com/example/othertool/.github/workflows/build.yml@refs/heads/trunk",
 	module:   "example.org/tools/other", program: "othertool", files: "otherfile",
-	instances: [2]string{"othertool-a", "othertool-b"},
+	instances: [2]string{"othertool-a", "othertool-b"}, binaries: linuxBinaries,
 }
 
 // otherFactsRoot returns a folder with install.sh and the release scripts
@@ -282,8 +296,8 @@ func otherFactsRoot(t *testing.T) string {
 	mkdir(t, filepath.Join(root, "scripts"), 0o700)
 	mkdir(t, filepath.Join(root, "scripts", "release-check"), 0o700)
 	row := func(pattern string, r releaseFacts) string {
-		return fmt.Sprintf("\t%s)\n\t\trepository=%s\n\t\tidentity=%s\n\t\tmodule=%s\n\t\tprogram=%s\n\t\tfiles=%s\n\t\tinstances=\"%s %s\"\n\t\tbinaries=\"linux_amd64 linux_arm64\"\n\t\trow_name='row %s'\n\t\t;;\n",
-			pattern, r.repository, r.identity, r.module, r.program, r.files, r.instances[0], r.instances[1], pattern)
+		return fmt.Sprintf("\t%s)\n\t\trepository=%s\n\t\tidentity=%s\n\t\tmodule=%s\n\t\tprogram=%s\n\t\tfiles=%s\n\t\tinstances=\"%s %s\"\n\t\tbinaries=\"%s\"\n\t\trow_name='row %s'\n\t\t;;\n",
+			pattern, r.repository, r.identity, r.module, r.program, r.files, r.instances[0], r.instances[1], r.binaries, pattern)
 	}
 	identity, module, instances := codeFacts(""), codeFacts(""), codeFacts("")
 	identity.identity = otherFacts.identity
@@ -340,7 +354,10 @@ func TestReleaseFacts(t *testing.T) {
 		{".", codeFacts("0.15.0")},
 		{".", codeFacts("0.15.12")},
 		{".", codeFacts("0.16.0")},
+		{".", codeFacts("0.16.12")},
+		{".", codeFacts("0.17.0")},
 		{".", codeFacts("0.99.0")},
+		{".", codeFacts("0.160.0")},
 		{".", codeFacts("0.150.0")},
 		{".", codeFacts("1.2.3")},
 		{".", codeFacts("10.0.0")},
@@ -354,8 +371,11 @@ func TestReleaseFacts(t *testing.T) {
 			"program":         c.want.program,
 			"instances":       c.want.instances[0] + " " + c.want.instances[1],
 			"by_hand":         "no", // a release and itself
+			"binaries":        c.want.binaries,
 			"linux_amd64":     c.want.file("_linux_amd64.tar.gz"),
 			"linux_arm64":     c.want.file("_linux_arm64.tar.gz"),
+			"darwin_amd64":    c.want.file("_darwin_amd64.tar.gz"),
+			"darwin_arm64":    c.want.file("_darwin_arm64.tar.gz"),
 			"pullgate":        c.want.file("_pullgate.tar.gz"),
 			"ansible":         c.want.file("_ansible.tar.gz"),
 			"bundle":          c.want.file(".sigstore.json"),
@@ -383,12 +403,15 @@ func TestReleaseFacts(t *testing.T) {
 	for _, c := range []struct{ version, release, want string }{
 		{"0.1.0", "0.16.0", "yes"},
 		{"0.10.0", "0.16.0", "yes"},
+		{"0.15.1", "0.17.0", "yes"},
 		{"0.15.1", "0.16.0", "yes"},
 		{"0.15.12", "0.99.0", "yes"},
 		{"0.15.1", "1.2.3", "yes"},
 		{"0.14.0", "0.15.1", "no"},
 		{"0.16.0", "0.15.1", "no"},
 		{"0.16.0", "0.17.0", "no"},
+		{"0.17.0", "0.16.0", "no"},
+		{"0.17.0", "0.15.1", "no"},
 		{"0.9.1", "1.2.3", "no"},  // otherFacts
 		{"0.9.1", "0.14.0", "no"}, // otherFacts and a nodkey
 		{"0.14.0", "0.9.1", "no"},
@@ -400,9 +423,12 @@ func TestReleaseFacts(t *testing.T) {
 			t.Errorf("%s by_hand %s: exit %d, stdout %q, stderr %q; want %s", c.version, c.release, code, got, stderr, c.want)
 		}
 	}
-	for _, version := range []string{"0.1.0", "0.15.1", "0.16.0", "1.2.3"} {
-		if got, stderr, code := runFacts(t, ".", version, "binaries"); code != 0 || got != "linux_amd64 linux_arm64\n" {
-			t.Errorf("%s binaries: exit %d, stdout %q, stderr %q", version, code, got, stderr)
+	for version, want := range map[string]string{
+		"0.1.0": "linux_amd64 linux_arm64\n", "0.15.1": "linux_amd64 linux_arm64\n", "0.16.0": "linux_amd64 linux_arm64\n",
+		"0.17.0": "linux_amd64 linux_arm64 darwin_amd64 darwin_arm64\n", "1.2.3": "linux_amd64 linux_arm64 darwin_amd64 darwin_arm64\n",
+	} {
+		if got, stderr, code := runFacts(t, ".", version, "binaries"); code != 0 || got != want {
+			t.Errorf("%s binaries: exit %d, stdout %q, stderr %q; want %q", version, code, got, stderr, want)
 		}
 	}
 	// by_hand goes by the names of the rows, so no two rows have the same.
@@ -470,17 +496,17 @@ func TestReleaseFactsOfThisCode(t *testing.T) {
 		return strings.ReplaceAll(strings.TrimSpace(got), version, "${version}")
 	}
 	build := func(name string) string { return "\nname=\"" + strings.TrimSuffix(fact(name), ".tar.gz") + "\"\n" }
-	arch := func(name string) string { return strings.Replace(fact(name), "amd64", "${arch}", 1) }
 	for file, wants := range map[string][]string{
 		"go.mod": {"module " + fact("module") + "\n"},
 		"install.sh": {
 			"\nrepo=" + fact("repository") + "\n",
 			"\ncert_identity=" + fact("identity") + "\n",
-			"\ttarball=" + arch("linux_amd64") + "\n",
+			"\ttarball=" + strings.Replace(fact("linux_amd64"), "linux_amd64", "${platform}_${arch}", 1) + "\n",
 			"\tbundle=" + fact("bundle") + "\n",
 		},
 		"scripts/build-release.sh": {
-			"\tname=\"" + strings.TrimSuffix(arch("linux_amd64"), ".tar.gz") + "\"\n",
+			"\nfor target in " + fact("binaries") + "; do\n",
+			"\tname=\"" + strings.Replace(strings.TrimSuffix(fact("linux_amd64"), ".tar.gz"), "linux_amd64", "${target}", 1) + "\"\n",
 			"/" + fact("program") + "\" ./cmd/" + fact("program") + "\n",
 			build("pullgate"), build("ansible"),
 		},
@@ -526,7 +552,9 @@ func TestReleaseFactsAreInOnePlace(t *testing.T) {
 	// file has a link to the run.
 	allowed := strings.NewReplacer("./cmd/sealtap", "", "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/", "")
 	for _, name := range files {
-		if name == "scripts/release-check/facts.sh" {
+		// macos-install.sh looks at no older release: it runs the install.sh
+		// of this commit.
+		if name == "scripts/release-check/facts.sh" || name == "scripts/release-check/macos-install.sh" {
 			continue
 		}
 		for i, line := range strings.Split(string(readFile(t, name)), "\n") {
@@ -543,18 +571,19 @@ func TestReleaseFactsAreInOnePlace(t *testing.T) {
 	for file, wants := range map[string]map[string]int{
 		".github/workflows/release-check.yml": {
 			// Check 1, and check 2 with N-1 and N-2 as $v.
-			`recipe="$(sh scripts/release-check/facts.sh "$VERSION" pullgate)"`: 1,
-			`repository="$(fact "$VERSION" repository)"`:                        1,
-			`repository="$(fact "$v" repository)"`:                              1,
-			`identity="$(fact "$v" identity)"`:                                  1,
-			`program="$(fact "$v" program)"`:                                    1,
-			`tarball="$(fact "$v" linux_amd64)"`:                                1,
-			`bundle="$(fact "$v" bundle)"`:                                      1,
-			`gh release download "v$v" --repo "$repository" --dir "$d" \`:       1,
-			`--repo "$repository" \`:                                            1,
-			`--cert-identity "$identity" \`:                                     1,
-			`--deny-self-hosted-runners`:                                        1,
-			`tar -xzf "$d/$tarball" -C "$d" "$program"`:                         1,
+			`recipe="$(sh scripts/release-check/facts.sh "$VERSION" pullgate)"`:    1,
+			`sh scripts/release-check/files.sh dist "$VERSION" | tee -a build.txt`: 1,
+			`repository="$(fact "$VERSION" repository)"`:                           1,
+			`repository="$(fact "$v" repository)"`:                                 1,
+			`identity="$(fact "$v" identity)"`:                                     1,
+			`program="$(fact "$v" program)"`:                                       1,
+			`tarball="$(fact "$v" linux_amd64)"`:                                   1,
+			`bundle="$(fact "$v" bundle)"`:                                         1,
+			`gh release download "v$v" --repo "$repository" --dir "$d" \`:          1,
+			`--repo "$repository" \`:                                               1,
+			`--cert-identity "$identity" \`:                                        1,
+			`--deny-self-hosted-runners`:                                           1,
+			`tar -xzf "$d/$tarball" -C "$d" "$program"`:                            1,
 			// Check 3, with N-1 and N-2 as $v.
 			`program="$(sh scripts/release-check/facts.sh "$v" program)"`: 1,
 			// Check 4, and checks 5 and 6.
@@ -593,6 +622,66 @@ func TestReleaseFactsAreInOnePlace(t *testing.T) {
 			if lines[want] != n {
 				t.Errorf("%s has %d lines %q, want %d", file, lines[want], want, n)
 			}
+		}
+	}
+}
+
+// TestReleaseFilesFitTheVersion: check 1 of the Release check refuses a build
+// with other files than its version has. The files of this commit are for
+// 0.17.0 or newer: with a version 0.16.x, the error says how to get a higher
+// version.
+func TestReleaseFilesFitTheVersion(t *testing.T) {
+	t.Parallel()
+	const (
+		tooLow = `The next version must be 0.17.0 or newer, because the client for macOS is a new feature. See docs/releasing.md, "When the version is too low".`
+		differ = `Make scripts/build-release.sh and the row of`
+	)
+	docs := string(readFile(t, "docs/releasing.md"))
+	if !strings.Contains(docs, "\n### When the version is too low\n") || !strings.Contains(docs, "\n### The facts about a release\n") {
+		t.Error("docs/releasing.md misses a section that the errors of files.sh name")
+	}
+	// The files that scripts/build-release.sh of this commit makes.
+	built := func(version string) []string {
+		names := []string{"SHA256SUMS"}
+		for _, kind := range append(strings.Fields(codeFacts("99999.0.0").binaries), "pullgate", "ansible") {
+			names = append(names, "sealtap_"+version+"_"+kind+".tar.gz")
+		}
+		return names
+	}
+	noMacFiles := func(names []string) []string {
+		return slices.DeleteFunc(names, func(name string) bool { return strings.Contains(name, "_darwin_") })
+	}
+	for _, c := range []struct {
+		name    string
+		files   []string
+		version string
+		code    int
+		want    string
+	}{
+		{"the first version with files for macOS", built("0.17.0"), "0.17.0", 0, "ok: files: the build has the files of a release 0.17.0\n"},
+		{"a newer version", built("1.2.3"), "1.2.3", 0, "ok: "},
+		{"a version without files for macOS", noMacFiles(built("0.16.0")), "0.16.0", 0, "ok: "},
+		{"a version that is too low for the files", built("0.16.1"), "0.16.1", 1, tooLow},
+		{"no files for macOS in a newer version", noMacFiles(built("0.17.0")), "0.17.0", 1, differ},
+		{"one more file", append(built("0.17.0"), "other"), "0.17.0", 1, differ},
+		{"one more hidden file", append(built("0.17.0"), ".other"), "0.17.0", 1, differ},
+		{"no SHA256SUMS", built("0.17.0")[1:], "0.17.0", 1, differ},
+		{"files of another version", built("0.17.1"), "0.17.0", 1, differ},
+		{"no files", nil, "0.17.0", 1, differ},
+		{"a version that is no version", nil, "v0.17.0", 2, "is not X.Y.Z"},
+	} {
+		dir := t.TempDir()
+		for _, name := range c.files {
+			writeFile(t, filepath.Join(dir, name), nil, 0o600)
+		}
+		got, code := runScript(t, ".", "", "scripts/release-check/files.sh", dir, c.version)
+		if code != c.code || !strings.Contains(got, c.want) || c.code == 1 && !strings.HasPrefix(got, "FAILED: files: ") {
+			t.Errorf("%s: exit %d, %s\nwant exit %d and %q", c.name, code, got, c.code, c.want)
+		}
+	}
+	for _, args := range [][]string{nil, {t.TempDir()}, {filepath.Join(t.TempDir(), "gone"), "0.17.0"}} {
+		if got, code := runScript(t, ".", "", "scripts/release-check/files.sh", args...); code != 2 || !strings.Contains(got, "; give") && !strings.Contains(got, ": give") {
+			t.Errorf("%q: exit %d, %s\nwant exit 2 and what to give", args, code, got)
 		}
 	}
 }
@@ -869,7 +958,9 @@ func newVerifyFixtureOf(t *testing.T, root string, r releaseFacts) *verifyFixtur
 	f := &verifyFixture{dir: t.TempDir(), bin: t.TempDir(), commit: strings.Repeat("ab", 20), root: root, facts: r}
 	program := fmt.Appendf(nil, "#!/bin/sh\necho \"%s ${FAKE_VERSION:-%s}\"\n", r.program, r.version)
 	var sums, subjects strings.Builder
-	for _, kind := range []string{"ansible", "linux_amd64", "linux_arm64", "pullgate"} {
+	kinds := append([]string{"ansible", "pullgate"}, strings.Fields(r.binaries)...)
+	slices.Sort(kinds)
+	for _, kind := range kinds {
 		name := r.file("_" + kind + ".tar.gz")
 		data := tarGz(t, tarFile{name: r.program, mode: 0o755, data: program})
 		if kind == "pullgate" {
@@ -1008,8 +1099,11 @@ func TestVerifyRelease(t *testing.T) {
 	})
 	t.Run("an older release has no recipe", func(t *testing.T) {
 		// The dry run of a release before the recipe: no pullgate_recipe,
-		// no second bundle, and a pullgate tarball that is no recipe.
-		f := newVerifyFixture(t)
+		// no second bundle, and a pullgate tarball that is no recipe. It
+		// has no files for macOS.
+		r := codeFacts("1.2.3")
+		r.binaries = linuxBinaries
+		f := newVerifyFixtureOf(t, ".", r)
 		f.setPullgate(t, tarGz(t, tarFile{name: "apply.sh", mode: 0o755, data: []byte("#!/bin/sh\n")}))
 		if err := os.Remove(filepath.Join(f.dir, "sealtap_1.2.3_pullgate.sigstore.json")); err != nil {
 			t.Fatal(err)
@@ -1029,9 +1123,41 @@ func TestVerifyRelease(t *testing.T) {
 			t.Errorf("exit %d, output:\n%s", code, got)
 		}
 	})
+	t.Run("a release without the files for macOS", func(t *testing.T) {
+		r := codeFacts("1.2.3")
+		r.binaries = linuxBinaries
+		got, code := newVerifyFixtureOf(t, ".", r).run(t)
+		for _, want := range []string{"FAILED: 1 ", "FAILED: 2 ", "FAILED: 3 ", "FAILED: 4 sealtap_1.2.3_darwin_amd64.tar.gz has no file sealtap", "FAILED: 4 sealtap_1.2.3_darwin_arm64.tar.gz has no file sealtap"} {
+			if !strings.Contains(got, want) {
+				t.Errorf("the output has no %q", want)
+			}
+		}
+		if code != 1 {
+			t.Errorf("exit %d, output:\n%s", code, got)
+		}
+	})
+	t.Run("a release from before the files for macOS", func(t *testing.T) {
+		got, code := newVerifyFixtureOf(t, ".", codeFacts("0.16.0")).run(t)
+		if code != 0 || strings.Contains(got, "FAILED") || strings.Count(got, "ok: ") != 9 || strings.Contains(got, "darwin") {
+			t.Errorf("exit %d, output:\n%s", code, got)
+		}
+	})
+	t.Run("files for macOS that the facts do not have", func(t *testing.T) {
+		r := codeFacts("0.16.0")
+		r.binaries = allBinaries
+		got, code := newVerifyFixtureOf(t, ".", r).run(t)
+		for _, want := range []string{"FAILED: 1 ", "FAILED: 2 "} {
+			if !strings.Contains(got, want) {
+				t.Errorf("the output has no %q", want)
+			}
+		}
+		if code != 1 {
+			t.Errorf("exit %d, output:\n%s", code, got)
+		}
+	})
 	t.Run("good files pass", func(t *testing.T) {
 		got, code := newVerifyFixture(t).run(t)
-		if code != 0 || strings.Contains(got, "FAILED") || strings.Count(got, "ok: ") != 9 {
+		if code != 0 || strings.Contains(got, "FAILED") || strings.Count(got, "ok: ") != 11 {
 			t.Errorf("exit %d, output:\n%s", code, got)
 		}
 	})

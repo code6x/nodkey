@@ -134,7 +134,7 @@ else
 fi
 
 # 3. The attestation: each tarball, offline with the bundle, and the
-# bundle names exactly the four tarballs with their SHA-256.
+# bundle names exactly these tarballs with their SHA-256.
 att=ok
 for t in $tarballs; do
 	if [ ! -f "$dir/$t" ] || ! gh attestation verify "$dir/$t" --bundle "$dir/$bundle" --repo "$repo" \

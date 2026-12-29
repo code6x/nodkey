@@ -740,8 +740,9 @@ before they install anything (DESIGN.md section 18). What they trust:
   installed. So nothing fresh from the network decides how a new release
   is checked.
 - Both trust the gh that checks the attestation: gh 2.102.0, downloaded
-  and checked against the SHA-256 in the script (its tarballs passed
-  `gh attestation verify --repo cli/cli` when it was pinned), or the gh of
+  and checked against the SHA-256 in the script (its tarballs, and its zip
+  files for macOS, passed `gh attestation verify --repo cli/cli` when they
+  were pinned), or the gh of
   `--gh`. They trust Sigstore: its trusted root, which gh gets online,
   and its certificate authority. They trust GitHub to say truthfully which
   workflow, on which branch and on which kind of runner, signed: the
@@ -3021,8 +3022,8 @@ brings every value of the file into the memory of the broker for a moment,
 as `bws secret list` does (T51). Put only secrets for sealtap into the file.
 
 **T68. The client runs on a Mac.**
-This is being built (issue #35, DESIGN.md section 22), and no release has
-files for macOS yet. The broker does not trust
+Issue #35, DESIGN.md section 22. Releases up to 0.16.x have no files for macOS.
+The broker does not trust
 a client on a Mac, as it trusts no client, and each request needs the same
 yes. What differs is how well the Mac keeps other programs
 and other users away from the client.
