@@ -120,7 +120,7 @@ You need:
   ([section 9](#swap-and-hibernation)). If it has a TPM2 chip, the keys
   of sealtap can be bound to it.
 - **One or more agent machines.** The machines where the agent works, with
-  Linux or macOS ([On a Mac](#on-a-mac): nobody has tried it on a real one yet). For SSH
+  Linux or macOS ([On a Mac](#on-a-mac): tested only in CI). For SSH
   logins, they need OpenSSH 8.9 or newer (`ssh -V`).
 - **A private network** between them, such as your LAN or a VPN, and a
   fixed address of the broker host on it. The clients connect to one
@@ -4657,7 +4657,8 @@ as before (THREAT-MODEL.md T55).
 
 The client runs on macOS, on Apple silicon and Intel: `sealtap run`,
 `ssh-agent`, `ssh-grant`, `preapprove`, `agent-browser-plugin`, `keygen`,
-`pair` and `doctor`. **Nobody has tried it on a real Mac yet.** The broker needs a Linux host ([section 3](#3-the-broker-host)).
+`pair` and `doctor`. **It is tested only in CI: nobody has tried it on a real
+Mac yet.** The broker needs a Linux host ([section 3](#3-the-broker-host)).
 What is weaker than on Linux: [DESIGN.md section 22](../DESIGN.md#22-the-client-on-macos).
 
 **Install.** Releases up to 0.16.x have no files for macOS; the installer
