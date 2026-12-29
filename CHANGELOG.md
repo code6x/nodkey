@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.16.0](https://github.com/code6x/sealtap/compare/v0.15.1...v0.16.0) (2026-12-29)
+
+
+### ⚠ BREAKING CHANGES
+
+* nodkey has the new name sealtap ([#385](https://github.com/code6x/sealtap/issues/385))
+
+### Features
+
+* nodkey has the new name sealtap ([#385](https://github.com/code6x/sealtap/issues/385)) ([714bc05](https://github.com/code6x/sealtap/commit/714bc05fa3b096f557816ef5e0ec0843b08f7053))
+
 ## [0.15.1](https://github.com/code6x/nodkey/compare/v0.15.0...v0.15.1) (2026-12-29)
 
 
