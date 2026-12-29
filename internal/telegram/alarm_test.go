@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/code6x/nodkey/internal/approval"
-	"github.com/code6x/nodkey/internal/audit"
+	"sealtap.dev/sealtap/internal/approval"
+	"sealtap.dev/sealtap/internal/audit"
 )
 
 // TestStandingNotice: the notice of a standing use says so, and checkPrompt

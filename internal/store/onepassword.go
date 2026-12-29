@@ -12,8 +12,8 @@ import (
 
 	"github.com/1password/onepassword-sdk-go"
 
-	"github.com/code6x/nodkey/internal/config"
-	"github.com/code6x/nodkey/internal/version"
+	"sealtap.dev/sealtap/internal/config"
+	"sealtap.dev/sealtap/internal/version"
 )
 
 // The errors of a 1password store. As every store error, they are fixed
@@ -37,8 +37,8 @@ const (
 	// 1 MiB, as the output of a store program.
 	maxOPItem = maxStdout
 	// opIntegration is the name that the SDK sends to 1Password, as the
-	// User-Agent that nodkey sends to GitHub (THREAT-MODEL.md T34).
-	opIntegration = "nodkey"
+	// User-Agent that sealtap sends to GitHub (THREAT-MODEL.md T34).
+	opIntegration = "sealtap"
 )
 
 // opItems is the part of the 1Password SDK that the store uses. Tests

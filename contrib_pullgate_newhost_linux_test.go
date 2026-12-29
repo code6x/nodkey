@@ -1,4 +1,4 @@
-package nodkey
+package sealtap
 
 import (
 	"bytes"
@@ -13,13 +13,13 @@ import (
 )
 
 // The tests of the setup of a new host by the pullgate recipe
-// (docs/setup.md, "Set up a new host"): nodkey is not installed, and
+// (docs/setup.md, "Set up a new host"): sealtap is not installed, and
 // setup.sh host installs it with the Ansible recipe of the recipe's
 // version. The container test with a real install is
 // contrib/pullgate/test/newhost.sh.
 
-// newHost is a host with no nodkey, no unit and no broker config. The fake
-// playbook installs a fake nodkey and the unit of the recipe.
+// newHost is a host with no sealtap, no unit and no broker config. The fake
+// playbook installs a fake sealtap and the unit of the recipe.
 type newHost struct {
 	*hostEnv
 	dir2, etc, unit, mark, user string
@@ -28,9 +28,9 @@ type newHost struct {
 func newNewHost(t *testing.T) *newHost {
 	t.Helper()
 	e := newHostEnv(t)
-	h := &newHost{hostEnv: e, dir2: e.takeoverDir(t, hostNew), etc: filepath.Join(e.dir, "etc-nodkey"),
-		unit: filepath.Join(e.dir, "nodkey.service"), mark: filepath.Join(e.dir, "recipes", "new-host")}
-	if err := os.Rename(filepath.Join(e.bin, "nodkey"), filepath.Join(e.fake, "nodkey")); err != nil {
+	h := &newHost{hostEnv: e, dir2: e.takeoverDir(t, hostNew), etc: filepath.Join(e.dir, "etc-sealtap"),
+		unit: filepath.Join(e.dir, "sealtap.service"), mark: filepath.Join(e.dir, "recipes", "new-host")}
+	if err := os.Rename(filepath.Join(e.bin, "sealtap"), filepath.Join(e.fake, "sealtap")); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(h.unit); err != nil {
@@ -39,10 +39,10 @@ func newNewHost(t *testing.T) *newHost {
 	pgWrite(t, filepath.Join(e.fake, "version"), hostNew+"\n")
 	pgScript(t, filepath.Join(e.bin, "ansible-playbook"), "FAKE='"+e.fake+"' BIN='"+e.bin+"' UNIT='"+h.unit+"'\n"+
 		`echo "ansible-playbook $*" >> "$FAKE/calls"
-for a; do case $a in nodkey_data_file=*) cat "${a#*=}" > "$FAKE/data" ;; */playbooks/broker-host.yml) rec=${a%/playbooks/*} ;; esac; done
-[ -e "$FAKE/no-binary" ] || cp -p "$FAKE/nodkey" "$BIN/nodkey"
+for a; do case $a in sealtap_data_file=*) cat "${a#*=}" > "$FAKE/data" ;; */playbooks/broker-host.yml) rec=${a%/playbooks/*} ;; esac; done
+[ -e "$FAKE/no-binary" ] || cp -p "$FAKE/sealtap" "$BIN/sealtap"
 [ ! -e "$FAKE/playbook-fails" ] || { echo "fatal: the fake playbook fails"; exit 2; }
-[ -e "$FAKE/no-unit" ] || cp "$rec/roles/nodkey/files/nodkey.service" "$UNIT"
+[ -e "$FAKE/no-unit" ] || cp "$rec/roles/sealtap/files/sealtap.service" "$UNIT"
 `)
 	// The state of the broker: inactive, unless a test writes another one.
 	pgScript(t, filepath.Join(e.bin, "systemctl"), "FAKE='"+e.fake+"'\n"+
@@ -59,16 +59,16 @@ esac
 	}
 	h.user = string(bytes.TrimSpace(me))
 	for _, role := range []string{"broker", "host"} {
-		pgWrite(t, filepath.Join(e.pgetc, "nodkey-"+role+".toml"), "[commands]\ncheck_user = \""+h.user+"\"\n")
+		pgWrite(t, filepath.Join(e.pgetc, "sealtap-"+role+".toml"), "[commands]\ncheck_user = \""+h.user+"\"\n")
 	}
 	return h
 }
 
 func (h *newHost) env(role string) []string {
 	return []string{
-		"PULLGATE_INSTANCE=nodkey-" + role, "NKH_NEW_HOST=" + h.mark, "NKH_STATE_DIR=" + filepath.Join(h.dir, "state"),
+		"PULLGATE_INSTANCE=sealtap-" + role, "NKH_NEW_HOST=" + h.mark, "NKH_STATE_DIR=" + filepath.Join(h.dir, "state"),
 		"NKH_NEW_CONFIG=" + filepath.Join(h.etc, "broker.toml"),
-		"NKP_ETC=" + h.etc, "NKP_UNIT=nodkey.service", "NKP_HEALTH_TIMEOUT=1",
+		"NKP_ETC=" + h.etc, "NKP_UNIT=sealtap.service", "NKP_HEALTH_TIMEOUT=1",
 		"NKP_CREDENTIALS=" + filepath.Join(h.etc, "credentials"),
 		"NKP_SETTINGS=" + filepath.Join(h.dir, "settings", "settings.toml"),
 		"NKP_ROOT_UID=" + strconv.Itoa(os.Getuid()),
@@ -81,7 +81,7 @@ func (h *newHost) setup(t *testing.T, role string) (int, string) {
 }
 
 func (h *newHost) installed() bool {
-	_, err := os.Lstat(filepath.Join(h.bin, "nodkey"))
+	_, err := os.Lstat(filepath.Join(h.bin, "sealtap"))
 	return err == nil
 }
 
@@ -95,7 +95,7 @@ func (h *newHost) markText(t *testing.T) string {
 }
 
 // TestPullgateManifestRequires: pullgate checks the programs of all
-// instances before any setup, so none may be nodkey.
+// instances before any setup, so none may be sealtap.
 func TestPullgateManifestRequires(t *testing.T) {
 	var m struct {
 		Instance []struct {
@@ -111,8 +111,8 @@ func TestPullgateManifestRequires(t *testing.T) {
 	}
 	for _, in := range m.Instance {
 		for _, r := range in.Requires {
-			if r == "nodkey" {
-				t.Errorf("%s requires nodkey: pullgate would refuse a new host", in.Name)
+			if r == "sealtap" {
+				t.Errorf("%s requires sealtap: pullgate would refuse a new host", in.Name)
 			}
 		}
 	}
@@ -124,15 +124,15 @@ func TestPullgateManifestRequires(t *testing.T) {
 func TestPullgateSetupNewHost(t *testing.T) {
 	h := newNewHost(t)
 	code, out := h.setup(t, "host")
-	if code != 0 || !h.installed() || !strings.Contains(out, "ok: nodkey "+hostNew+" and its unit are installed; the broker was not started") ||
-		!strings.Contains(out, "there is no broker config in "+h.etc+" yet") || !strings.Contains(out, "systemctl enable --now nodkey.service") ||
+	if code != 0 || !h.installed() || !strings.Contains(out, "ok: sealtap "+hostNew+" and its unit are installed; the broker was not started") ||
+		!strings.Contains(out, "there is no broker config in "+h.etc+" yet") || !strings.Contains(out, "systemctl enable --now sealtap.service") ||
 		!strings.Contains(out, "every check passed") {
 		t.Fatalf("exit %d, output:\n%s", code, out)
 	}
-	if calls := h.calls(t); strings.Count(calls, "\n") != 1 || !strings.Contains(calls, "/nodkey-ansible-"+hostNew+"/playbooks/broker-host.yml -e nodkey_data_file=/") {
+	if calls := h.calls(t); strings.Count(calls, "\n") != 1 || !strings.Contains(calls, "/sealtap-ansible-"+hostNew+"/playbooks/broker-host.yml -e sealtap_data_file=/") {
 		t.Errorf("calls:\n%s", calls)
 	}
-	if got, want := string(readFile(t, filepath.Join(h.fake, "data"))), "nodkey_version: \""+hostNew+"\"\nnodkey_broker_config: \"\"\n"; got != want {
+	if got, want := string(readFile(t, filepath.Join(h.fake, "data"))), "sealtap_version: \""+hostNew+"\"\nsealtap_broker_config: \"\"\n"; got != want {
 		t.Errorf("data file %q, want %q", got, want)
 	}
 	if got := h.markText(t); got != "installed "+hostNew+"\n" {
@@ -158,8 +158,8 @@ func TestPullgateSetupNewHost(t *testing.T) {
 	if err := os.Remove(filepath.Join(h.fake, "state")); err != nil {
 		t.Fatal(err)
 	}
-	// nodkey with no mark, with the mark of another version, or with a mark
-	// that others can write: the checks of a host with nodkey.
+	// sealtap with no mark, with the mark of another version, or with a mark
+	// that others can write: the checks of a host with sealtap.
 	for name, change := range map[string]func(){
 		"another version": func() { pgWrite(t, h.mark, "installed "+hostOld+"\n") },
 		"writable by others": func() {
@@ -187,7 +187,7 @@ func TestPullgateSetupNewHostCut(t *testing.T) {
 	h := newNewHost(t)
 	pgWrite(t, filepath.Join(h.fake, "playbook-fails"), "")
 	code, out := h.setup(t, "host")
-	if code != 1 || !h.installed() || !strings.Contains(out, "fatal: the fake playbook fails") || !strings.Contains(out, "PROBLEM: the playbook that installs nodkey "+hostNew+" failed") ||
+	if code != 1 || !h.installed() || !strings.Contains(out, "fatal: the fake playbook fails") || !strings.Contains(out, "PROBLEM: the playbook that installs sealtap "+hostNew+" failed") ||
 		!strings.Contains(out, "pullgate wrote no config and enabled no unit") || h.markText(t) != "installing "+hostNew+"\n" {
 		t.Fatalf("exit %d, mark %q, output:\n%s", code, h.markText(t), out)
 	}
@@ -214,7 +214,7 @@ func TestPullgateSetupNewHostCut(t *testing.T) {
 		pgWrite(t, filepath.Join(h.fake, "version"), v+"\n")
 		pgWrite(t, h.mark, "installing "+v+"\n")
 		if code, out := h.setup(t, "host"); code != 1 || strings.Count(h.calls(t), "\n") != 1 ||
-			!strings.Contains(out, "PROBLEM: the setup of this new host began with nodkey "+v) || !strings.Contains(out, "nodkey_"+v+"_pullgate.tar.gz") {
+			!strings.Contains(out, "PROBLEM: the setup of this new host began with sealtap "+v) || !strings.Contains(out, "sealtap_"+v+"_pullgate.tar.gz") {
 			t.Errorf("the recipe of another version than %s: exit %d, output:\n%s", v, code, out)
 		}
 	}
@@ -237,24 +237,24 @@ func TestPullgateSetupNewHostRefused(t *testing.T) {
 		want       string
 		runs       int // runs of the playbook
 	}{
-		{"the broker instance", "broker", nil, "set up the host instance first, with only the line --instance nodkey-host", 0},
+		{"the broker instance", "broker", nil, "set up the host instance first, with only the line --instance sealtap-host", 0},
 		{"a broker that runs", "host", write("fake/state", "active\n"), "so this is not a new host. This run installed nothing. Fix:", 0},
 		{"a broker in a restart loop", "host", write("fake/state", "activating\n"), "systemd tries to start it", 0},
-		{"a broker config", "host", write("etc-nodkey/broker.toml", ""), "broker.toml is there, but ", 0},
-		{"a known_hosts", "host", write("etc-nodkey/known_hosts", ""), "known_hosts is there, but ", 0},
+		{"a broker config", "host", write("etc-sealtap/broker.toml", ""), "broker.toml is there, but ", 0},
+		{"a known_hosts", "host", write("etc-sealtap/known_hosts", ""), "known_hosts is there, but ", 0},
 		{"the state of a broker", "host", write("state/audit.jsonl", ""), "/state is there, but ", 0},
 		{"systemd cannot be asked", "host", write("fake/systemctl-fails", ""), "cannot ask systemd", 0},
-		{"another unit", "host", write("nodkey.service", "[Unit]\n"), "is not the unit of nodkey " + hostNew, 0},
-		{"a drop-in of the role", "host", write("nodkey.service.d/credentials.conf", "[Service]\n"), "a drop-in of an earlier setup", 0},
-		{"a drop-in of SSH keys", "host", write("nodkey.service.d/ssh-keys.conf", "[Service]\n"), "a drop-in of an earlier setup", 0},
+		{"another unit", "host", write("sealtap.service", "[Unit]\n"), "is not the unit of sealtap " + hostNew, 0},
+		{"a drop-in of the role", "host", write("sealtap.service.d/credentials.conf", "[Service]\n"), "a drop-in of an earlier setup", 0},
+		{"a drop-in of SSH keys", "host", write("sealtap.service.d/ssh-keys.conf", "[Service]\n"), "a drop-in of an earlier setup", 0},
 		{"no recipe", "host", func(t *testing.T, h *newHost) {
 			if err := os.RemoveAll(h.recipes[hostNew]); err != nil {
 				t.Fatal(err)
 			}
 		}, "host-get-recipe.sh " + hostNew + " failed (above). This run installed nothing", 0},
-		{"the broker instance, a lost binary", "broker", write("etc-nodkey/broker.toml", ""), "not older than the version that this host had", 0},
+		{"the broker instance, a lost binary", "broker", write("etc-sealtap/broker.toml", ""), "not older than the version that this host had", 0},
 		{"a broken link", "host", func(t *testing.T, h *newHost) {
-			if err := os.Symlink(filepath.Join(h.dir, "no-such-file"), filepath.Join(h.bin, "nodkey")); err != nil {
+			if err := os.Symlink(filepath.Join(h.dir, "no-such-file"), filepath.Join(h.bin, "sealtap")); err != nil {
 				t.Fatal(err)
 			}
 		}, "is missing, or is a link", 0},
@@ -263,9 +263,9 @@ func TestPullgateSetupNewHostRefused(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, "can be written by a group or others. This run installed nothing", 0},
-		{"another version came", "host", write("fake/version", hostOld+"\n"), "the playbook passed, but nodkey " + hostNew + " is not installed: " + hostOld, 1},
-		{"no binary came", "host", write("fake/no-binary", ""), "the playbook passed, but nodkey " + hostNew + " is not installed: ", 1},
-		{"no unit came", "host", write("fake/no-unit", ""), "is not the unit of nodkey " + hostNew, 1},
+		{"another version came", "host", write("fake/version", hostOld+"\n"), "the playbook passed, but sealtap " + hostNew + " is not installed: " + hostOld, 1},
+		{"no binary came", "host", write("fake/no-binary", ""), "the playbook passed, but sealtap " + hostNew + " is not installed: ", 1},
+		{"no unit came", "host", write("fake/no-unit", ""), "is not the unit of sealtap " + hostNew, 1},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h := newNewHost(t)
@@ -297,15 +297,15 @@ func TestPullgateHostNewHostFirstCommit(t *testing.T) {
 		t.Fatalf("setup: exit %d, output:\n%s", code, out)
 	}
 	calls := h.calls(t)
-	h.record(t, "nodkey-host", hostNew)
-	h.record(t, "nodkey-broker", hostNew)
+	h.record(t, "sealtap-host", hostNew)
+	h.record(t, "sealtap-broker", hostNew)
 	// The drop-in of docs/setup.md, "Set up a new host", and the same names
 	// in host.yml.
 	const handDropIn = "[Service]\nLoadCredentialEncrypted=\n" +
-		"LoadCredentialEncrypted=broker-tls-key:/etc/nodkey/credentials/broker-tls-key.cred\n" +
-		"LoadCredentialEncrypted=telegram-token:/etc/nodkey/credentials/telegram-token.cred\n"
+		"LoadCredentialEncrypted=broker-tls-key:/etc/sealtap/credentials/broker-tls-key.cred\n" +
+		"LoadCredentialEncrypted=telegram-token:/etc/sealtap/credentials/telegram-token.cred\n"
 	h.dropIn(t, "credentials.conf", handDropIn)
-	tree := h.tree(t, hostYML(hostNew, "nodkey_credentials: [broker-tls-key, telegram-token]\n"))
+	tree := h.tree(t, hostYML(hostNew, "sealtap_credentials: [broker-tls-key, telegram-token]\n"))
 	r := hostRun{dir: h.dir2, tree: tree, changed: h.changed(t, tree), env: h.env("host")}
 	const warn = "⚠ a new host: Apply stops with no change if you did not start the broker yet\n"
 	step := func(name, script string, wantCode int, want string) string {
@@ -316,7 +316,7 @@ func TestPullgateHostNewHostFirstCommit(t *testing.T) {
 		}
 		return out
 	}
-	step("no config", "host-check.sh", 1, "This is a new host: nodkey "+hostNew+" is installed, but there is no "+filepath.Join(h.etc, "broker.toml")+" yet")
+	step("no config", "host-check.sh", 1, "This is a new host: sealtap "+hostNew+" is installed, but there is no "+filepath.Join(h.etc, "broker.toml")+" yet")
 	pgWrite(t, filepath.Join(h.etc, "broker.toml"), "")
 	step("no broker", "host-check.sh", 1, "is installed, but the broker does not run yet")
 	step("no broker", "host-apply.sh", 1, "does not run yet (or systemd cannot be asked). Fix: as root")
@@ -347,8 +347,8 @@ func TestPullgateHostNewHostFirstCommit(t *testing.T) {
 	good := r
 	r.tree = h.tree(t, hostYML(hostNew))
 	r.changed = h.changed(t, r.tree)
-	step("no nodkey_credentials", "host-check.sh", 1, "Fix: list the same credentials in nodkey_credentials")
-	step("no nodkey_credentials", "host-apply.sh", 1, "Fix: list the same credentials in nodkey_credentials")
+	step("no sealtap_credentials", "host-check.sh", 1, "Fix: list the same credentials in sealtap_credentials")
+	step("no sealtap_credentials", "host-apply.sh", 1, "Fix: list the same credentials in sealtap_credentials")
 	r = good
 	if h.calls(t) != calls {
 		t.Errorf("a refused Apply ran something:\n%s", h.calls(t))
@@ -358,8 +358,8 @@ func TestPullgateHostNewHostFirstCommit(t *testing.T) {
 	// The role writes the drop-in again with its comment lines, and
 	// restarts the broker.
 	step("a broker", "host-summary.sh", 0, "⚠ broker restart: short grants end\n")
-	const header = "# Written by the nodkey role"
-	tmpl := string(readFile(t, filepath.Join("contrib", "ansible", "roles", "nodkey", "templates", "nodkey-credentials.conf.j2")))
+	const header = "# Written by the sealtap role"
+	tmpl := string(readFile(t, filepath.Join("contrib", "ansible", "roles", "sealtap", "templates", "sealtap-credentials.conf.j2")))
 	if !strings.HasPrefix(tmpl, header) {
 		t.Errorf("the template of credentials.conf does not start with %q, as host-summary.sh needs", header)
 	}
@@ -375,7 +375,7 @@ func TestPullgateHostNewHostFirstCommit(t *testing.T) {
 	if err := os.Remove(filepath.Join(h.fake, "playbook-fails")); err != nil {
 		t.Fatal(err)
 	}
-	step("a broker", "host-apply.sh", 0, "done, nodkey "+hostNew)
+	step("a broker", "host-apply.sh", 0, "done, sealtap "+hostNew)
 	if h.markText(t) != "" {
 		t.Errorf("mark %q after the Apply", h.markText(t))
 	}
@@ -384,7 +384,7 @@ func TestPullgateHostNewHostFirstCommit(t *testing.T) {
 	// A mark of another version (a new version that failed part way) goes
 	// too.
 	pgWrite(t, h.mark, "installed "+hostOld+"\n")
-	step("a mark of another version", "host-apply.sh", 0, "done, nodkey "+hostNew)
+	step("a mark of another version", "host-apply.sh", 0, "done, sealtap "+hostNew)
 	if h.markText(t) != "" {
 		t.Errorf("mark %q after the Apply", h.markText(t))
 	}

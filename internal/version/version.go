@@ -1,11 +1,12 @@
-// Package version reads and compares versions of nodkey (DESIGN.md
+// Package version reads and compares versions of sealtap (DESIGN.md
 // section 10). The client and the broker send each other their version
 // in a header (api.VersionHeader). A value from the other side counts
 // only if it has the form of a version (Valid); any other value counts as
 // no version, and is never printed or logged. Only release versions
 // (X.Y.Z) are compared, as numbers. A version of another form, such as
 // "dev" or a commit, is a build from the source: Check reports nothing
-// for it.
+// for it. Name says which name the program has at a version: sealtap had
+// the name nodkey up to 0.15.x.
 package version
 
 import (
@@ -81,6 +82,53 @@ func (r Release) String() string {
 	return strconv.Itoa(r.Major) + "." + strconv.Itoa(r.Minor) + "." + strconv.Itoa(r.Patch)
 }
 
+// The names of the program (docs/updating.md, "Updating from 0.15.1 or older").
+const (
+	nameNow = "sealtap"
+	nameOld = "nodkey" // up to 0.15.x
+)
+
+// renamed is the first release with the name sealtap.
+var renamed = Release{Major: 0, Minor: 16, Patch: 0}
+
+// Name returns the name of the program in release r: "nodkey" up to
+// 0.15.x, and "sealtap" from 0.16.0 on. A text that names a version of the
+// other side, or of a release in a list, uses it.
+func (r Release) Name() string {
+	if r.Compare(renamed) < 0 {
+		return nameOld
+	}
+	return nameNow
+}
+
+// Name returns the name of the program at version v, as Release.Name. A
+// pre-release or a build of a release, such as "0.16.0-rc.1", "v0.15.0" or
+// "0.15.1+build.5", has the name of that release. The name at any other
+// version, such as "dev", a commit or "", is not known: Name returns
+// "sealtap" then, the name of today. A text about a side that sent no
+// version must not trust it: say what is not known instead.
+func Name(v string) string {
+	if i := strings.IndexAny(v, "-+"); i >= 0 {
+		v = v[:i]
+	}
+	if r, ok := ParseRelease(strings.TrimPrefix(v, "v")); ok {
+		return r.Name()
+	}
+	return nameNow
+}
+
+// IsNodkey reports whether version v is one of nodkey, the old name. A
+// side with such a version has no sealtap update: a hint for it uses
+// FromNodkey.
+func IsNodkey(v string) bool { return Name(v) == nameOld }
+
+// FromNodkey says how to get from nodkey to sealtap, for a text about a
+// side that runs nodkey. That side has no sealtap update, and its own
+// nodkey update cannot install a release with the new name. It is a fixed
+// text, with no dot at the end.
+const FromNodkey = `nodkey is the old name of sealtap, and "nodkey update" cannot install sealtap: ` +
+	`install it there as root with the new install.sh, as docs/setup.md section 13, "From nodkey to sealtap", says`
+
 // Diff says how the version that the other side sent compares with the
 // version of this side.
 type Diff int
@@ -90,8 +138,8 @@ const (
 	// or one of them is a build from the source.
 	NoDiff Diff = iota
 	// NotSent: this side runs a release, and the other side sent no
-	// version, or a value that is not Valid. It may run an older nodkey
-	// that does not send its version.
+	// version, or a value that is not Valid. It may run nodkey 0.1, which
+	// does not send its version.
 	NotSent
 	// OtherOlder: the other side runs an older release than this side.
 	OtherOlder

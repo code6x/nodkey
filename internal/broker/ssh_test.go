@@ -16,10 +16,10 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/code6x/nodkey/internal/api"
-	"github.com/code6x/nodkey/internal/approval"
-	"github.com/code6x/nodkey/internal/audit"
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/api"
+	"sealtap.dev/sealtap/internal/approval"
+	"sealtap.dev/sealtap/internal/audit"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // sshServer is an in-process SSH server, as in the tests of package
@@ -153,7 +153,7 @@ func (s *sshServer) loginCount() int {
 }
 
 // brokerSigner is the SSH client's signer: each sign request goes to the
-// broker over the API, with the session-bind of the connection, as nodkey
+// broker over the API, with the session-bind of the connection, as sealtap
 // ssh-agent sends it.
 type brokerSigner struct {
 	e        *env

@@ -5,7 +5,7 @@ import (
 	"testing"
 	"unicode"
 
-	"github.com/code6x/nodkey/internal/claim"
+	"sealtap.dev/sealtap/internal/claim"
 )
 
 // A [logins.*] section with a block, an item rule with the same block, and

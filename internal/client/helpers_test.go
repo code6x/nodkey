@@ -25,16 +25,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/code6x/nodkey/internal/approval"
-	"github.com/code6x/nodkey/internal/approval/approvaltest"
-	"github.com/code6x/nodkey/internal/audit"
-	"github.com/code6x/nodkey/internal/broker"
-	"github.com/code6x/nodkey/internal/config"
-	"github.com/code6x/nodkey/internal/store"
-	"github.com/code6x/nodkey/internal/transport"
+	"sealtap.dev/sealtap/internal/approval"
+	"sealtap.dev/sealtap/internal/approval/approvaltest"
+	"sealtap.dev/sealtap/internal/audit"
+	"sealtap.dev/sealtap/internal/broker"
+	"sealtap.dev/sealtap/internal/config"
+	"sealtap.dev/sealtap/internal/store"
+	"sealtap.dev/sealtap/internal/transport"
 )
 
-// The tests run nodkey run against the real broker service (package
+// The tests run sealtap run against the real broker service (package
 // broker) behind the real transport server, with mutual TLS on the
 // loopback address, the real approval core, the fake approver and the
 // fake clock of package approvaltest, and a store and an audit log in
@@ -124,14 +124,14 @@ func sha256Hex(s string) string {
 	return fmt.Sprintf("%x", sum)
 }
 
-// tlsKey is a TLS key of a test, as nodkey keygen makes it.
+// tlsKey is a TLS key of a test, as sealtap keygen makes it.
 type tlsKey struct {
 	cert tls.Certificate
 	pin  config.Pin
-	file []byte // the key file, as nodkey keygen writes it
+	file []byte // the key file, as sealtap keygen writes it
 }
 
-// newTLSKey makes a key file as nodkey keygen does (an Ed25519 key in
+// newTLSKey makes a key file as sealtap keygen does (an Ed25519 key in
 // PKCS #8 and a self-signed certificate, as two PEM blocks), and reads it
 // with transport.ParseKeyFile, the parser of transport.LoadKeyFile.
 // transport.GenerateKeyFile itself refuses the system temporary directory,
@@ -144,7 +144,7 @@ func newTLSKey(t testing.TB) tlsKey {
 	}
 	tmpl := &x509.Certificate{
 		SerialNumber:          big.NewInt(1),
-		Subject:               pkix.Name{CommonName: "nodkey"},
+		Subject:               pkix.Name{CommonName: "sealtap"},
 		NotBefore:             noon.Add(-time.Hour),
 		NotAfter:              time.Date(9999, time.December, 31, 23, 59, 59, 0, time.UTC),
 		KeyUsage:              x509.KeyUsageDigitalSignature,
@@ -444,7 +444,7 @@ func newFakeBroker(t *testing.T, handler http.HandlerFunc) *fakeBroker {
 	return fb
 }
 
-// execCall is a command that nodkey run would have started.
+// execCall is a command that sealtap run would have started.
 type execCall struct {
 	path       string
 	argv, envv []string
@@ -491,13 +491,13 @@ func testRunner(b *Broker, env []string, fx *fakeExec) runner {
 		masked: func(string, []string, []string, [][]byte, io.Writer) int {
 			panic("this test must not run a masked command")
 		},
-		// As on a terminal: without --mask, the command replaces nodkey.
+		// As on a terminal: without --mask, the command replaces sealtap.
 		// TestRunMaskRule and TestRunMaskDenied test the masked default.
 		terminal: func() bool { return true },
 	}
 }
 
-// runIn runs nodkey run in the test, with r and ctx, and returns the exit
+// runIn runs sealtap run in the test, with r and ctx, and returns the exit
 // code and what it wrote to stderr.
 func runIn(ctx context.Context, r runner, args ...string) (int, string) {
 	var stderr bytes.Buffer

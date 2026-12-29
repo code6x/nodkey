@@ -10,9 +10,9 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/code6x/nodkey/internal/audit"
-	"github.com/code6x/nodkey/internal/config"
-	"github.com/code6x/nodkey/internal/sshauth"
+	"sealtap.dev/sealtap/internal/audit"
+	"sealtap.dev/sealtap/internal/config"
+	"sealtap.dev/sealtap/internal/sshauth"
 )
 
 // ErrNotRecorded is the error of Reload when the new config is in use, but
@@ -21,7 +21,7 @@ var ErrNotRecorded = errors.New("broker: the new config is in use, but its confi
 	"audit log; check the disk and the journal")
 
 // Reload makes cfg and keys the config and the keys of the Service, and
-// of the core of Run (DESIGN.md section 14, "Reload"). nodkey broker loads
+// of the core of Run (DESIGN.md section 14, "Reload"). sealtap broker loads
 // them as at the start, and checks them with config.Broker.ReloadFixed.
 // Reload checks that they fit the stores of the Service, which a reload
 // cannot change, as New does. On an error nothing changes.

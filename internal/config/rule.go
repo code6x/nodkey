@@ -48,7 +48,7 @@ type Rule struct {
 	Window time.Duration
 
 	// Preapprove lets the client ask for a scheduled grant for this secret
-	// or key (nodkey preapprove, DESIGN.md section 8). The default is
+	// or key (sealtap preapprove, DESIGN.md section 8). The default is
 	// false. It is never set with AskNever: a "never" rule asks for
 	// nothing.
 	Preapprove bool

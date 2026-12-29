@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // scopeItem says what one name of a grant means: the item in the store, or
@@ -49,6 +49,30 @@ type scopeItem struct {
 // fingerprint of the SSH key: then the grant does not open again either.
 // The digest holds no secret value.
 func (c *Core) scopeDigest(cfg *config.Broker, client string, refs []ref, hostKeys []string) string {
+	return c.scopeDigestAs(cfg, client, refs, hostKeys, func(p string) string { return p })
+}
+
+// The folders where systemd puts the credentials of the broker's unit: of
+// sealtap, and of nodkey, its name up to 0.15.x. ${CREDENTIALS_DIRECTORY}
+// in the config stands for them.
+const (
+	unitCredentials    = "/run/credentials/sealtap.service/"
+	oldUnitCredentials = "/run/credentials/nodkey.service/"
+)
+
+// oldTokenFile returns the path that the credential at path had in the
+// unit of nodkey.
+func oldTokenFile(path string) string {
+	if name, ok := strings.CutPrefix(path, unitCredentials); ok {
+		return oldUnitCredentials + name
+	}
+	return path
+}
+
+// scopeDigestAs is scopeDigest with the token file of each command store as
+// tokenFile returns it.
+func (c *Core) scopeDigestAs(cfg *config.Broker, client string, refs []ref, hostKeys []string,
+	tokenFile func(string) string) string {
 	cl, ok := cfg.Clients[client]
 	if !ok || len(refs) == 0 {
 		return ""
@@ -65,6 +89,7 @@ func (c *Core) scopeDigest(cfg *config.Broker, client string, refs []ref, hostKe
 		if !ok {
 			return ""
 		}
+		it.TokenFile = tokenFile(it.TokenFile)
 		b, err := json.Marshal(it)
 		if err != nil {
 			return ""
@@ -117,14 +142,18 @@ func (c *Core) scopeItem(cfg *config.Broker, r ref) (scopeItem, bool) {
 }
 
 // sameScope reports whether each approval of lg has the digest of g, the
-// grant rebuilt from it with the config of now.
+// grant rebuilt from it with the config of now. An approval from before the
+// host was moved from nodkey has the digest with the credentials of the old
+// unit: the token file of a command store is the same credential in both,
+// only the name of the unit in its path is another one.
 func (c *Core) sameScope(lg *logGrant, g *grant) bool {
 	now := c.scopeDigest(c.conf(), g.client, g.refs, g.hostKeys)
 	if now == "" {
 		return false
 	}
+	before := c.scopeDigestAs(c.conf(), g.client, g.refs, g.hostKeys, oldTokenFile)
 	for _, d := range lg.approvals {
-		if d.ScopeSHA256 != now {
+		if d.ScopeSHA256 != now && d.ScopeSHA256 != before {
 			return false
 		}
 	}

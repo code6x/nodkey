@@ -18,32 +18,32 @@ import (
 	"testing"
 	"time"
 
-	"github.com/code6x/nodkey/internal/audit"
-	"github.com/code6x/nodkey/internal/config"
-	"github.com/code6x/nodkey/internal/transport"
+	"sealtap.dev/sealtap/internal/audit"
+	"sealtap.dev/sealtap/internal/config"
+	"sealtap.dev/sealtap/internal/transport"
 )
 
-// These tests run nodkey run in a child process, with the real execve and
+// These tests run sealtap run in a child process, with the real execve and
 // the real signals. The child is the test binary again: with the
-// variables childAddr, childPin and childKey it runs as nodkey run, with
-// the broker of the test, and with childAgent too, as nodkey ssh-agent
+// variables childAddr, childPin and childKey it runs as sealtap run, with
+// the broker of the test, and with childAgent too, as sealtap ssh-agent
 // (childSSHAgent). The command that it starts is the test binary too,
 // with the first argument helperArg (see helper), or a program such as
 // cat.
 
-// The variables of a child that runs as nodkey run.
+// The variables of a child that runs as sealtap run.
 const (
-	childAddr = "NODKEY_TEST_CHILD_BROKER"     // the broker's address
-	childPin  = "NODKEY_TEST_CHILD_BROKER_PIN" // the pin of the broker's key
-	childKey  = "NODKEY_TEST_CHILD_KEY"        // the client's key file
+	childAddr = "SEALTAP_TEST_CHILD_BROKER"     // the broker's address
+	childPin  = "SEALTAP_TEST_CHILD_BROKER_PIN" // the pin of the broker's key
+	childKey  = "SEALTAP_TEST_CHILD_KEY"        // the client's key file
 	// childCannotHide makes notDumpable fail, and say how many files of
 	// --secret-file are open then.
-	childCannotHide = "NODKEY_TEST_CHILD_CANNOT_HIDE"
+	childCannotHide = "SEALTAP_TEST_CHILD_CANNOT_HIDE"
 )
 
 // helperArg is the first argument of the test binary when it runs as the
-// command that nodkey run starts.
-const helperArg = "nodkey-test-helper"
+// command that sealtap run starts.
+const helperArg = "sealtap-test-helper"
 
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == helperArg {
@@ -80,7 +80,7 @@ func childLoad(string) (*Broker, error) {
 	return newBroker(os.Getenv(childAddr), key, pin)
 }
 
-// childRun runs nodkey run as Run does, with the real signals and the real
+// childRun runs sealtap run as Run does, with the real signals and the real
 // execve, but with the key file and the broker of the test (childLoad).
 func childRun(args []string) int {
 	hide := notDumpable
@@ -96,20 +96,20 @@ func childRun(args []string) int {
 		masked:      runMasked,
 		terminal:    onTerminal,
 	}
-	return r.main(args, os.Stderr) //nolint:forbidigo // the child is nodkey run, which writes to stderr.
+	return r.main(args, os.Stderr) //nolint:forbidigo // the child is sealtap run, which writes to stderr.
 }
 
-// checkedExec is syscall.Exec, after it checked that nodkey holds the
+// checkedExec is syscall.Exec, after it checked that sealtap holds the
 // values as a process that is not dumpable (TestRunNotDumpable). If it is
-// dumpable, the command does not start, and nodkey run exits with 126.
+// dumpable, the command does not start, and sealtap run exits with 126.
 func checkedExec(path string, argv, envv []string) error {
 	if d := dumpable(); d != 0 {
-		return fmt.Errorf("test: nodkey is dumpable (%d) before execve", d)
+		return fmt.Errorf("test: sealtap is dumpable (%d) before execve", d)
 	}
-	return syscall.Exec(path, argv, envv) //nolint:gosec // G204: the command that nodkey run would start.
+	return syscall.Exec(path, argv, envv) //nolint:gosec // G204: the command that sealtap run would start.
 }
 
-// helper is the command that nodkey run starts in these tests. Its
+// helper is the command that sealtap run starts in these tests. Its
 // arguments are steps:
 //
 //   - "env VAR SUM": VAR is in the environment exactly once, and the
@@ -165,7 +165,7 @@ func helper(args []string) int {
 	return code
 }
 
-// child returns the command that runs nodkey run with args in a child
+// child returns the command that runs sealtap run with args in a child
 // process, with the broker tb as the client laptop. env is added to the
 // environment of the test, without the variables of the same names.
 func (tb *testBroker) child(t *testing.T, env []string, args ...string) *exec.Cmd {
@@ -181,9 +181,9 @@ func (tb *testBroker) child(t *testing.T, env []string, args ...string) *exec.Cm
 }
 
 // withEnv returns base without the variables of extra and without
-// NODKEY_REASON, and then extra.
+// SEALTAP_REASON and NODKEY_REASON, and then extra.
 func withEnv(base, extra []string) []string {
-	drop := map[string]bool{reasonVar: true}
+	drop := map[string]bool{reasonVar: true, oldReasonVar: true}
 	for _, kv := range extra {
 		name, _, _ := strings.Cut(kv, "=")
 		drop[name] = true
@@ -227,15 +227,15 @@ func runChild(t *testing.T, cmd *exec.Cmd) (stdout, stderr string, code int) {
 
 // TestRunInAChild: the person approves, the command runs (masked, by
 // default, as the output is a pipe) with the value in its environment, in place of an old variable of the
-// same name, and nodkey run exits with the command's exit code. nodkey
+// same name, and sealtap run exits with the command's exit code. sealtap
 // prints only the short code, and nothing after the command started. The
-// value never reaches nodkey's output.
+// value never reaches sealtap's output.
 func TestRunInAChild(t *testing.T) {
 	t.Parallel()
 	tb := newTestBroker(t)
 	tb.approver.Auto(audit.AnswerApproveOnce)
 	value := tb.values["github-token"]
-	cmd := tb.child(t, []string{"GH_TOKEN=old", "NODKEY_REASON=publish the release"},
+	cmd := tb.child(t, []string{"GH_TOKEN=old", "SEALTAP_REASON=publish the release"},
 		"--secret", "GH_TOKEN=github-token", "--", self(t), helperArg, "env", "GH_TOKEN", sha256Hex(value),
 		"exit", "7")
 	stdout, stderr, code := runChild(t, cmd)
@@ -244,7 +244,7 @@ func TestRunInAChild(t *testing.T) {
 		t.Errorf("exit code %d, stdout %q; want 7 and the value in the environment (stderr %q)", code, safe(stdout), safe(stderr))
 	}
 	prompt := tb.waitAsked(t, 1)[0].Prompt
-	if stderr != "nodkey: waiting for approval (request "+prompt.ShortCode+")\n" {
+	if stderr != "sealtap: waiting for approval (request "+prompt.ShortCode+")\n" {
 		t.Errorf("stderr = %q; want only the waiting line with the short code %s", safe(stderr), prompt.ShortCode)
 	}
 	if prompt.Claim.Reason != "publish the release" {
@@ -271,7 +271,7 @@ func needProgram(t *testing.T, name string) string {
 
 // needSIGINT skips the test, or fails it when CI is set, when the test
 // runs with SIGINT ignored: a child keeps it ignored, as a job in the
-// background of a shell does, and nodkey run then ignores it too.
+// background of a shell does, and sealtap run then ignores it too.
 func needSIGINT(t *testing.T) {
 	t.Helper()
 	if signal.Ignored(syscall.SIGINT) {
@@ -282,7 +282,7 @@ func needSIGINT(t *testing.T) {
 	}
 }
 
-// TestRunInterrupted: SIGINT or SIGTERM while nodkey run waits. It closes
+// TestRunInterrupted: SIGINT or SIGTERM while sealtap run waits. It closes
 // the connection, so the broker cancels the request, prints its last line
 // with the status that a shell shows (130 or 143), and then ends with the
 // same signal. The command does not start.
@@ -341,7 +341,7 @@ func TestRunInterrupted(t *testing.T) {
 			}
 			err = cmd.Wait()
 			name := map[syscall.Signal]string{syscall.SIGINT: "SIGINT", syscall.SIGTERM: "SIGTERM"}[sig]
-			want := fmt.Sprintf("nodkey: cancelled by %s (exit %d)", name, 128+int(sig))
+			want := fmt.Sprintf("sealtap: cancelled by %s (exit %d)", name, 128+int(sig))
 			if !diedOf(err, sig) || lastLine(stderr.String()) != want {
 				t.Errorf("%v; stderr %q; want an end by %s and the last line %q", err, safe(stderr.String()), sig, want)
 			}
@@ -360,7 +360,7 @@ func TestRunInterrupted(t *testing.T) {
 }
 
 // TestRunCannotStart: a file that is not a program, which the person
-// approved. execve fails, and nodkey run exits with 126, without the
+// approved. execve fails, and sealtap run exits with 126, without the
 // value in its output.
 func TestRunCannotStart(t *testing.T) {
 	t.Parallel()
@@ -373,19 +373,19 @@ func TestRunCannotStart(t *testing.T) {
 	stdout, stderr, code := runChild(t, tb.child(t, nil, "--secret", "GH_TOKEN=github-token", "--no-mask", "--", bad))
 	mustNotLeak(t, tb.values["github-token"], stdout, stderr)
 	last := lastLine(stderr)
-	if code != exitCannotRun || !strings.HasPrefix(last, "nodkey: cannot run ") || !strings.HasSuffix(last, "(exit 126)") {
+	if code != exitCannotRun || !strings.HasPrefix(last, "sealtap: cannot run ") || !strings.HasSuffix(last, "(exit 126)") {
 		t.Errorf("exit code %d, stderr %q; want 126", code, safe(stderr))
 	}
 	if len(tb.approver.Asked()) == 1 && !strings.Contains(last, "exec format error") {
 		// The file system may not let anything run (noexec); then
-		// nodkey run stops before it asks.
+		// sealtap run stops before it asks.
 		t.Errorf("after the approval, the last line is %q; want an exec format error", safe(last))
 	}
 }
 
-// TestRunInterruptStopsAShellLoop: a bash script runs nodkey run in a
+// TestRunInterruptStopsAShellLoop: a bash script runs sealtap run in a
 // loop, and the person presses Ctrl-C (SIGINT to the process group) while
-// the first request waits. nodkey run ends itself with SIGINT, so bash
+// the first request waits. sealtap run ends itself with SIGINT, so bash
 // stops the loop too: no second request reaches the phone. (From the
 // security review of issue #12: with exit code 77, bash went on.)
 func TestRunInterruptStopsAShellLoop(t *testing.T) {
@@ -418,7 +418,7 @@ func TestRunInterruptStopsAShellLoop(t *testing.T) {
 	}()
 	select {
 	case err := <-done:
-		// bash saw that nodkey died of SIGINT, so it ends with SIGINT too.
+		// bash saw that sealtap died of SIGINT, so it ends with SIGINT too.
 		var exit *exec.ExitError
 		if !diedOf(err, syscall.SIGINT) && (!errors.As(err, &exit) || exit.ExitCode() != 130) {
 			t.Errorf("bash: %v; want an end by SIGINT", err)
@@ -429,8 +429,8 @@ func TestRunInterruptStopsAShellLoop(t *testing.T) {
 		t.Fatal("bash did not end after Ctrl-C")
 	}
 	if strings.Contains(stderr.String(), "loop 1") || !strings.Contains(stderr.String(),
-		"nodkey: cancelled by SIGINT (exit 130)\n") {
-		t.Errorf("stderr %q; want nodkey's last line, and no next round of the loop", safe(stderr.String()))
+		"sealtap: cancelled by SIGINT (exit 130)\n") {
+		t.Errorf("stderr %q; want sealtap's last line, and no next round of the loop", safe(stderr.String()))
 	}
 	if n := len(tb.approver.Asked()); n != 1 {
 		t.Errorf("%d messages, want 1", n)
@@ -485,8 +485,8 @@ func TestRunProgramLinkChanges(t *testing.T) {
 }
 
 // TestRunMasksByDefault: without --mask or --no-mask, and with stdout and
-// stderr as pipes, the command runs as a child of nodkey run, and each
-// value in its stdout and stderr becomes ***. nodkey run exits with the
+// stderr as pipes, the command runs as a child of sealtap run, and each
+// value in its stdout and stderr becomes ***. sealtap run exits with the
 // command's exit code.
 func TestRunMasksByDefault(t *testing.T) {
 	t.Parallel()
@@ -514,7 +514,7 @@ func TestRunMasksByDefault(t *testing.T) {
 	}
 }
 
-// TestRunNoMaskExecs: with --no-mask, the command replaces nodkey run
+// TestRunNoMaskExecs: with --no-mask, the command replaces sealtap run
 // (execve): it has the same process ID, as before --mask existed.
 func TestRunNoMaskExecs(t *testing.T) {
 	t.Parallel()
@@ -535,12 +535,12 @@ func TestRunNoMaskExecs(t *testing.T) {
 	}
 	mustNotLeak(t, value, stdout.String(), stderr.String())
 	if want := fmt.Sprintf("env ok GH_TOKEN\npid %d\n", cmd.Process.Pid); stdout.String() != want {
-		t.Errorf("stdout %q, want %q: the command must replace nodkey run", safe(stdout.String()), want)
+		t.Errorf("stdout %q, want %q: the command must replace sealtap run", safe(stdout.String()), want)
 	}
 }
 
 // TestRunMaskedSignal: by default (masked), when the command dies of
-// SIGTERM, nodkey run dies of SIGTERM too, so a shell sees it.
+// SIGTERM, sealtap run dies of SIGTERM too, so a shell sees it.
 func TestRunMaskedSignal(t *testing.T) {
 	t.Parallel()
 	sh := needProgram(t, "sh")
@@ -550,6 +550,6 @@ func TestRunMaskedSignal(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); !diedOf(err, syscall.SIGTERM) {
-		t.Errorf("%v; stderr %q; want nodkey run to die of SIGTERM", err, safe(stderr.String()))
+		t.Errorf("%v; stderr %q; want sealtap run to die of SIGTERM", err, safe(stderr.String()))
 	}
 }

@@ -18,8 +18,8 @@ import (
 	infsecrets "github.com/infisical/go-sdk/packages/api/secrets"
 	inferrors "github.com/infisical/go-sdk/packages/errors"
 
-	"github.com/code6x/nodkey/internal/config"
-	"github.com/code6x/nodkey/internal/version"
+	"sealtap.dev/sealtap/internal/config"
+	"sealtap.dev/sealtap/internal/version"
 )
 
 // The errors of an infisical store. As every store error, they are fixed
@@ -32,9 +32,9 @@ var (
 	ErrInfNotFound = errors.New("the Infisical server has no such secret in this project, environment and path")
 	ErrInfTooLarge = errors.New("the answer of the Infisical server is larger than 1 MiB")
 	// ErrInfReference is a value that refers to another secret (${...}).
-	// nodkey asks Infisical not to expand references, and hands out no
+	// sealtap asks Infisical not to expand references, and hands out no
 	// such value: the tap must show every secret that goes out.
-	ErrInfReference = errors.New("the value refers to another secret (${...}); nodkey hands out no such value")
+	ErrInfReference = errors.New("the value refers to another secret (${...}); sealtap hands out no such value")
 	// ErrInfRateLimited is Infisical's rate limit. errors.Is matches it
 	// with ErrRateLimited too, so the broker sends its alert.
 	ErrInfRateLimited error = rateLimitError{"the rate limit of Infisical is reached; the machine identity must wait"}
@@ -256,7 +256,7 @@ func (s *infStore) newClient(c *infCall) *resty.Client {
 		SetBaseURL(s.api).
 		SetLogger(noLog{}).
 		SetRetryCount(0).
-		SetHeader("User-Agent", "nodkey/"+version.Running)
+		SetHeader("User-Agent", "sealtap/"+version.Running)
 }
 
 // Start logs in to Infisical. If it fails, Fetch tries again.

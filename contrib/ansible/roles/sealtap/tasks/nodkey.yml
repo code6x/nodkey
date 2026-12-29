@@ -1,0 +1,103 @@
+---
+# What nodkey, the name of sealtap up to 0.15.x, still has on the host.
+# This file only looks. "sealtap setup move" is what moves a host
+# (docs/setup.md section 13), and the role has no copy of its steps: it
+# stops here before any change, or runs that command (move.yml) when
+# sealtap_move says so. Sets sealtap_move_due and sealtap_move_phase.
+
+- name: Look for the files of nodkey
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+    get_checksum: false
+  loop:
+    - /usr/local/bin/nodkey
+    - /etc/nodkey
+    - /var/lib/nodkey
+    - /etc/systemd/system/nodkey.service
+    - /etc/systemd/user/nodkey-ssh-agent.service
+  register: sealtap_nodkey_files
+
+- name: Look for the state of the move
+  ansible.builtin.stat:
+    path: /var/lib/sealtap-move/state.json
+    follow: false
+    get_checksum: false
+  register: sealtap_move_file
+
+- name: Read the state of the move
+  ansible.builtin.slurp:
+    src: /var/lib/sealtap-move/state.json
+  register: sealtap_move_state
+  failed_when: false
+  no_log: true
+  when: sealtap_move_file.stat.exists
+
+# The move leaves links to sealtap and the mask of the old unit.
+- name: Set what is left of nodkey
+  ansible.builtin.set_fact:
+    sealtap_nodkey_left: >-
+      {{ (sealtap_nodkey_files.results | selectattr('stat.exists') | map(attribute='item') | list)
+         | difference(sealtap_nodkey_files.results | selectattr('stat.exists') | selectattr('stat.islnk')
+                      | selectattr('stat.lnk_target', 'in', ['sealtap', '/dev/null']) | map(attribute='item') | list) | sort }}
+    sealtap_nodkey_link: >-
+      {{ sealtap_nodkey_files.results | selectattr('item', 'eq', '/etc/nodkey') | selectattr('stat.exists')
+         | selectattr('stat.islnk') | selectattr('stat.lnk_target', 'eq', 'sealtap') | list | length > 0 }}
+    sealtap_move_phase: >-
+      {{ 'none' if not sealtap_move_file.stat.exists
+         else ((sealtap_move_state.content | default('') | b64decode
+                | regex_findall('(?m)^ *"phase": "(move|moved|back)",?$')) + ['unknown'])[0] }}
+
+- name: Stop when the move is not done
+  ansible.builtin.assert:
+    that:
+      - sealtap_move_phase in ['none', 'moved']
+    fail_msg: >-
+      sealtap role: {{ sealtap_move_says[sealtap_move_phase] | default('') }}. Nothing was
+      changed. See docs/setup.md section 13, "From nodkey to sealtap".
+    quiet: true
+  vars:
+    sealtap_move_says:
+      move: >-
+        the move of this host from nodkey to sealtap stopped in the middle.
+        On the host, as root, run "sealtap setup move" to go on, or
+        "sealtap setup move --back" to undo it
+      back: >-
+        the way back of this host from sealtap to nodkey stopped in the
+        middle. On the host, as root, run "sealtap setup move --back" to
+        finish it, or "sealtap setup move" to go to sealtap again
+      unknown: >-
+        cannot read in /var/lib/sealtap-move/state.json whether the move from
+        nodkey to sealtap is done. On the host, as root, run
+        "sealtap setup move --check", which says it
+
+# The link /etc/nodkey is the proof of a move when a person removed its state.
+- name: Stop when nodkey is there again
+  ansible.builtin.assert:
+    that:
+      - sealtap_nodkey_left | length == 0 or not (sealtap_move_phase == 'moved' or sealtap_nodkey_link)
+    fail_msg: >-
+      sealtap role: this host was moved from nodkey to sealtap, and
+      {{ sealtap_nodkey_left | join(', ') }} of nodkey is there again.
+      Nothing was changed. As root, run "sealtap setup move --check" on the
+      host, which says what to do (docs/setup.md section 13, "From nodkey to
+      sealtap").
+    quiet: true
+
+- name: Stop on a host with nodkey
+  ansible.builtin.assert:
+    that:
+      - sealtap_nodkey_left | length == 0 or sealtap_move | bool
+    fail_msg: >-
+      sealtap role: this host has nodkey, the old name of sealtap
+      ({{ sealtap_nodkey_left | join(', ') }}), and is not moved to sealtap.
+      Nothing was changed. The move restarts the broker, so the role does it
+      only when you say so. Move the host by hand (docs/setup.md section 13,
+      "From nodkey to sealtap"), or run the role once with
+      -e sealtap_move=true: it runs "sealtap setup move --check", and
+      "sealtap setup move" only if the check passes.
+    quiet: true
+
+- name: Set whether the role moves the host
+  ansible.builtin.set_fact:
+    sealtap_move_due: "{{ sealtap_nodkey_left | length > 0 }}"

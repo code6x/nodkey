@@ -5,7 +5,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/code6x/nodkey/internal/audit"
+	"sealtap.dev/sealtap/internal/audit"
 )
 
 // Strong keys (DESIGN.md section 8): a request that names a secret or key

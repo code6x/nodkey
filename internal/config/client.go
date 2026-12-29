@@ -4,10 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"path/filepath"
 	"strings"
 )
 
-// ClientConfig is the client config, such as ~/.config/nodkey/client.toml.
+// ClientConfig is the client config, such as ~/.config/sealtap/client.toml.
 type ClientConfig struct {
 	Broker    string // the broker's address, host:port
 	BrokerPin Pin    // the broker's TLS key
@@ -29,6 +30,14 @@ type clientFile struct {
 func LoadClient(path string) (*ClientConfig, error) {
 	data, err := ReadConfigFile(path)
 	if err != nil {
+		if missing, ok := errors.AsType[*fs.PathError](err); ok && errors.Is(err, fs.ErrNotExist) &&
+			!strings.HasPrefix(filepath.Clean(path)+"/", missing.Path+"/") {
+			// The missing path is not on the way to path, so a link led
+			// there. The error is not fs.ErrNotExist: to make a new config
+			// is not the fix.
+			return nil, fmt.Errorf("config %s: a link in this path leads to %s, which is not there; correct the link "+
+				"(docs/setup.md, section 11 \"A client on the agent machine\")", path, missing.Path)
+		}
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, fmt.Errorf("config: %w; make the client config as in docs/setup.md, section 11 \"A client on the agent machine\"", err)
 		}

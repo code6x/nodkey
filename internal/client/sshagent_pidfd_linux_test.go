@@ -9,8 +9,8 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/code6x/nodkey/internal/api"
-	"github.com/code6x/nodkey/internal/transport"
+	"sealtap.dev/sealtap/internal/api"
+	"sealtap.dev/sealtap/internal/transport"
 )
 
 // pidfdOf returns a pidfd of a process of the test (pidfd_open(2), Linux
@@ -53,7 +53,7 @@ func TestPeerExitedBeforeRead(t *testing.T) {
 	// The new process with the same ID, in a /proc tree of the test.
 	canary := madeUp("canary")
 	p := newFakeProc(t)
-	p.add(t, pid, 1, []string{"new-process", canary}, []string{"NODKEY_REASON=" + canary})
+	p.add(t, pid, 1, []string{"new-process", canary}, []string{"SEALTAP_REASON=" + canary})
 	self, err := currentUID()
 	if err != nil {
 		t.Fatal(err)

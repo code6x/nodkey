@@ -28,7 +28,7 @@ const (
 
 var (
 	codeFile     = changedFile{Filename: "internal/client/run.go", Patch: ptr("@@ -1 +1 @@\n-a\n+b")}
-	updatingNote = changedFile{Filename: "docs/updating.md", Patch: ptr("@@ -1,2 +1,8 @@\n # Updating nodkey\n \n+## Updating from 0.7.0 or older\n+\n+Who is affected: ...")}
+	updatingNote = changedFile{Filename: "docs/updating.md", Patch: ptr("@@ -1,2 +1,8 @@\n # Updating sealtap\n \n+## Updating from 0.7.0 or older\n+\n+Who is affected: ...")}
 	contractFile = changedFile{Filename: "test/contract/pipe_test.go", Status: "modified"}
 )
 
@@ -93,7 +93,7 @@ func TestCheck(t *testing.T) {
 		{name: "new test in a subdirectory with no", pr: newPR("test: x", bodyNo), files: []changedFile{{Filename: "test/contract/sub/x_test.go", Status: "added"}}, reason: "under test/contract/"},
 		{name: "new non-test Go file with no", pr: newPR("test: x", bodyNo), files: []changedFile{{Filename: "test/contract/helpers.go", Status: "added"}}, reason: "under test/contract/"},
 		{name: "contract README changed with no", pr: newPR("docs: fix a word", bodyNo), files: []changedFile{{Filename: "test/contract/README.md", Status: "modified"}}, pass: true},
-		{name: "file renamed into contract with no", pr: newPR("test: move", bodyNo), files: []changedFile{{Filename: "test/contract/pipe_test.go", PreviousFilename: "cmd/nodkey/pipe_test.go", Status: "renamed"}}, reason: "under test/contract/"},
+		{name: "file renamed into contract with no", pr: newPR("test: move", bodyNo), files: []changedFile{{Filename: "test/contract/pipe_test.go", PreviousFilename: "cmd/sealtap/pipe_test.go", Status: "renamed"}}, reason: "under test/contract/"},
 	}
 
 	// Bots.

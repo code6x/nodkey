@@ -17,19 +17,19 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/code6x/nodkey/internal/api"
-	"github.com/code6x/nodkey/internal/approval"
-	"github.com/code6x/nodkey/internal/audit"
-	"github.com/code6x/nodkey/internal/config"
-	"github.com/code6x/nodkey/internal/sshauth"
-	"github.com/code6x/nodkey/internal/transport"
+	"sealtap.dev/sealtap/internal/api"
+	"sealtap.dev/sealtap/internal/approval"
+	"sealtap.dev/sealtap/internal/audit"
+	"sealtap.dev/sealtap/internal/config"
+	"sealtap.dev/sealtap/internal/sshauth"
+	"sealtap.dev/sealtap/internal/transport"
 )
 
-// grantApproved is the last line of nodkey ssh-grant after the approval
+// grantApproved is the last line of sealtap ssh-grant after the approval
 // of grantArgs, with the clock of testGranter.
-const grantApproved = "nodkey: SSH logins as deploy to 2 hosts allowed until 12:15 (exit 0)"
+const grantApproved = "sealtap: SSH logins as deploy to 2 hosts allowed until 12:15 (exit 0)"
 
-// TestSSHGrantApproves: the person approves. nodkey ssh-grant prints the
+// TestSSHGrantApproves: the person approves. sealtap ssh-grant prints the
 // short code of the message once, then its last line, and exits with 0.
 // The message lists the key, the remote user, every host and the end of
 // the grants, and only the reason as claimed text. Then the broker signs
@@ -41,10 +41,10 @@ func TestSSHGrantApproves(t *testing.T) {
 	gb := newGrantBroker(t)
 	gb.approver.Auto(audit.AnswerApproveWindow)
 	laptop := gb.client(t, "laptop")
-	code, stderr := grantIn(t.Context(), testGranter(laptop, []string{"NODKEY_REASON=from the environment"}),
+	code, stderr := grantIn(t.Context(), testGranter(laptop, []string{"SEALTAP_REASON=from the environment"}),
 		grantArgs("--reason", "apply the nginx fix")...)
 	p := gb.waitAsked(t, 1)[0].Prompt
-	if want := "nodkey: waiting for approval (request " + p.ShortCode + ")\n" + grantApproved + "\n"; code != exitOK ||
+	if want := "sealtap: waiting for approval (request " + p.ShortCode + ")\n" + grantApproved + "\n"; code != exitOK ||
 		stderr != want {
 		t.Fatalf("exit code %d, stderr %q; want 0 and %q", code, stderr, want)
 	}
@@ -107,7 +107,7 @@ func TestSSHGrantApproves(t *testing.T) {
 	gb.mustAsk(t, laptop, gb.signRequest(t, "deploy", "web-2", 0, "deploy"), n+1)
 }
 
-// TestSSHGrantDenied: the person taps Deny. nodkey ssh-grant exits with 77
+// TestSSHGrantDenied: the person taps Deny. sealtap ssh-grant exits with 77
 // after its waiting line, and no grant starts. In the pause after the
 // Deny, a second ssh-grant gets 429 from the broker (77 too, without a
 // waiting line), and a login with the key is denied without a message.
@@ -119,15 +119,15 @@ func TestSSHGrantDenied(t *testing.T) {
 	laptop := gb.client(t, "laptop")
 	g := testGranter(laptop, nil)
 	code, stderr := grantIn(t.Context(), g, grantArgs()...)
-	if code != exitDenied || lastLine(stderr) != "nodkey: denied (exit 77)" || len(waitingCodes(stderr)) != 1 {
+	if code != exitDenied || lastLine(stderr) != "sealtap: denied (exit 77)" || len(waitingCodes(stderr)) != 1 {
 		t.Errorf("exit code %d, stderr %q; want 77, one waiting line, and the last line %q", code, stderr,
-			"nodkey: denied (exit 77)")
+			"sealtap: denied (exit 77)")
 	}
 	if got := gb.lastEvents(); got != "request decision:deny denied:approver" {
 		t.Errorf("audit entries: %s", got)
 	}
 	code, stderr = grantIn(t.Context(), g, grantArgs()...)
-	if want := "nodkey: denied by a limit of the broker (exit 77)\n"; code != exitDenied || stderr != want {
+	if want := "sealtap: denied by a limit of the broker (exit 77)\n"; code != exitDenied || stderr != want {
 		t.Errorf("in the pause after a Deny: exit code %d, stderr %q; want 77 and only %q", code, stderr, want)
 	}
 	gb.approver.Auto("")
@@ -140,7 +140,7 @@ func TestSSHGrantDenied(t *testing.T) {
 	gb.mustAsk(t, laptop, gb.signRequest(t, "deploy", "web-1", 0, "deploy"), 2)
 }
 
-// TestSSHGrantExpired: nobody answers in time. nodkey ssh-grant exits with
+// TestSSHGrantExpired: nobody answers in time. sealtap ssh-grant exits with
 // 77, and no grant starts. A request for grants waits as long as a request
 // for secrets, but never past the end of its grants: with --for 1m, one
 // minute.
@@ -177,9 +177,9 @@ func TestSSHGrantExpired(t *testing.T) {
 			select {
 			case res = <-done:
 			case <-time.After(waitLimit):
-				t.Fatal("nodkey ssh-grant did not end")
+				t.Fatal("sealtap ssh-grant did not end")
 			}
-			if res.code != exitDenied || lastLine(res.stderr) != "nodkey: denied (exit 77)" {
+			if res.code != exitDenied || lastLine(res.stderr) != "sealtap: denied (exit 77)" {
 				t.Errorf("exit code %d, stderr %q; want 77", res.code, res.stderr)
 			}
 			if got := gb.lastEvents(); got != "request denied:expired" {
@@ -204,7 +204,7 @@ func mustDuration(t testing.TB, s string) time.Duration {
 // the SSH grants that the client cannot check itself (DESIGN.md section
 // 13): a key whose rule is not "window", a time longer than the key's
 // window, a host that is not in the broker's known_hosts or not in the
-// key's hosts, an unknown key, and a key of another client. nodkey
+// key's hosts, an unknown key, and a key of another client. sealtap
 // ssh-grant exits with 77, without a waiting line, and no grant starts.
 func TestSSHGrantRefusedByTheBroker(t *testing.T) {
 	t.Parallel()
@@ -218,8 +218,8 @@ func TestSSHGrantRefusedByTheBroker(t *testing.T) {
 		return args
 	}
 	const (
-		rule = "nodkey: denied by a rule of the broker; no prompt was sent (exit 77)\n"
-		long = "nodkey: denied by a rule: --for 16m is longer than the key's window (15m); no prompt was sent (exit 77)\n"
+		rule = "sealtap: denied by a rule of the broker; no prompt was sent (exit 77)\n"
+		long = "sealtap: denied by a rule: --for 16m is longer than the key's window (15m); no prompt was sent (exit 77)\n"
 	)
 	for _, tt := range []struct {
 		name   string
@@ -232,7 +232,7 @@ func TestSSHGrantRefusedByTheBroker(t *testing.T) {
 		{"a key whose rule is never", "ci", grant("backup", "15m", "web-1"), rule},
 		{"longer than the key's window", "laptop", grant("deploy", "16m", "web-1"), long},
 		{"an hour, longer than the key's window", "laptop", grant("deploy", "1h", "web-1"),
-			"nodkey: denied by a rule: --for 1h is longer than the key's window (15m); no prompt was sent (exit 77)\n"},
+			"sealtap: denied by a rule: --for 1h is longer than the key's window (15m); no prompt was sent (exit 77)\n"},
 		{"longer than the window, and a bad host", "laptop", grant("deploy", "16m", "web-1", "web-9"), long},
 		{"a host that is not in known_hosts", "laptop", grant("deploy", "15m", "web-1", "web-9"), rule},
 		{"a host that is not in the key's hosts", "laptop", grant("web", "15m", "web-1", "db-1"), rule},
@@ -257,8 +257,8 @@ func TestSSHGrantRefusedByTheBroker(t *testing.T) {
 }
 
 // TestSSHGrantBrokerChecksItself: the broker does not rely on the checks of
-// nodkey ssh-grant. A hostile client can send any request; these are ones
-// that nodkey ssh-grant never sends. The broker refuses each before any
+// sealtap ssh-grant. A hostile client can send any request; these are ones
+// that sealtap ssh-grant never sends. The broker refuses each before any
 // message: with 403, or with 400 for more than 20 hosts, which is over a
 // cap of the API.
 func TestSSHGrantBrokerChecksItself(t *testing.T) {
@@ -392,8 +392,8 @@ func TestSSHGrantUsage(t *testing.T) {
 			t.Parallel()
 			code, stderr := grantIn(t.Context(), testGranter(nil, nil), tt.args...)
 			if last := lastLine(stderr); code != exitUsage || last != strings.TrimSuffix(stderr, "\n") ||
-				!strings.HasPrefix(last, "nodkey ssh-grant: ") || !strings.Contains(last, tt.want) ||
-				!strings.HasSuffix(last, `; see "nodkey ssh-grant --help" (exit 64)`) {
+				!strings.HasPrefix(last, "sealtap ssh-grant: ") || !strings.Contains(last, tt.want) ||
+				!strings.HasSuffix(last, `; see "sealtap ssh-grant --help" (exit 64)`) {
 				t.Errorf("exit code %d, last line %q; want 64 and %q", code, last, tt.want)
 			}
 		})
@@ -407,7 +407,7 @@ func TestSSHGrantHelp(t *testing.T) {
 	for _, arg := range []string{"-h", "--help", "-help", "--h"} {
 		code, stderr := grantIn(t.Context(), testGranter(nil, nil), arg)
 		if code != exitOK || stderr != grantUsage {
-			t.Errorf("nodkey ssh-grant %s: exit code %d, stderr %q; want 0 and only the usage", arg, code, stderr)
+			t.Errorf("sealtap ssh-grant %s: exit code %d, stderr %q; want 0 and only the usage", arg, code, stderr)
 		}
 	}
 }
@@ -487,7 +487,7 @@ func TestGrantNameRule(t *testing.T) {
 // TestSSHGrantAnswers: only a final 200 whose body passes api.ReadAnswer,
 // with 1 to 15 minutes for --for 15m, counts. 403 and 429 exit with 77;
 // every other answer, also a redirect, a body that api.ReadAnswer refuses,
-// and minutes out of range, with 69. nodkey ssh-grant sends the request
+// and minutes out of range, with 69. sealtap ssh-grant sends the request
 // once, and never prints an answer body, a header, or the number of an
 // answer that it refused.
 func TestSSHGrantAnswers(t *testing.T) {
@@ -499,7 +499,7 @@ func TestSSHGrantAnswers(t *testing.T) {
 		name    string
 		handler http.HandlerFunc
 		code    int
-		want    string // the last line, without "nodkey: " and " (exit N)"
+		want    string // the last line, without "sealtap: " and " (exit N)"
 	}{
 		{"403 with text in the body and a header", func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("X-Note", value)
@@ -566,7 +566,7 @@ func TestSSHGrantAnswers(t *testing.T) {
 			fb := newFakeBroker(t, tt.handler)
 			code, stderr := grantIn(t.Context(), testGranter(fb.b, nil), grantArgs()...)
 			last := lastLine(stderr)
-			if code != tt.code || !strings.HasPrefix(last, "nodkey: ") || !strings.Contains(last, tt.want) ||
+			if code != tt.code || !strings.HasPrefix(last, "sealtap: ") || !strings.Contains(last, tt.want) ||
 				!strings.HasSuffix(last, " (exit "+itoa(tt.code)+")") {
 				t.Errorf("exit code %d, stderr %q; want %d and %q in the last line", code, safe(stderr), tt.code, tt.want)
 			}
@@ -581,7 +581,7 @@ func TestSSHGrantAnswers(t *testing.T) {
 	}
 }
 
-// TestSSHGrantShortCode: nodkey ssh-grant prints the short code of the
+// TestSSHGrantShortCode: sealtap ssh-grant prints the short code of the
 // first 102 Processing once, and only a code that has the form of a short
 // code. It never prints another header, or a code from another status.
 func TestSSHGrantShortCode(t *testing.T) {
@@ -628,7 +628,7 @@ func TestSSHGrantShortCode(t *testing.T) {
 			code, stderr := grantIn(t.Context(), testGranter(fb.b, nil), grantArgs()...)
 			want := grantApproved + "\n"
 			if tt.want != "" {
-				want = "nodkey: waiting for approval (request " + tt.want + ")\n" + want
+				want = "sealtap: waiting for approval (request " + tt.want + ")\n" + want
 			}
 			if code != exitOK || stderr != want {
 				t.Errorf("exit code %d, stderr %q; want 0 and %q", code, safe(stderr), want)
@@ -638,7 +638,7 @@ func TestSSHGrantShortCode(t *testing.T) {
 	}
 }
 
-// TestSSHGrantOutputAsInDesign: the output of nodkey ssh-grant after an
+// TestSSHGrantOutputAsInDesign: the output of sealtap ssh-grant after an
 // approval is exactly the example of DESIGN.md section 13: the waiting
 // line, and the last line with the end of the grants, the time when the
 // request went out plus the minutes of the answer, without the seconds.
@@ -666,7 +666,7 @@ func TestSSHGrantOutputAsInDesign(t *testing.T) {
 // which the broker can read (transport.ReadJSON), with the header
 // "Connection: close", so no other request goes on its connection. It has
 // the key, the remote user, the hosts in the order of the arguments, --for
-// in seconds, and the reason: from --reason, else from NODKEY_REASON. A
+// in seconds, and the reason: from --reason, else from SEALTAP_REASON. A
 // reason over 64 KiB becomes "[hidden: too long]".
 func TestSSHGrantRequest(t *testing.T) {
 	t.Parallel()
@@ -677,15 +677,15 @@ func TestSSHGrantRequest(t *testing.T) {
 		env    []string
 		reason string
 	}{
-		{"option", []string{"--reason", "from the option"}, []string{"NODKEY_REASON=from the environment"},
+		{"option", []string{"--reason", "from the option"}, []string{"SEALTAP_REASON=from the environment"},
 			"from the option"},
-		{"environment", nil, []string{"A=1", "NODKEY_REASON=from the environment", "NODKEY_REASON=second"},
+		{"environment", nil, []string{"A=1", "SEALTAP_REASON=from the environment", "SEALTAP_REASON=second"},
 			"from the environment"},
-		{"empty option", []string{"--reason="}, []string{"NODKEY_REASON=from the environment"}, ""},
+		{"empty option", []string{"--reason="}, []string{"SEALTAP_REASON=from the environment"}, ""},
 		{"none", nil, nil, ""},
 		{"at the limit", []string{"--reason", full}, nil, full},
 		{"too long", []string{"--reason", full + "r"}, nil, tooLong},
-		{"too long in the environment", nil, []string{"NODKEY_REASON=" + full + "r"}, tooLong},
+		{"too long in the environment", nil, []string{"SEALTAP_REASON=" + full + "r"}, tooLong},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -721,10 +721,10 @@ func TestSSHGrantRequest(t *testing.T) {
 	}
 }
 
-// TestSSHGrantCancel: the person stops nodkey ssh-grant while it waits
+// TestSSHGrantCancel: the person stops sealtap ssh-grant while it waits
 // (SIGINT or SIGTERM end ctx). The connection closes, the broker cancels
 // the request, and run returns 130, the status of a command that SIGINT
-// ended; main then ends nodkey with SIGINT (TestSSHGrantInterrupted). No
+// ended; main then ends sealtap with SIGINT (TestSSHGrantInterrupted). No
 // grant starts.
 func TestSSHGrantCancel(t *testing.T) {
 	t.Parallel()
@@ -741,7 +741,7 @@ func TestSSHGrantCancel(t *testing.T) {
 	}()
 	p := gb.waitAsked(t, 1)[0].Prompt
 	cancel(interrupted{sig: syscall.SIGINT})
-	if code := <-done; code != 130 || lastLine(stderr) != "nodkey: cancelled by SIGINT (exit 130)" {
+	if code := <-done; code != 130 || lastLine(stderr) != "sealtap: cancelled by SIGINT (exit 130)" {
 		t.Errorf("exit code %d, stderr %q; want 130", code, stderr)
 	}
 	ended, err := gb.approver.WaitEnded(1, waitLimit)
@@ -752,11 +752,11 @@ func TestSSHGrantCancel(t *testing.T) {
 	gb.mustAsk(t, laptop, gb.signRequest(t, "deploy", "web-1", 0, "deploy"), 2)
 }
 
-// TestSSHGrantCancelWinsOverALateAnswer: a signal comes while nodkey
+// TestSSHGrantCancelWinsOverALateAnswer: a signal comes while sealtap
 // ssh-grant waits, and the broker's 200 comes at that moment, which Go's
 // HTTP client can still return (lateAnswer). As DESIGN.md sections 13 and
 // 15 say, the client says cancelled, with the status of the signal, so
-// that main ends nodkey with it and a shell loop stops. (From the review
+// that main ends sealtap with it and a shell loop stops. (From the review
 // of issue #63: it said "allowed until" and exited with 0.)
 func TestSSHGrantCancelWinsOverALateAnswer(t *testing.T) {
 	t.Parallel()
@@ -776,7 +776,7 @@ func TestSSHGrantCancelWinsOverALateAnswer(t *testing.T) {
 				cancel(in)
 			}()
 			code, stderr := grantIn(ctx, testGranter(b, nil), grantArgs()...)
-			want := fmt.Sprintf("nodkey: cancelled by %s (exit %d)", in.name(), in.status())
+			want := fmt.Sprintf("sealtap: cancelled by %s (exit %d)", in.name(), in.status())
 			if code != in.status() || lastLine(stderr) != want || strings.Contains(stderr, "allowed") {
 				t.Errorf("exit code %d, stderr %q; want the last line %q", code, stderr, want)
 			}
@@ -784,7 +784,7 @@ func TestSSHGrantCancelWinsOverALateAnswer(t *testing.T) {
 	}
 }
 
-// TestSSHGrantUnreachable: nodkey ssh-grant exits with 69 when it cannot
+// TestSSHGrantUnreachable: sealtap ssh-grant exits with 69 when it cannot
 // read its config, cannot reach the broker, or when the other side is not
 // the broker of broker_pin. It never asks again.
 func TestSSHGrantUnreachable(t *testing.T) {
@@ -850,7 +850,7 @@ func TestSSHGrantUnreachable(t *testing.T) {
 	}
 }
 
-// TestSSHGrantDeadline: a broker that does not answer in time. nodkey
+// TestSSHGrantDeadline: a broker that does not answer in time. sealtap
 // ssh-grant closes the connection at the deadline, and exits with 69.
 func TestSSHGrantDeadline(t *testing.T) {
 	t.Parallel()
@@ -860,7 +860,7 @@ func TestSSHGrantDeadline(t *testing.T) {
 	})
 	fb.b.timeout = 500 * time.Millisecond
 	code, stderr := grantIn(t.Context(), testGranter(fb.b, nil), grantArgs()...)
-	if want := "nodkey: no answer from the broker within 500ms (exit 69)"; code != exitUnavailable ||
+	if want := "sealtap: no answer from the broker within 500ms (exit 69)"; code != exitUnavailable ||
 		lastLine(stderr) != want {
 		t.Errorf("exit code %d, stderr %q; want the last line %q", code, stderr, want)
 	}

@@ -15,7 +15,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // A key file holds two PEM blocks: the private key in PKCS #8 form, and a
@@ -33,7 +33,7 @@ const keyFilePerm fs.FileMode = 0o600
 // certCommonName is the common name in every certificate that keygen makes.
 // It is the same for every key, so it cannot look like a client name: the
 // client name comes only from the pin.
-const certCommonName = "nodkey"
+const certCommonName = "sealtap"
 
 // certNotAfter is the end of every certificate that keygen makes:
 // 9999-12-31T23:59:59Z, which RFC 5280 section 4.1.2.5 uses for "no
@@ -43,7 +43,7 @@ var certNotAfter = time.Date(9999, time.December, 31, 23, 59, 59, 0, time.UTC)
 
 // GenerateKeyFile makes a new Ed25519 key and a self-signed certificate for
 // it, and writes both to a new file at path. It returns the pin of the
-// key. This is nodkey keygen.
+// key. This is sealtap keygen.
 //
 // It never overwrites a file. It makes the file with O_CREAT, O_EXCL and
 // O_NOFOLLOW, so it refuses a file that exists, also a symbolic link. The
@@ -79,7 +79,7 @@ func generateKeyFile(path string, checkDirs, checkFile func(string) error) (conf
 	defer clear(data)
 	f, err := createKeyFile(path)
 	if errors.Is(err, fs.ErrExist) {
-		return config.Pin{}, fmt.Errorf("%s: a file or link with this name exists; nodkey keygen never overwrites a file", path)
+		return config.Pin{}, fmt.Errorf("%s: a file or link with this name exists; sealtap keygen never overwrites a file", path)
 	}
 	if err != nil {
 		return config.Pin{}, err // a *fs.PathError names the path
@@ -114,14 +114,14 @@ func fillKeyFile(f *os.File, path string, data []byte, checkFile func(string) er
 			return err // the error names the path
 		}
 		// checkFile opened the file by its path. Make sure that it checked
-		// this file. Only root and the user that runs nodkey can change the
+		// this file. Only root and the user that runs sealtap can change the
 		// directories, so this is a check for mistakes, not for attacks.
 		lfi, err := os.Lstat(path)
 		if err != nil {
 			return err
 		}
 		if !os.SameFile(fi, lfi) {
-			return fmt.Errorf("%s: the file changed while nodkey keygen wrote it", path)
+			return fmt.Errorf("%s: the file changed while sealtap keygen wrote it", path)
 		}
 		if _, err := f.Write(data); err != nil {
 			return err // a *fs.PathError names the path, never the data
@@ -138,7 +138,7 @@ func fillKeyFile(f *os.File, path string, data []byte, checkFile func(string) er
 // It returns the content of a key file and the pin of the key. The content
 // holds the private key: the caller must never log or print it, and should
 // clear it after use. Clearing is best effort: the crypto and x509
-// packages make copies of the key that nodkey cannot clear.
+// packages make copies of the key that sealtap cannot clear.
 func newKeyFile() ([]byte, config.Pin, error) {
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -223,18 +223,18 @@ func loadKeyFile(path string, read func(string) ([]byte, error)) (tls.Certificat
 }
 
 // errKeyFile is the start of every error of ParseKeyFile.
-const errKeyFile = "not a nodkey key file: "
+const errKeyFile = "not a sealtap key file: "
 
 // keyFileError returns an error of ParseKeyFile. Its text is fixed: it
 // never holds anything from the file.
 func keyFileError(what string) error {
-	return errors.New(errKeyFile + what + "; make the file with nodkey keygen")
+	return errors.New(errKeyFile + what + "; make the file with sealtap keygen")
 }
 
 // pemBegin starts every PEM block.
 var pemBegin = []byte("-----BEGIN ")
 
-// ParseKeyFile parses the content of a key file, as nodkey keygen writes
+// ParseKeyFile parses the content of a key file, as sealtap keygen writes
 // it: exactly one PEM block "PRIVATE KEY" with an Ed25519 key in PKCS #8
 // form, and exactly one PEM block "CERTIFICATE" with a certificate for that
 // key, in either order. There must be nothing else in the file but

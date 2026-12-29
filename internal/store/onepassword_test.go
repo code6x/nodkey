@@ -17,7 +17,7 @@ import (
 
 	"github.com/1password/onepassword-sdk-go"
 
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 const (
@@ -345,7 +345,7 @@ func TestOPTokenFile(t *testing.T) {
 		_ = os.Remove(cfg.TokenFile)
 	}
 	bad := cfg
-	bad.Vault = "nodkey"
+	bad.Vault = "sealtap"
 	if _, err := newStore(bad, dir, d); err == nil {
 		t.Error("a vault name was taken")
 	}

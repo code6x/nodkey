@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/code6x/nodkey/internal/config"
-	"github.com/code6x/nodkey/internal/pair"
+	"sealtap.dev/sealtap/internal/config"
+	"sealtap.dev/sealtap/internal/pair"
 )
 
 func pairProof(config.Pin) ([]byte, error) { return []byte("proof"), nil }

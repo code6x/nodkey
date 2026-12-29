@@ -16,10 +16,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/code6x/nodkey/internal/approval"
-	"github.com/code6x/nodkey/internal/claim"
-	"github.com/code6x/nodkey/internal/sshauth"
-	"github.com/code6x/nodkey/internal/transport"
+	"sealtap.dev/sealtap/internal/approval"
+	"sealtap.dev/sealtap/internal/claim"
+	"sealtap.dev/sealtap/internal/sshauth"
+	"sealtap.dev/sealtap/internal/transport"
 )
 
 // allTypes are the types of the protocol: every request, answer, and type

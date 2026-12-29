@@ -6,7 +6,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/code6x/nodkey/internal/audit"
+	"sealtap.dev/sealtap/internal/audit"
 )
 
 // dumpable reports whether this process may still write a core file: 0 when
@@ -26,7 +26,7 @@ func makeDumpable(*testing.T) {}
 // memFDs counts no files: macOS has no private files in memory.
 func memFDs(string) int { return 0 }
 
-// TestRunTurnsOffCoreDumps: nodkey run turns off its core dumps before it
+// TestRunTurnsOffCoreDumps: sealtap run turns off its core dumps before it
 // starts the command, also when the caller allows them. The command inherits the limit of 0, and still runs.
 func TestRunTurnsOffCoreDumps(t *testing.T) {
 	t.Parallel()
@@ -35,7 +35,7 @@ func TestRunTurnsOffCoreDumps(t *testing.T) {
 	sh := needProgram(t, "sh")
 	for _, flag := range []string{"--no-mask", "--mask"} {
 		cmd := tb.child(t, nil, "--secret", "GH_TOKEN=github-token", flag, "--", sh, "-c", `ulimit -S -c; ulimit -S -c 1 && echo raised`)
-		// The shell raises the limit first, then becomes nodkey run.
+		// The shell raises the limit first, then becomes sealtap run.
 		cmd.Args = append([]string{"sh", "-c", `ulimit -S -c 1 && exec "$0" "$@"`, cmd.Path}, cmd.Args[1:]...)
 		cmd.Path = sh
 		stdout, stderr, code := runChild(t, cmd)

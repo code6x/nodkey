@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -266,6 +267,34 @@ func TestLoadBrokerUpdates(t *testing.T) {
 		}
 		if b.Updates.Check != tt.want {
 			t.Errorf("%q: Updates.Check = %v, want %v", tt.section, b.Updates.Check, tt.want)
+		}
+	}
+}
+
+func TestPeekBroker(t *testing.T) {
+	const none = "invalid AddrPort"
+	// Another form of TOML is the same path. No file is there.
+	const top = "listen = \"[::1]:7743\"\ntls_key = \"\\u007e/a\"\naudit_log = '~/b'\nknown_hosts = \"\"\"~/c\"\"\"\n"
+	for _, tt := range []struct {
+		name, text string
+		listen     string
+		home       []string
+	}{
+		{"the top, and a key", top + "[key.my-key]\nfile = \"~/d\"\n", "[::1]:7743", []string{"audit_log", "file", "known_hosts", "tls_key"}},
+		{"telegram", "[telegram]\ntoken_file = \"~/a\"\n", none, []string{"token_file"}},
+		{"ntfy", "[ntfy]\ntoken_file = \"~/a\"\n", none, []string{"token_file"}},
+		{"stores", "[store.my-store]\npassword_file = \"~/e\"\ntoken_file = \"~/f\"\nclient_secret_file = \"~/g\"\nprogram = \"~/h\"\n" +
+			"[store.b]\nfile = \"~/i\"\nage_key_file = \"~/j\"\nprogram = \"~/k\"\n", none,
+			[]string{"age_key_file", "client_secret_file", "file", "password_file", "program", "token_file"}},
+		{"text that is no path in the home directory", "# tls_key = \"~/a\"\nlisten = \"192.0.2.10:7743\"\ntls_key = \"/a/~/b\"\naudit_log = \"~a/b\"\n[store.a]\nargs = [\"~/label\"]\ntoken_env = \"~/x\"\n",
+			"192.0.2.10:7743", nil},
+		{"a listen that no broker takes", "listen = \"0.0.0.0:7743\"\n", none, nil},
+		{"no TOML", top + "made-up", none, nil},
+		{"an unknown key", top + "made_up = 1\n", none, nil},
+		{"nothing", "", none, nil},
+	} {
+		if listen, home := PeekBroker([]byte(tt.text)); listen.String() != tt.listen || !slices.Equal(home, tt.home) {
+			t.Errorf("%s: %v, %q", tt.name, listen, home)
 		}
 	}
 }

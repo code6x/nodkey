@@ -5,15 +5,15 @@ import (
 	"fmt"
 	"log/slog"
 
-	"github.com/code6x/nodkey/internal/approval"
-	"github.com/code6x/nodkey/internal/audit"
+	"sealtap.dev/sealtap/internal/approval"
+	"sealtap.dev/sealtap/internal/audit"
 )
 
 // RevokeAll ends every grant of the core of Run, of every client and kind
 // (approval.Core.RevokeAll), and drops every login that a login
 // pre-approval keeps (DESIGN.md section 8, "Revoke all"). It is the
 // emergency stop: since scheduled and standing grants survive a restart,
-// a restart is no stop any more. by says who asked, such as "nodkey
+// a restart is no stop any more. by says who asked, such as "sealtap
 // revoke --all on the broker host"; it is the broker's own text, never
 // text of a client.
 //
@@ -34,7 +34,7 @@ func (s *Service) RevokeAll(by string) (int, error) {
 	s.mu.Unlock()
 	if core == nil || closed || s.coreStopped.Load() {
 		return 0, errors.New("broker: the service does not run, so it cannot end the grants; start the broker " +
-			"(systemctl start nodkey), as root, then run nodkey revoke --all again")
+			"(systemctl start sealtap), as root, then run sealtap revoke --all again")
 	}
 	n := core.RevokeAll()
 	s.forgetLogins()
@@ -42,14 +42,14 @@ func (s *Service) RevokeAll(by string) (int, error) {
 		s.log.Error("broker: ALERT: every grant ended, as the person asked, but the audit log does not have it: a "+
 			"restart may open grants again", slog.String("by", by), slog.Int("grants_ended", n))
 		s.sendAlert(fmt.Sprintf("Every grant ended (%s): %d grant(s). But the audit log could not record it, so a "+
-			"restart may open grants again. Check the disk, restart the broker, then run nodkey revoke --all "+
+			"restart may open grants again. Check the disk, restart the broker, then run sealtap revoke --all "+
 			"on the broker host, as root.", by, n))
 		return n, fmt.Errorf("broker: %d grant(s) ended, but %w; check the disk, restart the broker "+
-			"(systemctl restart nodkey), as root, then run nodkey revoke --all again", n, approval.ErrNotRecorded)
+			"(systemctl restart sealtap), as root, then run sealtap revoke --all again", n, approval.ErrNotRecorded)
 	}
 	s.log.Warn("broker: every grant ended, as the person asked", slog.String("by", by), slog.Int("grants_ended", n))
 	next := "Each later request needs a tap again, unless a \"never ask\" rule allows it. " +
-		"A client may ask for a new grant with nodkey preapprove."
+		"A client may ask for a new grant with sealtap preapprove."
 	if _, on := s.Paused(); on {
 		next = "The broker is still paused: it refuses every request. " + s.resumeHow()
 	}

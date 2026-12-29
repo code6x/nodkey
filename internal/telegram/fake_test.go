@@ -18,9 +18,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/code6x/nodkey/internal/approval"
-	"github.com/code6x/nodkey/internal/audit"
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/approval"
+	"sealtap.dev/sealtap/internal/audit"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // The tests talk to a fake Telegram server on localhost, never to the
@@ -706,7 +706,7 @@ type testEnv struct {
 
 func testTelegramConfig() config.Telegram {
 	return config.Telegram{
-		TokenFile:    "/run/credentials/nodkey.service/telegram-token",
+		TokenFile:    "/run/credentials/sealtap.service/telegram-token",
 		UserID:       approverID,
 		NoticeChatID: noticeChatID,
 		Timeout:      120 * time.Second,

@@ -1,5 +1,5 @@
 # The machine of TestSetupBroker (test/e2e): Debian with the programs of
-# systemd, and nft, that nodkey setup broker runs. systemd itself does not
+# systemd, and nft, that sealtap setup broker runs. systemd itself does not
 # run in it, but for TestFirewallAtBoot, which gives its container the rights
 # for that. The other containers get no more rights than any other; only that
 # of TestSetupFirewall may change the network of its own (NET_ADMIN).

@@ -1,5 +1,93 @@
 # Changelog
 
+## [0.16.0](https://github.com/code6x/sealtap/compare/v0.15.1...v0.16.0) (2026-12-29)
+
+
+### ⚠ BREAKING CHANGES
+
+* nodkey has the new name sealtap ([#385](https://github.com/code6x/sealtap/issues/385))
+
+### Features
+
+* nodkey has the new name sealtap ([#385](https://github.com/code6x/sealtap/issues/385)) ([714bc05](https://github.com/code6x/sealtap/commit/714bc05fa3b096f557816ef5e0ec0843b08f7053))
+
+## [0.15.1](https://github.com/code6x/nodkey/compare/v0.15.0...v0.15.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* **grants:** the times of a grant are in the time zone of the broker ([#382](https://github.com/code6x/nodkey/issues/382)) ([08b2e6c](https://github.com/code6x/nodkey/commit/08b2e6cb49e82b18e1fe6f4a5468c670d41c1d49))
+* nodkey says that it has the new name sealtap when it meets the moved repository ([#381](https://github.com/code6x/nodkey/issues/381)) ([7a8fd7e](https://github.com/code6x/nodkey/commit/7a8fd7e300b69832e31d9a6b6ed3afbc8976df01))
+
+## [0.15.0](https://github.com/code6x/nodkey/compare/v0.14.0...v0.15.0) (2026-12-29)
+
+
+### ⚠ BREAKING CHANGES
+
+* **broker:** refuse variable names whose value programs on macOS print ([#371](https://github.com/code6x/nodkey/issues/371))
+* a restart ends a grant whose names mean something else now ([#326](https://github.com/code6x/nodkey/issues/326))
+* **config:** config-diff says all that changes in three of its lines ([#327](https://github.com/code6x/nodkey/issues/327))
+* only a grant that started opens again after a restart ([#317](https://github.com/code6x/nodkey/issues/317))
+* a revoke that is not in the audit log does not come back after a restart ([#315](https://github.com/code6x/nodkey/issues/315))
+* an opt-in setting so a commit can add or remove approvers ([#301](https://github.com/code6x/nodkey/issues/301))
+
+### Features
+
+* an opt-in setting so a commit can add or remove approvers ([#301](https://github.com/code6x/nodkey/issues/301)) ([e914a00](https://github.com/code6x/nodkey/commit/e914a000ed9ad05c757aa594a5f85d624b346fc1))
+* **broker:** refuse variable names whose value programs on macOS print ([#371](https://github.com/code6x/nodkey/issues/371)) ([352a753](https://github.com/code6x/nodkey/commit/352a7530376ff2fe82003aefea27562adab17f4c))
+* **contrib:** nodkey-seal puts a secret into an age or sops file ([#337](https://github.com/code6x/nodkey/issues/337)) ([d9a8c0f](https://github.com/code6x/nodkey/commit/d9a8c0fee4644b13b8b3e5cc52a9cb6f16a59ccd))
+* mark requests for strong keys ([#331](https://github.com/code6x/nodkey/issues/331)) ([cad6965](https://github.com/code6x/nodkey/commit/cad6965b7b39458dad18e14c4e24b3cf9277ece6))
+* pair a new client with a one-time code ([#346](https://github.com/code6x/nodkey/issues/346)) ([ae21a6c](https://github.com/code6x/nodkey/commit/ae21a6c10f3e73c18ea0712c7d16459bf9c2c971))
+* **pullgate:** set up a new host where nodkey is not installed yet ([#321](https://github.com/code6x/nodkey/issues/321)) ([6e569bf](https://github.com/code6x/nodkey/commit/6e569bf951b4ad4b9c758fc110f97d4d271e0b98)), closes [#254](https://github.com/code6x/nodkey/issues/254)
+* **run:** --secret-file gives the command a secret as a private file in memory ([#344](https://github.com/code6x/nodkey/issues/344)) ([2fa1de7](https://github.com/code6x/nodkey/commit/2fa1de77485e0f8da1272218edf4da5ce6e46d7a)), closes [#32](https://github.com/code6x/nodkey/issues/32)
+* **run:** nodkey run, keygen, pair and preapprove work on macOS ([#372](https://github.com/code6x/nodkey/issues/372)) ([c0c3a87](https://github.com/code6x/nodkey/commit/c0c3a87ce2c06014b48e811cb8c1aceb9bf5dfec))
+* **setup:** nodkey setup broker --check says which steps are done ([#333](https://github.com/code6x/nodkey/issues/333)) ([aaa7aea](https://github.com/code6x/nodkey/commit/aaa7aeae9a4c98f6b1817bb5c8ac80308593787b))
+* **setup:** nodkey setup broker finds the approver and writes the first config ([#336](https://github.com/code6x/nodkey/issues/336)) ([4a3170f](https://github.com/code6x/nodkey/commit/4a3170f4bfb673571aaf8366fca5ffede3fc6361))
+* **setup:** nodkey setup broker installs bws and asks for its token ([#335](https://github.com/code6x/nodkey/issues/335)) ([9d73dab](https://github.com/code6x/nodkey/commit/9d73dab9942ce547442835bd85428483abf91d86))
+* **setup:** nodkey setup broker makes the user, the TLS key and the unit ([#334](https://github.com/code6x/nodkey/issues/334)) ([3fc93f9](https://github.com/code6x/nodkey/commit/3fc93f9faaa1acdffa3a3b25d86f358b8a7b872f))
+* **setup:** nodkey setup broker offers firewall rules for the broker port ([#365](https://github.com/code6x/nodkey/issues/365)) ([b183c3e](https://github.com/code6x/nodkey/commit/b183c3ee1479d83e7d3592f416abbec63ac315f8))
+* **setup:** nodkey setup key NAME makes an SSH key of the broker ([#363](https://github.com/code6x/nodkey/issues/363)) ([c99997c](https://github.com/code6x/nodkey/commit/c99997cac86ee0fed118623b6e16d463ec3fc52f))
+* **store:** the sops and command stores ([#345](https://github.com/code6x/nodkey/issues/345)) ([2674fbe](https://github.com/code6x/nodkey/commit/2674fbe3878021e658b4bf75724c2361dce0168f)), closes [#26](https://github.com/code6x/nodkey/issues/26)
+* **telegram:** /pause stops the broker from the phone until /resume ([#330](https://github.com/code6x/nodkey/issues/330)) ([dd5f9eb](https://github.com/code6x/nodkey/commit/dd5f9ebc773533ffb478a5b88c5ac2af0b549381)), closes [#27](https://github.com/code6x/nodkey/issues/27)
+* **telegram:** SSH logins with one key that arrive together can share one message ([#342](https://github.com/code6x/nodkey/issues/342)) ([743a2bf](https://github.com/code6x/nodkey/commit/743a2bf01d0888e82be02e052033691ce7945154))
+
+
+### Bug Fixes
+
+* a paused broker pairs no new client, and a pause ends an open pairing ([#352](https://github.com/code6x/nodkey/issues/352)) ([597172f](https://github.com/code6x/nodkey/commit/597172f80f1fc138aba26e31952ecadc76f75e43)), closes [#348](https://github.com/code6x/nodkey/issues/348)
+* a restart ends a grant whose names mean something else now ([#326](https://github.com/code6x/nodkey/issues/326)) ([2e41b55](https://github.com/code6x/nodkey/commit/2e41b55e8c0a26afa36d4b86ba5bb583d0c2a236))
+* a revoke that is not in the audit log does not come back after a restart ([#315](https://github.com/code6x/nodkey/issues/315)) ([d5d5e5c](https://github.com/code6x/nodkey/commit/d5d5e5c1f8721e2fbd581b1655198f4762aac4ae))
+* a standing grant can be renewed from the phone on its last days ([#361](https://github.com/code6x/nodkey/issues/361)) ([b36efed](https://github.com/code6x/nodkey/commit/b36efed24c454d53cbc0e245be5507a31d21305d))
+* **broker:** write the status file before the ready line ([#308](https://github.com/code6x/nodkey/issues/308)) ([bc40e5a](https://github.com/code6x/nodkey/commit/bc40e5ab124a182ef493bbdbed141d9cfc140c58)), closes [#261](https://github.com/code6x/nodkey/issues/261)
+* **config:** config-diff marks an unknown field of the approver list ([#306](https://github.com/code6x/nodkey/issues/306)) ([4fb50a8](https://github.com/code6x/nodkey/commit/4fb50a83da97de8190779be8c5c9c922122665bc)), closes [#298](https://github.com/code6x/nodkey/issues/298)
+* **config:** config-diff says all that changes in three of its lines ([#327](https://github.com/code6x/nodkey/issues/327)) ([fa9a5b7](https://github.com/code6x/nodkey/commit/fa9a5b75e98042f7b0a876dcc35211dc0705a633))
+* **contrib:** the note of the approvers names its commit ([#341](https://github.com/code6x/nodkey/issues/341)) ([5a002ed](https://github.com/code6x/nodkey/commit/5a002edbe4f2ee644e4c0d66bb7e753993edf30d))
+* count a use, and keep the Revoke button, as before a restart ([#324](https://github.com/code6x/nodkey/issues/324)) ([d4ca800](https://github.com/code6x/nodkey/commit/d4ca800f0a1d2e1fe8e2e5232b28717155ca0d40))
+* only a grant that started opens again after a restart ([#317](https://github.com/code6x/nodkey/issues/317)) ([07d3517](https://github.com/code6x/nodkey/commit/07d35176c77044ae9cb4f6aac8ab742603499293))
+* **pullgate:** a rollback brings back a store that the failed commit removed ([#322](https://github.com/code6x/nodkey/issues/322)) ([99d71be](https://github.com/code6x/nodkey/commit/99d71befd13d04fc753b7d46a4361fee64fc60ac))
+* **pullgate:** a takeover says which grants end ([#328](https://github.com/code6x/nodkey/issues/328)) ([45b9cf3](https://github.com/code6x/nodkey/commit/45b9cf310d8732c1f026c203d5916fe946690296))
+* **pullgate:** ask the broker's own check whether a change needs a restart ([#305](https://github.com/code6x/nodkey/issues/305)) ([84d276f](https://github.com/code6x/nodkey/commit/84d276f6196524abb3e62a67ef71aa5db1f1bfe2)), closes [#297](https://github.com/code6x/nodkey/issues/297)
+* **pullgate:** the question names the SSH keys that an Apply drops from the unit ([#323](https://github.com/code6x/nodkey/issues/323)) ([7168fae](https://github.com/code6x/nodkey/commit/7168fae037e712c597e941ff0ddba86f8f8c3d80))
+* read the audit log right after a crash and after a grants_reset ([#307](https://github.com/code6x/nodkey/issues/307)) ([3a6d167](https://github.com/code6x/nodkey/commit/3a6d1675996d19847fe6d4107cb4ffe0e27e9a6b))
+* **setup:** a setup right after a killed one waits for its lock and its useradd ([#350](https://github.com/code6x/nodkey/issues/350)) ([1b75911](https://github.com/code6x/nodkey/commit/1b75911ebba69ed9ad8df50eb1e71ca46d3f5b0f)), closes [#343](https://github.com/code6x/nodkey/issues/343)
+* **setup:** the broker waits for its firewall rules at boot, and the setup says when the port is open ([#366](https://github.com/code6x/nodkey/issues/366)) ([ef84cec](https://github.com/code6x/nodkey/commit/ef84cec7d8d6d40c4a854cfde48b631f1e0d7be9))
+* **setup:** the firewall check sees when the running broker still uses the old config ([#368](https://github.com/code6x/nodkey/issues/368)) ([39015af](https://github.com/code6x/nodkey/commit/39015afb0113dbddfa993597821f1857a03a1769))
+* **ssh:** logins from the shell of an agent share one message ([#362](https://github.com/code6x/nodkey/issues/362)) ([76a841b](https://github.com/code6x/nodkey/commit/76a841b8b69d6c96c8091deb1120d1ba1efbb06b))
+* **telegram:** a used Resume or Revoke all button goes away, and an old message gives no false alert ([#357](https://github.com/code6x/nodkey/issues/357)) ([2e84a4f](https://github.com/code6x/nodkey/commit/2e84a4f7898ef5c94dc608094896eb1e3e9b8e52))
+* **try:** find a private directory when XDG_RUNTIME_DIR is not set ([#316](https://github.com/code6x/nodkey/issues/316)) ([5ecb4df](https://github.com/code6x/nodkey/commit/5ecb4df6edd675d5fc33d5db8e81abfbe2b4ee6d))
+
+
+### Documentation
+
+* add a license box to the pull request form ([#380](https://github.com/code6x/nodkey/issues/380)) ([382ac5a](https://github.com/code6x/nodkey/commit/382ac5aa96544d7e8ccb4e1f4880a29610d1c2ba))
+* AGENTS.md and the reviewer know secret files, pairing and the pause ([#349](https://github.com/code6x/nodkey/issues/349)) ([03f3af1](https://github.com/code6x/nodkey/commit/03f3af1db374eb9e82af2f8b5bd1da48ff14317a)), closes [#332](https://github.com/code6x/nodkey/issues/332)
+* AGENTS.md knows nodkey setup key and the firewall unit ([#364](https://github.com/code6x/nodkey/issues/364)) ([c51b776](https://github.com/code6x/nodkey/commit/c51b7763eb911a5e40b0a7f82de6b74449123904))
+* say how this project is made, and not to run the tests as root ([#319](https://github.com/code6x/nodkey/issues/319)) ([0eab669](https://github.com/code6x/nodkey/commit/0eab6692b218fc432a174b6ce43973d64e1a6306))
+* the plan for the client on macOS ([#369](https://github.com/code6x/nodkey/issues/369)) ([5c07ccc](https://github.com/code6x/nodkey/commit/5c07ccc276d135815e246803b015e1f087bbafc2))
+* the setup guide explains /pause, /resume, strong keys and merged SSH logins ([#353](https://github.com/code6x/nodkey/issues/353)) ([97c7cde](https://github.com/code6x/nodkey/commit/97c7cde20587f24fd6c10cdc17f110600d6d7977))
+* the update guide names the pull requests of 0.15.0 ([#355](https://github.com/code6x/nodkey/issues/355)) ([e1d3459](https://github.com/code6x/nodkey/commit/e1d3459bd62df0c16cb2d34baaeea21fd7414a1c))
+* **updating:** the section about variable names names [#371](https://github.com/code6x/nodkey/issues/371) ([#376](https://github.com/code6x/nodkey/issues/376)) ([fcfe5ab](https://github.com/code6x/nodkey/commit/fcfe5ab87c8400a37a62aab1b38507303cce230b))
+
 ## [0.14.0](https://github.com/code6x/nodkey/compare/v0.13.0...v0.14.0) (2026-12-23)
 
 

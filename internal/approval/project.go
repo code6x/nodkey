@@ -4,8 +4,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/code6x/nodkey/internal/audit"
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/audit"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // ProjectSecret is a secret of a [project.*] section that the broker has

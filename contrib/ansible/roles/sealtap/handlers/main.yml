@@ -1,0 +1,75 @@
+---
+# Handlers run at the end of the play, in this order, and only after
+# every task passed: a failed config check restarts nothing. The mark
+# /var/lib/sealtap-ansible/restart-due stays then, so the next run that
+# passes does the restart.
+
+# try-restart: only a broker that runs. A restart ends the grants of an Approve tap. The
+# systemd_service module has no try-restart.
+- name: Restart the broker
+  ansible.builtin.shell: |
+    set -eu
+    systemctl daemon-reload
+    systemctl try-restart sealtap.service
+  changed_when: true
+  when:
+    - sealtap_side == 'broker'
+    - sealtap_restart | bool
+  listen: sealtap restart due
+
+- name: Reload the units without a restart
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when:
+    - sealtap_side == 'broker'
+    - not (sealtap_restart | bool)
+  listen: sealtap restart due
+
+- name: Say that the broker needs a restart
+  ansible.builtin.debug:
+    msg: >-
+      sealtap: the binary, the unit or its SSH keys changed, and
+      sealtap_restart is false. If the broker runs, restart it as root when it suits you:
+      systemctl restart sealtap. The restart ends the grants of an Approve tap; standing and scheduled grants come back,
+      but not when the broker still runs nodkey 0.14.0 or older: then all grants end.
+  when:
+    - sealtap_side == 'broker'
+    - not (sealtap_restart | bool)
+  listen: sealtap restart due
+
+# Only when the user manager of the account runs. As the account, it
+# needs no D-Bus. It reads the unit again, and starts the agent, or
+# starts it again with the new binary. An agent of nodkey that still runs
+# stops first (Conflicts= in the unit).
+- name: Restart sealtap ssh-agent of the account
+  ansible.builtin.shell: |
+    set -eu
+    run="/run/user/$(id -u -- "$SEALTAP_USER")"
+    [ -d "$run/systemd" ] || exit 0
+    runuser -u "$SEALTAP_USER" -- env XDG_RUNTIME_DIR="$run" systemctl --user daemon-reload
+    runuser -u "$SEALTAP_USER" -- env XDG_RUNTIME_DIR="$run" systemctl --user restart sealtap-ssh-agent.service
+  environment:
+    SEALTAP_USER: "{{ sealtap_ssh_agent_user }}"
+  changed_when: true
+  when:
+    - sealtap_side == 'agent'
+    - sealtap_ssh_agent_user != ''
+    - sealtap_restart | bool
+  listen: sealtap restart due
+
+- name: Say that sealtap ssh-agent needs a restart
+  ansible.builtin.debug:
+    msg: >-
+      sealtap: the binary or the unit changed, and sealtap_restart is false.
+      Restart sealtap ssh-agent of the account when it suits you.
+  when:
+    - sealtap_side == 'agent'
+    - sealtap_ssh_agent_user != ''
+    - not (sealtap_restart | bool)
+  listen: sealtap restart due
+
+- name: Remove the mark of the restart
+  ansible.builtin.file:
+    path: /var/lib/sealtap-ansible/restart-due
+    state: absent
+  listen: sealtap restart due

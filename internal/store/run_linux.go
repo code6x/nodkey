@@ -24,7 +24,7 @@ func setProcessGroup(cmd *exec.Cmd) {
 // group is gone, it returns os.ErrProcessDone.
 func killProcessGroup(p *os.Process) error {
 	// The group ID is the leader's process ID. Never send to -0 or -1:
-	// those reach nodkey's own group and every process it may signal.
+	// those reach sealtap's own group and every process it may signal.
 	if p == nil || p.Pid <= 1 {
 		return errors.New("store: no process group to stop")
 	}

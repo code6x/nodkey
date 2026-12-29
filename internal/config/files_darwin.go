@@ -16,7 +16,7 @@ import (
 // volume can ignore owners. So checkOpenAccess and checkPathAccess look at
 // both, for each file and each directory on the way to it.
 
-// fileSystem is what nodkey asks about the file system of a file.
+// fileSystem is what sealtap asks about the file system of a file.
 type fileSystem struct {
 	kind   string // such as "apfs"
 	owners bool   // it is not mounted with "Ignore ownership on this volume"
@@ -60,7 +60,7 @@ func checkFileSystem(f *os.File) error {
 	return checkFileSystemKind(s)
 }
 
-// errAccess is the error when macOS does not say what nodkey asked.
+// errAccess is the error when macOS does not say what sealtap asked.
 func errAccess(what string, err error) error {
 	return fmt.Errorf("cannot read its %s: %w; keep it on the disk of the system, in a directory that you can read", what, err)
 }

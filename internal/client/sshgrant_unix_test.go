@@ -14,22 +14,22 @@ import (
 	"testing"
 	"time"
 
-	"github.com/code6x/nodkey/internal/audit"
-	"github.com/code6x/nodkey/internal/config"
-	"github.com/code6x/nodkey/internal/transport"
+	"sealtap.dev/sealtap/internal/audit"
+	"sealtap.dev/sealtap/internal/config"
+	"sealtap.dev/sealtap/internal/transport"
 )
 
-// The variables of a child that runs as nodkey ssh-grant. The child is
+// The variables of a child that runs as sealtap ssh-grant. The child is
 // the test binary again, which runs only TestSSHGrantInterrupted: with
-// these variables, that test is nodkey ssh-grant with grantArgs, with the
+// these variables, that test is sealtap ssh-grant with grantArgs, with the
 // broker of the parent test, the real signals and the real exit.
 const (
-	grantChildAddr = "NODKEY_TEST_GRANT_BROKER"     // the broker's address
-	grantChildPin  = "NODKEY_TEST_GRANT_BROKER_PIN" // the pin of the broker's key
-	grantChildKey  = "NODKEY_TEST_GRANT_KEY"        // the client's key file
+	grantChildAddr = "SEALTAP_TEST_GRANT_BROKER"     // the broker's address
+	grantChildPin  = "SEALTAP_TEST_GRANT_BROKER_PIN" // the pin of the broker's key
+	grantChildKey  = "SEALTAP_TEST_GRANT_KEY"        // the client's key file
 )
 
-// grantChild runs nodkey ssh-grant as SSHGrant does, but with the key file
+// grantChild runs sealtap ssh-grant as SSHGrant does, but with the key file
 // and the broker of the parent test: Load would refuse the system
 // temporary directory, which everyone can write to.
 func grantChild() int {
@@ -50,10 +50,10 @@ func grantChild() int {
 	}
 	g := granter{load: load, configPath: func() (string, error) { return "test", nil }, environ: os.Environ,
 		now: time.Now}
-	return g.main(grantArgs(), os.Stderr) //nolint:forbidigo // the child is nodkey ssh-grant, which writes to stderr.
+	return g.main(grantArgs(), os.Stderr) //nolint:forbidigo // the child is sealtap ssh-grant, which writes to stderr.
 }
 
-// TestSSHGrantInterrupted: SIGINT or SIGTERM while nodkey ssh-grant waits.
+// TestSSHGrantInterrupted: SIGINT or SIGTERM while sealtap ssh-grant waits.
 // It closes the connection, so the broker cancels the request, prints its
 // last line with the status that a shell shows (130 or 143), and then
 // ends with the same signal, so that a shell stops a loop or a script
@@ -120,7 +120,7 @@ func TestSSHGrantInterrupted(t *testing.T) {
 			}
 			err = cmd.Wait()
 			name := map[syscall.Signal]string{syscall.SIGINT: "SIGINT", syscall.SIGTERM: "SIGTERM"}[sig]
-			want := fmt.Sprintf("nodkey: cancelled by %s (exit %d)", name, 128+int(sig))
+			want := fmt.Sprintf("sealtap: cancelled by %s (exit %d)", name, 128+int(sig))
 			if !diedOf(err, sig) || lastLine(stderr.String()) != want {
 				t.Errorf("%v; stderr %q; want an end by %s and the last line %q", err, stderr.String(), sig, want)
 			}

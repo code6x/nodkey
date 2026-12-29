@@ -14,9 +14,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/code6x/nodkey/contrib/systemd"
-	"github.com/code6x/nodkey/internal/config"
-	"github.com/code6x/nodkey/internal/doctor"
+	"sealtap.dev/sealtap/contrib/systemd"
+	"sealtap.dev/sealtap/internal/config"
+	"sealtap.dev/sealtap/internal/doctor"
 )
 
 // fakeCred is the start of an encrypted credential of the fake
@@ -60,7 +60,8 @@ type fakeHost struct {
 	dropIn     string // what systemctl cat adds to the unit
 
 	nft       bool            // nft is installed
-	table     string          // the loaded table inet nodkey, as nft lists it
+	table     string          // the loaded table inet sealtap, as nft lists it
+	oldTable  string          // the loaded table inet nodkey
 	badLoad   bool            // nft loads something else than the file has
 	firewalld string          // the state of firewalld.service
 	enabled   map[string]bool // the enabled units
@@ -72,10 +73,14 @@ type fakeHost struct {
 	sumErr error  // the error of the look at it
 }
 
-// newHost returns a new, empty machine: nodkey is installed, nothing else.
+// newHost returns a new, empty machine: sealtap is installed, nothing else.
 func newHost(t *testing.T) *fakeHost {
 	t.Helper()
-	root := t.TempDir()
+	return newHostIn(t, t.TempDir())
+}
+
+func newHostIn(t *testing.T, root string) *fakeHost {
+	t.Helper()
 	f := &fakeHost{t: t, fail: map[string]bool{}, users: map[string]User{}, state: "inactive", firewalld: "inactive", enabled: map[string]bool{}, active: map[string]bool{}, nftConf: "/etc/nftables.conf",
 		files: map[string]string{"/proc/swaps": "Filename\n", "/proc/sys/kernel/core_pattern": "|/usr/lib/systemd/systemd-coredump\n"}}
 	stat := func(p string) (fs.FileInfo, error) {
@@ -121,7 +126,7 @@ func newHost(t *testing.T) *fakeHost {
 		},
 		BWSVersion: func(string) (string, error) { return "bws 2.1.0\n", nil },
 		Doctor: doctor.BrokerEnv{
-			ConfigPath: "/etc/nodkey/broker.toml", CredDir: "/run/credentials/nodkey.service",
+			ConfigPath: "/etc/sealtap/broker.toml", CredDir: "/run/credentials/sealtap.service",
 			ReadConfig: func(string) (*config.Broker, error) { return nil, errors.New("no config in this test") },
 			UnitText: func() (string, error) {
 				data, err := os.ReadFile(root + unitPath) //nolint:gosec // G304: a file of the test.
@@ -203,7 +208,7 @@ func (f *fakeHost) run(name string, args []string, in []byte) ([]byte, error) {
 			return nil, errors.New("no such unit")
 		}
 		f.enabled[unit], f.active[unit] = true, slices.Contains(args, "--now")
-		if unit == firewallUnitName {
+		if strings.HasSuffix(unit, "-firewall.service") {
 			f.failed = false
 		}
 		return nil, nil
@@ -215,7 +220,7 @@ func (f *fakeHost) run(name string, args []string, in []byte) ([]byte, error) {
 			if args[len(args)-1] == "firewalld.service" {
 				return []byte(f.firewalld + "\n"), nil
 			}
-			if args[len(args)-1] == firewallUnitName && f.failed {
+			if strings.HasSuffix(args[len(args)-1], "-firewall.service") && f.failed {
 				return []byte("failed\n"), nil
 			}
 			if f.active[args[len(args)-1]] {
@@ -237,21 +242,35 @@ func (f *fakeHost) run(name string, args []string, in []byte) ([]byte, error) {
 	return nil, errors.New("no such program: " + name)
 }
 
+// loadedAs returns the loaded table with this name.
+func (f *fakeHost) loadedAs(name string) *string {
+	if name == oldName {
+		return &f.oldTable
+	}
+	return &f.table
+}
+
+// tableHead finds the head and the table in a file of the rules.
+var tableHead = regexp.MustCompile(`\ntable inet (\w+)\ndelete table inet (\w+)\n+(table inet (\w+) [\s\S]*)$`)
+
 // runNft is the fake of nft. The tests never run the real one: only
 // TestSetupFirewall does, in a container in CI.
 func (f *fakeHost) runNft(args []string, in []byte) ([]byte, error) {
-	switch strings.Join(args, " ") {
+	switch call := strings.Join(args, " "); call {
 	case "list tables inet":
 		out := "table inet other\n"
-		if f.table != "" {
-			out += "table inet nodkey\n"
+		for _, name := range []string{oldName, userName} {
+			if *f.loadedAs(name) != "" {
+				out += "table inet " + name + "\n"
+			}
 		}
 		return []byte(out), nil
-	case "list table inet nodkey":
-		if f.table == "" {
+	case "list table inet sealtap", "list table inet nodkey":
+		text := *f.loadedAs(args[3])
+		if text == "" {
 			return nil, errors.New("no such table")
 		}
-		return []byte(f.table), nil
+		return []byte(text), nil
 	case "-c -f -":
 	case "-c -f " + firewallPath, "-f " + firewallPath:
 		var err error
@@ -261,24 +280,58 @@ func (f *fakeHost) runNft(args []string, in []byte) ([]byte, error) {
 	default:
 		return nil, errors.New("another command")
 	}
-	if args[0] == "-c" && !strings.Contains(string(in), "table inet nodkey") {
+	if args[0] == "-c" && !strings.Contains(string(in), "table inet sealtap") && !strings.Contains(string(in), "table inet nodkey") {
 		return nil, nil // a file of the person
 	}
-	_, rest, ok := strings.Cut(string(in), "\ntable inet nodkey\ndelete table inet nodkey\n")
-	if !ok {
+	m := tableHead.FindStringSubmatch(string(in))
+	if m == nil || m[1] != m[2] || m[1] != m[4] {
 		return nil, errors.New("a load would add to the old table")
 	}
 	if args[0] == "-f" {
 		// nft writes tabs, and the addresses in one line.
-		text := strings.ReplaceAll(strings.TrimSpace(rest), "  ", "\t")
+		text := strings.ReplaceAll(strings.TrimSpace(m[3]), "  ", "\t")
 		text = regexp.MustCompile(`\{\s+([0-9a-f.:]+)`).ReplaceAllString(text, "{ $1")
 		text = regexp.MustCompile(`,\s+`).ReplaceAllString(text, ", ")
-		f.table = text + "\n"
 		if f.badLoad {
-			f.table = strings.Replace(f.table, "\t\ttcp dport 7743 drop\n", "", 1)
+			text = strings.Replace(text, "\t\ttcp dport 7743 drop\n", "", 1)
 		}
+		*f.loadedAs(m[1]) = text + "\n"
 	}
 	return nil, nil
+}
+
+// oldNames makes the firewall one of nodkey setup broker, as a move leaves it:
+// the table, the unit and the text of the file have the old name, and
+// /etc/nodkey is a link.
+func (f *fakeHost) oldNames() {
+	f.t.Helper()
+	old := func(s string) string { return strings.ReplaceAll(s, userName, oldName) }
+	if fi, err := os.Lstat(f.Root + firewallPath); err == nil {
+		f.write(firewallPath, strings.ReplaceAll(f.read(firewallPath), "table inet sealtap", "table inet nodkey"), fi.Mode().Perm())
+	}
+	f.table, f.oldTable = "", old(f.table)
+	for _, dir := range []string{"/etc/systemd/system/", "/usr/lib/systemd/system/"} {
+		for _, name := range []string{firewallUnitName, firewallUnitName + ".d"} {
+			if _, err := os.Lstat(f.Root + dir + name); err != nil {
+				continue
+			}
+			if err := os.Rename(f.Root+dir+name, f.Root+dir+old(name)); err != nil {
+				f.t.Fatal(err)
+			}
+			if !strings.HasSuffix(name, ".d") {
+				f.write(dir+old(name), old(f.read(dir+old(name))), 0o644)
+			}
+		}
+	}
+	for _, units := range []map[string]bool{f.enabled, f.active} {
+		if on, ok := units[firewallUnitName]; ok {
+			delete(units, firewallUnitName)
+			units[old(firewallUnitName)] = on
+		}
+	}
+	if err := os.Symlink(userName, f.Root+oldEtc); err != nil {
+		f.t.Fatal(err)
+	}
 }
 
 var codePattern = regexp.MustCompile(`message: ([0-9]{8})`)
@@ -327,7 +380,7 @@ func (f *fakeHost) write(path, data string, mode fs.FileMode) {
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil { //nolint:gosec // G301: like the real folders.
 		f.t.Fatal(err)
 	}
-	if err := os.WriteFile(p, []byte(data), mode); err != nil {
+	if err := os.WriteFile(p, []byte(data), mode); err != nil { //nolint:gosec // G703: a path of the test, below its root folder.
 		f.t.Fatal(err)
 	}
 	if err := os.Chmod(p, mode); err != nil {

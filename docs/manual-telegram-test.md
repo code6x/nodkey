@@ -1,6 +1,6 @@
 # Manual test with a real Telegram bot
 
-The tests of nodkey use a fake Telegram server. It cannot prove that the
+The tests of sealtap use a fake Telegram server. It cannot prove that the
 real Bot API behaves the same. This test runs a throwaway broker with a
 real bot, and you tap the buttons on your phone. It is the test of issue
 [#17](https://github.com/code6x/nodkey/issues/17). Write the results into
@@ -38,7 +38,7 @@ broker does in each case.
 ## What you need
 
 - A phone with Telegram. Its account is the approver.
-- A Linux machine with the nodkey source at the commit that you test,
+- A Linux machine with the sealtap source at the commit that you test,
   Go 1.26 or newer, `git`, `curl` and `jq`. It does not need systemd.
 - Three terminals on that machine: **terminal 1** runs the broker,
   **terminal 2** runs the client, and **terminal 3** calls the Bot API.
@@ -48,7 +48,7 @@ broker does in each case.
 ### 1. Make a test bot
 
 In Telegram, open the chat with [@BotFather](https://t.me/BotFather) and
-send `/newbot`. Choose a name, such as `nodkey test`, and a user name
+send `/newbot`. Choose a name, such as `sealtap test`, and a user name
 that ends in `bot`. BotFather answers with the token. Then open the new
 bot and tap **Start**.
 
@@ -57,7 +57,7 @@ bot and tap **Start**.
 In terminal 3:
 
 ```sh
-T=~/.config/nodkey-test
+T=~/.config/sealtap-test
 install -d -m 0700 "$T"
 # paste the token, then press Enter; it is not shown
 read -rs TOKEN
@@ -102,17 +102,17 @@ CHAT=123456789
 From now on, never call `getUpdates` while the broker runs, except in
 [check 10](#check-10-a-second-poller).
 
-### 5. Build nodkey, and make the files of the broker
+### 5. Build sealtap, and make the files of the broker
 
-In terminal 3, in the nodkey source:
+In terminal 3, in the sealtap source:
 
 ```sh
 # write this commit into the results
 git rev-parse HEAD
-go build -o "$T/nodkey" ./cmd/nodkey
-install -d -m 0700 "$T/bin" "$T/state" "$T/home" "$T/home/.config" "$T/home/.config/nodkey"
-"$T/nodkey" keygen --out "$T/broker.key"
-HOME="$T/home" "$T/nodkey" keygen --out "$T/home/.config/nodkey/client.key"
+go build -o "$T/sealtap" ./cmd/sealtap
+install -d -m 0700 "$T/bin" "$T/state" "$T/home" "$T/home/.config" "$T/home/.config/sealtap"
+"$T/sealtap" keygen --out "$T/broker.key"
+HOME="$T/home" "$T/sealtap" keygen --out "$T/home/.config/sealtap/client.key"
 ```
 
 The two `keygen` commands print the pin of the broker, then the pin of
@@ -126,7 +126,7 @@ fails for every other ID:
 ```sh
 cat > "$T/bin/fake-bws" <<'EOF'
 #!/bin/sh
-# A fake bws for the manual Telegram test of nodkey.
+# A fake bws for the manual Telegram test of sealtap.
 case "$1 $2 $3" in
 'secret get 11111111-1111-4111-8111-111111111111')
   printf '%s' '{"id":"11111111-1111-4111-8111-111111111111","value":"made-up-value-1"}' ;;
@@ -145,12 +145,12 @@ pin of the client:
 
 ```toml
 listen = "127.0.0.1:7743"
-tls_key = "~/.config/nodkey-test/broker.key"
-audit_log = "~/.config/nodkey-test/state/audit.jsonl"
-known_hosts = "~/.config/nodkey-test/known_hosts"
+tls_key = "~/.config/sealtap-test/broker.key"
+audit_log = "~/.config/sealtap-test/state/audit.jsonl"
+known_hosts = "~/.config/sealtap-test/known_hosts"
 
 [telegram]
-token_file = "~/.config/nodkey-test/telegram-token"
+token_file = "~/.config/sealtap-test/telegram-token"
 user_id = 123456789          # your user ID
 timeout = "60s"
 
@@ -159,8 +159,8 @@ pin = "sha256:...client..."  # the pin of the client
 
 [store.fake]
 type = "bws"
-program = "~/.config/nodkey-test/bin/fake-bws"
-token_file = "~/.config/nodkey-test/bws-token"
+program = "~/.config/sealtap-test/bin/fake-bws"
+token_file = "~/.config/sealtap-test/bws-token"
 
 [secret.demo-always]
 store = "fake"
@@ -176,19 +176,19 @@ ask = "window"
 window = "2m"
 ```
 
-The config of the client, `$T/home/.config/nodkey/client.toml`. Put in
+The config of the client, `$T/home/.config/sealtap/client.toml`. Put in
 the pin of the broker:
 
 ```toml
 broker = "127.0.0.1:7743"
 broker_pin = "sha256:...broker..."
-tls_key = "~/.config/nodkey/client.key"
+tls_key = "~/.config/sealtap/client.key"
 ```
 
 Make both files private, so that the broker and the client accept them:
 
 ```sh
-chmod 0600 "$T/broker.toml" "$T/home/.config/nodkey/client.toml"
+chmod 0600 "$T/broker.toml" "$T/home/.config/sealtap/client.toml"
 ```
 
 ### 6. Start the broker
@@ -197,11 +197,11 @@ In terminal 1. The log goes to the screen and to `$T/broker.log`, and
 the last line shows the exit code of the broker:
 
 ```sh
-T=~/.config/nodkey-test
-"$T/nodkey" broker --config "$T/broker.toml" 2> >(tee -a "$T/broker.log" >&2); echo "the broker exited with $?"
+T=~/.config/sealtap-test
+"$T/sealtap" broker --config "$T/broker.toml" 2> >(tee -a "$T/broker.log" >&2); echo "the broker exited with $?"
 ```
 
-Wait for the line `nodkey broker: listening; the broker is ready`. If
+Wait for the line `sealtap broker: listening; the broker is ready`. If
 the broker stops instead, its last lines say why. For example, it
 refuses a file or a directory that group or others can write to.
 
@@ -210,9 +210,9 @@ for the secret in `DEMO_TOKEN`, and the command prints only the length
 of the value:
 
 ```sh
-T=~/.config/nodkey-test
+T=~/.config/sealtap-test
 ask() {
-  HOME="$T/home" "$T/nodkey" run --secret DEMO_TOKEN="$1" --reason "$2" -- \
+  HOME="$T/home" "$T/sealtap" run --secret DEMO_TOKEN="$1" --reason "$2" -- \
     sh -c 'echo "the command got ${#DEMO_TOKEN} characters"'
   echo "exit code: $?"
 }
@@ -232,7 +232,7 @@ terminal 2 prints.
 ### Check 1: Approve once
 
 1. Terminal 2: `ask demo-always "check 1"`
-2. Terminal 2 prints `nodkey: waiting for approval (request XXXX)`. On
+2. Terminal 2 prints `sealtap: waiting for approval (request XXXX)`. On
    the phone, a message `🔑 Secrets · request XXXX` comes, with the
    buttons **Approve once** and **Deny**.
 3. Tap **Approve once**.
@@ -274,10 +274,10 @@ Expected:
 Expected:
 
 - Step 1: the phone shows `Denied.`. Terminal 2 prints
-  `nodkey: denied (exit 77)`. The message shows
+  `sealtap: denied (exit 77)`. The message shows
   `⛔ denied by you at HH:MM:SS`, without buttons.
 - Step 2: no message. Terminal 2 prints
-  `nodkey: denied by a limit of the broker (exit 77)` at once: the
+  `sealtap: denied by a limit of the broker (exit 77)` at once: the
   broker denies new requests for this secret for 60 seconds after a
   Deny.
 
@@ -286,7 +286,7 @@ Expected:
 1. Terminal 2: `ask demo-always "check 4"`. Do not tap.
 2. Wait 60 seconds.
 
-Expected: terminal 2 prints `nodkey: denied (exit 77)`. The message
+Expected: terminal 2 prints `sealtap: denied (exit 77)`. The message
 shows `⌛ expired — denied`, without buttons.
 
 ### Check 5: Double tap
@@ -318,7 +318,7 @@ the fake Telegram server check that the broker refuses it.
    cannot remove the buttons:
 
    ```sh
-   pkill -KILL -f "nodkey broker --config $T/broker.toml"
+   pkill -KILL -f "sealtap broker --config $T/broker.toml"
    ```
 
    Terminal 1 prints `the broker exited with 137`. Terminal 2 prints an
@@ -371,7 +371,7 @@ chats the next number, so send a probe message first:
 Expected:
 
 - The edit removed the buttons. After 60 seconds, terminal 2 prints
-  `nodkey: denied (exit 77)`. The message gets its own text back, with
+  `sealtap: denied (exit 77)`. The message gets its own text back, with
   `⌛ expired — denied`. No alert comes, because there was no tap. This
   is what the run of 2026-10-15 saw.
 - If the buttons stayed (not seen with the real Bot API): write that
@@ -402,7 +402,7 @@ seconds were too short for it. So first give each request 3 minutes.
    cleanly, with SIGTERM. Terminal 3:
 
    ```sh
-   pkill -TERM -f "nodkey broker --config $T/broker.toml"
+   pkill -TERM -f "sealtap broker --config $T/broker.toml"
    ```
 
    Terminal 1 prints `the broker exited with 0`. Do not use Ctrl-C
@@ -445,14 +445,14 @@ Expected:
 - **Approve once** shows
   `Someone else changed this message. This tap does not count.`, and
   terminal 2 still waits. An alert message comes:
-  `⚠️ nodkey: Someone else changed a message of the broker while its
+  `⚠️ sealtap: Someone else changed a message of the broker while its
   request waited for an answer...`. The log has
   `telegram: ALERT: someone else changed a message of the broker`, and
   `telegram: refused a button press` with `cause=edited_message`. The
   buttons were the same as before, so the broker refused the Approve
   only for the edit (`edit_date`).
 - **Deny** shows `Denied. Someone else changed this message.`, terminal
-  2 prints `nodkey: denied (exit 77)`, and the message gets its own text
+  2 prints `sealtap: denied (exit 77)`, and the message gets its own text
   back, with `⛔ denied by you at HH:MM:SS` and no buttons.
 - The broker sends at most one alert about a changed message in 10
   minutes. So if you do this check again within 10 minutes, the alert
@@ -491,7 +491,7 @@ Expected:
 - The log has `telegram: ALERT: Telegram reports a polling conflict`
   and `broker: another program polls with the bot token`.
 - An alert message comes:
-  `⚠️ nodkey: Telegram reports a conflict: another program reads the
+  `⚠️ sealtap: Telegram reports a conflict: another program reads the
   updates of this bot, or a webhook is set. The bot token may be
   stolen...`.
 - Terminal 1 prints `the broker exited with 76`.
@@ -517,7 +517,7 @@ getUpdates` with `(401)`, and terminal 1 prints
 Terminal 3:
 
 ```sh
-"$T/nodkey" audit verify "$T/state/audit.jsonl" --anchors "$T/broker.log"
+"$T/sealtap" audit verify "$T/state/audit.jsonl" --anchors "$T/broker.log"
 jq -c '{seq, event, secrets, answer, cause, code} | with_entries(select(.value != null))' "$T/state/audit.jsonl"
 ```
 
@@ -557,7 +557,7 @@ times in the next 10 minutes (for example `2026-10-28T14:05` and
 `2026-10-28T14:08`, in the local time of the broker):
 
 ```sh
-HOME="$T/home" "$T/nodkey" preapprove --secret demo-always \
+HOME="$T/home" "$T/sealtap" preapprove --secret demo-always \
   --from NOW --until LATER --uses 2 --reason "check 14"
 ```
 
@@ -581,7 +581,7 @@ Expected:
   Pre-approval ...` with `not used: grant ... ended with 2 of 2 uses
   left`.
 - Step 4: the message has the line `⛔ dropped: the broker stopped at
-  ...`. One notice comes, `ℹ️ nodkey: The broker stopped. It dropped 1
+  ...`. One notice comes, `ℹ️ sealtap: The broker stopped. It dropped 1
   scheduled grant(s) ...`, with the grant ID, `test`, `demo-always` and
   the uses left. The broker still stops within a few seconds.
 
@@ -598,7 +598,7 @@ section, and start the broker again. Then, terminal 2, with `START` and
 `UNTIL` as tomorrow (for example `2026-10-30T00:00`):
 
 ```sh
-HOME="$T/home" "$T/nodkey" preapprove --secret demo-always \
+HOME="$T/home" "$T/sealtap" preapprove --secret demo-always \
   --daily START-END --until UNTIL \
   --grant-token "$T/home/token" --reason "check 15"
 ```
@@ -609,14 +609,14 @@ HOME="$T/home" "$T/nodkey" preapprove --secret demo-always \
    `cp -p "$T/home/token" "$T/home/token.old"`. Then use the grant:
 
    ```sh
-   HOME="$T/home" "$T/nodkey" run --grant-token "$T/home/token" \
+   HOME="$T/home" "$T/sealtap" run --grant-token "$T/home/token" \
      --secret DEMO_TOKEN=demo-always --reason "check 15, use" -- \
      sh -c 'echo "the command got ${#DEMO_TOKEN} characters"'
    echo "exit code: $?"
    cmp "$T/home/token" "$T/home/token.old"
    ```
 
-4. Use the old copy: the same `nodkey run` command, with
+4. Use the old copy: the same `sealtap run` command, with
    `--grant-token "$T/home/token.old"`.
 5. Do step 1 again, with `--grant-token "$T/home/token2"`. Tap
    **Revoke**. Send `/grants` again.
@@ -842,7 +842,7 @@ reach. It does not use the SSH server or the SSH keys of the system.
 
    ```toml
    [key.demo-key]
-   file = "~/.config/nodkey-test/ssh/demo-key"
+   file = "~/.config/sealtap-test/ssh/demo-key"
    clients = ["test"]
    ask = "always"
    ```
@@ -852,7 +852,7 @@ reach. It does not use the SSH server or the SSH keys of the system.
 
    ```sh
    "$(command -v sshd || echo /usr/sbin/sshd)" -D -e -f "$T/ssh/sshd_config" &
-   HOME="$T/home" "$T/nodkey" ssh-agent --socket "$T/ssh/agent.sock" &
+   HOME="$T/home" "$T/sealtap" ssh-agent --socket "$T/ssh/agent.sock" &
    ```
 
 4. Terminal 2, start two logins at once, from a shell with a long command
@@ -883,7 +883,7 @@ reach. It does not use the SSH server or the SSH keys of the system.
    BotFather says the bot is invalid, send its user name with the `@`,
    for example `@my_test_bot`, or use `/mybots`, choose the bot, then
    **Delete Bot**.
-3. Remove the files of the test, with the token: `rm -rf ~/.config/nodkey-test`.
+3. Remove the files of the test, with the token: `rm -rf ~/.config/sealtap-test`.
 4. Delete the chat with the test bot on the phone, if you want.
 
 ## Results
@@ -894,7 +894,7 @@ raw answer of the Bot API, and the lines of the log with `user_id` or
 `chat_id`.
 
 - Date:
-- nodkey commit:
+- sealtap commit:
 - Phone, and its Telegram app and version:
 
 | # | check | expected | result | notes |

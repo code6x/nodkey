@@ -99,4 +99,4 @@ formatters:
   settings:
     goimports:
       local-prefixes:
-        - github.com/code6x/nodkey
+        - sealtap.dev/sealtap

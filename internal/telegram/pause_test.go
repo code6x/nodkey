@@ -7,7 +7,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/code6x/nodkey/internal/audit"
+	"sealtap.dev/sealtap/internal/audit"
 )
 
 // fakePause is a broker that can be paused.

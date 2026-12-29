@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/code6x/nodkey/internal/api"
-	"github.com/code6x/nodkey/internal/claim"
-	"github.com/code6x/nodkey/internal/transport"
+	"sealtap.dev/sealtap/internal/api"
+	"sealtap.dev/sealtap/internal/claim"
+	"sealtap.dev/sealtap/internal/transport"
 )
 
 // TestRunUsage: wrong usage exits with 64, prints the usage, and asks no
@@ -26,7 +26,7 @@ func TestRunUsage(t *testing.T) {
 	tests := []struct {
 		name string
 		args []string
-		want string // the last line, without "nodkey: " and " (exit 64)"; "" for help
+		want string // the last line, without "sealtap: " and " (exit 64)"; "" for help
 	}{
 		{"nothing", nil, `put "--" before the command`},
 		{"no --", []string{"--secret", "GH_TOKEN=github-token", "gh"}, `put "--" before the command`},
@@ -52,7 +52,7 @@ func TestRunUsage(t *testing.T) {
 		{"too many", append(thirtyThree, "--", "gh"), "at most 32 --secret, --secret-file and --totp options"},
 		{"secret-file no =", []string{"--secret-file", "KUBECONFIG", "--", "kubectl"}, "--secret-file needs VAR=NAME"},
 		{"secret-file denied var", []string{"--secret-file", "PATH=x", "--", "kubectl"},
-			"--secret-file PATH=...: nodkey refuses the variable PATH"},
+			"--secret-file PATH=...: sealtap refuses the variable PATH"},
 		{"secret-file bad name", []string{"--secret-file", "A=b c", "--", "kubectl"},
 			"--secret-file A=...: the secret name must be NAME or PROJECT/KEY"},
 		{"secret-file and secret one var", []string{"--secret", "A=x", "--secret-file", "A=y", "--", "kubectl"},
@@ -60,7 +60,7 @@ func TestRunUsage(t *testing.T) {
 		{"totp no =", []string{"--totp", "NPM_OTP", "--", "npm"}, "--totp needs VAR=NAME"},
 		{"two totps", []string{"--totp", "A=x", "--totp", "B=y", "--", "npm"}, "--totp is given twice"},
 		{"totp project name", []string{"--totp", "A=p/k", "--", "npm"}, "--totp A=...: the secret name must be NAME"},
-		{"totp denied var", []string{"--totp", "PATH=x", "--", "npm"}, "--totp PATH=...: nodkey refuses the variable PATH"},
+		{"totp denied var", []string{"--totp", "PATH=x", "--", "npm"}, "--totp PATH=...: sealtap refuses the variable PATH"},
 		{"totp and secret one var", []string{"--secret", "A=x", "--totp", "A=y", "--", "npm"},
 			"--totp: the variable A is given twice"},
 		{"two reasons", []string{"--reason", "a", "--reason=b", "--secret", "A=b", "--", "gh"}, "--reason is given twice"},
@@ -90,8 +90,8 @@ func TestRunUsage(t *testing.T) {
 				return
 			}
 			if last := lastLine(stderr); code != exitUsage || last != strings.TrimSuffix(stderr, "\n") ||
-				!strings.HasPrefix(last, "nodkey run: ") || !strings.Contains(last, tt.want) ||
-				!strings.HasSuffix(last, `; see "nodkey run --help" (exit 64)`) {
+				!strings.HasPrefix(last, "sealtap run: ") || !strings.Contains(last, tt.want) ||
+				!strings.HasSuffix(last, `; see "sealtap run --help" (exit 64)`) {
 				t.Errorf("exit code %d, last line %q; want 64 and %q", code, safe(last), tt.want)
 			}
 			if len(fx.ran()) != 0 {
@@ -101,7 +101,7 @@ func TestRunUsage(t *testing.T) {
 	}
 }
 
-// TestRunDeniedVars: nodkey run refuses every variable on the deny list,
+// TestRunDeniedVars: sealtap run refuses every variable on the deny list,
 // and every variable that starts with a prefix on it (DESIGN.md section
 // 5), before it asks anyone: it prints the usage and a clear last line,
 // exits with 64, sends no request and starts nothing. Names that hold
@@ -115,24 +115,24 @@ func TestRunDeniedVars(t *testing.T) {
 	var tests []test
 	names, prefixes := api.DenyList()
 	for _, name := range names {
-		tests = append(tests, test{name, "nodkey refuses the variable " + name +
+		tests = append(tests, test{name, "sealtap refuses the variable " + name +
 			", because programs show or run its value"})
 	}
 	for _, p := range prefixes {
-		want := "nodkey refuses variables that start with " + p + ", because programs show or run their values"
+		want := "sealtap refuses variables that start with " + p + ", because programs show or run their values"
 		tests = append(tests, test{p, want}, test{p + "X", want})
 	}
 	// The list matches without case.
 	tests = append(tests,
-		test{"path", "nodkey refuses the variable path, because programs show or run its value"},
-		test{"ld_preload", "nodkey refuses variables that start with LD_, because programs show or run their values"},
-		test{"npm_config_cache", "nodkey refuses variables that start with NPM_CONFIG_, " +
+		test{"path", "sealtap refuses the variable path, because programs show or run its value"},
+		test{"ld_preload", "sealtap refuses variables that start with LD_, because programs show or run their values"},
+		test{"npm_config_cache", "sealtap refuses variables that start with NPM_CONFIG_, " +
 			"because programs show or run their values"})
 	for _, tt := range tests {
 		fx := &fakeExec{}
 		code, stderr := runIn(t.Context(), testRunner(fb.b, nil, fx), "--secret", "GH_TOKEN=github-token",
 			"--secret", tt.name+"=npm-token", "--", self(t))
-		want := "nodkey run: --secret " + tt.name + "=...: " + tt.want + `; see "nodkey run --help" (exit 64)`
+		want := "sealtap run: --secret " + tt.name + "=...: " + tt.want + `; see "sealtap run --help" (exit 64)`
 		if last := lastLine(stderr); code != exitUsage || last != want || strings.Count(stderr, "\n") != 1 {
 			t.Errorf("%s: exit code %d, last line %q; want 64, one line and %q", tt.name, code, safe(last), want)
 		}
@@ -152,7 +152,7 @@ func TestRunDeniedVars(t *testing.T) {
 	}
 }
 
-// TestRunDeniedFileVars: nodkey run refuses the names of the deny list for
+// TestRunDeniedFileVars: sealtap run refuses the names of the deny list for
 // files with --secret-file, in any case, before it asks anyone. --secret
 // takes them, as before.
 func TestRunDeniedFileVars(t *testing.T) {
@@ -163,8 +163,8 @@ func TestRunDeniedFileVars(t *testing.T) {
 	for _, name := range append(api.FileDenyList(), "inputrc", "Makefiles") {
 		fx := &fakeExec{}
 		code, stderr := runIn(t.Context(), testRunner(fb.b, nil, fx), "--secret-file", name+"=npm-token", "--", self(t))
-		want := "nodkey run: --secret-file " + name + "=...: nodkey refuses the variable " + name +
-			`, because programs show or run its value; see "nodkey run --help" (exit 64)` + "\n"
+		want := "sealtap run: --secret-file " + name + "=...: sealtap refuses the variable " + name +
+			`, because programs show or run its value; see "sealtap run --help" (exit 64)` + "\n"
 		if code != exitUsage || stderr != want || len(fx.ran()) != 0 {
 			t.Errorf("%s: exit code %d, stderr %q; want 64 and %q", name, code, safe(stderr), want)
 		}
@@ -334,7 +334,7 @@ func TestNewRequest(t *testing.T) {
 	}
 }
 
-// TestLargestRequestFits: the largest request that nodkey run sends fits
+// TestLargestRequestFits: the largest request that sealtap run sends fits
 // in the broker's cap (transport.MaxRequestBody): 32 variables with the
 // longest names, and a command line, a directory and a reason at their
 // limits, of characters that take the most bytes in JSON.
@@ -413,7 +413,7 @@ func TestCommandEnv(t *testing.T) {
 	}
 }
 
-// TestOneLine: the last line of nodkey run is one line, whatever the
+// TestOneLine: the last line of sealtap run is one line, whatever the
 // reason holds.
 func TestOneLine(t *testing.T) {
 	t.Parallel()
@@ -471,18 +471,18 @@ func TestLoad(t *testing.T) {
 	}
 }
 
-// TestRunReadsTheClientConfig: Run reads ~/.config/nodkey/client.toml
+// TestRunReadsTheClientConfig: Run reads ~/.config/sealtap/client.toml
 // with the checks of Load, and exits with 69 when it cannot.
 func TestRunReadsTheClientConfig(t *testing.T) { // not parallel: it sets HOME
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	path, err := ConfigPath()
-	if err != nil || path != filepath.Join(home, ".config", "nodkey", "client.toml") {
+	if err != nil || path != filepath.Join(home, ".config", "sealtap", "client.toml") {
 		t.Fatalf("ConfigPath = %q, %v", path, err)
 	}
 	var stderr strings.Builder
 	code := Run([]string{"--secret", "GH_TOKEN=github-token", "--", self(t)}, &stderr, "dev")
-	if last := lastLine(stderr.String()); code != exitUnavailable || !strings.HasPrefix(last, "nodkey: config: ") ||
+	if last := lastLine(stderr.String()); code != exitUnavailable || !strings.HasPrefix(last, "sealtap: config: ") ||
 		!strings.HasSuffix(last, "(exit 69)") {
 		t.Errorf("without a config: exit code %d, stderr %q", code, safe(stderr.String()))
 	}
@@ -523,7 +523,7 @@ func TestRunRelativePath(t *testing.T) { // not parallel: it changes PATH and th
 
 // TestRunRelativePathGODEBUG: GODEBUG=execerrdot=0 turns off the check of
 // exec.LookPath for a program that PATH finds only through a relative
-// directory. nodkey run refuses it anyway (126), before any request.
+// directory. sealtap run refuses it anyway (126), before any request.
 // Otherwise the message would show "tool" while ./tool runs.
 func TestRunRelativePathGODEBUG(t *testing.T) { // not parallel: PATH, GODEBUG and the working directory
 	dir := t.TempDir()

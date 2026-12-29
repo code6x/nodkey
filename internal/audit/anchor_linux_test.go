@@ -23,7 +23,7 @@ import (
 func journalCopy(runs ...*testLog) string {
 	var b strings.Builder
 	for _, r := range runs {
-		b.WriteString("nodkey: broker started\n")
+		b.WriteString("sealtap: broker started\n")
 		b.WriteString(r.journal.String())
 	}
 	return b.String()

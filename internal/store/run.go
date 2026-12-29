@@ -181,7 +181,7 @@ func (r *runner) runProgram(ctx context.Context, step string, args, env []string
 //
 // os/exec copies the program's output with io.Copy, which calls ReadFrom.
 // So the bytes go straight into output's own memory, and no other buffer
-// of nodkey holds a copy. clear overwrites that memory.
+// of sealtap holds a copy. clear overwrites that memory.
 type output struct {
 	keep    bool   // keep the bytes (stdout), or only count them (stderr)
 	max     int    // the most bytes the program may write

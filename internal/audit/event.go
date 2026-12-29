@@ -13,7 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/code6x/nodkey/internal/version"
+	"sealtap.dev/sealtap/internal/version"
 )
 
 // Event is the content of one audit entry: what happened. The events are
@@ -36,13 +36,13 @@ type Kind string
 
 // The kinds of request (DESIGN.md sections 5, 6 and 13).
 const (
-	KindSecrets  Kind = "secrets"   // nodkey run: secrets for one command
-	KindSSHLogin Kind = "ssh_login" // nodkey ssh-agent: one SSH signature
-	KindSSHGrant Kind = "ssh_grant" // nodkey ssh-grant: a pre-approval for listed hosts
-	// KindPreapprove is nodkey preapprove: a scheduled grant for later
+	KindSecrets  Kind = "secrets"   // sealtap run: secrets for one command
+	KindSSHLogin Kind = "ssh_login" // sealtap ssh-agent: one SSH signature
+	KindSSHGrant Kind = "ssh_grant" // sealtap ssh-grant: a pre-approval for listed hosts
+	// KindPreapprove is sealtap preapprove: a scheduled grant for later
 	// (DESIGN.md section 8).
 	KindPreapprove Kind = "preapprove"
-	// KindStanding is nodkey preapprove with daily or weekly windows: a
+	// KindStanding is sealtap preapprove with daily or weekly windows: a
 	// standing grant (DESIGN.md section 8).
 	KindStanding Kind = "standing"
 	// KindWebLogin is a website login: a username and a password from a
@@ -76,10 +76,10 @@ type Via string
 
 // What can allow a request without a tap (DESIGN.md sections 8 and 12).
 const (
-	ViaGrant     Via = "grant"      // a grant from an "Approve N min" tap or from nodkey ssh-grant
+	ViaGrant     Via = "grant"      // a grant from an "Approve N min" tap or from sealtap ssh-grant
 	ViaNeverRule Via = "never_rule" // a rule with ask = "never"
-	ViaScheduled Via = "scheduled"  // a scheduled grant from nodkey preapprove
-	ViaStanding  Via = "standing"   // a standing grant from nodkey preapprove with windows
+	ViaScheduled Via = "scheduled"  // a scheduled grant from sealtap preapprove
+	ViaStanding  Via = "standing"   // a standing grant from sealtap preapprove with windows
 )
 
 // Cause says why a request was denied.
@@ -203,7 +203,7 @@ type Subject struct {
 	// Key is the key name from the config, for an SSH request.
 	Key string `json:"key,omitempty"`
 	// Hosts are host names from the broker's known_hosts file: the one host
-	// of an SSH login, or the hosts of nodkey ssh-grant.
+	// of an SSH login, or the hosts of sealtap ssh-grant.
 	Hosts []string `json:"hosts,omitempty"`
 	// HostKey is the SHA256 fingerprint of the host key of an SSH login,
 	// such as "SHA256:" and 43 base64 characters.
@@ -254,7 +254,7 @@ type Subject struct {
 	ClientPin string `json:"client_pin,omitempty"`
 }
 
-// IsPreapprove reports whether k is a request for a grant that nodkey
+// IsPreapprove reports whether k is a request for a grant that sealtap
 // preapprove makes: a scheduled grant or a standing grant.
 func (k Kind) IsPreapprove() bool { return k == KindPreapprove || k == KindStanding }
 
@@ -263,7 +263,7 @@ const maxWindowEntries = 7
 
 // BrokerStarted is the first entry of each broker run.
 type BrokerStarted struct {
-	// Version is the nodkey version, such as "1.2.0" or "dev".
+	// Version is the sealtap version, such as "1.2.0" or "dev".
 	Version string `json:"version"`
 }
 
@@ -605,7 +605,7 @@ type TOTPCause string
 const (
 	TOTPNoGrant   TOTPCause = "no_login" // no approved login, ticket or window grant covers it
 	TOTPNoSeed    TOTPCause = "no_totp"  // the item has no TOTP seed
-	TOTPBadSeed   TOTPCause = "bad_totp" // the seed is not in a form nodkey knows
+	TOTPBadSeed   TOTPCause = "bad_totp" // the seed is not in a form sealtap knows
 	TOTPBadItem   TOTPCause = "bad_item" // the item failed a check
 	TOTPStoreFail TOTPCause = "store"    // the store failed
 	TOTPPaused    TOTPCause = "paused"   // an approver paused the broker while the store ran
@@ -1254,7 +1254,7 @@ var decoders = map[string]func([]byte) (Event, error){
 }
 
 // errFormat ends each error of DecodeEvent: what to do about it.
-const errFormat = "; the entry is not as this version of nodkey writes it, so no grant is rebuilt from this log. Check the log with \"nodkey audit verify\" (DESIGN.md section 15); a grant from before must be approved again (DESIGN.md section 8, \"Grants after a restart\")"
+const errFormat = "; the entry is not as this version of sealtap writes it, so no grant is rebuilt from this log. Check the log with \"sealtap audit verify\" (DESIGN.md section 15); a grant from before must be approved again (DESIGN.md section 8, \"Grants after a restart\")"
 
 // DecodeEvent reads the fields of one entry: name is the value of its
 // "event" field, and body is a JSON object with the fields of the event

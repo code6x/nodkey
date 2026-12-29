@@ -1,6 +1,6 @@
 #!/bin/sh
 # recipe.sh checks the pullgate recipe of a release, the file
-# nodkey_VERSION_pullgate.tar.gz, as pullgate will read it (pullgate's
+# sealtap_VERSION_pullgate.tar.gz, as pullgate will read it (pullgate's
 # README, "Recipes"), so a broken recipe never goes out:
 #
 #   sh scripts/release-check/recipe.sh TARBALL VERSION
@@ -8,8 +8,9 @@
 #   - only plain files, at the root, with clean names; no link, no
 #     folder, no setuid, setgid or sticky bit;
 #   - the manifest pullgate-recipe.toml: format 1, the version VERSION,
-#     and the two instances nodkey-broker and nodkey-host, each with its
-#     template and its setup in the tarball;
+#     and the instances of the recipe of VERSION (sealtap-broker and
+#     sealtap-host, from facts.sh), each with its template and its setup in
+#     the tarball;
 #   - each template: only the placeholders of pullgate, none of the keys
 #     that pullgate sets itself, and each program of the recipe that it
 #     names (@RECIPE_DIR@/NAME) is in the tarball, with an execute bit.
@@ -20,7 +21,7 @@
 set -eu
 
 [ "$#" -eq 2 ] || {
-	echo "recipe.sh: give TARBALL VERSION, such as: sh scripts/release-check/recipe.sh dist/nodkey_1.2.3_pullgate.tar.gz 1.2.3 (exit 2)" >&2
+	echo "recipe.sh: give TARBALL VERSION, such as: sh scripts/release-check/recipe.sh dist/sealtap_1.2.3_pullgate.tar.gz 1.2.3 (exit 2)" >&2
 	exit 2
 }
 [ -f "$1" ] || {
@@ -31,15 +32,16 @@ printf '%s\n' "$2" | grep -Eqx '(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*
 	echo "recipe.sh: the version '$2' is not X.Y.Z (exit 2)" >&2
 	exit 2
 }
+instances=$(sh "$(dirname -- "$0")/facts.sh" "$2" instances)
 
-python3 -I - "$1" "$2" <<'PY'
+python3 -I - "$1" "$2" "$instances" <<'PY'
 import re, sys, tarfile, tomllib
 
 path, version = sys.argv[1], sys.argv[2]
 problems = []
 NAME = re.compile(r"[A-Za-z0-9_.+-]+")
 PLACEHOLDERS = {"@NAME@", "@HOST@", "@REPO_URL@", "@BRANCH@", "@RECIPE_DIR@"}
-INSTANCES = {"nodkey-broker", "nodkey-host"}
+INSTANCES = sys.argv[3].split()
 
 try:
     tf = tarfile.open(path, "r:gz")
@@ -82,7 +84,7 @@ if manifest:
     insts = manifest.get("instance", [])
     names = [i.get("name") for i in insts]
     if sorted(names) != sorted(INSTANCES):
-        problems.append("pullgate-recipe.toml: the instances are %s, not nodkey-broker and nodkey-host" % names)
+        problems.append("pullgate-recipe.toml: the instances are %s, not %s" % (names, " and ".join(INSTANCES)))
     for inst in insts:
         unknown = set(inst) - {"name", "config", "requires", "setup"}
         if unknown:
@@ -118,5 +120,5 @@ if problems:
     for p in problems:
         print("FAILED: recipe: %s" % p)
     sys.exit(1)
-print("ok: recipe: %s is a pullgate recipe of version %s with the instances nodkey-broker and nodkey-host" % (path.rsplit("/", 1)[-1], version))
+print("ok: recipe: %s is a pullgate recipe of version %s with the instances %s" % (path.rsplit("/", 1)[-1], version, " and ".join(INSTANCES)))
 PY

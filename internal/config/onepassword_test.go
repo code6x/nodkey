@@ -74,7 +74,7 @@ func TestLoadBrokerOnePasswordErrors(t *testing.T) {
 			`[store.op] program: is not allowed with type = "1password"`},
 		{"without a vault", opEdits(edit{"vault = \"abcdefghijklmnopqrstuvwxyz\"\n", ""}),
 			`[store.op] vault: is missing; type = "1password" needs it`},
-		{"vault is a name", opEdits(edit{`vault = "abcdefghijklmnopqrstuvwxyz"`, `vault = "nodkey"`}),
+		{"vault is a name", opEdits(edit{`vault = "abcdefghijklmnopqrstuvwxyz"`, `vault = "sealtap"`}),
 			"[store.op] vault: must be the vault's ID"},
 		{"vault in capitals", opEdits(edit{`vault = "abcdefghijklmnopqrstuvwxyz"`, `vault = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"`}),
 			"[store.op] vault: must be the vault's ID"},

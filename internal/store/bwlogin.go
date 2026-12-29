@@ -7,8 +7,8 @@ import (
 	"io"
 )
 
-// Limits of the login fields that nodkey reads from bw (DESIGN.md
-// section 21). An answer over a limit is ErrBadAnswer: nodkey never cuts
+// Limits of the login fields that sealtap reads from bw (DESIGN.md
+// section 21). An answer over a limit is ErrBadAnswer: sealtap never cuts
 // a field.
 const (
 	maxLoginName     = 1024 // bytes of an item name or a username
@@ -82,7 +82,7 @@ type LoginURI struct {
 	Match *int
 }
 
-// LoginItem is what nodkey reads from a login item, without its secrets.
+// LoginItem is what sealtap reads from a login item, without its secrets.
 type LoginItem struct {
 	ID          string
 	Name        string

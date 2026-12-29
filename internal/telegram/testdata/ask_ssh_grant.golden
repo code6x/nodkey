@@ -14,6 +14,6 @@ text:
 ✅ remote user: deploy
 ✅ grants end: 14:20:00 (15 min)
 — claimed by the agent —
-command: <code>nodkey ssh-grant --key *** --user deploy --host web-1 --host web-2 --for 15m</code>
+command: <code>sealtap ssh-grant --key *** --user deploy --host web-1 --host web-2 --for 15m</code>
 reason: <code>apply the nginx fix</code>
 expires 14:07:00 (120 s)

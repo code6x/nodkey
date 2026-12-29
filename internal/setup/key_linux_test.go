@@ -12,10 +12,10 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/config"
 )
 
-// keyHost returns a host where nodkey setup broker did its part.
+// keyHost returns a host where sealtap setup broker did its part.
 func keyHost(t *testing.T) *fakeHost {
 	t.Helper()
 	f := newHost(t)
@@ -43,7 +43,7 @@ func (f *fakeHost) opened(name string) string {
 	return string(data)
 }
 
-const deployLine = "LoadCredentialEncrypted=ssh-deploy:/etc/nodkey/credentials/ssh-deploy.cred"
+const deployLine = "LoadCredentialEncrypted=ssh-deploy:/etc/sealtap/credentials/ssh-deploy.cred"
 
 // TestMakeKey: the credential, the public key and the line of the unit are
 // there after one run, and it says what is left to do. A second run changes
@@ -58,7 +58,7 @@ func TestMakeKey(t *testing.T) {
 	if err != nil {
 		t.Fatal("the credential holds no key")
 	}
-	line := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signer.PublicKey()))) + " nodkey-deploy"
+	line := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signer.PublicKey()))) + " sealtap-deploy"
 	if signer.PublicKey().Type() != ssh.KeyAlgoED25519 || f.read(etcDir+"/ssh-deploy.pub") != line+"\n" {
 		t.Errorf("the public key file is %q, want %q", f.read(etcDir+"/ssh-deploy.pub"), line)
 	}
@@ -72,7 +72,7 @@ func TestMakeKey(t *testing.T) {
 	}
 	last := func(s string) string { return s[strings.Index(s, "The public key"):] }
 	for _, want := range []string{line, ssh.FingerprintSHA256(signer.PublicKey()), "\n[key.deploy]\n",
-		"\nfile = \"${CREDENTIALS_DIRECTORY}/ssh-deploy\"\n", "systemctl restart nodkey"} {
+		"\nfile = \"${CREDENTIALS_DIRECTORY}/ssh-deploy\"\n", "systemctl restart sealtap"} {
 		if !strings.Contains(said, want) {
 			t.Errorf("the output has no %q:\n%s", want, said)
 		}
@@ -270,16 +270,16 @@ func TestMakeKeyRefuses(t *testing.T) {
 		{"a name with a path", "../deploy", "the name of a section", func(*fakeHost) {}},
 		{"an empty name", "", "the name of a section", func(*fakeHost) {}},
 		{"a name with a line", "a\nb", "the name of a section", func(*fakeHost) {}},
-		{"no folder", "deploy", "run nodkey setup broker first", func(f *fakeHost) { _ = os.RemoveAll(f.Root + etcDir) }},
-		{"no unit", "deploy", "run nodkey setup broker first", func(f *fakeHost) { _ = os.Remove(f.Root + unitPath) }},
+		{"no folder", "deploy", "run sealtap setup broker first", func(f *fakeHost) { _ = os.RemoveAll(f.Root + etcDir) }},
+		{"no unit", "deploy", "run sealtap setup broker first", func(f *fakeHost) { _ = os.Remove(f.Root + unitPath) }},
 		{"another unit", "deploy", "not the unit of this version", func(f *fakeHost) {
 			f.write(unitPath, strings.Replace(f.read(unitPath), "LimitCORE=1", "LimitCORE=0", 1), 0o644)
 		}},
 		{"another credential with the name", "deploy", "in another way", unitLine("LoadCredentialEncrypted=ssh-deploy:/srv/k.cred")},
 		{"a plain file with the name", "deploy", "in another way", unitLine("LoadCredential=ssh-deploy:/srv/k")},
 		{"a pattern with the name", "deploy", "in another way", unitLine("ImportCredential=ssh-*")},
-		{"the drop-in of the Ansible role", "deploy", "nodkey_ssh_keys", func(f *fakeHost) {
-			f.dropIn = "\n[Service]\nLoadCredentialEncrypted=ssh-web:/etc/nodkey/credentials/ssh-web.cred\n"
+		{"the drop-in of the Ansible role", "deploy", "sealtap_ssh_keys", func(f *fakeHost) {
+			f.dropIn = "\n[Service]\nLoadCredentialEncrypted=ssh-web:/etc/sealtap/credentials/ssh-web.cred\n"
 			f.cred("ssh-web", "x")
 		}},
 		{"a drop-in, and systemctl fails", "deploy", "a drop-in in", func(f *fakeHost) {
@@ -292,18 +292,18 @@ func TestMakeKeyRefuses(t *testing.T) {
 		{"a credential that holds no key", "deploy", "holds no SSH key", func(f *fakeHost) { f.cred("ssh-deploy", canary()) }},
 		{"a public key alone", "deploy", "its private key", func(f *fakeHost) { f.write(etcDir+"/ssh-deploy.pub", "x", 0o644) }},
 		{"a section with another file", "deploy", "with another file", func(f *fakeHost) {
-			f.write("/etc/nodkey/broker.toml", "x = 1\n", 0o644)
+			f.write("/etc/sealtap/broker.toml", "x = 1\n", 0o644)
 			f.Doctor.ReadConfig = func(string) (*config.Broker, error) {
 				return &config.Broker{Keys: map[string]config.Key{"deploy": {Name: "deploy", File: "/srv/key"}}}, nil
 			}
 		}},
 		{"another section with this file", "deploy", "[key.prod]", func(f *fakeHost) {
-			f.write("/etc/nodkey/broker.toml", "x = 1\n", 0o644)
+			f.write("/etc/sealtap/broker.toml", "x = 1\n", 0o644)
 			f.Doctor.ReadConfig = func(string) (*config.Broker, error) {
 				return &config.Broker{Keys: map[string]config.Key{"prod": {Name: "prod", File: f.Doctor.CredDir + "/ssh-deploy"}}}, nil
 			}
 		}},
-		{"an older unit has its way out", "deploy", "nodkey setup broker --replace-unit", func(f *fakeHost) {
+		{"an older unit has its way out", "deploy", "sealtap setup broker --replace-unit", func(f *fakeHost) {
 			f.write(unitPath, strings.Replace(f.read(unitPath), "LimitCORE=1", "LimitCORE=0", 1), 0o644)
 		}},
 		{"a [Service] line with a space", "deploy", "no line that is only [Service]", func(f *fakeHost) {
@@ -367,9 +367,9 @@ func TestMakeKeyOfTheConfig(t *testing.T) {
 	if err != nil || !strings.Contains(said, "\n[key.\"web.1\"]\n") {
 		t.Errorf("%v, said %q", err, said)
 	}
-	f.write("/etc/nodkey/broker.toml", "x = 1\n", 0o644)
+	f.write("/etc/sealtap/broker.toml", "x = 1\n", 0o644)
 	f.Doctor.ReadConfig = func(p string) (*config.Broker, error) {
-		if p != f.Root+"/etc/nodkey/broker.toml" {
+		if p != f.Root+"/etc/sealtap/broker.toml" {
 			return nil, errors.New("another path")
 		}
 		return &config.Broker{Keys: map[string]config.Key{"web.1": {Name: "web.1", File: f.Doctor.CredDir + "/ssh-web.1"}}}, nil

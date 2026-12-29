@@ -48,7 +48,7 @@
 // limit denies, or that come after the approver stopped, cost the client
 // nothing, so their entries are limited per minute and client.
 //
-// The Service never starts the process: nodkey broker loads the config
+// The Service never starts the process: sealtap broker loads the config
 // and the keys, opens the audit log, makes the stores and the approver,
 // and then makes a Service with New and calls Run.
 package broker
@@ -66,14 +66,14 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/code6x/nodkey/internal/api"
-	"github.com/code6x/nodkey/internal/approval"
-	"github.com/code6x/nodkey/internal/audit"
-	"github.com/code6x/nodkey/internal/config"
-	"github.com/code6x/nodkey/internal/sshauth"
-	"github.com/code6x/nodkey/internal/store"
-	"github.com/code6x/nodkey/internal/telegram"
-	"github.com/code6x/nodkey/internal/version"
+	"sealtap.dev/sealtap/internal/api"
+	"sealtap.dev/sealtap/internal/approval"
+	"sealtap.dev/sealtap/internal/audit"
+	"sealtap.dev/sealtap/internal/config"
+	"sealtap.dev/sealtap/internal/sshauth"
+	"sealtap.dev/sealtap/internal/store"
+	"sealtap.dev/sealtap/internal/telegram"
+	"sealtap.dev/sealtap/internal/version"
 )
 
 // MaxRequestsPerClient is the most requests of one client that the broker
@@ -130,7 +130,7 @@ const (
 const (
 	brokenAlert = "The audit log of the broker cannot be written. The broker denies every request until it " +
 		"starts again. Check the disk, then restart the broker. If you just ended a grant, or end one before the " +
-		"restart, run nodkey revoke --all on the broker host, as root, after it."
+		"restart, run sealtap revoke --all on the broker host, as root, after it."
 )
 
 // AuditLog is the part of *audit.Logger that the broker uses. Append
@@ -153,7 +153,7 @@ type AlertFunc func(ctx context.Context, msg string) error
 // broker's own text. ctx has a deadline.
 type NoticeFunc func(ctx context.Context, msg string) error
 
-// Parts are the parts that a Service uses. nodkey broker makes them at
+// Parts are the parts that a Service uses. sealtap broker makes them at
 // start: it checks the config files, loads each SSH key with
 // sshauth.NewKey and the hosts of its [key.*] section, opens the audit
 // log once, and makes each store with store.New.
@@ -170,7 +170,7 @@ type Parts struct {
 	// Logger gets the broker's log lines, such as from NewLogger. It may
 	// be nil; then nothing is logged.
 	Logger *slog.Logger
-	// Version is the version of this broker, as nodkey version prints it,
+	// Version is the version of this broker, as sealtap version prints it,
 	// such as "1.2.0" or "dev". The broker sends it in the header
 	// api.VersionHeader of every answer, and compares it with the version
 	// that each client sends (version.go). Without a valid version, it
@@ -178,7 +178,7 @@ type Parts struct {
 	Version string
 	// PauseFile is the path of the pause file (package pause). While it is
 	// there, New makes a paused Service. "" is a Service that cannot be
-	// paused, such as the one of nodkey try.
+	// paused, such as the one of sealtap try.
 	PauseFile string
 }
 
@@ -438,7 +438,7 @@ func checkKeys(cfg *config.Broker, keys map[string]sshauth.Key) (map[string]api.
 // stops. Requests that come before Run, and after Run returned, are
 // denied. alert sends an alert message, such as when the audit log
 // breaks; it may be nil. notice sends a notice about a client that runs
-// another version of nodkey (version.go); it may be nil.
+// another version of sealtap (version.go); it may be nil.
 //
 // When the core's Run returns, every request is denied, also one that a
 // grant or a "never ask" rule would allow, and the broker must stop. Run
@@ -528,7 +528,7 @@ func (s *Service) Run(ctx context.Context, core *approval.Core, alert AlertFunc,
 
 // Close stops the Service: it denies new requests, ends the requests in
 // progress (their contexts end, so they are denied), waits for them, and
-// then writes the foreign_tap entries that still wait. nodkey broker calls
+// then writes the foreign_tap entries that still wait. sealtap broker calls
 // it before it closes the stores and the audit log. Close may be called
 // more than once.
 func (s *Service) Close() {

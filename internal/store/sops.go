@@ -8,7 +8,7 @@ import (
 	"sync/atomic"
 	"unicode/utf8"
 
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // toolParallel is the most runs of the program of a sops or a command
@@ -71,7 +71,7 @@ func (s *sopsStore) Start(context.Context) error {
 // starts no other program.
 //
 // The key is not an argument of sops ("--extract"): sops would print a
-// whole part of the file, or a number, in a form of its own, and nodkey
+// whole part of the file, or a number, in a form of its own, and sealtap
 // could not tell it from a text.
 func (s *sopsStore) Fetch(ctx context.Context, key string) (Value, error) {
 	if !config.ValidSOPSKey(key) {

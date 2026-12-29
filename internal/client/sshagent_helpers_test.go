@@ -21,17 +21,17 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 
-	"github.com/code6x/nodkey/internal/api"
-	"github.com/code6x/nodkey/internal/approval"
-	"github.com/code6x/nodkey/internal/approval/approvaltest"
-	"github.com/code6x/nodkey/internal/broker"
-	"github.com/code6x/nodkey/internal/config"
-	"github.com/code6x/nodkey/internal/sshauth"
-	"github.com/code6x/nodkey/internal/store"
-	"github.com/code6x/nodkey/internal/transport"
+	"sealtap.dev/sealtap/internal/api"
+	"sealtap.dev/sealtap/internal/approval"
+	"sealtap.dev/sealtap/internal/approval/approvaltest"
+	"sealtap.dev/sealtap/internal/broker"
+	"sealtap.dev/sealtap/internal/config"
+	"sealtap.dev/sealtap/internal/sshauth"
+	"sealtap.dev/sealtap/internal/store"
+	"sealtap.dev/sealtap/internal/transport"
 )
 
-// The tests of nodkey ssh-agent run the agent in the test process, on a
+// The tests of sealtap ssh-agent run the agent in the test process, on a
 // socket in a short temporary directory. Its requests go to the real
 // broker service (package broker) behind the real transport server, with
 // mutual TLS on the loopback address, the real approval core, the fake
@@ -196,7 +196,7 @@ func (sb *sshBroker) waitAsked(t testing.TB, n int) []approvaltest.Asked {
 	return asked
 }
 
-// agentUnderTest is nodkey ssh-agent, serving in the test process.
+// agentUnderTest is sealtap ssh-agent, serving in the test process.
 type agentUnderTest struct {
 	socket string
 	log    *syncBuffer // what the agent wrote to its stderr
@@ -616,7 +616,7 @@ func shortTempDir(t *testing.T) string {
 	if runtime.GOOS == "darwin" {
 		base = "/tmp" // TMPDIR is long there, and the path of a socket is short
 	}
-	dir, err := os.MkdirTemp(base, "nodkey-")
+	dir, err := os.MkdirTemp(base, "sealtap-")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -27,7 +27,7 @@ const waitLimit = 60 * time.Second
 // its answer, it is there, or on its way through a pipe.
 const settleLimit = 10 * time.Second
 
-// proc is a program that the test started, such as nodkey broker, nodkey
+// proc is a program that the test started, such as sealtap broker, sealtap
 // ssh-agent, ssh or git, with its output.
 type proc struct {
 	name   string
@@ -36,6 +36,14 @@ type proc struct {
 	stderr *lineLog
 	done   chan struct{} // closed when the program ended and its output is read
 	err    error         // the error of Wait; set before done is closed
+
+	// command is the command of sealtap that runs, such as "run", or "" for
+	// another program, such as ssh (env.start).
+	command string
+	// client is the client that runs the command, and broker the program of
+	// its broker; nil for a command that asks no broker (env.startClient).
+	client *client
+	broker program
 }
 
 // procs are the programs of one test, for the canary search: every log and
@@ -56,7 +64,7 @@ func (ps *procs) start(t *testing.T, name, dir string, env []string, stdin io.Re
 	t.Helper()
 	// Not exec.CommandContext with the test's context: that context ends
 	// before the cleanups run, and the test stops its long-running
-	// programs itself (nodkey broker and nodkey ssh-agent with SIGTERM).
+	// programs itself (sealtap broker and sealtap ssh-agent with SIGTERM).
 	cmd := exec.CommandContext(context.Background(), argv[0], argv[1:]...) //nolint:gosec // G204: the test runs its own programs.
 	p := &proc{name: name, cmd: cmd, stdout: newLineLog(), stderr: newLineLog(), done: make(chan struct{})}
 	cmd.Dir, cmd.Env, cmd.Stdin = dir, env, stdin
@@ -193,12 +201,12 @@ func (l *lineLog) close() {
 }
 
 // addLocked adds one line. When the client and the broker are two
-// different releases (NODKEY_E2E_BROKER_BIN, NODKEY_E2E_CLIENT_BIN), a
-// client warns about the other version on each request (DESIGN.md section
-// 10). Such a line is kept apart, so the checks of the output see the same
-// lines as with one build.
+// different releases (SEALTAP_E2E_BROKER_BIN, SEALTAP_E2E_CLIENT_BIN), a
+// client warns about the other version (DESIGN.md section 10). Such a line
+// is kept apart, so the checks of the output see the same lines as with
+// one build. env.versions checks that it came.
 func (l *lineLog) addLocked(line string) {
-	if w := versionWarning(); w != nil && w.MatchString(line) {
+	if isVersionWarning(line) {
 		l.versionWarnings = append(l.versionWarnings, line)
 		return
 	}
@@ -226,14 +234,19 @@ func (l *lineLog) text() string {
 	return b.String()
 }
 
+// warnings returns the warnings about the version of the other side
+// (addLocked).
+func (l *lineLog) warnings() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.versionWarnings)
+}
+
 // fullText is text with the warnings about the version of the other side
 // (addLocked): the searches for leaks read every line.
 func (l *lineLog) fullText() string {
-	l.mu.Lock()
-	warnings := slices.Clone(l.versionWarnings)
-	l.mu.Unlock()
 	var b strings.Builder
-	for _, line := range warnings {
+	for _, line := range l.warnings() {
 		b.WriteString(line + "\n")
 	}
 	return l.text() + b.String()

@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/code6x/nodkey/internal/api"
-	"github.com/code6x/nodkey/internal/audit"
+	"sealtap.dev/sealtap/internal/api"
+	"sealtap.dev/sealtap/internal/audit"
 )
 
 func TestPlainCanary(t *testing.T) {

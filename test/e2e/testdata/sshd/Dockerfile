@@ -1,4 +1,4 @@
-# The SSH targets of the end-to-end test of nodkey (test/e2e): OpenSSH's
+# The SSH targets of the end-to-end test of sealtap (test/e2e): OpenSSH's
 # sshd and git, from Debian. The image holds no key: the host keys that
 # the openssh-server package makes are removed. Before the container
 # starts, the test copies its own throwaway keys to /e2e (see

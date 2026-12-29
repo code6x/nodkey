@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/code6x/nodkey/internal/audit"
+	"sealtap.dev/sealtap/internal/audit"
 )
 
 // DropReason says why Restore did not open a grant again (DESIGN.md
@@ -601,7 +601,8 @@ func (c *Core) checkAgain(r *Request, lg *logGrant, now moment, since time.Time)
 	if len(lg.approvals) == 1 {
 		g.approvedAll = slices.Clone(last.ApprovedBy)
 	}
-	g.id, g.reqID, g.origin, g.approved = s.GrantID, s.RequestID, s, lg.approved
+	// The log has UTC times. The messages show the time of the broker's zone.
+	g.id, g.reqID, g.origin, g.approved = s.GrantID, s.RequestID, s, lg.approved.In(c.clock.Wall().Location())
 	// The log has no short code: the grant gets a new one, for its alarms
 	// and notices. Without one, the approver refuses them; that is logged.
 	if code, err := newCode(c.random); err == nil {

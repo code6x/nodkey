@@ -15,7 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/code6x/nodkey/internal/claim"
+	"sealtap.dev/sealtap/internal/claim"
 )
 
 // testRequest is a request type like the broker's.

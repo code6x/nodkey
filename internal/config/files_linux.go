@@ -15,7 +15,7 @@ import (
 // file you name. On overlayfs those are the bits of the top copy only: a
 // lower copy of the file can have others (DESIGN.md section 14). Every
 // other file system is refused: on a network file system another machine
-// also decides who can read a file, on FUSE a program decides, and nodkey
+// also decides who can read a file, on FUSE a program decides, and sealtap
 // does not know the rest.
 const (
 	extMagic       = 0xEF53 // ext2, ext3 and ext4
@@ -88,7 +88,7 @@ var fileSystemType = func(f *os.File) (uint32, error) {
 }
 
 // checkFileSystemType allows only the local file systems above. It is an
-// allow list: a file system that nodkey does not know is refused. The error
+// allow list: a file system that sealtap does not know is refused. The error
 // names the type, such as nfs, or gives its number if it has no name here.
 func checkFileSystemType(magic uint32) error {
 	switch magic {
@@ -132,7 +132,7 @@ func fileACL(f *os.File) ([]byte, error) {
 }
 
 // fgetxattr calls fgetxattr(2). The syscall package has no wrapper for it,
-// and nodkey adds no dependency for one call.
+// and sealtap adds no dependency for one call.
 func fgetxattr(fd uintptr, attr string, dest []byte) (int, error) {
 	name, err := syscall.BytePtrFromString(attr)
 	if err != nil {

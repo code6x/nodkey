@@ -1,6 +1,6 @@
 package client
 
-// Fuzz tests of nodkey ssh-agent, from its security review (issue #13):
+// Fuzz tests of sealtap ssh-agent, from its security review (issue #13):
 // the parser of the agent protocol, envValue, and handle with any
 // message.
 
@@ -70,10 +70,10 @@ func refEnvValue(env []byte, name string, limit int) (string, bool, bool) {
 // FuzzEnvValue: envValue agrees with a plain reading, in pieces of
 // any size.
 func FuzzEnvValue(f *testing.F) {
-	f.Add([]byte("A=1\x00NODKEY_REASON=x\x00"), uint8(1))
-	f.Add([]byte("NODKEY_REASON\x00NODKEY_REASON=y"), uint8(3))
-	f.Add([]byte("NODKEY_REASONNODKEY_REASON=z\x00"), uint8(7))
-	f.Add([]byte("NODKEY_REASON=0123456789\x00"), uint8(2))
+	f.Add([]byte("A=1\x00SEALTAP_REASON=x\x00"), uint8(1))
+	f.Add([]byte("SEALTAP_REASON\x00SEALTAP_REASON=y"), uint8(3))
+	f.Add([]byte("SEALTAP_REASONSEALTAP_REASON=z\x00"), uint8(7))
+	f.Add([]byte("SEALTAP_REASON=0123456789\x00"), uint8(2))
 	f.Fuzz(func(t *testing.T, env []byte, piece uint8) {
 		const limit = 8
 		want, wantFound, wantLong := refEnvValue(env, reasonVar, limit)
@@ -144,7 +144,7 @@ func FuzzHandle(f *testing.F) {
 			t.Fatalf("answer % x to % x", answer, msg)
 		}
 		for _, l := range linesOf(out.String()) {
-			if !strings.HasPrefix(l, "nodkey: ") || strings.ContainsAny(l[8:], "\x00\r\n") {
+			if !strings.HasPrefix(l, "sealtap: ") || strings.ContainsAny(l[8:], "\x00\r\n") {
 				t.Fatalf("line %q", l)
 			}
 		}

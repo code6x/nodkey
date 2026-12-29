@@ -1,5 +1,5 @@
-// Package release finds the newest release of nodkey on GitHub, and the
-// security releases (DESIGN.md section 15). nodkey version uses it on a
+// Package release finds the newest release of sealtap on GitHub, and the
+// security releases (DESIGN.md section 15). sealtap version uses it on a
 // terminal, and the broker uses it 10 minutes after its start, and then
 // once a day, to send a notice when a newer release is out (check.go).
 //
@@ -31,18 +31,18 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/code6x/nodkey/internal/version"
+	"sealtap.dev/sealtap/internal/version"
 )
 
 const (
 	// defaultBaseURL is the address of GitHub's API. Only tests change it.
 	defaultBaseURL = "https://api.github.com"
-	// listPath is the list of the last releases of nodkey, newest first,
+	// listPath is the list of the last releases of sealtap, newest first,
 	// with drafts and prereleases. GitHub sends at most maxList of them.
-	listPath = "/repos/code6x/nodkey/releases?per_page=20"
+	listPath = "/repos/code6x/sealtap/releases?per_page=20"
 	// pageURL is the start of the address of the page of a release. The
 	// tag follows it.
-	pageURL = "https://github.com/code6x/nodkey/releases/tag/v"
+	pageURL = "https://github.com/code6x/sealtap/releases/tag/v"
 	// apiVersion is the version of GitHub's API that the lookup asks for.
 	apiVersion = "2022-11-28"
 )
@@ -125,7 +125,7 @@ func addIDs(ids, from []string) []string {
 	return ids
 }
 
-// Client asks GitHub for the releases of nodkey. Make it with New.
+// Client asks GitHub for the releases of sealtap. Make it with New.
 type Client struct {
 	// http and base are fields only so that a test can use a fake GitHub
 	// server. Neither the config nor the environment changes them.
@@ -135,11 +135,11 @@ type Client struct {
 	timeout   time.Duration // the whole lookup
 }
 
-// New returns a Client for this nodkey, whose version is own. It sends
+// New returns a Client for this sealtap, whose version is own. It sends
 // own in its User-Agent, as GitHub asks every client to: so GitHub learns
-// the version of nodkey (THREAT-MODEL.md T34).
+// the version of sealtap (THREAT-MODEL.md T34).
 func New(own version.Release) *Client {
-	return &Client{http: newHTTPClient(), base: defaultBaseURL, userAgent: "nodkey/" + own.String(), timeout: callTimeout}
+	return &Client{http: newHTTPClient(), base: defaultBaseURL, userAgent: "sealtap/" + own.String(), timeout: callTimeout}
 }
 
 // newHTTPClient returns the HTTP client of the lookup.
@@ -180,7 +180,7 @@ func newHTTPClient() *http.Client {
 // of GitHub.
 func PageURL(r version.Release) string { return pageURL + r.String() }
 
-// Lookup asks GitHub for the list of the last 20 releases of nodkey, and
+// Lookup asks GitHub for the list of the last 20 releases of sealtap, and
 // returns the newest release and the security releases in it. Drafts,
 // prereleases and releases without a tag "vX.Y.Z" do not count. It fails
 // on any answer but 200 with a list in the expected form that has a
@@ -288,7 +288,7 @@ func parseList(data []byte) (Info, error) {
 		return Info{}, errNotValid
 	}
 	if !found {
-		return Info{}, errors.New("GitHub lists no release of nodkey")
+		return Info{}, errors.New("GitHub lists no release of sealtap")
 	}
 	slices.SortFunc(info.Security, func(a, b Security) int { return a.Version.Compare(b.Version) })
 	return info, nil
@@ -444,7 +444,7 @@ func netReason(err error) string {
 }
 
 // SecurityFixes returns the text that names the security releases vs, such
-// as "nodkey 0.3.1 fixes a security problem" or "nodkey 0.3.1 and 0.3.4 fix
+// as "sealtap 0.3.1 fixes a security problem" or "sealtap 0.3.1 and 0.3.4 fix
 // security problems". vs holds release versions, so the text holds only
 // fixed words, digits and dots. vs must not be empty.
 func SecurityFixes(vs []version.Release) string {
@@ -453,8 +453,8 @@ func SecurityFixes(vs []version.Release) string {
 		names[i] = v.String()
 	}
 	if len(names) == 1 {
-		return "nodkey " + names[0] + " fixes a security problem"
+		return "sealtap " + names[0] + " fixes a security problem"
 	}
-	return "nodkey " + strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1] +
+	return "sealtap " + strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1] +
 		" fix security problems"
 }

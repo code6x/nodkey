@@ -1,5 +1,5 @@
 #!/bin/sh
-# install.sh installs nodkey from a release on GitHub, or updates it.
+# install.sh installs sealtap from a release on GitHub, or updates it.
 #
 # Run it as root on the host itself: the broker host, or an agent machine.
 # Never run it as the user of the agent: the agent could change what that
@@ -8,8 +8,12 @@
 #
 #   sh install.sh [--version X.Y.Z] [--bin-dir DIR] [--gh PATH] [--reinstall | --notes]
 #
-# nodkey update runs the copy of this script that is built into nodkey,
+# sealtap update runs the copy of this script that is built into sealtap,
 # with --bin-dir set to the directory of its own file.
+#
+# Up to 0.15.x, sealtap had the name nodkey. On a machine with nodkey, this
+# script puts sealtap next to it and changes nothing else. Then the person
+# runs "sealtap setup move" (docs/setup.md section 13).
 #
 # It installs nothing unless every check passes:
 #   - only root can change the bin directory, the old file, the temporary
@@ -17,9 +21,9 @@
 #     the user who runs it may too);
 #   - the SHA-256 of the tarball is the one in SHA256SUMS of the release;
 #   - gh attestation verify, with the bundle file of the release, says that
-#     the release workflow of code6x/nodkey on main built the tarball, on a
+#     the release workflow of code6x/sealtap on main built the tarball, on a
 #     runner that GitHub hosts;
-#   - the new nodkey says that it is the version asked for. The attestation
+#   - the new sealtap says that it is the version asked for. The attestation
 #     proves which workflow built a file, not its version, so this check
 #     stops an older build that was published under a newer name.
 #
@@ -46,11 +50,15 @@ gh_sha256_arm64=7862c86c72f43df3a2d93ddde6f473285b4e2af61b494849846827e513ef6484
 # this script does not use.
 gh_min_version=2.93.0
 
-repo=code6x/nodkey
+repo=code6x/sealtap
+
+# The first release with the name sealtap. The files of the releases before
+# it have the old name, and another workflow identity.
+first_version=0.16.0
 
 # Only the release workflow on main may have built the tarball. This is
 # the identity of docs/releasing.md, "Verify a download".
-cert_identity=https://github.com/code6x/nodkey/.github/workflows/release.yml@refs/heads/main
+cert_identity=https://github.com/code6x/sealtap/.github/workflows/release.yml@refs/heads/main
 
 # As root, the script runs only the programs of these directories.
 root_path=/usr/sbin:/usr/bin:/sbin:/bin
@@ -58,30 +66,30 @@ root_path=/usr/sbin:/usr/bin:/sbin:/bin
 # Size limits of the downloads, in bytes. An older curl checks only the
 # size that the server announces.
 max_small=1048576 # 1 MiB: the answer of the API, SHA256SUMS, the bundle
-max_big=67108864  # 64 MiB: the tarballs of nodkey and of gh
+max_big=67108864  # 64 MiB: the tarballs of sealtap and of gh
 
 usage() {
 	cat <<EOF
 Usage: sh install.sh [--version X.Y.Z] [--bin-dir DIR] [--gh PATH] [--reinstall | --notes]
 
-Install nodkey from a release on GitHub, or update it. Run it as root on
+Install sealtap from a release on GitHub, or update it. Run it as root on
 the host itself: the broker host or an agent machine. Never run it as the
 user of the agent.
 
   --version X.Y.Z  install this version, also one that is older than the
                    installed one (default: the newest release)
-  --bin-dir DIR    install nodkey as DIR/nodkey (default /usr/local/bin)
+  --bin-dir DIR    install sealtap as DIR/sealtap (default /usr/local/bin)
   --gh PATH        check the attestation with this gh, $gh_min_version or newer,
                    which only root can change (default: download gh
                    $gh_version and check its SHA-256)
   --reinstall      install also when this version is installed already
   --notes          check the release in the same way, but install nothing:
-                   run the new, checked nodkey to print its changes since
+                   run the new, checked sealtap to print its changes since
                    the installed version
   --help           print this help
 
 Before it installs anything, it checks the SHA-256 and the build
-attestation of the release, and the version of the new nodkey. It
+attestation of the release, and the version of the new sealtap. It
 restarts nothing.
 
 Exit codes: 0 done or nothing to do, 1 failure, 64 wrong usage.
@@ -94,10 +102,10 @@ say() {
 }
 
 # die prints the last line of a failed run, in the form of the other
-# nodkey commands (DESIGN.md section 15), and exits with 1. The old file
+# sealtap commands (DESIGN.md section 15), and exits with 1. The old file
 # is replaced only in the very last step, so nothing is installed then.
 die() {
-	printf 'nodkey: %s; nothing was installed (exit 1)\n' "$*" >&2
+	printf 'sealtap: %s; nothing was installed (exit 1)\n' "$*" >&2
 	exit 1
 }
 
@@ -105,7 +113,7 @@ die() {
 # wrong. It exits with 64.
 usage_error() {
 	usage >&2
-	printf 'nodkey: %s (exit 64)\n' "$*" >&2
+	printf 'sealtap: %s (exit 64)\n' "$*" >&2
 	exit 64
 }
 
@@ -142,7 +150,7 @@ cleanup() {
 #     program loads;
 #   - CDPATH and IFS: how cd finds a directory and how the shell splits
 #     words.
-# The shell that runs the script got them too, so nodkey update starts
+# The shell that runs the script got them too, so sealtap update starts
 # it with a fixed environment (DESIGN.md section 15).
 clean_env() {
 	unset TAR_OPTIONS GZIP POSIXLY_CORRECT CURL_HOME CURL_CA_BUNDLE SSL_CERT_FILE SSL_CERT_DIR \
@@ -261,10 +269,10 @@ parse_args() {
 		case $1 in
 		--version)
 			if [ "$#" -lt 2 ]; then
-				usage_error "--version needs a version, such as 0.2.0"
+				usage_error "--version needs a version, such as 0.17.0"
 			fi
 			if ! is_version "$2"; then
-				usage_error "--version must be X.Y.Z, such as 0.2.0"
+				usage_error "--version must be X.Y.Z, such as 0.17.0"
 			fi
 			want_version=$2
 			shift 2
@@ -317,7 +325,7 @@ parse_args() {
 check_platform() {
 	os=$(uname -s) || die "cannot run uname -s"
 	if [ "$os" != Linux ]; then
-		die "nodkey runs on Linux only, and this is $os"
+		die "sealtap runs on Linux only, and this is $os"
 	fi
 	machine=$(uname -m) || die "cannot run uname -m"
 	case $machine in
@@ -330,7 +338,7 @@ check_platform() {
 		gh_sha256=$gh_sha256_arm64
 		;;
 	*)
-		die "nodkey has releases for amd64 and arm64 only, and this machine is $machine"
+		die "sealtap has releases for amd64 and arm64 only, and this machine is $machine"
 		;;
 	esac
 }
@@ -350,7 +358,7 @@ check_paths() {
 	if [ ! -w "$bin_dir" ]; then
 		die "cannot write to $bin_dir; run this as root"
 	fi
-	target=$bin_dir/nodkey
+	target=$bin_dir/sealtap
 	if [ -L "$target" ]; then
 		die "$target is a link; the script replaces only a file"
 	fi
@@ -380,11 +388,11 @@ make_tmp() {
 	real_dir "${TMPDIR:-/tmp}"
 	tmp_parent=$real
 	check_tree "$tmp_parent" shared
-	tmp=$(mktemp -d "$tmp_parent/nodkey-install.XXXXXXXX") || die "cannot make a temporary directory in $tmp_parent"
-	# nodkey update runs this script as nodkey-install, always with /tmp:
+	tmp=$(mktemp -d "$tmp_parent/sealtap-install.XXXXXXXX") || die "cannot make a temporary directory in $tmp_parent"
+	# sealtap update runs this script as sealtap-install, always with /tmp:
 	# it passes no TMPDIR on (DESIGN.md section 15).
-	if [ "$0" = nodkey-install ]; then
-		tmp_fix="run install.sh as root with TMPDIR set to a directory that only root can write, such as /root, as nodkey update always uses /tmp"
+	if [ "$0" = sealtap-install ]; then
+		tmp_fix="run install.sh as root with TMPDIR set to a directory that only root can write, such as /root, as sealtap update always uses /tmp"
 	else
 		tmp_fix="set TMPDIR to a directory that only root can write, such as /root"
 	fi
@@ -434,9 +442,13 @@ run_gh() {
 choose_version() {
 	if [ -n "$want_version" ]; then
 		version=$want_version
+		compare_versions "$version" "$first_version"
+		if [ "$cmp" = -1 ]; then
+			die "there is no sealtap $version: before $first_version, sealtap was nodkey, and its releases have files with other names, which this script does not install; give --version $first_version or newer"
+		fi
 		return 0
 	fi
-	say "Asking GitHub for the newest release of nodkey."
+	say "Asking GitHub for the newest release of sealtap."
 	download "https://api.github.com/repos/$repo/releases/latest" "$tmp/latest.json" "$max_small" ||
 		die "cannot ask GitHub for the newest release"
 	tag=$(sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$tmp/latest.json") ||
@@ -445,19 +457,27 @@ choose_version() {
 	if [ "v$version" != "$tag" ] || ! is_version "$version"; then
 		die "GitHub does not name the newest release in the form vX.Y.Z"
 	fi
+	compare_versions "$version" "$first_version"
+	if [ "$cmp" = -1 ]; then
+		die "the newest release on GitHub is $version, and there is no sealtap before $first_version: it was nodkey then; run this again when $first_version is out"
+	fi
 }
 
-# check_installed reads the version of the installed nodkey, and stops
+# check_installed reads the version of the installed sealtap, and stops
 # when there is nothing to do (step 3). A build from the source says
-# "nodkey dev" or a commit: its version is unknown, and any version
+# "sealtap dev" or a commit: its version is unknown, and any version
 # replaces it. Only the text that the installed file prints counts here:
 # the installed file is not checked.
 check_installed() {
 	installed=
+	replaces=
+	if [ -e "$target" ]; then
+		replaces=1
+	fi
 	if [ -f "$target" ] && [ -x "$target" ]; then
 		installed_out=$("$target" version </dev/null 2>/dev/null) || installed_out=
-		installed=${installed_out#nodkey }
-		if [ "nodkey $installed" != "$installed_out" ] || ! is_version "$installed"; then
+		installed=${installed_out#sealtap }
+		if [ "sealtap $installed" != "$installed_out" ] || ! is_version "$installed"; then
 			installed=
 		fi
 	fi
@@ -467,9 +487,9 @@ check_installed() {
 	fi
 	if [ -z "$installed" ]; then
 		if [ -e "$target" ]; then
-			say "$target has an unknown version. nodkey $version will replace it."
+			say "$target has an unknown version. sealtap $version will replace it."
 		else
-			say "Installing nodkey $version as $target."
+			say "Installing sealtap $version as $target."
 		fi
 		return 0
 	fi
@@ -477,22 +497,23 @@ check_installed() {
 	case $cmp in
 	0)
 		if [ -z "$reinstall" ]; then
-			say "$target says that it is nodkey $version already. Nothing to do."
+			say "$target says that it is sealtap $version already. Nothing to do."
 			say "This did not check the installed file. To replace it with a checked copy, run this again with --reinstall."
+			print_move || :
 			exit 0
 		fi
-		say "Installing nodkey $version again as $target, as --reinstall asks."
+		say "Installing sealtap $version again as $target, as --reinstall asks."
 		;;
 	1)
-		say "Updating $target from nodkey $installed to nodkey $version."
+		say "Updating $target from sealtap $installed to sealtap $version."
 		;;
 	*)
 		if [ -z "$want_version" ]; then
-			say "$target says that it is nodkey $installed, which is newer than $version, the newest release. Nothing to do."
+			say "$target says that it is sealtap $installed, which is newer than $version, the newest release. Nothing to do."
 			say "This did not check the installed file. To install $version anyway, run this again with --version $version."
 			exit 0
 		fi
-		say "Replacing nodkey $installed with the older nodkey $version, as --version asks."
+		say "Replacing sealtap $installed with the older sealtap $version, as --version asks."
 		;;
 	esac
 }
@@ -506,23 +527,23 @@ check_installed_notes() {
 	fi
 	compare_versions "$version" "$installed"
 	if [ "$cmp" != 1 ]; then
-		say "$target says that it is nodkey $installed, and nodkey $version is not newer. No changes to show."
+		say "$target says that it is sealtap $installed, and sealtap $version is not newer. No changes to show."
 		exit 0
 	fi
-	say "Checking nodkey $version to print its changes since nodkey $installed. This installs nothing."
+	say "Checking sealtap $version to print its changes since sealtap $installed. This installs nothing."
 }
 
 # download_release gets the tarball for this machine, SHA256SUMS and the
 # bundle of the build attestation (step 4).
 download_release() {
-	tarball=nodkey_${version}_linux_${arch}.tar.gz
-	bundle=nodkey_${version}.sigstore.json
+	tarball=sealtap_${version}_linux_${arch}.tar.gz
+	bundle=sealtap_${version}.sigstore.json
 	base=https://github.com/$repo/releases/download/v$version
 	say "Downloading $tarball, SHA256SUMS and $bundle."
 	download "$base/$tarball" "$tmp/$tarball" "$max_big" || die "cannot download $base/$tarball"
 	download "$base/SHA256SUMS" "$tmp/SHA256SUMS" "$max_small" || die "cannot download $base/SHA256SUMS"
 	download "$base/$bundle" "$tmp/$bundle" "$max_small" ||
-		die "cannot download $base/$bundle (0.1.0 has no such file; see docs/setup.md section 2)"
+		die "cannot download $base/$bundle (see docs/setup.md section 2)"
 }
 
 # check_sha256 checks the SHA-256 of the tarball against its own line in
@@ -592,7 +613,7 @@ get_gh() {
 
 # verify_attestation checks the build attestation of the tarball with the
 # bundle of the release (step 7). It proves that the release workflow of
-# code6x/nodkey on main built this exact file, on a runner that GitHub
+# code6x/sealtap on main built this exact file, on a runner that GitHub
 # hosts. With --bundle, gh needs no login. It gets the trusted root of
 # Sigstore online.
 verify_attestation() {
@@ -604,34 +625,34 @@ verify_attestation() {
 	say "The attestation is valid: the release workflow of $repo on main built this file."
 }
 
-# unpack takes only the file nodkey out of the tarball (step 8).
+# unpack takes only the file sealtap out of the tarball (step 8).
 unpack() {
-	tar --no-same-owner -xzf "$tmp/$tarball" -C "$tmp/new" nodkey </dev/null ||
-		die "cannot take nodkey out of $tarball"
-	if [ ! -f "$tmp/new/nodkey" ] || [ -L "$tmp/new/nodkey" ]; then
-		die "$tarball holds no file nodkey"
+	tar --no-same-owner -xzf "$tmp/$tarball" -C "$tmp/new" sealtap </dev/null ||
+		die "cannot take sealtap out of $tarball"
+	if [ ! -f "$tmp/new/sealtap" ] || [ -L "$tmp/new/sealtap" ]; then
+		die "$tarball holds no file sealtap"
 	fi
 }
 
-# show_notes runs the new nodkey from the temporary directory, after all
+# show_notes runs the new sealtap from the temporary directory, after all
 # the checks, to print its changes since the installed version (--notes).
-# It checks first that the new nodkey says it is nodkey $version, as
+# It checks first that the new sealtap says it is sealtap $version, as
 # install_new does. It installs nothing.
 show_notes() {
-	chmod 0700 "$tmp/new/nodkey" || die "cannot make the new nodkey a program"
-	new_out=$("$tmp/new/nodkey" version </dev/null) || die "the new nodkey does not run (if programs cannot run in $tmp_parent, $tmp_fix)"
-	if [ "$new_out" != "nodkey $version" ]; then
-		die "the new nodkey does not say that it is nodkey $version"
+	chmod 0700 "$tmp/new/sealtap" || die "cannot make the new sealtap a program"
+	new_out=$("$tmp/new/sealtap" version </dev/null) || die "the new sealtap does not run (if programs cannot run in $tmp_parent, $tmp_fix)"
+	if [ "$new_out" != "sealtap $version" ]; then
+		die "the new sealtap does not say that it is sealtap $version"
 	fi
-	say "The checked nodkey $version says what is new:"
+	say "The checked sealtap $version says what is new:"
 	say ""
-	"$tmp/new/nodkey" changes --since "$installed" </dev/null ||
-		die "the new nodkey cannot print its changes; read the release notes: https://github.com/$repo/releases/tag/v$version"
+	"$tmp/new/sealtap" changes --since "$installed" </dev/null ||
+		die "the new sealtap cannot print its changes; read the release notes: https://github.com/$repo/releases/tag/v$version"
 	say ""
 	if [ -n "$want_version" ]; then
-		say "Nothing was installed. To install it, run as root (docs/setup.md section 2): nodkey update --version $version"
+		say "Nothing was installed. To install it, run as root (docs/setup.md section 2): sealtap update --version $version"
 	else
-		say "Nothing was installed. To install it, run as root (docs/setup.md section 2): nodkey update"
+		say "Nothing was installed. To install it, run as root (docs/setup.md section 2): sealtap update"
 	fi
 }
 
@@ -646,33 +667,47 @@ print_changes() {
 	if [ "$cmp" != 1 ]; then
 		return 0
 	fi
-	say "What is new since nodkey $installed:"
+	say "What is new since sealtap $installed:"
 	say ""
 	if ! "$target" changes --since "$installed" </dev/null; then
-		say "The new nodkey cannot print its changes. Read the release notes: https://github.com/$repo/releases/tag/v$version"
+		say "The new sealtap cannot print its changes. Read the release notes: https://github.com/$repo/releases/tag/v$version"
 	fi
 	say ""
 }
 
-# install_new copies the new nodkey into the directory of the old one,
-# under a new name, and checks that it says it is nodkey $version, and
+# install_new copies the new sealtap into the directory of the old one,
+# under a new name, and checks that it says it is sealtap $version, and
 # nothing else (step 8). Then it renames it over the old file (step 9). A
 # rename in one directory replaces the file in one step: whoever starts
-# nodkey gets the old file or the new one, never a part of one. The new
+# sealtap gets the old file or the new one, never a part of one. The new
 # file runs from the bin directory, so a temporary directory that does
 # not allow programs to run does not matter here.
 install_new() {
-	tmp_target=$(mktemp "$bin_dir/.nodkey.XXXXXXXX") || die "cannot make a new file in $bin_dir"
-	install -m 0755 "$tmp/new/nodkey" "$tmp_target" || die "cannot copy nodkey into $bin_dir"
+	tmp_target=$(mktemp "$bin_dir/.sealtap.XXXXXXXX") || die "cannot make a new file in $bin_dir"
+	install -m 0755 "$tmp/new/sealtap" "$tmp_target" || die "cannot copy sealtap into $bin_dir"
 	if [ "$uid" = 0 ]; then
 		chown 0:0 "$tmp_target" || die "cannot make $tmp_target owned by root"
 	fi
-	new_out=$("$tmp_target" version </dev/null) || die "the new nodkey does not run"
-	if [ "$new_out" != "nodkey $version" ]; then
-		die "the new nodkey does not say that it is nodkey $version"
+	new_out=$("$tmp_target" version </dev/null) || die "the new sealtap does not run"
+	if [ "$new_out" != "sealtap $version" ]; then
+		die "the new sealtap does not say that it is sealtap $version"
 	fi
 	mv -f "$tmp_target" "$target" || die "cannot rename the new file to $target"
 	tmp_target=
+}
+
+# print_move says the next step on a machine that still has nodkey, the
+# name of sealtap up to 0.15.x: a file, not the link that sealtap setup
+# move leaves. It fails when there is none.
+print_move() {
+	if [ -L "$bin_dir/nodkey" ] || [ ! -f "$bin_dir/nodkey" ]; then
+		return 1
+	fi
+	say "This machine still has nodkey, the old name of sealtap: $bin_dir/nodkey. This script did not change it"
+	say "or anything that it set up, so it goes on as before."
+	say "Next step, as root: sealtap setup move --check"
+	say "  It changes nothing. It says what the move to sealtap would do on this machine, and what stands in"
+	say "  its way (docs/setup.md section 13, \"From nodkey to sealtap\")."
 }
 
 # print_restart prints what the new file says, and what to restart
@@ -681,11 +716,15 @@ print_restart() {
 	if done_out=$("$target" version </dev/null); then
 		say "Done. $target version says: $done_out"
 	fi
+	# A sealtap that was here before can run already, next to nodkey.
+	if print_move && [ -z "$replaces" ]; then
+		return 0
+	fi
 	say "Restart what still runs the old version; this script restarts nothing:"
-	say "  - on the broker host, the broker: systemctl restart nodkey"
+	say "  - on the broker host, the broker: systemctl restart sealtap"
 	say "    A restart ends the grants of an Approve tap. Before it, compare the example unit of"
 	say "    the new version with yours (docs/setup.md section 13)."
-	say "  - on each agent machine, each nodkey ssh-agent."
+	say "  - on each agent machine, each sealtap ssh-agent."
 }
 
 main() {

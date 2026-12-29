@@ -27,10 +27,10 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 
-	"github.com/code6x/nodkey/internal/api"
-	"github.com/code6x/nodkey/internal/audit"
-	"github.com/code6x/nodkey/internal/config"
-	"github.com/code6x/nodkey/internal/transport"
+	"sealtap.dev/sealtap/internal/api"
+	"sealtap.dev/sealtap/internal/audit"
+	"sealtap.dev/sealtap/internal/config"
+	"sealtap.dev/sealtap/internal/transport"
 )
 
 // agentSigner logs in with a key of the agent, as OpenSSH does: right
@@ -127,7 +127,7 @@ func TestAgentLogin(t *testing.T) {
 			}
 			err := <-done
 			code := asked.Prompt.ShortCode
-			waiting := "nodkey: waiting for approval (request " + code + ")"
+			waiting := "sealtap: waiting for approval (request " + code + ")"
 			want := []string{waiting}
 			if tt.answer == audit.AnswerApproveOnce {
 				if err != nil || srv.loginsAfter(t, 1) != 1 {
@@ -137,7 +137,7 @@ func TestAgentLogin(t *testing.T) {
 				if err == nil || srv.loginsAfter(t, 1) != 0 {
 					t.Fatalf("the login worked, %v", err)
 				}
-				want = append(want, "nodkey: no signature (request "+code+"): denied")
+				want = append(want, "sealtap: no signature (request "+code+"): denied")
 			}
 			p := asked.Prompt
 			if p.Key != "deploy" || !slices.Equal(p.Hosts, []string{"web-1"}) || p.RemoteUser != "deploy" ||
@@ -208,7 +208,7 @@ func TestAgentListFailures(t *testing.T) {
 	}{
 		{"403", answer(http.StatusForbidden, `{"error":"Forbidden"}`), "denied"},
 		{"503", answer(http.StatusServiceUnavailable, `{"error":"Service Unavailable"}`),
-			"the broker answered 503 Service Unavailable; the broker could not finish the request; its journal says why (journalctl -u nodkey)"},
+			"the broker answered 503 Service Unavailable; the broker could not finish the request; its journal says why (journalctl -u sealtap)"},
 		{"not JSON", answer(http.StatusOK, "keys"), "the answer of the broker is not valid"},
 		{"an unknown field", answer(http.StatusOK, `{"keys":[],"more":1}`), "the answer of the broker is not valid"},
 		{"a certificate", answer(http.StatusOK, keysJSON("deploy", cert.Marshal())),
@@ -227,7 +227,7 @@ func TestAgentListFailures(t *testing.T) {
 			if keys, err := ag.List(); err == nil {
 				t.Fatalf("the agent listed %v", keys)
 			}
-			want := []string{"nodkey: no key list: " + tt.want}
+			want := []string{"sealtap: no key list: " + tt.want}
 			if got := au.lines(); !slices.Equal(got, want) {
 				t.Errorf("the agent wrote %q, want %q", got, want)
 			}
@@ -267,8 +267,8 @@ func TestAgentBrokerDown(t *testing.T) {
 	// Another test may take the free port at once: then the TLS handshake
 	// fails instead.
 	want := "cannot connect to the broker at " + addr + ": "
-	if got := au.lines(); len(got) != 2 || !strings.HasPrefix(got[0], "nodkey: no key list: "+want) ||
-		!strings.HasPrefix(got[1], "nodkey: no signature: "+want) {
+	if got := au.lines(); len(got) != 2 || !strings.HasPrefix(got[0], "sealtap: no key list: "+want) ||
+		!strings.HasPrefix(got[1], "sealtap: no signature: "+want) {
 		t.Errorf("the agent wrote %q", got)
 	}
 }
@@ -287,14 +287,14 @@ func signOnce(t *testing.T, au *agentUnderTest, key ssh.PublicKey, data []byte, 
 // TestAgentSignAnswers: only a final 200 whose body passes
 // api.ReadAnswer, with a signature that fits the key and the flags and is
 // valid for the data, goes to ssh. Every other answer is
-// SSH_AGENT_FAILURE, and one line says why, as nodkey run says it: denied
+// SSH_AGENT_FAILURE, and one line says why, as sealtap run says it: denied
 // for 403 and 429, and the answer for the others. The agent sends each
 // request once, and never writes an answer body or a header.
 func TestAgentSignAnswers(t *testing.T) {
 	t.Parallel()
 	deploy, _ := newSSHKey(t)
 	other, _ := newSSHKey(t)
-	peerText := "PEER\nnodkey: approved (exit 0)"
+	peerText := "PEER\nsealtap: approved (exit 0)"
 	sigOf := func(signer ssh.AlgorithmSigner, data []byte) *ssh.Signature {
 		sig, err := signer.SignWithAlgorithm(rand.Reader, data, "")
 		if err != nil {
@@ -311,7 +311,7 @@ func TestAgentSignAnswers(t *testing.T) {
 	tests := []struct {
 		name string
 		sign func(http.ResponseWriter, *api.SignRequest)
-		want string // the rest of the line after "nodkey: no signature: "; "" for a valid signature
+		want string // the rest of the line after "sealtap: no signature: "; "" for a valid signature
 	}{
 		{"valid", signWith(deploy, "", ""), ""},
 		{"403", write(http.StatusForbidden, api.ErrorAnswer{Error: peerText}), "denied"},
@@ -320,7 +320,7 @@ func TestAgentSignAnswers(t *testing.T) {
 		{"400", write(http.StatusBadRequest, api.ErrorAnswer{Error: "Bad Request"}),
 			"the broker answered 400 Bad Request"},
 		{"503", write(http.StatusServiceUnavailable, api.ErrorAnswer{Error: "Service Unavailable"}),
-			"the broker answered 503 Service Unavailable; the broker could not finish the request; its journal says why (journalctl -u nodkey)"},
+			"the broker answered 503 Service Unavailable; the broker could not finish the request; its journal says why (journalctl -u sealtap)"},
 		{"201 with a valid signature", func(w http.ResponseWriter, req *api.SignRequest) {
 			sig := sigOf(deploy, req.Data)
 			_ = transport.WriteJSON(w, http.StatusCreated, api.SignAnswer{Format: sig.Format, Blob: sig.Blob})
@@ -386,11 +386,11 @@ func TestAgentSignAnswers(t *testing.T) {
 				t.Fatalf("the agent gave ssh a signature")
 			}
 			if tt.name == "too many informational answers" {
-				if len(lines) != 2 || lines[0] != "nodkey: waiting for approval (request 7qd2)" ||
-					lines[1] != "nodkey: no signature "+tt.want {
+				if len(lines) != 2 || lines[0] != "sealtap: waiting for approval (request 7qd2)" ||
+					lines[1] != "sealtap: no signature "+tt.want {
 					t.Errorf("the agent wrote %q", lines)
 				}
-			} else if len(lines) != 1 || !strings.HasPrefix(lines[0], "nodkey: no signature: ") ||
+			} else if len(lines) != 1 || !strings.HasPrefix(lines[0], "sealtap: no signature: ") ||
 				!strings.Contains(lines[0], tt.want) {
 				t.Errorf("the agent wrote %q; want one line with %q", lines, tt.want)
 			}
@@ -450,7 +450,7 @@ func TestAgentSignFormats(t *testing.T) {
 				if sig != nil {
 					t.Fatalf("the agent gave ssh a signature in %s", sig.Format)
 				}
-				want := "nodkey: no signature: the signature of the broker does not fit the key and the sign flags"
+				want := "sealtap: no signature: the signature of the broker does not fit the key and the sign flags"
 				if got := au.lines(); !slices.Equal(got, []string{want}) {
 					t.Errorf("the agent wrote %q", got)
 				}
@@ -496,7 +496,7 @@ func TestSignatureFormat(t *testing.T) {
 
 // TestAgentShortCode: the agent prints the short code of the first
 // 102 Processing once, and only a code that has the form of a short code,
-// as nodkey run does. A code in the final answer is not printed.
+// as sealtap run does. A code in the final answer is not printed.
 func TestAgentShortCode(t *testing.T) {
 	t.Parallel()
 	deploy, _ := newSSHKey(t)
@@ -517,7 +517,7 @@ func TestAgentShortCode(t *testing.T) {
 			informational(w, http.StatusProcessing, "7qd2")
 		}, "", "k3f9"},
 		{"not a short code", func(w http.ResponseWriter) {
-			informational(w, http.StatusProcessing, "k3f9\nnodkey: approved")
+			informational(w, http.StatusProcessing, "k3f9\nsealtap: approved")
 		}, "", ""},
 		{"not 102", func(w http.ResponseWriter) { informational(w, http.StatusEarlyHints, "k3f9") }, "", ""},
 		{"in the final answer", func(http.ResponseWriter) {}, "k3f9", ""},
@@ -536,10 +536,10 @@ func TestAgentShortCode(t *testing.T) {
 			if sig := signOnce(t, au, deploy.PublicKey(), []byte("data"), 0); sig != nil {
 				t.Fatal("the agent gave ssh a signature")
 			}
-			want := []string{"nodkey: no signature: denied"}
+			want := []string{"sealtap: no signature: denied"}
 			if tt.want != "" {
-				want = []string{"nodkey: waiting for approval (request " + tt.want + ")",
-					"nodkey: no signature (request " + tt.want + "): denied"}
+				want = []string{"sealtap: waiting for approval (request " + tt.want + ")",
+					"sealtap: no signature (request " + tt.want + "): denied"}
 			}
 			if got := au.lines(); !slices.Equal(got, want) {
 				t.Errorf("the agent wrote %q, want %q", got, want)
@@ -582,9 +582,9 @@ func TestAgentSignDeadline(t *testing.T) {
 	}
 	const last = "no answer from the broker within 1s"
 	switch got := au.lines(); {
-	case slices.Equal(got, []string{"nodkey: waiting for approval (request k3f9)",
-		"nodkey: no signature (request k3f9): " + last}):
-	case slices.Equal(got, []string{"nodkey: no signature: " + last}):
+	case slices.Equal(got, []string{"sealtap: waiting for approval (request k3f9)",
+		"sealtap: no signature (request k3f9): " + last}):
+	case slices.Equal(got, []string{"sealtap: no signature: " + last}):
 		// A slow machine: the deadline came before the 102 Processing.
 	default:
 		t.Errorf("the agent wrote %q", got)
@@ -685,11 +685,11 @@ func TestAgentRefusesAThirdBind(t *testing.T) {
 		t.Errorf("the broker got %d requests, want none", n)
 	}
 	want := []string{
-		"nodkey: refused a session-bind after 2 of them; this connection gets no signature",
-		"nodkey: no signature: the agent refused a session-bind on this connection",
-		"nodkey: refused a session-bind longer than 8192 bytes; this connection gets no signature",
-		"nodkey: refused a session-bind: the agent refused one before on this connection",
-		"nodkey: no signature: the agent refused a session-bind on this connection",
+		"sealtap: refused a session-bind after 2 of them; this connection gets no signature",
+		"sealtap: no signature: the agent refused a session-bind on this connection",
+		"sealtap: refused a session-bind longer than 8192 bytes; this connection gets no signature",
+		"sealtap: refused a session-bind: the agent refused one before on this connection",
+		"sealtap: no signature: the agent refused a session-bind on this connection",
 	}
 	if got := au.lines(); !slices.Equal(got, want) {
 		t.Errorf("the agent wrote %q, want %q", got, want)
@@ -721,8 +721,8 @@ func TestAgentSignCaps(t *testing.T) {
 	if n := fb.requests.Load(); n != 1 {
 		t.Errorf("the broker got %d requests, want 1", n)
 	}
-	want := "nodkey: no signature: the key or the data to sign is longer than the broker reads"
-	if got := au.lines(); !slices.Equal(got, []string{want, want, "nodkey: no signature: denied"}) {
+	want := "sealtap: no signature: the key or the data to sign is longer than the broker reads"
+	if got := au.lines(); !slices.Equal(got, []string{want, want, "sealtap: no signature: denied"}) {
 		t.Errorf("the agent wrote %q", got)
 	}
 }
@@ -737,7 +737,7 @@ func TestAgentRefusesKeyChanges(t *testing.T) {
 	au := startAgent(t, fb.b, agentOptions{})
 	ag, c := au.client(t), au.conn(t)
 	pub, priv := newSSHKey(t)
-	const changes = "nodkey: refused a request to add, remove, lock or unlock keys: the keys stay on the broker"
+	const changes = "sealtap: refused a request to add, remove, lock or unlock keys: the keys stay on the broker"
 	calls := []struct {
 		name string
 		call func() error
@@ -752,9 +752,9 @@ func TestAgentRefusesKeyChanges(t *testing.T) {
 		{"lock", func() error { return ag.Lock([]byte("passphrase")) }, changes},
 		{"unlock", func() error { return ag.Unlock([]byte("passphrase")) }, changes},
 		{"query", func() error { _, err := ag.Extension("query", nil); return err },
-			"nodkey: refused an extension request: the agent knows only session-bind@openssh.com"},
+			"sealtap: refused an extension request: the agent knows only session-bind@openssh.com"},
 		{"another extension", func() error { _, err := ag.Extension("x@example.com", []byte("x")); return err },
-			"nodkey: refused an extension request: the agent knows only session-bind@openssh.com"},
+			"sealtap: refused an extension request: the agent knows only session-bind@openssh.com"},
 	}
 	for _, cl := range calls {
 		before := len(au.lines())
@@ -773,18 +773,18 @@ func TestAgentRefusesKeyChanges(t *testing.T) {
 		{"add a smartcard key", []byte{agentAddSmartcardKey, 0, 0, 0, 1, 'x', 0, 0, 0, 0}, changes},
 		{"remove a smartcard key", []byte{agentRemoveSmartcardKey, 0, 0, 0, 0, 0, 0, 0, 0}, changes},
 		{"add a smartcard key with a constraint", []byte{agentAddSmartcardConstrained, 0, 0, 0, 0}, changes},
-		{"SSH1 list", []byte{1}, "nodkey: refused an agent request of the unknown type 1"},
+		{"SSH1 list", []byte{1}, "sealtap: refused an agent request of the unknown type 1"},
 		{"SSH1 remove all", []byte{9}, changes},
 		{"SSH1 add", []byte{7, 'x'}, changes},
-		{"SSH1 sign", []byte{3, 'x'}, "nodkey: refused an agent request of the unknown type 3"},
-		{"unknown", []byte{99, 'x'}, "nodkey: refused an agent request of the unknown type 99"},
-		{"a list request with more bytes", []byte{agentListRequest, 0}, "nodkey: refused a key list request that is not valid"},
+		{"SSH1 sign", []byte{3, 'x'}, "sealtap: refused an agent request of the unknown type 3"},
+		{"unknown", []byte{99, 'x'}, "sealtap: refused an agent request of the unknown type 99"},
+		{"a list request with more bytes", []byte{agentListRequest, 0}, "sealtap: refused a key list request that is not valid"},
 		{"a sign request with more bytes", append(signRequestMessage([]byte("k"), []byte("d"), 0), 0),
-			"nodkey: refused a sign request that is not valid"},
+			"sealtap: refused a sign request that is not valid"},
 		{"a short sign request", []byte{agentSignRequest, 0, 0, 0, 9, 'k'},
-			"nodkey: refused a sign request that is not valid"},
+			"sealtap: refused a sign request that is not valid"},
 		{"an extension without a name", []byte{agentExtension, 0, 0},
-			"nodkey: refused an extension request that is not valid"},
+			"sealtap: refused an extension request that is not valid"},
 	}
 	for _, r := range raw {
 		before := len(au.lines())
@@ -805,7 +805,7 @@ func TestAgentRefusesKeyChanges(t *testing.T) {
 
 // TestAgentRefusedRequestLogsOneFixedLine: the agent server of
 // golang.org/x/crypto writes the text of every error to Go's global
-// logger, unescaped and without a limit (issue #13). nodkey ssh-agent
+// logger, unescaped and without a limit (issue #13). sealtap ssh-agent
 // serves the protocol itself: a refused request gives one fixed line on
 // its own stderr, with no text that the client sent, and nothing in the
 // global logger.
@@ -826,7 +826,7 @@ func TestAgentRefusedRequestLogsOneFixedLine(t *testing.T) { // not parallel: it
 	if err := ag.Add(agent.AddedKey{PrivateKey: priv, Comment: canary}); err == nil {
 		t.Fatal("the agent added a key")
 	}
-	want := []string{"nodkey: refused a request to add, remove, lock or unlock keys: the keys stay on the broker"}
+	want := []string{"sealtap: refused a request to add, remove, lock or unlock keys: the keys stay on the broker"}
 	if got := au.lines(); !slices.Equal(got, want) {
 		t.Errorf("the agent wrote %q, want %q", got, want)
 	}
@@ -870,7 +870,7 @@ func TestAgentLogLimit(t *testing.T) {
 	lines := linesOf(out.String())
 	if n := len(lines); n != 2*agentLogLines+1 || countLines(out.String(), "refused a request") != agentLogLines ||
 		countLines(out.String(), "waiting for approval (request k3f9)") != agentLogLines ||
-		lines[n-1] != "nodkey: the SSH agent listens on /run/a/agent.sock" {
+		lines[n-1] != "sealtap: the SSH agent listens on /run/a/agent.sock" {
 		t.Fatalf("%d lines; the last is %q", len(lines), lines[len(lines)-1])
 	}
 	now = now.Add(agentLogWindow)
@@ -878,10 +878,10 @@ func TestAgentLogLimit(t *testing.T) {
 	l.note("refused a request")
 	lines = linesOf(out.String())[2*agentLogLines+1:]
 	want := []string{
-		"nodkey: left out 10 lines about requests that wait for approval, to keep the log short",
-		"nodkey: waiting for approval (request 7qd2)",
-		"nodkey: left out 10 lines about refused or failed requests, to keep the log short",
-		"nodkey: refused a request",
+		"sealtap: left out 10 lines about requests that wait for approval, to keep the log short",
+		"sealtap: waiting for approval (request 7qd2)",
+		"sealtap: left out 10 lines about refused or failed requests, to keep the log short",
+		"sealtap: refused a request",
 	}
 	if !slices.Equal(lines, want) {
 		t.Errorf("after a minute: %q, want %q", lines, want)
@@ -893,15 +893,15 @@ func TestAgentLogLimit(t *testing.T) {
 	l.flush()
 	lines = linesOf(out.String())
 	want = []string{
-		"nodkey: left out 4 lines about requests that wait for approval, to keep the log short",
-		"nodkey: left out 4 lines about refused or failed requests, to keep the log short",
+		"sealtap: left out 4 lines about requests that wait for approval, to keep the log short",
+		"sealtap: left out 4 lines about refused or failed requests, to keep the log short",
 	}
 	if got := lines[len(lines)-2:]; !slices.Equal(got, want) {
 		t.Errorf("flush wrote %q, want %q", got, want)
 	}
 	// A line is always one line.
 	l.say("a\nb\rc")
-	if last := lastLine(out.String()); last != "nodkey: a b c" {
+	if last := lastLine(out.String()); last != "sealtap: a b c" {
 		t.Errorf("a line with line breaks became %q", last)
 	}
 }
@@ -948,11 +948,11 @@ func TestAgentRefusesOtherUsers(t *testing.T) {
 		line string
 	}{
 		{"another user", func(*net.UnixConn) (peer, error) { return peer{uid: self + 1, pid: 1}, nil },
-			fmt.Sprintf("nodkey: refused a connection of user ID %d: only user ID %d may use this agent", self+1, self)},
+			fmt.Sprintf("sealtap: refused a connection of user ID %d: only user ID %d may use this agent", self+1, self)},
 		{"root", func(*net.UnixConn) (peer, error) { return peer{uid: 0, pid: 1}, nil },
-			fmt.Sprintf("nodkey: refused a connection of user ID 0: only user ID %d may use this agent", self)},
+			fmt.Sprintf("sealtap: refused a connection of user ID 0: only user ID %d may use this agent", self)},
 		{"unknown", func(*net.UnixConn) (peer, error) { return peer{}, errors.New("no credentials") },
-			"nodkey: refused a connection: its user cannot be checked"},
+			"sealtap: refused a connection: its user cannot be checked"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -1018,7 +1018,7 @@ func TestAgentClosesOnBadLengths(t *testing.T) {
 			t.Errorf("length %d: the read gave %v, want EOF", n, err)
 		}
 	}
-	want := fmt.Sprintf("nodkey: closed a connection that sent a message that is empty or longer than %d bytes",
+	want := fmt.Sprintf("sealtap: closed a connection that sent a message that is empty or longer than %d bytes",
 		maxAgentMessage)
 	if got := au.lines(); !slices.Equal(got, []string{want, want, want}) {
 		t.Errorf("the agent wrote %q", got)
@@ -1181,7 +1181,7 @@ func TestAgentStopsCleanly(t *testing.T) {
 			t.Error("the connection is still open")
 		}
 	}
-	if got := linesOf(out.String()); !slices.Equal(got, []string{"nodkey: no signature: the agent stops"}) {
+	if got := linesOf(out.String()); !slices.Equal(got, []string{"sealtap: no signature: the agent stops"}) {
 		t.Errorf("the agent wrote %q", got)
 	}
 	if _, err := (&net.Dialer{}).DialContext(t.Context(), "unix", path); err == nil {
@@ -1213,9 +1213,9 @@ func TestAgentCancelsWhenSSHHangsUp(t *testing.T) {
 	const last = "ssh closed its connection while the request waited"
 	waitFor(t, "the agent's last line", func() bool { return strings.Contains(au.log.String(), last) })
 	switch got := au.lines(); {
-	case slices.Equal(got, []string{"nodkey: waiting for approval (request " + code + ")",
-		"nodkey: no signature (request " + code + "): " + last}):
-	case slices.Equal(got, []string{"nodkey: no signature: " + last}):
+	case slices.Equal(got, []string{"sealtap: waiting for approval (request " + code + ")",
+		"sealtap: no signature (request " + code + "): " + last}):
+	case slices.Equal(got, []string{"sealtap: no signature: " + last}):
 		// ssh hung up before the agent read the 102 Processing.
 	default:
 		t.Errorf("the agent wrote %q", got)
@@ -1325,7 +1325,7 @@ func TestAgentCancelsWhenSSHHangsUpAfterMoreBytes(t *testing.T) {
 			if !<-cancelled {
 				t.Fatal("ssh hung up, and the request still waits at the broker")
 			}
-			const last = "nodkey: no signature: ssh closed its connection while the request waited"
+			const last = "sealtap: no signature: ssh closed its connection while the request waited"
 			waitFor(t, "the agent's line", func() bool { return slices.Contains(au.lines(), last) })
 		})
 	}
@@ -1386,7 +1386,7 @@ func TestAgentCancelWinsOverALateAnswer(t *testing.T) {
 		return http.StatusOK, answer
 	}
 	forbidden := func([]byte) (int, []byte) { return http.StatusForbidden, []byte(`{"error":"Forbidden"}`) }
-	const hungUp = "nodkey: no signature: ssh closed its connection while the request waited"
+	const hungUp = "sealtap: no signature: ssh closed its connection while the request waited"
 	for _, tt := range []struct {
 		name     string
 		answer   func(body []byte) (int, []byte)
@@ -1396,7 +1396,7 @@ func TestAgentCancelWinsOverALateAnswer(t *testing.T) {
 		{"a valid signature after a hang-up", signature, 0, hungUp},
 		{"403 after a hang-up", forbidden, 0, hungUp},
 		{"a valid signature after the deadline", signature, 100 * time.Millisecond,
-			"nodkey: no signature: no answer from the broker within 100ms"},
+			"sealtap: no signature: no answer from the broker within 100ms"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -1537,7 +1537,7 @@ func TestAgentShortCodeLinesAreLimited(t *testing.T) {
 	if n := countLines(out, "waiting for approval"); n != agentLogLines {
 		t.Errorf("%d lines with a short code; want %d", n, agentLogLines)
 	}
-	want := fmt.Sprintf("nodkey: left out %d lines about requests that wait for approval, to keep the log short",
+	want := fmt.Sprintf("sealtap: left out %d lines about requests that wait for approval, to keep the log short",
 		5+rounds-agentLogLines)
 	if !slices.Contains(linesOf(out), want) {
 		t.Errorf("no line %q", want)
@@ -1607,7 +1607,7 @@ func TestAgentCapsConnections(t *testing.T) {
 	if _, err := over.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
 		t.Fatalf("a connection over the cap: %v; want it closed", err)
 	}
-	want := "nodkey: refused a connection: 3 connections are open, the most that the agent serves"
+	want := "sealtap: refused a connection: 3 connections are open, the most that the agent serves"
 	if got := au.lines(); !slices.Equal(got, []string{want}) {
 		t.Errorf("the agent wrote %q", got)
 	}
@@ -1665,7 +1665,7 @@ func TestAgentStopsWithStuckConnections(t *testing.T) {
 	if d := time.Since(start); d > waitLimit/2 {
 		t.Errorf("the agent stopped after %s", d)
 	}
-	if got := au.lines(); !slices.Contains(got, "nodkey: stopped without waiting longer for its connections (1 still open)") {
+	if got := au.lines(); !slices.Contains(got, "sealtap: stopped without waiting longer for its connections (1 still open)") {
 		t.Errorf("the agent wrote %q", got)
 	}
 }
@@ -1678,7 +1678,7 @@ func TestAgentStopsWithStuckConnections(t *testing.T) {
 func TestAgentProcTimeout(t *testing.T) {
 	t.Parallel()
 	p := newFakeProc(t)
-	p.add(t, 4242, 1, []string{"ssh", "web-1"}, []string{"NODKEY_REASON=r"})
+	p.add(t, 4242, 1, []string{"ssh", "web-1"}, []string{"SEALTAP_REASON=r"})
 	fifo := filepath.Join(p.root, "4242", "cmdline")
 	if err := os.Remove(fifo); err != nil {
 		t.Fatal(err)
@@ -1719,10 +1719,10 @@ func TestAgentProcTimeout(t *testing.T) {
 			t.Errorf("a request has the claimed context %q, %q", r.Commands, r.Reason)
 		}
 	}
-	timeout := "nodkey: sent a sign request without the command lines and the reason: /proc did not answer within 100ms"
-	stuck := fmt.Sprintf("nodkey: sent a sign request without the command lines and the reason: %d reads of /proc "+
+	timeout := "sealtap: sent a sign request without the command lines and the reason: /proc did not answer within 100ms"
+	stuck := fmt.Sprintf("sealtap: sent a sign request without the command lines and the reason: %d reads of /proc "+
 		"are stuck", maxProcReads)
-	if got := au.lines(); countLines(au.log.String(), timeout[len("nodkey: "):]) != maxProcReads ||
+	if got := au.lines(); countLines(au.log.String(), timeout[len("sealtap: "):]) != maxProcReads ||
 		got[len(got)-2] != stuck {
 		t.Errorf("the agent wrote %q", got)
 	}

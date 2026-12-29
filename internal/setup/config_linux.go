@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // listenPort is the port of the broker in the docs.
@@ -24,7 +24,7 @@ const (
 
 // checkCommand checks the config as the user of the broker: the check
 // refuses files of that user when root runs it.
-const checkCommand = "runuser -u " + userName + " -- nodkey broker check"
+const checkCommand = "runuser -u " + userName + " -- sealtap broker check"
 
 // FirstConfig is what the setup knows for the first config.
 type FirstConfig struct {
@@ -41,10 +41,10 @@ var clientNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 // Text returns the config file.
 func (c FirstConfig) Text() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, `# The config of the nodkey broker, begun by nodkey setup broker.
+	fmt.Fprintf(&b, `# The config of the sealtap broker, begun by sealtap setup broker.
 # docs/setup.md section 7 explains each section. After a change, run as
 # root: %s
-# and then: nodkey broker reload
+# and then: sealtap broker reload
 
 listen = "%s"
 tls_key = "${CREDENTIALS_DIRECTORY}/%s"
@@ -60,7 +60,7 @@ user_id = %d
 	if client == "" {
 		client = "laptop"
 		b.WriteString(`# Still to do: one section for each agent machine, with the pin that
-# nodkey keygen prints there. When the broker runs, nodkey broker pair NAME
+# sealtap keygen prints there. When the broker runs, sealtap broker pair NAME
 # adds it for you.
 #[client.laptop]
 #pin = "sha256:..."
@@ -201,7 +201,7 @@ var sharedNet = netip.MustParsePrefix("100.64.0.0/10")
 // askClient asks for the first agent machine. The name is "" when the
 // person has none yet.
 func (h *Host) askClient(say func(string)) (string, config.Pin, error) {
-	say("On the agent machine, nodkey keygen makes the key of the client and prints its pin (docs/setup.md section 11). Or press Enter now, and use nodkey broker pair once the broker runs: it copies the pins for you.")
+	say("On the agent machine, sealtap keygen makes the key of the client and prints its pin (docs/setup.md section 11). Or press Enter now, and use sealtap broker pair once the broker runs: it copies the pins for you.")
 	for range maxTries {
 		name, err := h.Line("Name of the first agent machine, such as laptop (Enter to add it later): ")
 		if err != nil {
@@ -220,7 +220,7 @@ func (h *Host) askClient(say func(string)) (string, config.Pin, error) {
 		}
 		pin, err := config.ParsePin(strings.TrimSpace(text))
 		if err != nil {
-			say("this is not a pin: copy the whole line that nodkey keygen printed")
+			say("this is not a pin: copy the whole line that sealtap keygen printed")
 			continue
 		}
 		return name, pin, nil

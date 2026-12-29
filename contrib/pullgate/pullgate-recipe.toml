@@ -1,26 +1,26 @@
-# The manifest of the pullgate recipe of nodkey (docs/setup.md, "Change
+# The manifest of the pullgate recipe of sealtap (docs/setup.md, "Change
 # the config from git with pullgate"). scripts/build-release.sh writes
 # the version of the release into it; pullgate checks that it is the tag
 # of the release.
 #
-# requires does not name nodkey: pullgate checks the programs of all
+# requires does not name sealtap: pullgate checks the programs of all
 # instances before any setup runs, and on a new host the setup of
-# nodkey-host installs nodkey. setup.sh checks nodkey for each instance.
+# sealtap-host installs sealtap. setup.sh checks sealtap for each instance.
 format = 1
 version = "0.0.0"
 
 # The broker config instance: broker.toml and known_hosts from a config
 # repo.
 [[instance]]
-name = "nodkey-broker"
-config = "nodkey-broker.toml.in"
+name = "sealtap-broker"
+config = "sealtap-broker.toml.in"
 requires = ["flock", "systemctl", "sha256sum", "setpriv"]
 setup = ["setup.sh", "broker"]
 
-# The host instance: host.yml (the version of nodkey and the settings of
+# The host instance: host.yml (the version of sealtap and the settings of
 # the role) from a data repo, applied with the Ansible recipe.
 [[instance]]
-name = "nodkey-host"
-config = "nodkey-host.toml.in"
+name = "sealtap-host"
+config = "sealtap-host.toml.in"
 requires = ["flock", "systemctl", "sha256sum", "setpriv", "python3", "ansible-playbook", "curl", "tar"]
 setup = ["setup.sh", "host"]

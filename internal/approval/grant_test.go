@@ -8,9 +8,9 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/code6x/nodkey/internal/approval"
-	"github.com/code6x/nodkey/internal/audit"
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/approval"
+	"sealtap.dev/sealtap/internal/audit"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // approveWindow asks for r, taps "Approve N min" on its message (the
@@ -256,7 +256,7 @@ func TestWindowChoice(t *testing.T) {
 	}
 }
 
-// TestSSHGrant checks the pre-approval of nodkey ssh-grant (DESIGN.md
+// TestSSHGrant checks the pre-approval of sealtap ssh-grant (DESIGN.md
 // section 13): one tap makes a grant for each host key of each listed
 // host, for that remote user, until the end shown in the message.
 func TestSSHGrant(t *testing.T) {

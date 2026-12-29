@@ -10,7 +10,7 @@ import (
 )
 
 // TestTokenFileACL: an ACL on the directory or on the token file is refused
-// before the request, and also when nodkey writes the file.
+// before the request, and also when sealtap writes the file.
 func TestTokenFileACL(t *testing.T) {
 	t.Parallel()
 	acl := func(path string, args ...string) {

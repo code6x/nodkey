@@ -11,8 +11,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/code6x/nodkey/internal/api"
-	"github.com/code6x/nodkey/internal/grantkey"
+	"sealtap.dev/sealtap/internal/api"
+	"sealtap.dev/sealtap/internal/grantkey"
 )
 
 const testGrantID = "AAAAAAAAAAAAAAAAAAAAAA"
@@ -79,7 +79,7 @@ func TestPreapproveStanding(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "grant.token")
 	code, stdout, stderr := preIn(t.Context(), testGranter(sb.b, nil), standingArgs(file)...)
 	mustNotLeak(t, tok.Reveal(), stdout, stderr)
-	want := "nodkey: standing grant " + testGrantID + ": 1 use in each window, daily 03:00-05:00 (broker time), " +
+	want := "sealtap: standing grant " + testGrantID + ": 1 use in each window, daily 03:00-05:00 (broker time), " +
 		"from 2026-10-15T12:00:00Z until 2026-12-28T00:00:00Z (exit 0)\n"
 	if code != exitOK || stdout != testGrantID+"\n" || !strings.HasSuffix(stderr, want) {
 		t.Fatalf("exit code %d, stdout %q, stderr %q; want the last line %q", code, stdout, stderr, want)
@@ -123,7 +123,7 @@ func TestPreapproveStandingWeeklyOwnFile(t *testing.T) {
 	code, _, stderr := preIn(t.Context(), testGranter(sb.b, nil),
 		"--secret", "s", "--weekly", "thu,mon", "03:00-05:00", "--from", "2026-10-16T00:00", "--until", "2026-12-28T00:00",
 		"--uses", "3", "--grant-token", file)
-	want := "nodkey: standing grant " + testGrantID + ": 3 uses in each window, weekly mon,thu 03:00-05:00 (broker time), " +
+	want := "sealtap: standing grant " + testGrantID + ": 3 uses in each window, weekly mon,thu 03:00-05:00 (broker time), " +
 		"from 2026-10-15T12:00:00Z until 2026-12-28T00:00:00Z (exit 0)\n"
 	if code != exitOK || !strings.HasSuffix(stderr, want) {
 		t.Fatalf("exit code %d, stderr %q; want the last line %q", code, stderr, want)
@@ -227,7 +227,7 @@ func TestPreapproveScheduledUnchanged(t *testing.T) {
 	sb := newStandingBroker(t, "")
 	code, stdout, stderr := preIn(t.Context(), testGranter(sb.b, nil),
 		"--secret", "s", "--from", "2026-10-15T12:00:00Z", "--until", "2026-10-15T13:00:00Z", "--uses", "2")
-	want := "nodkey: grant " + testGrantID + ": 2 uses from 2026-10-15T12:00:00Z until 2026-12-28T00:00:00Z (exit 0)\n"
+	want := "sealtap: grant " + testGrantID + ": 2 uses from 2026-10-15T12:00:00Z until 2026-12-28T00:00:00Z (exit 0)\n"
 	if code != exitOK || stdout != testGrantID+"\n" || !strings.HasSuffix(stderr, want) {
 		t.Fatalf("exit code %d, stdout %q, stderr %q; want the last line %q", code, stdout, stderr, want)
 	}

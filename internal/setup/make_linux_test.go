@@ -12,8 +12,8 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/code6x/nodkey/internal/config"
-	"github.com/code6x/nodkey/internal/doctor"
+	"sealtap.dev/sealtap/internal/config"
+	"sealtap.dev/sealtap/internal/doctor"
 )
 
 // make runs the setup and returns what it said.
@@ -53,7 +53,7 @@ func TestMakeNewMachine(t *testing.T) {
 		t.Fatal(err)
 	}
 	steps := f.Check()
-	for _, name := range []string{"user nodkey", "folder /etc/nodkey", "folder /etc/nodkey/credentials", "credential broker-tls-key", "unit"} {
+	for _, name := range []string{"user sealtap", "folder /etc/sealtap", "folder /etc/sealtap/credentials", "credential broker-tls-key", "unit"} {
 		if s := step(t, steps, name); s.State != Done {
 			t.Errorf("%s: %+v", name, s)
 		}
@@ -147,7 +147,7 @@ func TestMakeStops(t *testing.T) {
 		breakIt    func(f *fakeHost)
 		fixIt      func(f *fakeHost)
 	}{
-		{"no nodkey", "nodkey: ", func(f *fakeHost) { _ = os.Remove(f.Root + binaryPath) }, func(f *fakeHost) { f.write(binaryPath, "x", 0o755) }},
+		{"no sealtap", "sealtap: ", func(f *fakeHost) { _ = os.Remove(f.Root + binaryPath) }, func(f *fakeHost) { f.write(binaryPath, "x", 0o755) }},
 		{"useradd fails", "useradd failed", func(f *fakeHost) { f.fail["useradd --system"] = true }, nil},
 		{"another user", "home directory", func(f *fakeHost) { f.users[userName] = User{UID: 5, Home: "/"} }, func(f *fakeHost) { clear(f.users) }},
 		{"a folder of another mode", "mode 0777", func(f *fakeHost) {
@@ -217,11 +217,11 @@ func TestMakeRemovesLeftFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Its folder is there only after the first run.
-	f.write("/etc/nodkey/"+tempPrefix+"3", "half", 0o600)
+	f.write("/etc/sealtap/"+tempPrefix+"3", "half", 0o600)
 	if _, err := f.make(Options{}); err != nil {
 		t.Fatal(err)
 	}
-	if got := slices.Concat(f.names("/etc"), f.names("/etc/systemd/system"), f.names("/etc/nodkey")); strings.Contains(strings.Join(got, " "), tempPrefix) {
+	if got := slices.Concat(f.names("/etc"), f.names("/etc/systemd/system"), f.names("/etc/sealtap")); strings.Contains(strings.Join(got, " "), tempPrefix) {
 		t.Errorf("left: %q", got)
 	}
 }
@@ -304,7 +304,7 @@ func TestMakeAddsCredentialLines(t *testing.T) {
 	}
 	f.dropIn = ""
 	// With a config that does not load, or does not use it, no line comes.
-	f.write("/etc/nodkey/broker.toml", "x = 1\n", 0o644)
+	f.write("/etc/sealtap/broker.toml", "x = 1\n", 0o644)
 	if _, err := f.make(Options{}); err != nil || f.read(unitPath) != before {
 		t.Errorf("with a config that does not load: %v, or the unit changed", err)
 	}
@@ -316,7 +316,7 @@ func TestMakeAddsCredentialLines(t *testing.T) {
 		t.Errorf("with a config that does not use it: %v, or the unit changed", err)
 	}
 	f.Doctor.ReadConfig = read
-	if err := os.Remove(f.Root + "/etc/nodkey/broker.toml"); err != nil {
+	if err := os.Remove(f.Root + "/etc/sealtap/broker.toml"); err != nil {
 		t.Fatal(err)
 	}
 	said, err := f.make(Options{})
@@ -350,11 +350,11 @@ func TestReplaceKeepsCredentials(t *testing.T) {
 	}
 	f.write("/srv/creds/web.cred", "x", 0o600)
 	lines := []string{"LoadCredentialEncrypted=broker-tls-key", "LoadCredentialEncrypted=ssh-web:/srv/creds/web.cred",
-		"LoadCredential=other:/srv/creds/web.cred", "LoadCredentialEncrypted=w:%E/nodkey/w.cred", "LoadCredentialEncrypted=keys:/srv/creds",
+		"LoadCredential=other:/srv/creds/web.cred", "LoadCredentialEncrypted=w:%E/sealtap/w.cred", "LoadCredentialEncrypted=keys:/srv/creds",
 		"LoadCredential=bws-token:/srv/creds/web.cred"}
 	f.cred("bws-token", "old")
 	f.cred("infisical-secret", "not used")
-	f.write("/etc/nodkey/broker.toml", "x = 1\n", 0o644) // it does not load
+	f.write("/etc/sealtap/broker.toml", "x = 1\n", 0o644) // it does not load
 	f.write(unitPath, strings.Replace(unitWith(f.Unit, append(lines, credentialLine("op-token"))), "LimitCORE=1", "LimitCORE=0", 1), 0o644)
 	f.calls = nil
 	for _, opts := range []Options{{ReplaceUnit: true}, {}} {
@@ -396,7 +396,7 @@ func TestMakeNoSecondTLSKey(t *testing.T) {
 			f.Doctor.UnitText = func() (string, error) { return "", os.ErrPermission }
 		}},
 		{"a unit with a plain file", "", func(f *fakeHost) {
-			f.write(unitPath, unitWith(f.Unit, []string{"LoadCredential=broker-tls-key:/etc/nodkey/broker.key"}), 0o644)
+			f.write(unitPath, unitWith(f.Unit, []string{"LoadCredential=broker-tls-key:/etc/sealtap/broker.key"}), 0o644)
 		}},
 		{"a unit with a plain credential of the store", "", func(f *fakeHost) {
 			f.write(unitPath, unitWith(f.Unit, []string{"LoadCredential=broker-tls-key"}), 0o644)
@@ -408,7 +408,7 @@ func TestMakeNoSecondTLSKey(t *testing.T) {
 			f.write(unitPath, unitWith(f.Unit, []string{"LoadCredentialEncrypted=broker-tls-key:%E/k.cred"}), 0o644)
 		}},
 		{"a plain file, and an empty line of another kind", "", func(f *fakeHost) {
-			f.write(unitPath, unitWith(f.Unit, []string{"LoadCredential=broker-tls-key:/etc/nodkey/broker.key", "ImportCredential="}), 0o644)
+			f.write(unitPath, unitWith(f.Unit, []string{"LoadCredential=broker-tls-key:/etc/sealtap/broker.key", "ImportCredential="}), 0o644)
 		}},
 		{"a unit in another folder", "is not in /etc/systemd/system", func(f *fakeHost) { f.dropIn = f.Unit }},
 		{"drop-ins, and systemctl fails", "a drop-in in", func(f *fakeHost) {
@@ -417,10 +417,10 @@ func TestMakeNoSecondTLSKey(t *testing.T) {
 			f.Doctor.UnitText = func() (string, error) { return "", os.ErrPermission }
 		}},
 		{"a config with another key", "", func(f *fakeHost) {
-			f.write("/etc/nodkey/broker.toml", "x = 1\n", 0o644)
-			f.Doctor.ReadConfig = func(string) (*config.Broker, error) { return &config.Broker{TLSKey: "/etc/nodkey/broker.key"}, nil }
+			f.write("/etc/sealtap/broker.toml", "x = 1\n", 0o644)
+			f.Doctor.ReadConfig = func(string) (*config.Broker, error) { return &config.Broker{TLSKey: "/etc/sealtap/broker.key"}, nil }
 		}},
-		{"a config that does not load", "config: ", func(f *fakeHost) { f.write("/etc/nodkey/broker.toml", "x = 1\n", 0o644) }},
+		{"a config that does not load", "config: ", func(f *fakeHost) { f.write("/etc/sealtap/broker.toml", "x = 1\n", 0o644) }},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newHost(t)
@@ -446,7 +446,7 @@ func TestMakeOneAtATime(t *testing.T) {
 			t.Fatal(err)
 		}
 		start := time.Now()
-		if _, err := f.make(Options{}); err == nil || !strings.Contains(err.Error(), "another nodkey setup") {
+		if _, err := f.make(Options{}); err == nil || !strings.Contains(err.Error(), "another sealtap setup") {
 			t.Errorf("%v", err)
 		}
 		if d := time.Since(start); d < lockWait || d > lockWait+time.Second {
@@ -479,7 +479,7 @@ func TestUseraddKeepsLock(t *testing.T) {
 			t.Fatal(err)
 		}
 		_ = lock.Close()
-		if _, err := f.make(Options{}); err == nil || !strings.Contains(err.Error(), "another nodkey setup") {
+		if _, err := f.make(Options{}); err == nil || !strings.Contains(err.Error(), "another sealtap setup") {
 			t.Errorf("while useradd runs: %v", err)
 		}
 		ended("useradd")

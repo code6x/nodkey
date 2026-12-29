@@ -133,15 +133,15 @@ jobs:
       # The attestation is also a file of the release. With this file,
       # gh attestation verify --bundle needs no GitHub login. One bundle
       # covers all tarballs. The same bundle is also published as
-      # nodkey_X.Y.Z_pullgate.sigstore.json: pullgate recipe fetch looks
+      # sealtap_X.Y.Z_pullgate.sigstore.json: pullgate recipe fetch looks
       # for the bundle of FILE.tar.gz under the name FILE.sigstore.json.
       - name: Save the attestation bundle
         env:
           BUNDLE: ${{ steps.attest.outputs.bundle-path }}
         run: |
           set -euo pipefail
-          cp -- "$BUNDLE" "dist/nodkey_${VERSION}.sigstore.json"
-          cp -- "$BUNDLE" "dist/nodkey_${VERSION}_pullgate.sigstore.json"
+          cp -- "$BUNDLE" "dist/sealtap_${VERSION}.sigstore.json"
+          cp -- "$BUNDLE" "dist/sealtap_${VERSION}_pullgate.sigstore.json"
       # The same check as in docs/releasing.md, with no login. A bundle that
       # fails it never goes out: the release stays a draft.
       - name: Check the tarballs with the bundle
@@ -150,7 +150,7 @@ jobs:
           gh --version
           for f in dist/*.tar.gz; do
             gh attestation verify "$f" \
-              --bundle "dist/nodkey_${VERSION}.sigstore.json" \
+              --bundle "dist/sealtap_${VERSION}.sigstore.json" \
               --repo "$GITHUB_REPOSITORY" \
               --cert-identity "https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yml@refs/heads/main" \
               --deny-self-hosted-runners
@@ -162,7 +162,7 @@ jobs:
       - name: Upload the files to the draft release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$TAG" dist/*.tar.gz dist/SHA256SUMS "dist/nodkey_${VERSION}.sigstore.json" "dist/nodkey_${VERSION}_pullgate.sigstore.json" --clobber --repo "$GITHUB_REPOSITORY"
+        run: gh release upload "$TAG" dist/*.tar.gz dist/SHA256SUMS "dist/sealtap_${VERSION}.sigstore.json" "dist/sealtap_${VERSION}_pullgate.sigstore.json" --clobber --repo "$GITHUB_REPOSITORY"
       # The files of a draft can only be read with write access, so this
       # job gets them back, and verify, which can only read, checks them.
       - name: Download the files of the draft release

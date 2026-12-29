@@ -11,12 +11,12 @@ import (
 	"syscall"
 )
 
-// runMasked runs the command for nodkey run when it masks the output
-// (the default), and returns the exit code of nodkey run. The command is
-// a child of nodkey, not a replacement:
-// its stdout and stderr go through a maskWriter each, to nodkey's stdout
+// runMasked runs the command for sealtap run when it masks the output
+// (the default), and returns the exit code of sealtap run. The command is
+// a child of sealtap, not a replacement:
+// its stdout and stderr go through a maskWriter each, to sealtap's stdout
 // and stderr (DESIGN.md section 5). When the command dies of SIGINT,
-// SIGTERM, SIGHUP or SIGKILL, nodkey ends itself with the same signal, so
+// SIGTERM, SIGHUP or SIGKILL, sealtap ends itself with the same signal, so
 // that a shell sees it. For another signal, it exits with 128 and its
 // number: Go would print a trace for SIGSEGV or SIGQUIT, not die of it.
 func runMasked(path string, argv, envv []string, values [][]byte, stderr io.Writer) int {
@@ -31,21 +31,21 @@ func runMasked(path string, argv, envv []string, values [][]byte, stderr io.Writ
 	return code
 }
 
-// maskedCommand starts the command with stdin as nodkey's, and its stdout
+// maskedCommand starts the command with stdin as sealtap's, and its stdout
 // and stderr masked to stdout and stderr. It waits until the command ended
 // and its output is all written. It returns the exit code of the command,
 // with the signal that ended it (and 128 and its number as the code), or
 // an error when the command could not start.
 //
-// While the command runs, nodkey passes on SIGTERM and SIGHUP to it. It
+// While the command runs, sealtap passes on SIGTERM and SIGHUP to it. It
 // catches SIGINT and SIGQUIT and does nothing with them: a terminal sends
 // them to the command too, as the command is in the same process group.
-// A signal that nodkey ignores stays ignored, also in the command. Once
-// the command has ended, these signals end nodkey again, also while a
+// A signal that sealtap ignores stays ignored, also in the command. Once
+// the command has ended, these signals end sealtap again, also while a
 // process that the command left behind keeps the pipes open.
 //
-// nodkey catches SIGPIPE too, so a write to a closed stdout or stderr
-// fails and does not end nodkey. Then nodkey closes the pipe from the
+// sealtap catches SIGPIPE too, so a write to a closed stdout or stderr
+// fails and does not end sealtap. Then sealtap closes the pipe from the
 // command, so the command gets SIGPIPE or EPIPE on its next write.
 func maskedCommand(path string, argv, envv []string, values [][]byte, stdout, stderr io.Writer) (int, syscall.Signal, error) {
 	sigs := make(chan os.Signal, 4)
@@ -80,7 +80,7 @@ func maskedCommand(path string, argv, envv []string, values [][]byte, stdout, st
 		Path:   path,
 		Args:   argv,
 		Env:    envv,
-		Stdin:  os.Stdin, // the command reads nodkey's stdin, as after execve
+		Stdin:  os.Stdin, // the command reads sealtap's stdin, as after execve
 		Stdout: outW,
 		Stderr: errW,
 	}
@@ -99,7 +99,7 @@ func maskedCommand(path string, argv, envv []string, values [][]byte, stdout, st
 	wg.Go(func() { errErr = copyMasked(errR, stderr, values) })
 
 	// late is a SIGTERM or SIGHUP that came when the command had just
-	// ended, so it could not be passed on. It then ends nodkey.
+	// ended, so it could not be passed on. It then ends sealtap.
 	var late syscall.Signal
 	exited, forwarded := make(chan struct{}), make(chan struct{})
 	pass := func(s os.Signal) {
@@ -183,8 +183,8 @@ func copyMasked(r *os.File, w io.Writer, values [][]byte) error {
 	}
 }
 
-// onTerminal reports whether both stdout and stderr of nodkey are
-// terminals. Then nodkey run without --mask or --no-mask replaces itself
+// onTerminal reports whether both stdout and stderr of sealtap are
+// terminals. Then sealtap run without --mask or --no-mask replaces itself
 // with the command, so the command owns the terminal (DESIGN.md section 5).
 func onTerminal() bool {
 	return isTerminal(1) && isTerminal(2)

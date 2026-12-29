@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/code6x/nodkey/internal/claim"
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/claim"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // LoginPreapproveTime is how long a pre-approval of one login lasts after

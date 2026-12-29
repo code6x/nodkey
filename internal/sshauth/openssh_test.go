@@ -20,7 +20,7 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // These tests run the real OpenSSH client, so the session-bind and the
@@ -68,7 +68,7 @@ func requireOpenSSH(t *testing.T) string {
 // socket path must be shorter than about 100 bytes.
 func shortTempDir(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "nodkey-")
+	dir, err := os.MkdirTemp("", "sealtap-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +76,7 @@ func shortTempDir(t *testing.T) string {
 	return dir
 }
 
-// testAgent is an SSH agent on a Unix socket, as nodkey ssh-agent will
+// testAgent is an SSH agent on a Unix socket, as sealtap ssh-agent will
 // be. It keeps the session-binds of each connection, and sends each sign
 // request through Check and Sign. It records what ssh sent.
 type testAgent struct {

@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/code6x/nodkey/internal/config"
+	"sealtap.dev/sealtap/internal/config"
 )
 
 // TestBWChecksItsPathDirectories shows that New checks each directory in
@@ -303,7 +303,7 @@ func TestBWPasswordFileSize(t *testing.T) {
 
 // brokerHomeVar names the home directory of a store, in a child process
 // of TestProgramDiesWithTheBroker that acts as the broker.
-const brokerHomeVar = "NODKEY_TEST_BROKER_STORE"
+const brokerHomeVar = "SEALTAP_TEST_BROKER_STORE"
 
 // TestProgramDiesWithTheBroker starts a child process that acts as the
 // broker and runs a store program that hangs. Then it kills the child with

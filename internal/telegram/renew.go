@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/code6x/nodkey/internal/approval"
+	"sealtap.dev/sealtap/internal/approval"
 )
 
 // renewKeyboard returns the one Renew button of the warning before the end

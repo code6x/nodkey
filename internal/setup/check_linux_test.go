@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/code6x/nodkey/internal/config"
-	"github.com/code6x/nodkey/internal/transport"
+	"sealtap.dev/sealtap/internal/config"
+	"sealtap.dev/sealtap/internal/transport"
 )
 
 // doneHost is a host on which every step is done.
@@ -27,7 +27,7 @@ func doneHost(t *testing.T) (f *fakeHost, secrets []string, pin string) {
 		}
 	}
 	f.write(bwsPath, "binary", 0o755)
-	f.write("/etc/nodkey/broker.toml", "listen = \"10.0.0.1:7743\"\n", 0o644)
+	f.write("/etc/sealtap/broker.toml", "listen = \"10.0.0.1:7743\"\n", 0o644)
 	creds := f.Doctor.CredDir
 	f.Doctor.ReadConfig = func(string) (*config.Broker, error) {
 		return &config.Broker{Sum: f.sum, TLSKey: creds + "/broker-tls-key", Telegram: config.Telegram{TokenFile: creds + "/telegram-token"},
@@ -57,14 +57,14 @@ func TestCheckNewMachine(t *testing.T) {
 	if Complete(steps) {
 		t.Fatal("a new machine is complete")
 	}
-	for _, name := range []string{"user nodkey", "folder /etc/nodkey", "folder /etc/nodkey/credentials",
+	for _, name := range []string{"user sealtap", "folder /etc/sealtap", "folder /etc/sealtap/credentials",
 		"credential broker-tls-key", "credential telegram-token", "bws", "config", "unit", "service", "journal"} {
 		if s := step(t, steps, name); s.State != Missing || s.Fix == "" || s.Docs == "" {
 			t.Errorf("%s: %+v, want missing, with a fix", name, s)
 		}
 	}
-	if s := step(t, steps, "nodkey"); s.State != Done {
-		t.Errorf("nodkey: %+v", s)
+	if s := step(t, steps, "sealtap"); s.State != Done {
+		t.Errorf("sealtap: %+v", s)
 	}
 	// A person follows the steps in their order: the port has its rules before
 	// the broker starts, and all that the broker needs comes before a restart.
@@ -109,15 +109,15 @@ func TestCheckDifferent(t *testing.T) {
 		name, step, want string
 		change           func(f *fakeHost)
 	}{
-		{"binary others can write", "nodkey", "mode 0775", func(f *fakeHost) { f.write(binaryPath, "x", 0o775) }},
-		{"binary of another owner", "nodkey", "not owned by root", func(f *fakeHost) { f.RootUID++ }},
-		{"user is root", "user nodkey", "of root", func(f *fakeHost) { f.users[userName] = User{Home: stateDir} }},
-		{"user with another home", "user nodkey", "home directory", func(f *fakeHost) { f.users[userName] = User{UID: 5, Home: "/"} }},
-		{"user without a group", "user nodkey", "no group", func(f *fakeHost) { f.users[userName] = User{UID: 5, Home: stateDir} }},
+		{"binary others can write", "sealtap", "mode 0775", func(f *fakeHost) { f.write(binaryPath, "x", 0o775) }},
+		{"binary of another owner", "sealtap", "not owned by root", func(f *fakeHost) { f.RootUID++ }},
+		{"user is root", "user sealtap", "of root", func(f *fakeHost) { f.users[userName] = User{Home: stateDir} }},
+		{"user with another home", "user sealtap", "home directory", func(f *fakeHost) { f.users[userName] = User{UID: 5, Home: "/"} }},
+		{"user without a group", "user sealtap", "no group", func(f *fakeHost) { f.users[userName] = User{UID: 5, Home: stateDir} }},
 		{"unit that loads what is not there", "unit", "op-token", func(f *fakeHost) {
 			f.write(unitPath, f.Unit+"\n[Service]\n"+credentialLine("op-token")+"\n", 0o644)
 		}},
-		{"open credentials folder", "folder /etc/nodkey/credentials", "mode 0755", func(f *fakeHost) { _ = os.Chmod(f.Root+credDir, 0o755) }}, //nolint:gosec // G302: the bad mode is the test.
+		{"open credentials folder", "folder /etc/sealtap/credentials", "mode 0755", func(f *fakeHost) { _ = os.Chmod(f.Root+credDir, 0o755) }}, //nolint:gosec // G302: the bad mode is the test.
 		{"credential of another name", "credential telegram-token", "does not open", func(f *fakeHost) { f.write(credDir+"/telegram-token.cred", fakeCred+"other\nx", 0o600) }},
 		{"empty credential", "credential telegram-token", "is empty", func(f *fakeHost) { f.cred(telegramTokenName, "") }},
 		{"TLS key that is no key", "credential broker-tls-key", "holds no key", func(f *fakeHost) { f.cred(tlsKeyName, "x") }},
@@ -131,7 +131,7 @@ func TestCheckDifferent(t *testing.T) {
 			f.BWSVersion = func(string) (string, error) { return "hello", nil }
 		}},
 		{"config with placeholders", "config", "in line 1, 3", func(f *fakeHost) {
-			f.write("/etc/nodkey/broker.toml", "listen = \"192.0.2.10:7743\"\nid = 5123456789 # 123456789\nuser_id = 123456789\n", 0o644)
+			f.write("/etc/sealtap/broker.toml", "listen = \"192.0.2.10:7743\"\nid = 5123456789 # 123456789\nuser_id = 123456789\n", 0o644)
 		}},
 		{"config that does not load", "config", "bad key", func(f *fakeHost) {
 			f.Doctor.ReadConfig = func(string) (*config.Broker, error) { return nil, errors.New("bad key") }
@@ -140,14 +140,14 @@ func TestCheckDifferent(t *testing.T) {
 			f.write(unitPath, strings.Replace(f.Unit, "LimitCORE=1", "LimitCORE=0", 1), 0o644)
 		}},
 		{"unit in another order", "unit", "another order", func(f *fakeHost) {
-			f.write(unitPath, strings.Replace(f.Unit, "User=nodkey\nGroup=nodkey", "Group=nodkey\nUser=nodkey", 1), 0o644)
+			f.write(unitPath, strings.Replace(f.Unit, "User=sealtap\nGroup=sealtap", "Group=sealtap\nUser=sealtap", 1), 0o644)
 		}},
 		{"credential that the unit misses", "unit credentials", "bws-token", func(f *fakeHost) {
 			f.write(unitPath, strings.Replace(f.Unit, "LoadCredentialEncrypted=bws-token:", "#", 1), 0o644)
 		}},
 		{"unit others can write", "unit", "mode 0666", func(f *fakeHost) { f.write(unitPath, f.Unit, 0o666) }},
 		{"config with the example vault", "config", "in line 1", func(f *fakeHost) {
-			f.write("/etc/nodkey/broker.toml", "vault = \"abcdefghijklmnopqrstuvwxyz\"\n", 0o644)
+			f.write("/etc/sealtap/broker.toml", "vault = \"abcdefghijklmnopqrstuvwxyz\"\n", 0o644)
 		}},
 		{"journal in memory", "journal", "volatile", func(f *fakeHost) { f.journald = "#Storage=auto\nStorage=persistent\nStorage = volatile\n" }},
 		{"journald config that cannot be read", "journal", "cannot read", func(f *fakeHost) { f.fail["systemd-analyze cat-config"] = true }},
@@ -158,7 +158,7 @@ func TestCheckDifferent(t *testing.T) {
 		{"the way to the unit others can change", "unit", "a bad folder", func(f *fakeHost) {
 			f.RootProgram = func(string) (string, error) { return "", errors.New("a bad folder") }
 		}},
-		{"the way to nodkey others can change", "nodkey", "a bad folder", func(f *fakeHost) {
+		{"the way to sealtap others can change", "sealtap", "a bad folder", func(f *fakeHost) {
 			f.RootProgram = func(string) (string, error) { return "", errors.New("a bad folder") }
 		}},
 		{"a second bws others can write", "bws", "/opt/bws has mode 0777", func(f *fakeHost) {
@@ -197,7 +197,7 @@ func TestCheckLocalSettings(t *testing.T) {
 // directories of systemd.
 func TestCheckCredstore(t *testing.T) {
 	f, _, _ := doneHost(t)
-	f.write(unitPath, strings.Replace(f.Unit, "telegram-token:/etc/nodkey/credentials/telegram-token.cred", "telegram-token", 1), 0o644)
+	f.write(unitPath, strings.Replace(f.Unit, "telegram-token:/etc/sealtap/credentials/telegram-token.cred", "telegram-token", 1), 0o644)
 	if err := os.Mkdir(f.Root+"/etc/credstore.encrypted", 0o700); err != nil {
 		t.Fatal(err)
 	}

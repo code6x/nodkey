@@ -6,17 +6,17 @@ import (
 	"slices"
 	"time"
 
-	"github.com/code6x/nodkey/internal/audit"
+	"sealtap.dev/sealtap/internal/audit"
 )
 
 // noLimit is the uses left of a grant that has no number of uses: the
-// grants of "Approve N min" and of nodkey ssh-grant.
+// grants of "Approve N min" and of sealtap ssh-grant.
 const noLimit = -1
 
 // grant is one grant (DESIGN.md section 8). Core.mu guards it. A grant of
-// an "Approve N min" tap or of nodkey ssh-grant covers one secret, or one
+// an "Approve N min" tap or of sealtap ssh-grant covers one secret, or one
 // key at one host key and for one remote user, until its end. A scheduled
-// grant (nodkey preapprove) covers a set of secrets, or one key at a set of
+// grant (sealtap preapprove) covers a set of secrets, or one key at a set of
 // host keys and for one remote user, from its start until its end, for a
 // number of uses.
 type grant struct {
@@ -147,7 +147,7 @@ type grant struct {
 type grantKind int
 
 const (
-	// kindWindow: "Approve N min" or nodkey ssh-grant. It must be the zero
+	// kindWindow: "Approve N min" or sealtap ssh-grant. It must be the zero
 	// value.
 	kindWindow grantKind = iota
 	// kindScheduled: a pre-approval with one time span.
@@ -187,7 +187,7 @@ func (g *grant) scheduled() bool { return g.kind == kindScheduled }
 // standing reports whether g is a standing grant.
 func (g *grant) standing() bool { return g.kind == kindStanding }
 
-// audited reports whether g comes from nodkey preapprove, of any kind: it
+// audited reports whether g comes from sealtap preapprove, of any kind: it
 // has an ID, entries in the audit log and a message.
 func (g *grant) audited() bool { return g.kind != kindWindow }
 
@@ -661,9 +661,9 @@ func (c *Core) revoke(a Answer) error {
 }
 
 // RevokeAll ends every grant at once, of every client and kind: the
-// grants of "Approve N min" and of nodkey ssh-grant, the scheduled grants,
+// grants of "Approve N min" and of sealtap ssh-grant, the scheduled grants,
 // the login pre-approvals, the standing grants and the renewals that
-// wait. It is the emergency stop of nodkey revoke --all and of the "Revoke
+// wait. It is the emergency stop of sealtap revoke --all and of the "Revoke
 // all" button (DESIGN.md section 8): since a restart keeps scheduled and
 // standing grants, a restart is no stop any more. Each scheduled or
 // standing grant gets its grant_ended entry with cause revoked, through
@@ -708,7 +708,7 @@ func (c *Core) CancelGrant(client, id string) (audit.GrantEnded, bool) {
 	return ended[0], true
 }
 
-// granted reports whether a grant of "Approve N min" or of nodkey
+// granted reports whether a grant of "Approve N min" or of sealtap
 // ssh-grant with the scope k is valid now.
 func (c *Core) granted(k grantKey, now moment) bool {
 	return slices.ContainsFunc(c.grants, func(g *grant) bool {

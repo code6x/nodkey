@@ -213,8 +213,8 @@ func TestDecodeStrict(t *testing.T) {
 		{name: "valid with an empty parent header", data: "[entry]\n[entry.web-1]\nask = \"never\"\n"},
 		{name: "braces and quotes in strings and comments", data: "name = \"{ \\\" #\" # { '\n[entry.web-1]\nask = '''{\n'' }'''''\n"},
 		{name: "unknown key", data: "nick = \"a\"\n", want: `unknown key "nick"`},
-		{name: "unknown key says the version", data: "nick = \"a\"\n", want: "; this is nodkey dev, the key may be from a newer release"},
-		{name: "hidden key says the version", data: "NAME = \"a\"\n", want: "; this is nodkey dev, the key may be from a newer release"},
+		{name: "unknown key says the version", data: "nick = \"a\"\n", want: "; this is sealtap dev, the key may be from a newer release"},
+		{name: "hidden key says the version", data: "NAME = \"a\"\n", want: "; this is sealtap dev, the key may be from a newer release"},
 		{name: "unknown key in a named section", data: "[entry.web-1]\naks = \"never\"\n", want: `unknown key "entry.web-1.aks"`},
 		{name: "unknown subtable", data: "[entry.web-1.more]\nask = \"x\"\n", want: `"entry.web-1.more"`},
 		{name: "two unknown keys", data: "a = 1\nb = 2\n", want: `unknown keys "a", "b"`},
@@ -360,7 +360,7 @@ func TestKeyText(t *testing.T) {
 		{toml.Key{"telegram", "user_id"}, `"telegram.user_id"`},
 		{toml.Key{"secret", "github-token", "windw"}, `"secret.github-token.windw"`},
 		{toml.Key{"key", "Deploy.2", "ask"}, `"key.\"Deploy.2\".ask"`}, // a valid name
-		{toml.Key{"notice_chat_id"}, `"notice_chat_id"`},               // the longest key nodkey defines
+		{toml.Key{"notice_chat_id"}, `"notice_chat_id"`},               // the longest key sealtap defines
 		{toml.Key{"a234567890123456"}, `"a234567890123456"`},
 		{toml.Key{"a2345678901234567"}, ""}, // 17 characters
 		{toml.Key{"telegram", "a2345678901234567"}, ""},
@@ -440,7 +440,7 @@ func TestTOMLError(t *testing.T) {
 			"type mismatch for config.secretSection: expected table but found string"},
 		{`toml: line 2 (last key "a"): two` + "\nlines SECRET", "not a valid config file"},
 		{`toml: line 2 (last key "a SECRET): incompatible types`, "not a valid config file"},
-		{"toml: SECRET in a form nodkey does not know", "not a valid config file"},
+		{"toml: SECRET in a form sealtap does not know", "not a valid config file"},
 		{"SECRET", "not a valid config file"},
 	}
 	for _, tt := range tests {
@@ -516,12 +516,12 @@ func FuzzDecodeDoesNotRepeatText(f *testing.F) {
 	// A broker config that passes newBroker, for seeds that reach its
 	// checks. Its paths are not read.
 	pin := testPin("laptop").String()
-	valid := "listen = \"192.0.2.10:7743\"\ntls_key = \"/etc/nodkey/tls\"\naudit_log = \"/var/lib/nodkey/audit.jsonl\"\n" +
-		"known_hosts = \"/etc/nodkey/known_hosts\"\n[telegram]\ntoken_file = \"/etc/nodkey/telegram\"\nuser_id = 1\n" +
+	valid := "listen = \"192.0.2.10:7743\"\ntls_key = \"/etc/sealtap/tls\"\naudit_log = \"/var/lib/sealtap/audit.jsonl\"\n" +
+		"known_hosts = \"/etc/sealtap/known_hosts\"\n[telegram]\ntoken_file = \"/etc/sealtap/telegram\"\nuser_id = 1\n" +
 		"[client.laptop]\npin = \"" + pin + "\"\n[store.main]\ntype = \"bws\"\nprogram = \"/usr/bin/bws\"\n" +
-		"token_file = \"/etc/nodkey/bws\"\n[secret.github-token]\nstore = \"main\"\n" +
+		"token_file = \"/etc/sealtap/bws\"\n[secret.github-token]\nstore = \"main\"\n" +
 		"id = \"00000000-0000-0000-0000-000000000001\"\nclients = [\"laptop\"]\nask = \"window\"\nwindow = \"15m\"\n" +
-		"[key.deploy]\nfile = \"/etc/nodkey/ssh\"\nclients = [\"laptop\"]\nask = \"never\"\nhosts = [\"web-1\"]\n"
+		"[key.deploy]\nfile = \"/etc/sealtap/ssh\"\nclients = [\"laptop\"]\nask = \"never\"\nhosts = [\"web-1\"]\n"
 	for _, s := range []string{
 		"\"SEC+RET:\" = 1\n",
 		"[secret.\"SEC+RET:\"]\nask = 1\n",
@@ -554,7 +554,7 @@ func FuzzDecodeDoesNotRepeatText(f *testing.F) {
 		strings.Replace(valid, `type = "bws"`, `type = "SEC+RET:"`, 1),
 		strings.Replace(valid, "[client.laptop]", `[client."SEC+RET:"]`, 1),
 		strings.Replace(valid, `user_id = 1`, "user_id = 1\nhours = \"SEC+RET:\"", 1),
-		strings.Replace(valid, `/etc/nodkey/tls`, "SEC+RET:", 1),
+		strings.Replace(valid, `/etc/sealtap/tls`, "SEC+RET:", 1),
 	} {
 		f.Add(s)
 	}

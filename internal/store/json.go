@@ -5,7 +5,7 @@ import (
 	"unicode/utf8"
 )
 
-// The answers of bws and bw are JSON. nodkey reads them with its own small
+// The answers of bws and bw are JSON. sealtap reads them with its own small
 // reader, not with encoding/json, for three reasons:
 //
 //   - It is strict. The answer must be one JSON object and nothing more,
@@ -17,7 +17,7 @@ import (
 //   - It decodes a secret into one buffer of the exact size, which the
 //     caller can clear. encoding/json makes Go strings, which cannot be
 //     cleared, and keeps copies in its own buffers.
-//   - It reads only the fields that nodkey needs, and skips the others
+//   - It reads only the fields that sealtap needs, and skips the others
 //     without keeping them.
 
 // maxDepth is the deepest nesting of objects and arrays in an answer. The
@@ -166,7 +166,7 @@ func (r *jsonReader) arrayEach(each func(r *jsonReader) error) error {
 }
 
 // skip reads one value and drops it. It checks the value as strictly as
-// the values that nodkey keeps.
+// the values that sealtap keeps.
 func (r *jsonReader) skip() error {
 	switch c := r.peek(); {
 	case c == '{':

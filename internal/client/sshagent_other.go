@@ -10,7 +10,7 @@ import (
 )
 
 // peerCredentials refuses every connection here: version 1 runs on Linux
-// only (DESIGN.md section 3), and nodkey ssh-agent checks the user of
+// only (DESIGN.md section 3), and sealtap ssh-agent checks the user of
 // each connection with SO_PEERCRED.
 func peerCredentials(*net.UnixConn) (peer, error) {
 	return peer{}, errors.New("client: the user of a connection cannot be checked on this system")

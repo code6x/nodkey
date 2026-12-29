@@ -6,8 +6,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/code6x/nodkey/internal/api"
-	"github.com/code6x/nodkey/internal/version"
+	"sealtap.dev/sealtap/internal/api"
+	"sealtap.dev/sealtap/internal/version"
 )
 
 // securityInfo is the newest security release that one lookup of the
@@ -131,7 +131,8 @@ func (s *Service) noteSecurity(notice NoticeFunc, n *securityNote, client string
 		return
 	}
 	sent = true
-	s.log.Warn("broker: a client says that it runs a nodkey older than a security release; update nodkey there",
+	s.log.Warn("broker: a client says that it runs a version older than a security release; update it there "+
+		"(docs/setup.md section 13)",
 		slog.String("client", client), slog.String("client_version", claimed.String()),
 		slog.String("newest_security", sec.newest.String()))
 }
@@ -139,11 +140,15 @@ func (s *Service) noteSecurity(notice NoticeFunc, n *securityNote, client string
 // securityText returns the text of the notice that client, which claims
 // the release claimed, is older than the security release newest. The
 // client name comes from the config, and the versions are release
-// versions, which hold only digits and dots.
+// versions, which hold only digits and dots. A client up to 0.15.x is a
+// nodkey, which has no sealtap update.
 func securityText(client string, claimed, newest version.Release) string {
-	return "SECURITY UPDATE: the client " + client + " says that it runs nodkey " + claimed.String() +
-		", which is older than nodkey " + newest.String() + ", a security release. This flag comes from " +
-		"GitHub's answer and is not checked: read the checked notes with nodkey update --notes. To update " +
-		client + ", run there as root: nodkey update. This notice comes again after the next daily check " +
-		"while " + client + " runs an older nodkey."
+	fix := "To update " + client + ", run there as root: sealtap update."
+	if version.IsNodkey(claimed.String()) {
+		fix = "To update " + client + ": " + version.FromNodkey + "."
+	}
+	return "SECURITY UPDATE: the client " + client + " says that it runs " + claimed.Name() + " " + claimed.String() +
+		", which is older than " + newest.Name() + " " + newest.String() + ", a security release. This flag comes " +
+		"from GitHub's answer and is not checked: read the checked notes with sealtap update --notes. " + fix +
+		" This notice comes again after the next daily check while " + client + " runs an older sealtap."
 }

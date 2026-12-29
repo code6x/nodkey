@@ -1,0 +1,14 @@
+---
+galaxy_info:
+  role_name: sealtap
+  namespace: code6x
+  author: sealtap contributors
+  description: >-
+    Install sealtap, the broker or an agent machine, from a checked release.
+  license: Apache-2.0
+  min_ansible_version: "2.19"
+  platforms:
+    - name: Debian
+      versions:
+        - trixie
+dependencies: []

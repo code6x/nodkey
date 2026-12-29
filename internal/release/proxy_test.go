@@ -22,7 +22,7 @@ import (
 // again, with TestLookupThroughProxyChild only.
 
 // proxyChildEnv makes TestLookupThroughProxyChild run.
-const proxyChildEnv = "NODKEY_TEST_RELEASE_PROXY_CHILD"
+const proxyChildEnv = "SEALTAP_TEST_RELEASE_PROXY_CHILD"
 
 // tunnelProxy is a small HTTPS proxy. It keeps what it reads before the
 // tunnel, and connects every CONNECT to target.

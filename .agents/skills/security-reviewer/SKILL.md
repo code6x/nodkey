@@ -1,6 +1,6 @@
 ---
 name: security-reviewer
-description: "Security review of a nodkey change before it is committed or merged. Use for every pull request and every uncommitted change that touches Go code, CI, release, or the design and threat model."
+description: "Security review of a sealtap change before it is committed or merged. Use for every pull request and every uncommitted change that touches Go code, CI, release, or the design and threat model."
 ---
 
 # security-reviewer (Codex form of a Claude agent)

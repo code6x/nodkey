@@ -24,7 +24,7 @@ func TestCheckPrivateFileWithACL(t *testing.T) {
 		group os.FileMode // the group bits that the ACL mask gives the mode
 		want  string      // "" means no error
 	}{
-		{name: "read for the user that runs nodkey", acl: systemdACL(self, 0), group: 0o040},
+		{name: "read for the user that runs sealtap", acl: systemdACL(self, 0), group: 0o040},
 		{name: "read for another user", acl: aclBytes(aclVersion,
 			aclEntry{aclUserObj, 4, noID}, aclEntry{aclUser, 4, self + 1}, aclEntry{aclGroupObj, 0, noID},
 			aclEntry{aclMask, 4, noID}, aclEntry{aclOther, 0, noID}),
@@ -78,8 +78,8 @@ func TestCheckFileSystemType(t *testing.T) {
 		}
 	}
 	// Everything else is refused: network and cluster file systems, FUSE,
-	// and file systems that nodkey does not know. The error names a type
-	// that nodkey has a name for, and gives the number of any other.
+	// and file systems that sealtap does not know. The error names a type
+	// that sealtap has a name for, and gives the number of any other.
 	const after = " where the mode bits may not show who can read it; keep it on a local file system: " +
 		"ext2, ext3, ext4, xfs, btrfs, zfs, tmpfs, ramfs, f2fs, bcachefs, overlayfs or ecryptfs"
 	named := map[uint32]string{
