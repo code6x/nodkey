@@ -272,6 +272,9 @@ the files of the draft release, as a user gets them:
    `nodkey_<version>_pullgate.sigstore.json` is the same file as the
    bundle.
 
+The names, the repository and the identity come from the checked-out
+commit (see [The facts about a release](#the-facts-about-a-release)).
+
 `publish` needs `verify`. When `verify` fails, nothing is published: the
 release stays a draft, and nobody but the maintainers can see it.
 
@@ -333,7 +336,7 @@ without a release do not count.
 |---|---|---|
 | 1 | build | `scripts/build-release.sh` builds the candidate, and a second build gives the same files. The pullgate tarball passes `scripts/release-check/recipe.sh`. |
 | 2 | N-1 and N-2 | Both are found, and their files pass `SHA256SUMS` and the attestation check. |
-| 3 | update path | In a container, the real N-1 and N-2 run `nodkey update`, and the `install.sh` of their own release, against a local HTTPS server with the candidate's files: both install the candidate. A wrong or missing checksum, a missing or changed file, and a failed attestation check are refused, and the old binary stays. The candidate has no attestation, so a fake `gh` stands for it. The release workflow checks the real one. |
+| 3 | update path | In a container, the real N-1 and N-2 run `nodkey update`, and the `install.sh` of their own release, against a local HTTPS server with the candidate's files: both install the candidate. A wrong or missing checksum, a missing or changed file, and a failed attestation check are refused, and the old binary stays. The candidate has no attestation, so a fake `gh` stands for it. The release workflow checks the real one. The check also fails when one of the facts that it compares differs between the older release and the candidate (see [The facts about a release](#the-facts-about-a-release)). |
 | 4 | configs | Each config in `test/compat/configs/` gives the same result with N-1 and the candidate (`nodkey broker check`). `ok-*` files must pass N-1, `bad-*` files must fail it. |
 | 5 | audit log | The end-to-end test with N-1 as the first broker: N-1 writes the audit log and stops, and the candidate goes on with it with no alarm. `nodkey audit verify` of both versions passes, and both refuse a changed or a cut copy. |
 | 6 | mixed versions | The end-to-end test three times: candidate broker and clients, N-1 broker with candidate clients, and candidate broker with N-1 clients. The test expects the version notices and warnings of two releases. |
@@ -350,6 +353,52 @@ them it builds nodkey from the source, as before:
   the broker of `NODKEY_E2E_BROKER_BIN` goes on with its audit log.
 
 Each one is the absolute path of a nodkey binary.
+
+### The facts about a release
+
+The facts about a release are in one place, by version:
+[`scripts/release-check/facts.sh`](../scripts/release-check/facts.sh). It
+gives the GitHub repository, the identity of the build attestation, the
+Go module path, the name of the program, the instances of the pullgate
+recipe, and the names of the files:
+
+```sh
+sh scripts/release-check/facts.sh 0.14.0 repository
+sh scripts/release-check/facts.sh 0.14.0 linux_amd64
+```
+
+The Release check workflow, the Verify release workflow,
+`scripts/verify-release.sh` and the scripts in `scripts/release-check/`
+ask it. They use the file of the checked-out commit, never a value of a
+downloaded release or of the environment. A malformed version, a version
+that has no row there, and an unknown fact are errors, and the check
+fails.
+
+These have fixed values, because each is about one release only:
+`install.sh`, the program, `scripts/build-release.sh`, the steps of
+`release.yml`, the weekly check of the newest release in `ci.yml` (see
+[Vulnerability checks](#vulnerability-checks)), and two scripts of the
+pullgate recipe: `contrib/pullgate/host-get-recipe.sh` (the identity and
+the repository) and `contrib/pullgate/host-lib.sh` (the repository). A
+test checks that the newest row has the values of `install.sh`,
+`scripts/build-release.sh`, `go.mod` and these two scripts.
+
+**To change a fact**, for example the identity when the release workflow
+moves to another file, add a row for the versions that are already
+published, above the row of the newest versions, and change the newest
+row. A published release keeps its facts: its files and its attestation
+never change.
+
+**When an older release has other facts than the candidate**, a person
+must decide before the release. Check 3 compares these facts of N-1 and
+N-2 with those of the candidate: the repository, the identity, the
+module, the program, the instances of the pullgate recipe, and the file
+names of the amd64 tarball and of the bundle. When one differs, it fails
+and says which one. With another repository, identity, program or file
+name, `nodkey update` of the older release cannot install the candidate:
+it looks for the files, and checks the identity, that it knows. Decide how
+the users of the older release get the new one, and write it in
+[docs/updating.md](updating.md).
 
 ### Read the result
 
