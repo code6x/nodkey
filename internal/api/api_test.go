@@ -498,6 +498,7 @@ func TestDeniedVar(t *testing.T) {
 	for _, tt := range []struct{ name, prefix string }{
 		{"LD_PRELOAD", "LD_"}, {"LC_ALL", "LC_"}, {"GIT_SSH_COMMAND", "GIT_"},
 		{"NPM_CONFIG_SCRIPT_SHELL", "NPM_CONFIG_"}, {"TF_CLI_ARGS", ""}, {"JAVA_OPTS", ""}, {"PATH", ""},
+		{"HOMEBREW_EDITOR", "HOMEBREW_"}, {"HOMEBREW_CACHE", "HOMEBREW_"}, {"SDKROOT", ""}, {"sdkroot", ""},
 		{"MAKEFLAGS", ""}, {"GOFLAGS", ""}, {"GH_HOST", ""}, {"DOCKER_HOST", ""}, {"SUDO_ASKPASS", ""},
 		{"MANPAGER", ""},
 		{"ld_preload", "LD_"}, {"npm_config_cache", "NPM_CONFIG_"}, {"Npm_Config_Script_Shell", "NPM_CONFIG_"},
@@ -510,7 +511,8 @@ func TestDeniedVar(t *testing.T) {
 	}
 	for _, ok := range []string{
 		"GH_TOKEN", "GITHUB_TOKEN", "GITLAB_TOKEN", "AWS_SECRET_ACCESS_KEY", "LDAP_PASSWORD", "NODE_AUTH_TOKEN",
-		"NPM_TOKEN", "HOMEBREW_GITHUB_API_TOKEN", "PGPASSWORD", "SSH_PRIVATE_KEY", "DB_PASSWORD",
+		"NPM_TOKEN", "HOMEBREW_GITHUB_API_TOKEN", "HOMEBREW_DOCKER_REGISTRY_BASIC_AUTH_TOKEN", "HOMEBREW_MY_PASSWORD",
+		"homebrew_github_api_token", "PGPASSWORD", "SSH_PRIVATE_KEY", "DB_PASSWORD",
 		"DOCKER_PASSWORD", "CARGO_REGISTRY_TOKEN", "EMAIL_PASSWORD", "TF_TOKEN_EXAMPLE_COM", "TF_VAR_DB_PASSWORD",
 		"GOPROXY", "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY",
 		"LD", "LDX_PRELOAD", "XLD_PRELOAD", "LC", "GIT", "MY_GIT_TOKEN", "DYLD", "GCONV", "RESOLV",

@@ -119,15 +119,20 @@ type grant struct {
 	// prevUse the one before it (giveBackUse restores it). Zero: never.
 	lastUse, prevUse time.Time
 
-	// warnAt is when the warning before the end of a standing grant comes
-	// (zero: none, the grant is too short), warned says that it was
-	// queued, and warnMsg is its message, which has the Renew button.
+	// warnAt is when the next warning before the end of a standing grant
+	// comes (zero: none), warned says that one was queued, and warnMsg is
+	// the message of the newest one that went out, which has the only Renew
+	// button that counts.
 	warnAt  time.Time
 	warned  bool
 	warnMsg MessageID
 	// warnEach is the message of the warning to each approver, with more
 	// than one (EachWarner).
 	warnEach map[int64]MessageID
+	// warning is true while a warning is being sent, and until it is in
+	// warnMsg. newWarn is that warning once it went out (takeWarning).
+	warning bool
+	newWarn *warnSent
 	// next is the renewal of a standing grant, which waits for the next
 	// use of this grant's token, and renewOf is the grant that a waiting
 	// renewal renews. renewing is true while the entry of a Renew is
@@ -582,7 +587,7 @@ func (c *Core) nextEnd() (time.Time, bool) {
 			continue
 		}
 		take(g.end.mono)
-		if g.standing() && !g.warned && !g.warnAt.IsZero() && !g.pendingRenewal() && g.next == nil && now.before(g.end) {
+		if g.standing() && !g.warnAt.IsZero() && !g.pendingRenewal() && g.next == nil && now.before(g.end) {
 			take(now.mono.Add(max(g.warnAt.Sub(now.wall), 0)))
 		}
 		if g.standing() && !g.pendingRenewal() && now.before(g.end) {

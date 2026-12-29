@@ -1,7 +1,7 @@
-//go:build !linux
+//go:build !linux && !darwin
 
 package client
 
-// isTerminal reports false here: version 1 runs on Linux only (DESIGN.md
-// section 3), so nodkey run masks the output on other systems.
+// isTerminal reports false here: nodkey runs on Linux and macOS only
+// (DESIGN.md section 22), and masked output is the safe answer.
 func isTerminal(uintptr) bool { return false }

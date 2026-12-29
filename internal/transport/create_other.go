@@ -1,4 +1,4 @@
-//go:build !linux
+//go:build !linux && !darwin
 
 package transport
 
@@ -7,8 +7,8 @@ import (
 	"os"
 )
 
-// Version 1 runs on Linux only (DESIGN.md section 3). Elsewhere nodkey
-// keygen fails closed: it makes no file.
+// nodkey keygen runs on Linux and macOS (DESIGN.md section 22). Elsewhere it
+// fails closed: it makes no file.
 func createKeyFile(string) (*os.File, error) {
-	return nil, errors.New("nodkey keygen runs on Linux only")
+	return nil, errors.New("nodkey keygen runs on Linux and macOS only")
 }

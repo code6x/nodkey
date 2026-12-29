@@ -155,7 +155,9 @@ func (s *Service) Pause(user int64) string {
 // (telegram.Options.Resume). First the requests_resumed entry, then the
 // pause file goes, and only then does the broker take requests. When a
 // step fails, the broker stays paused. It returns the text of the answer
-// to the tap. No grant from before the pause comes back.
+// to the tap, which the message shows too. The tap used up the button, so
+// after a failure the text says to send /resume again. No grant from before
+// the pause comes back.
 func (s *Service) Resume(user int64) string {
 	const failed = "Still paused: "
 	p := &s.pause
@@ -168,12 +170,12 @@ func (s *Service) Resume(user int64) string {
 	case !on:
 		return "The broker is not paused."
 	case core == nil || closed || s.coreStopped.Load():
-		return failed + "the broker is starting or stopping. Try again in a minute."
+		return failed + "the broker is starting or stopping. Send /resume again in a minute."
 	case s.broken.Load():
-		return failed + "the audit log cannot be written. Check the disk of the broker host, restart the broker, then try again."
+		return failed + "the audit log cannot be written. Check the disk of the broker host, restart the broker, then send /resume again."
 	}
 	if _, err := s.append(audit.RequestsResumed{UserID: user}); err != nil {
-		return failed + "the audit log could not record it. Check the disk of the broker host, restart the broker, then try again."
+		return failed + "the audit log could not record it. Check the disk of the broker host, restart the broker, then send /resume again."
 	}
 	if err := p.clear(p.file); err != nil {
 		s.log.Error("broker: cannot remove the pause file; the broker stays paused", slog.String("error", errorText(err)))
@@ -188,9 +190,9 @@ func (s *Service) Resume(user int64) string {
 		if werr != nil {
 			s.log.Error("broker: ALERT: the broker is paused, but the pause file cannot be written: a restart ends the pause",
 				slog.String("error", errorText(werr)))
-			return failed + "the pause file could not be changed, and a RESTART MAY END THE PAUSE. Check the disk of the broker host."
+			return failed + "the pause file could not be changed, and a RESTART MAY END THE PAUSE. Check the disk of the broker host, then send /resume again."
 		}
-		return failed + "the pause file could not be removed. The journal of the broker says why."
+		return failed + "the pause file could not be removed. The journal of the broker says why. Fix that, then send /resume again."
 	}
 	core.Resume()
 	s.mu.Lock()

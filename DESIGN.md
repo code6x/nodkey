@@ -63,7 +63,8 @@ what it protects against, and what it does not.
 - A passkey web page, a phone app.
 - An HTTP proxy that injects credentials.
 - An MCP server.
-- Windows and macOS. Version 1 is Linux only.
+- Windows, and the broker on macOS. The client on macOS is being built
+  ([section 22](#22-the-client-on-macos) says what each system can do).
 - Signing anything that is not an SSH login (for example git commit signing).
 - SSH agent forwarding.
 - SSH clients that do not send `session-bind@openssh.com` (OpenSSH older
@@ -417,7 +418,7 @@ value: a program that does nothing with a value can run or print a file.
 | name | what programs do with the value |
 |---|---|
 | `LD_*` | The dynamic loader prints a library in `LD_PRELOAD` or `LD_AUDIT` that it cannot load, and an `LD_DEBUG` option that it does not know. It writes a file named after `LD_DEBUG_OUTPUT`, and loads code from `LD_PRELOAD` and `LD_LIBRARY_PATH`. |
-| `DYLD_*` | The same for the dynamic loader of macOS. Not checked; no use on Linux. |
+| `DYLD_*` | The same for the dynamic loader of macOS. It prints a library in `DYLD_INSERT_LIBRARIES` that it cannot load, and writes a file named after `DYLD_PRINT_TO_FILE`. Checked on macOS 26 on 2026-12-27; no use on Linux. |
 | `GCONV_*` | glibc loads character set modules, which are code, from the directories in `GCONV_PATH`. Not checked. |
 | `GLIBC_TUNABLES` | The dynamic loader prints a value that it does not know. |
 | `RESOLV_*` | glibc prints a `RESOLV_MULTI` or `RESOLV_REORDER` that is not `on` or `off`, when a program looks up a host name. |
@@ -453,6 +454,12 @@ value: a program that does nothing with a value can run or print a file.
 | `GZIP`, `BZIP2`, `BZIP`, `ZSTD_CLEVEL` | gzip, bzip2 and zstd read them as options, also when tar runs them, and print a value that they cannot use. |
 | `MAKEFLAGS`, `GNUMAKEFLAGS` | make reads each letter of the value as an option. With a `p` in it, make prints its database, with every variable of the environment and its value, so also the other secrets of the command. |
 | `CC`, `CXX`, `CFLAGS`, `CXXFLAGS`, `CPPFLAGS`, `LDFLAGS`, `LDLIBS`, `TARGET_ARCH` | The built-in rules of make print them in each command that they run, and run `CC` and `CXX` as the compiler. |
+| `CPATH`, `C_INCLUDE_PATH`, `CPLUS_INCLUDE_PATH`, `OBJC_INCLUDE_PATH`, `OBJCPLUS_INCLUDE_PATH`, `LIBRARY_PATH` | gcc and clang with `-v` print a directory in the first five that is not there. The linker of macOS prints one in `LIBRARY_PATH`, such as when `swiftc` runs it. Checked on macOS on 2026-12-27. |
+| `SOURCE_DATE_EPOCH` | clang prints a value that is not a number. Checked on macOS on 2026-12-27. |
+| `DEVELOPER_DIR`, `SDKROOT` | On macOS, `git`, `make`, `clang`, `swift` and `python3` in `/usr/bin` only start the real tool of Xcode. They print a value that is not the directory of Xcode, or not an SDK. `xcode-select -p` prints `DEVELOPER_DIR`. Checked on macOS 26 on 2026-12-27. |
+| `MACOSX_DEPLOYMENT_TARGET`, `IPHONEOS_DEPLOYMENT_TARGET`, `TVOS_DEPLOYMENT_TARGET`, `WATCHOS_DEPLOYMENT_TARGET`, `XROS_DEPLOYMENT_TARGET`, `DRIVERKIT_DEPLOYMENT_TARGET` | clang on macOS prints a value that is not a version. Checked with Xcode 16.4 on 2026-12-27. |
+| `CCC_OVERRIDE_OPTIONS` | clang changes its own options with it, and prints it. Checked with Xcode 16.4 on 2026-12-27. |
+| `HOMEBREW_*` | `brew config` prints most settings of Homebrew, such as `HOMEBREW_CACHE`, and brew runs others, such as `HOMEBREW_EDITOR`. It hides the value of a name with `AUTH`, `COOKIE`, `KEY`, `PASSPHRASE`, `PASSWORD` or `TOKEN` in it. So these pass, such as `HOMEBREW_GITHUB_API_TOKEN`. Checked on macOS 15 on 2026-12-27. |
 | `GH_BROWSER`, `GH_EDITOR`, `GH_PAGER` | gh runs them. (`GH_EDITOR` and `GH_PAGER` not checked.) |
 | `GH_REPO` | gh prints a value that is not `OWNER/REPO`. |
 | `GH_HOST` | gh connects to the host that it names, and prints the name when it cannot. |
@@ -920,8 +927,13 @@ other taps.
 The warning before the end of a standing grant (section 8) has one
 **Renew** button. Its data is `n:` and the ID of the request that made
 the grant. A Renew gives a right, so it passes every check of an Approve,
-also the check of a changed message. A Renew on a warning that is already
-the message of the new grant is refused as a late tap.
+also the check of a changed message. So it does not count on a warning
+older than about 48 hours ("Too old" below). For that reason a second
+warning, with a new button, comes 2 days before the end. Only the newest
+warning counts: the one before it loses its button and says "the broker
+sent a newer warning", and a Renew on it is refused. A Renew on a
+warning that is already the message of the new grant is refused as a late
+tap.
 
 The answer to `/grants` (section 8) has one **Revoke all** button
 (Telegram only; ntfy has no `/grants`, so there the person runs `nodkey
@@ -931,18 +943,52 @@ it comes from the first approver of `user_ids`, in the private chat, not
 from a bot, not on an inline or a forwarded message, on that answer, with that value, compared in constant
 time. It counts once: a second tap, or a tap on an older answer, is
 refused and reported as a late tap. Like a Revoke, it only takes rights
-away, so it skips the check of a changed message. With more than one
-approver, only the first of `user_ids` gets the button: it ends the grants
-of every block, and another approver may Revoke only those of their own
-blocks. The others get the list without the button.
+away, so it counts on an answer that someone else changed (an edit date,
+or another label) too. But the result then replaces what they wrote (below),
+so the tap is also written as a `foreign_tap` entry with cause
+`edited_message`, and an alert goes out. With more than one approver, only
+the first of `user_ids` gets the button: it ends the grants of every
+block, and another approver may Revoke only those of their own blocks.
+The others get the list without the button.
 
 The answer to `/resume` (section 8, "The pause") has one **▶️ Resume**
 button. Its data is `u:` and a random value of 16 bytes. It has the same
 checks as Revoke all: from the first approver, in the private chat, on
 the newest answer to `/resume`, with that value, once. A `/pause` ends the
 button of an earlier answer, so an old button never ends a new pause. A
-tap on an answer that someone else changed (an edit date, or other
-buttons) does not resume, uses up the button, and gives an alert.
+tap on an answer that someone else changed (an edit date, or another
+label) does not resume, uses up the button, and gives an alert. The
+broker leaves that message as it is.
+
+Only someone else can put a button with other data on the newest answer to
+one of these two commands: with another random value, or the data of any
+other button. A tap on it does nothing, and gives an alert. On the answer to
+`/resume` it also uses up the button. On the answer to `/grants` it does not:
+the broker's own **Revoke all** button still counts, so nobody can switch it
+off with such a tap. Only someone else can put a
+**Resume** or **Revoke all** button on the message of a request that waits
+or of an open grant. A tap on it there, by an approver who may tap that
+message, is refused as a changed message, with the alert, and the request
+goes on waiting.
+
+When a tap on **Revoke all** or **▶️ Resume** counts, the broker acts,
+answers the tap, and only then edits the message: the text of that
+answer, such as `Resumed. The broker takes requests again.`, replaces the
+whole text, and the button goes. The tap used up the button, so this
+holds too when the action did not work: the text then says what to do,
+such as to send `/resume` or `/grants` again for a new button. An answer
+whose button ended in another way loses only the button, and keeps its
+text: when a newer answer or a `/pause` ended it, and when the first
+approver taps a dead button, such as one from before a restart, on a
+message that nobody else changed. That is never the message of a request that this process
+knows; after a restart, it knows only the messages of the grants that
+opened again. No other refused tap of these buttons edits a message.
+
+The broker never edits the message whose button still counts, so its own
+edit never looks like a change by someone else. These edits run in the
+background, with 10 seconds for each and at most 8 at one time, so no tap
+waits for them. An error is only a line in the log: a button that stays
+does not count.
 
 A notice of a "never ask" use (section 12) has no buttons and no expiry.
 A notice of a use of a scheduled grant is the same, with the second line
@@ -1309,6 +1355,30 @@ Not masked, for example:
   test of issue #17
   ([docs/manual-telegram-test.md](docs/manual-telegram-test.md)) showed
   on 2026-10-15 that Telegram sends them.
+- Too old: for a message older than about 48 hours, or a deleted one,
+  Telegram sends only the chat, the message ID and the date 0 with a tap
+  (`InaccessibleMessage`), without buttons and without an edit date. So
+  the broker cannot see whether someone else changed the message. That is
+  no sign of a change, so it gives no alert. A tap that gives a right
+  (Approve, "Yes, I expect this", Renew, Resume) does not count then: the
+  phone says that the message is too old and what to do, and the
+  `foreign_tap` entry has the cause `no_message`, or `unknown_request` for
+  a late tap. A tap that takes a right away (Deny, Revoke, **Revoke all**)
+  counts as on any message. These taps still give the alert, because the
+  data of the button shows that someone else put it there:
+  - on the message of a request that waits, or on a Renew warning: an
+    Approve, Deny, "Yes, I expect this" or Renew that the broker never put
+    on that message, such as one with another ID, or a Revoke, **Resume**
+    or **Revoke all**
+  - on the message of an open grant: an Approve, Deny or "Yes, I expect
+    this" with another ID, or a **Resume** or **Revoke all**
+  - on the newest answer to `/resume` or `/grants`: any other data
+
+  Someone with the bot token can change a message and wait for two days, or
+  delete it while a tap is on its way. Then a tap with the right data gives
+  no alert, whether it counts (Deny, **Revoke all**) or not (Approve, "Yes,
+  I expect this", Renew, Resume). That hides only the alert; it never gives
+  a right.
 - A Deny is safe whatever the message shows. So when someone else changed
   a message while its request may still wait, a tap on the Deny button
   that the broker sent on it still goes to the approval core, as on any
@@ -1375,7 +1445,8 @@ Not masked, for example:
 - Typed replies never count. Only buttons do. Every tap that does not
   count is written to the audit log as a `foreign_tap` entry, with a
   fixed `cause`: `other_user`, `other_chat`, `inline_message`,
-  `no_message`, `bad_data`, `bot`, `forwarded_message`,
+  `no_message` (also a message that is too old), `bad_data`, `bot`,
+  `forwarded_message`,
   `edited_message`, `not_approver`, `unknown_request` (a late
   or second tap, or one from before a restart), `expired`,
   `wrong_message` (such as a copy of the message), `not_allowed` (a
@@ -1387,8 +1458,9 @@ Not masked, for example:
   drops more and logs how many. A tap
   that came too early is not written: it is the person's own tap, and
   they can tap again. But on a message that someone else changed, it is
-  written, as `edited_message`. One tap that counts is written too: a
-  Deny on a message that someone else changed (above).
+  written, as `edited_message`. Two taps that count are written too: a
+  Deny on a message that someone else changed (above), and a **Revoke all**
+  on such an answer to `/grants`.
 - The Telegram code logs and reports at most 20 such taps in a minute
   from other users. The approver's own taps have a budget of their own,
   also 20 in a minute. Every tap on a message that someone else changed
@@ -1948,13 +2020,15 @@ message.
 ✅ host: web-1 (host key SHA256:abcd…)
 ✅ remote user: deploy
 — claimed by the agent —
-command: uptime
+command: ssh deploy@web-1 uptime
+⚠️ not shown: 2 command lines of parent programs
 
 2. request m2x3
 ✅ host: web-2 (host key SHA256:efgh…)
 ✅ remote user: deploy
 — claimed by the agent —
-command: uptime
+command: ssh deploy@web-2 uptime
+⚠️ not shown: 2 command lines of parent programs
 
 expires 12:01:30 (89 s)
 [ Approve all 2 once ] [ Approve all 2 for 15 min ] [ Deny all 2 ]
@@ -1969,9 +2043,17 @@ expires 12:01:30 (89 s)
   joins it, also while it waits in the queue. A later login makes a new
   message. The broker never edits the list. A login whose client hung up
   before the message is made is not in it.
-- **Nothing is cut.** A login whose claimed command or reason is longer
-  than 150 UTF-16 units has a message of its own. So the longest list fits
-  in one Telegram message with all its lines.
+- **What it shows of the claimed command** (#354). Only the command line of
+  `ssh` itself. The client also sends the command lines of up to three
+  parents of `ssh`, and the shell of an AI agent has a very long one. A
+  shared message leaves those out, and says below each login how many. The
+  number comes from the client too, so it stands below "claimed by the
+  agent". The `request` entry in the audit log has these lines, masked and
+  shortened as in a message of its own ("What a message shows"). A login
+  that is alone in its message shows its parents, as without the key.
+- **Nothing is cut without a word.** A login whose claimed command line of
+  `ssh` or whose reason is longer than 150 UTF-16 units has a message of its
+  own. So the longest list fits in one Telegram message with all its lines.
 - **One tap is for the lines on the phone, no more.** The message has an ID
   of its own in its buttons (section 7, "How an answer is bound to one
   request"), and the buttons say how many logins they are for. Each login
@@ -2650,7 +2732,7 @@ of grants), with the limits of `[standing]` (section 14):
 | `max_window` (one window) | 8 h | 8 h |
 | `max_uses` (per window) | 1 | 10 |
 | `max_grants` (per client) | 3 | 20 |
-| `warn_days` (warning before the end) | 7 | none |
+| `warn_days` (first warning before the end) | 7 | none |
 | `summary` (weekly list, local time) | `"mon 09:00"` | none |
 
 A config without `[standing]` allows no standing grant. The message is
@@ -2762,11 +2844,25 @@ Resume: a new grant is one tap. A request without a token goes the
 normal way, with a tap.
 
 **On the phone.** The message of the grant has a **Revoke** button, as in
-a scheduled grant. Within `warn_days` of the end, a warning comes with a
-**Renew** button. The warning is sent `warn_days` before the end (default
-7), once per grant, to the private chat with the approver, with sound. A
-grant that is not longer than `warn_days` gets no warning. A warning that
-cannot be sent is logged and not sent again. A tap on Renew, after the
+a scheduled grant. A warning with a **Renew** button is sent `warn_days`
+before the end (default 7), to the private chat with the approver, with
+sound. Its button works for up to two days, because a Renew does not count
+on a message that Telegram no longer shows to the broker (section 7, "Too
+old"). So, when the grant is not renewed by then, a last warning with a new
+button comes 2 days before the end, and its button works until about the
+end. Each message says which of the two it is. Only the newest button
+counts: the last warning takes the place of the first one, which loses its
+button. With `warn_days` of 1 or 2, only one warning comes. After a restart
+of the broker, a warning that was due comes again, as the old button no
+longer works. A grant that is not longer than `warn_days` gets no warning.
+A warning that cannot be sent is logged and not sent again; the one before
+it then keeps its button. With more than one approver, this holds when it
+reached none of them: when it reached one, the first warning ends for all.
+The approvals of a renewal count only for that renewal: when it is revoked
+before the handover, the old grant gets no other warning. (A restart does
+not remember this: the old grant can then get a warning again, and its
+Renew needs every tap again.) A pause or any other end of the grant takes the
+button away. A tap on Renew, after the
 full checks of section 7 (as for an Approve: the approver, the private
 chat, the button data, the warning message as the broker sent it, and in
 the core the grant of the request ID with this very warning), makes a new
@@ -2982,7 +3078,8 @@ nothing more:
   At a start while paused the broker opens no grant from the log, and
   sends an alert that it is still paused.
 - **Only the first approver ends it**, in two steps: `/resume`, then a tap
-  on the **▶️ Resume** button of the answer (section 7). No request and no
+  on the **▶️ Resume** button of the answer (section 7). The message then
+  shows the result, without the button. No request and no
   grant from before comes back. "Never ask" rules work again.
 - **Everyone is told.** Each approver gets an alert at the pause and at
   its end, with the time, and the name of who did it when there is more
@@ -3008,7 +3105,7 @@ nothing more:
   alert says that a restart would end the pause, and what to do; `nodkey
   doctor broker` reads only the file, so it does not show such a pause. When the
   entry of the end or the removal of the file fails, the broker stays
-  paused and the phone says so.
+  paused. The phone and the message say so, and to send `/resume` again.
 
 What it does not do: a value that a client already has stays there, and
 an SSH login that is open stays open. It needs Telegram: without a
@@ -3134,7 +3231,7 @@ The fields of each event, after `seq`, `time`, `event` and `prev`:
 | `grant_alarm` | the request fields; `grant_id` (none for an unknown token); `cause`: `old_token`, `over_uses`, `outside_window`, `unknown_token` or `missed_window` |
 | `secret_sent`, `signed` | the request fields; `grant_id` for a use of a scheduled or standing grant of `nodkey preapprove` |
 | `denied` | the request fields; `cause`: `approver`, `expired`, `cancelled`, `not_allowed`, `limit`, `error`, `no_tap` (a website login with the no-tap header that nothing covered, section 21.10), or `config_changed` (a reload changed the approvers of a row of the request while it waited, section 14 "Reload"), or `paused` (section 8, "The pause") |
-| `foreign_tap` | Telegram only. `user_id`, `chat_id`, `message_id`, `data`: the button data, at most 64 bytes, and `cause`: why it did not count (section 7). Causes `bot` and `forwarded_message`: a tap from a bot, or on a forwarded message (section 7, "A group chat for a block"). For a tap that the core refused on one part of a request (cause `not_approver`: an approver of the broker but not of the part's rows; or `not_allowed`: a second Approve on a part that is approved): `client`, `access` (the blocks of the part, joined with `,`) and `part` (from 1, or none for a request in one part). An entry with cause `edited_message` can belong to a Deny that counted: its `data` is `d:` and the request ID, and that request has a `decision` entry with `deny`. With `merge_ssh_logins`, that ID belongs to the message, not to one login: find the logins by `message_id` |
+| `foreign_tap` | Telegram only. `user_id`, `chat_id`, `message_id`, `data`: the button data, at most 64 bytes, and `cause`: why it did not count (section 7). Causes `bot` and `forwarded_message`: a tap from a bot, or on a forwarded message (section 7, "A group chat for a block"). For a tap that the core refused on one part of a request (cause `not_approver`: an approver of the broker but not of the part's rows; or `not_allowed`: a second Approve on a part that is approved): `client`, `access` (the blocks of the part, joined with `,`) and `part` (from 1, or none for a request in one part). An entry with cause `edited_message` can belong to a Deny that counted: its `data` is `d:` and the request ID, and that request has a `decision` entry with `deny`. It can also belong to a **Revoke all** that counted: its `data` starts with `a:`, and a `grants_reset` entry with cause `revoked` comes before it. With `merge_ssh_logins`, that ID belongs to the message, not to one login: find the logins by `message_id` |
 | `error` | the request fields, if the failure is about one request; `code`: `store_failed`, `sign_failed`, `approver_failed` or `poll_conflict`; `user_id` with `approver_failed` when the message of the request did not reach one approver of `user_ids`, while it reached another (section 7, "More than one approver") |
 | `log_recovered` | `torn_length` and `torn_sha256`: the length and the SHA-256 of the torn line |
 
@@ -4217,7 +4314,7 @@ max_days = 90                       # from now to the end date; ceiling 366
 max_window = "8h"                   # one window; ceiling 8h
 max_uses = 1                        # per window; ceiling 10
 max_grants = 3                      # per client; ceiling 20
-warn_days = 7                       # warning before the end
+warn_days = 7                       # first warning before the end; the last one comes 2 days before it
 summary = "mon 09:00"               # weekly list, broker local time
 
 [client.laptop]
@@ -4850,6 +4947,7 @@ nodkey doctor [--config FILE] [--offline] [--json]
 nodkey doctor broker [--config FILE] [--json]
 nodkey setup broker [--replace-unit]
 nodkey setup broker --check
+nodkey setup key NAME
 nodkey version [--offline]
 nodkey --version [--offline]
 nodkey help [COMMAND]
@@ -5700,6 +5798,37 @@ cannot do:
    each one that it leaves out because its file is not there. Then systemd
    reads the unit again.
 
+8. On a terminal, and with a config that loads, it offers the firewall
+   rules for the port of the broker (#338). It asks for the address of each
+   agent machine: one IP address each, of the same kind (IPv4 or IPv6) as
+   the address of the broker, and no range. It shows the whole rules, and
+   does nothing without a yes. Then `nft -c` checks them from its stdin, the
+   setup writes `/etc/nodkey/firewall.nft`, `nft` loads that file in one
+   step, and the setup compares the loaded table with it. The rules are a
+   table of their own, `inet nodkey`: they accept the port of the broker
+   from these addresses and drop it from all others, and touch no other
+   port. They have no destination address, so the port does not open when
+   the machine gets another address. After the yes, the setup reads the
+   config again and looks again, and stops when something changed meanwhile.
+   For the load at boot, it installs `nodkey-firewall.service`, which
+   is built into the binary. `/etc/nftables.conf` belongs to the person, so
+   it is not changed. This file often starts with `flush ruleset`, so the
+   unit starts after `nftables.service`, and loads the rules again when that
+   service restarts or reloads. At boot, the network and `nodkey.service`
+   wait for it, but they start also when it fails. A load that hangs fails
+   after 30 seconds (`TimeoutStartSec=30s`); an `nftables.service` that
+   hangs still holds them back, as on any host. The rules stay away when
+   that service stops and flushes them, or starts while the unit is active
+   already;
+   docs/setup.md section 9 has the command for these cases. The setup offers
+   nothing while the running broker can use another config than the saved
+   one: the rules would be for the new port, and the old one stays open. It
+   also offers nothing when `nft` does not work, when ufw is on (`ENABLED=` in
+   `/etc/ufw/ufw.conf` is not `no`), when firewalld is active or systemd
+   does not say, or when the file, the table or the unit is there with
+   something else: `--check` says what. After a stop, the next run finds
+   the file and offers to load it. A stop of the unit leaves the rules.
+
 What is there but different (a user, a folder, a credential that does not
 open) is never changed: the setup stops and says how to fix it. One setup
 runs at a time (a lock in `/run`). A second one waits for it for 5
@@ -5711,9 +5840,42 @@ new file is written under another name, synced, and gets its name at the
 end, so after a stop at any moment it is there complete or not at all; the
 next run removes what is left and goes on. A second run changes nothing.
 The setup does not start the broker. At the end it prints the steps of
-`--check` that are left, and the commands of the start and of a last test.
+`--check` that are left, also the optional ones, and the commands of the start
+and of a last test. It says that every step is done only when none is left.
 The exit code is 0 when it did its part, also when steps are left for the
 person, 1 on an error, and 64 on wrong usage.
+
+`nodkey setup key NAME` makes a new SSH key of the broker, as root on the
+broker host, beside a setup that `nodkey setup broker` made (#339). It
+takes only a name that the config takes for `[key.NAME]`. In this order:
+
+1. It checks the two folders and the unit. It stops, and makes nothing,
+   when the unit is not there or has other settings, when the unit gives the
+   broker a credential `ssh-NAME` in another way, or when a drop-in sets the
+   credentials and does not load this one. That is the case when the
+   Ansible role made keys or credentials: its data file has the key names
+   (`nodkey_ssh_keys`), and the message says so. A role without any makes no
+   drop-in, so the command cannot see it; docs/setup.md section 6 says not
+   to use the command there.
+2. Without the credential, it makes an Ed25519 key in memory and stores it
+   as the TLS key above: only on the stdin of `systemd-creds encrypt`, not
+   with swap in clear, opened again before the file gets its name. The file
+   is `/etc/nodkey/credentials/ssh-NAME.cred`. It stops when the public key
+   is there without the credential, or when the config has `[key.NAME]`
+   with another file or another section with this credential. When the
+   config does not load, it cannot tell, and says so at the end.
+3. It writes `/etc/nodkey/ssh-NAME.pub`, made from the credential. A file
+   with another public key stops it.
+4. It adds the `LoadCredentialEncrypted=` line to the unit, and systemd reads
+   the unit again.
+5. It prints the public key, its fingerprint, the `[key.NAME]` section to
+   add, and the commands that check the config and restart the broker. It
+   does neither.
+
+It never replaces a key. A second run changes nothing and prints the public
+key again. The rules for a stop, for a second setup at the same time and for
+the exit codes are those of `nodkey setup broker`; a name that the config
+refuses is a usage error.
 
 `nodkey setup broker --check` says for each step of the setup of the
 broker host whether it is done, as root. It changes nothing. It needs no
@@ -5745,6 +5907,7 @@ Two lines, `fix:` and `see:`, follow a step that is not done. The steps:
    way to it, also each folder that holds a link. The step is left out when the config has no
    `bws` store, and optional when there is no config.
 6. `config`: it loads, and holds no value of the example in docs/setup.md.
+   As for the broker, `~/` in it is the home directory of the user `nodkey`.
 7. `unit`: only root can change `/etc/systemd/system/nodkey.service`, and
    it has the settings of the example unit, which is built into the
    binary, so it always is the unit of this version. Comments, the
@@ -5753,12 +5916,45 @@ Two lines, `fix:` and `see:`, follow a step that is not done. The steps:
    credentials do not count. The file of each credential that it loads is
    there. Only the names of the settings that differ are
    shown, never a value. Other settings of the owner belong in a drop-in.
-8. `unit credentials`, `files`, `systemd`, `cgroup v2`, `swap`, `core
-   dumps` and `service`: the checks of `nodkey doctor broker` with these
-   names (`unit` is `unit credentials`, `core_pattern` is `core dumps`).
-9. `firewall`, optional: the nftables table `inet nodkey` is loaded and
-   drops something. Another firewall is not checked.
-10. `journal`: `/var/log/journal` is there, and journald has no
+8. `unit credentials`, `files`, `systemd`, `cgroup v2`, `swap` and `core
+   dumps`: the checks of `nodkey doctor broker` with these names (`unit` is
+   `unit credentials`, `core_pattern` is `core dumps`).
+9. `firewall`, optional: `/etc/nodkey/firewall.nft` has the rules of the
+   setup for the port of the broker, the loaded nftables table `inet
+   nodkey` has the same rules with the same addresses, and they are loaded
+   at boot: by the unit of the setup, enabled and active, or by the
+   `include` line in the file that `nftables.service` loads. It says which
+   addresses they let in. It takes only exactly
+   these rules, so a table with one rule more is `different`. When the
+   rules of the file are not loaded, such as when `nft -c` refuses the file
+   or the unit failed, it says plainly that every address can reach the
+   port, and how to repair it. It never shows a text of `nft` or of the
+   file. It comes just before the step `service`, so that the port has its
+   rules when the broker starts.
+
+   It is never `done` when no config loads, because nobody can compare its
+   port with the rules then: the fix is another `--check` before the broker
+   starts. It is also never `done` while `nodkey.service` runs with another
+   config than the saved one, or when `reload-status.json` (section 14,
+   "Reload") does not say which one it uses: only a restart changes `listen`,
+   so the broker can still listen on another address or port. When the rules
+   are right for the saved config, the fix is a restart after the steps
+   above; else it names the order of docs/setup.md section 9, which opens
+   neither the old port nor the new one. Between two starts of a service that
+   fails (`activating`), no broker runs, but the next one starts by itself.
+   So the fix stops it before the steps above.
+
+   A broker that runs in another way is found only by `reload-status.json`,
+   next to the saved `audit_log`. When the service does not run and that file
+   is not one of a broker, the step names it and says to move it away.
+
+   The step is `done` too when the saved config has a loopback address, unless
+   the loaded rules of the setup are for its port: they drop the connections
+   from the broker host too, and the fix is to remove them. Another firewall is
+   not checked; when ufw or firewalld is active, it says the command for that
+   one.
+10. `service`: the check of `nodkey doctor broker` with this name.
+11. `journal`: `/var/log/journal` is there, and journald has no
     `Storage=volatile` or `Storage=none`, so the journal stays on the disk.
 
 It runs its programs, except `bws`, from the same fixed `PATH` as `nodkey
@@ -5928,13 +6124,15 @@ name would not work for the whole update. Use `HTTPS_PROXY`.
   host. The broker reads both settings back, and does not start if it
   cannot make them. A hard limit of 0 is such a case, because the soft
   limit cannot be higher than the hard limit.
-- `nodkey run` marks itself not dumpable (`PR_SET_DUMPABLE` 0) before it
-  sends its request, so it writes no core dump while it holds the values,
+- `nodkey run` and `nodkey agent-browser-plugin` mark themselves not
+  dumpable (`PR_SET_DUMPABLE` 0) before they ask. For `nodkey run`, this is
+  before it sends its request, so it writes no core dump while it holds the values,
   also when the agent sets `GOTRACEBACK`, and other processes of the user
   cannot read its memory. `execve` makes the command dumpable again. It
   does not change `RLIMIT_CORE`, which the command would inherit. When it
   masks the output, nodkey stays not dumpable while the command runs, as it holds
-  the values to mask.
+  the values to mask. macOS has no such mark; section 22.3 says what nodkey
+  does there.
 - Time limits use Go's monotonic clock, so setting the wall clock does not
   move them. The monotonic clock stops while the host sleeps (suspend), so
   a request and a grant also end when the wall clock reaches their end:
@@ -6390,10 +6588,23 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
     without a network, with only the capabilities `SETUID` and `SETGID`:
     a process of another user connects to the socket of
     `nodkey ssh-agent`, and the agent refuses it (`SO_PEERCRED`).
-  - `TestSetupBroker` runs `nodkey setup broker` as root in a container
-    of its own (`test/e2e/testdata/setup`) with the real `systemd-creds`;
-    systemd does not run there. It turns off the swap of the machine, so
-    it runs only in the CI of GitHub.
+  - `TestSetupBroker` runs `nodkey setup broker` and `nodkey setup key` as
+    root in a container of its own (`test/e2e/testdata/setup`) with the real
+    `systemd-creds`; systemd does not run there. Then a broker loads the SSH
+    key that was made there, and `ssh` logs in to a container with it. It
+    turns off the swap of the machine, so it runs only in the CI of GitHub.
+  - `TestSetupFirewall` runs `nodkey setup broker` on a terminal in such a
+    container, which may change its own network, with the real `nft`. Then
+    a container with the address of the list reaches the port, and one with
+    another address does not. It too runs only in the CI of GitHub.
+  - `TestFirewallAtBoot` does the same in a container where systemd is PID
+    1, and restarts that container. It shows that `nodkey-firewall.service`
+    loads the rules at each start: also with an `nftables.service` that
+    removes all rules first, and before the network and the broker start.
+    It also shows the cases of docs/setup.md section 9 where the rules go,
+    and what the unit and `--check` say about a broken file. systemd needs
+    `SYS_ADMIN` and no AppArmor profile there, so this test too runs only
+    in the CI of GitHub. All other tests use a fake `nft`.
   - Run it with `go test -race -tags e2e ./test/e2e/...`. It needs
     Docker, OpenSSH's `ssh` 8.9 or newer, and `git`. Once the image and
     the binaries are built, it takes about 10 seconds. The CI job `e2e`
@@ -7536,3 +7747,145 @@ the login (THREAT-MODEL.md T48).
 offers to save a filled password in Chrome's own password manager.
 `docs/agent-browser.md` shows the `agents` Chrome profile that turns it
 off.
+
+## 22. The client on macOS
+
+Issue #35. `run`, `keygen`, `pair`, `ssh-grant`, `preapprove`,
+`agent-browser-plugin`, `doctor` and `version` are built, but no release has
+files for macOS yet. `ssh-agent` is not built yet: it does not start.
+Nobody has tried any of it on a real Mac: it is tested only in CI, and the
+macOS job of CI comes in its own change of the workflow file.
+
+Many people run their agent on a Mac. So the client runs there too: `nodkey
+run`, `ssh-agent`, `ssh-grant`, `preapprove`, `agent-browser-plugin`,
+`keygen`, `pair`, `doctor` and `version`. The broker stays on Linux.
+
+### 22.1 What runs where
+
+| command | Linux | macOS | other systems |
+|---|---|---|---|
+| `run`, `ssh-agent`, `ssh-grant`, `preapprove`, `agent-browser-plugin`, `keygen`, `pair`, `doctor` | yes | yes | no: they stop with an error |
+| `run --secret-file` | yes | no: macOS has no safe private file in memory | no |
+| `broker` and its subcommands, `try`, `revoke`, `setup`, `doctor broker` | yes | no | no |
+| `update`, `install.sh` | yes | yes, from the first release with files for macOS | no |
+| `version`, `changes`, `audit verify` | yes | yes | not tested |
+
+A command that does not run on macOS says so in one line before it does
+anything else: `nodkey: nodkey broker runs on Linux only; the broker needs a
+Linux host (docs/setup.md section 3) (exit 1)`. The help of each command works everywhere.
+
+Windows is not planned here. It needs its own agent pipe, its own check of
+the owner of a file, and its own lock (issue #35).
+
+### 22.2 The protections, one by one
+
+Every check that macOS cannot answer counts as failed: the client stops, or
+it closes the connection. The only things that go on without an answer are
+the claimed command lines and the claimed reason of an SSH login, as on
+Linux. nodkey uses no cgo. The system calls come from the standard library
+and `golang.org/x/sys/unix`, which other dependencies bring already.
+
+| protection | Linux | macOS | as good? |
+|---|---|---|---|
+| The user at the other end of the agent socket | `SO_PEERCRED` | `LOCAL_PEERCRED`: the effective user ID that the kernel recorded at `connect`. An answer with another version number is refused | yes |
+| The process at the other end | `SO_PEERCRED`, and a pidfd on Linux 6.5 and newer | `LOCAL_PEERPID`: only a number, and it is the process that used the socket last. A new process can get the number of a process that ended | no: a little weaker than Linux before 6.5. It counts only for claimed lines |
+| The command lines of `ssh` and its parents, and `NODKEY_REASON` | `/proc` | `sysctl`: `kern.proc.pid` for the parent and the start time, and `kern.procargs2` for the command line and the environment. The start time must be the same before and after the read. See "Arguments and environment" below the table | almost: with System Integrity Protection, macOS can hide the environment of its own programs, such as `/usr/bin/ssh`. Then the message shows no reason |
+| Nobody reads the memory of nodkey | `PR_SET_DUMPABLE` 0 | `PT_DENY_ATTACH`, and a soft limit of 0 for core dumps | **no**, see 22.3 |
+| Nobody else can read a private file or change a file or a directory: owner and mode | the owner, the mode, and the POSIX ACL behind the group bits | the owner and the mode, with the same rules. For a private file, any group bit is refused, as there is no POSIX ACL that could explain it | almost: macOS shows a file of the user `_unknown` (ID 99) to every user as their own. Such a file comes from root, or from a disk that was used with "Ignore ownership" |
+| The same: the access list | the mode shows it | the mode does **not** show an ACL of macOS. So nodkey reads the ACL of each file (`fgetattrlist` on the open file) and of each directory on the way (`getattrlist`), and refuses one with an entry that is not `deny`. An answer that is cut, or that nodkey cannot read, is refused. The entry `everyone deny delete` that macOS puts on a home directory is fine | yes |
+| A file that nodkey makes: the key, the client config, the token file of a standing grant, the lock | mode `0600`, or less with a strict umask | the same. A new file can also inherit ACL entries from its directory, and the mode does not remove them. So nodkey checks the ACL of the open file before it writes a secret into it, and of the token file each time it uses it | yes |
+| File systems where the owner and the mode mean something | an allow list for the TLS key and other files with the checks of section 14 | `apfs` and `hfs` only, for these files and the config, and for each directory on the way, and never a volume with "Ignore ownership on this volume" | yes |
+| One agent for one socket | `flock` | `flock` | yes |
+| `ssh` hangs up while the request waits | `POLLRDHUP` | `poll`, asked for `POLLIN` and `POLLHUP`, reports `POLLHUP` when the other side closed the connection, or its half for writing, also when bytes wait that nobody read | yes |
+| The mask of the output, and the signals of the command | section 5 | the same code. `TIOCGETA` says whether stdout and stderr are a terminal | yes |
+| `keygen` removes the key when it cannot print the pin | it ignores `SIGPIPE` | the same | yes |
+| Variable names that run or print a value | the deny list of the broker | the same list, checked by the broker for every client. `DYLD_*` is on it | yes: names that only programs of macOS read were checked on macOS too, on 2026-12-27, with the programs of macOS and Xcode, and Homebrew. The list has those that showed the value, such as `DEVELOPER_DIR`. The settings of the runtimes (`Malloc*`, `OBJC_PRINT_*`, `NSZombieEnabled`), `CFNETWORK_DIAGNOSTICS` and `TOOLCHAINS` did not show it |
+| A secret in a file (`--secret-file`) | a sealed file in memory | nothing: a RAM disk is a volume that every process of the user can read, and shared memory has a name that others can open. nodkey stops before it asks | does not run |
+
+**Arguments and environment.** `kern.procargs2` gives the arguments and the
+environment in one piece, with the number of the arguments. A process can
+write over its own arguments, such as Node.js when it sets a title. Then
+counting can run on into the environment, and a variable, maybe a secret,
+would look like an argument. So when the last of the counted arguments has
+a `=`, nodkey does not use this command line: a variable always has one.
+The chain of parents stops there, as at a process that cannot be read.
+nodkey clears the piece after use and keeps only `NODKEY_REASON` of the
+environment.
+
+### 22.3 The memory of nodkey
+
+On Linux, another process of the same user cannot read the memory of
+`nodkey run`. On macOS, nodkey can only make this harder. `nodkey run` and
+`nodkey agent-browser-plugin` do this before they ask:
+
+- `PT_DENY_ATTACH` stops a debugger that attaches with `ptrace`. It does
+  **not** stop a program that gets the task port of nodkey. macOS gives that
+  port to root, and to programs that are signed as a debugger, when the user
+  allows them.
+- When a debugger is attached with `ptrace` already, the kernel ends nodkey
+  at this call.
+- nodkey sets its soft limit for core dumps to 0, so a crash writes no core
+  file. The hard limit stays. This is a difference from Linux (section 16):
+  the command inherits the soft limit. It is 0 by default on macOS. A
+  command that must write a core file has to raise it.
+- If one of the two calls fails, nodkey stops before it asks. On a system
+  where nodkey has neither these calls nor those of Linux, it stops too.
+
+**The agent can run its own code inside nodkey.** A Go program for macOS
+always loads the system library with the dynamic loader. So who starts
+nodkey with `DYLD_INSERT_LIBRARIES` gets code into its process, which none
+of the calls above stops. On Linux the binary is static, and `LD_PRELOAD`
+does nothing to it. The deny list of the broker is about the names of
+secrets, not about the environment of nodkey. The hardened runtime of macOS
+would close this way, but the binary has to be signed for that. The releases
+do not have it.
+
+All this changes less than it seems. After the approval, the value is in the
+environment of the command, and on both systems a process of the same user
+can read that (THREAT-MODEL.md section 5, item 1; on macOS with `ps eww`,
+but for the programs of Apple). That user can also read the TLS key of the
+client. No way here gets a value without an approval.
+
+### 22.4 The files of the client
+
+- The config is `~/.config/nodkey/client.toml`, as on Linux, not a file in
+  `~/Library`. So the docs, `NODKEY_CONFIG` and `--config` mean the same on
+  both systems.
+- The key and the config must not be in a folder that iCloud Drive copies,
+  such as `~/Documents` or `~/Desktop` when it is on. nodkey cannot see
+  that. docs/setup.md gets this warning with the install steps for a Mac.
+- The default socket of `nodkey ssh-agent` is `~/.nodkey/agent.sock`: macOS
+  has no `XDG_RUNTIME_DIR`. When that variable is set, it counts, as on
+  Linux. nodkey makes the directory with mode `0700`. The rules of the
+  socket are those of section 15. A path of a socket has at most 103 bytes
+  on macOS (107 on Linux).
+- `nodkey ssh-agent` starts at login with a LaunchAgent of the user.
+  docs/setup.md has the file. The user, and so the agent, can change it, as
+  a systemd user unit on Linux.
+
+### 22.5 Install and releases
+
+A release gets the files `nodkey_VERSION_darwin_arm64.tar.gz` and
+`nodkey_VERSION_darwin_amd64.tar.gz`, built as the others: without cgo,
+with `-trimpath`, in `SHA256SUMS`, and with the same build attestation.
+`install.sh` takes them with the same checks (section 18). On macOS it also
+refuses a file or a directory that has an ACL entry that is not `deny`. It
+uses only programs that macOS brings, and `gh`, which it downloads and
+checks as on Linux.
+
+When a release has no file for macOS, `install.sh` says so and stops,
+before it downloads anything else.
+
+nodkey is not signed or notarized by Apple. The build attestation is what
+proves where the file comes from. `curl` in a terminal normally sets no
+quarantine mark, so Gatekeeper does not look at the file. When macOS does
+block it, `install.sh` stops, because it runs the new file before it puts it
+in place.
+
+### 22.6 Tests
+
+The tests of the client and of the config run on macOS as they do on Linux.
+Tests of what only Linux has are in `*_linux_test.go`. CI runs them on a
+macOS runner of GitHub, also with real ACLs, a real socket and a `ssh` that
+hangs up. No test needs a real broker host. Until a person
+tried it on a real Mac, the docs say "tested only in CI".

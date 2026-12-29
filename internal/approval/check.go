@@ -115,8 +115,8 @@ var pairNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 // audit log; a newline or a direction mark there could fake the look of
 // the message (THREAT-MODEL.md T3).
 func (c *Core) checkClaim(cl Claim, p *pending) bool {
-	ok := true
-	for _, f := range []string{cl.Vars, cl.Command, cl.Dir, cl.Reason} {
+	ok := cl.Parents >= 0
+	for _, f := range []string{cl.Vars, cl.Command, cl.SSH, cl.Dir, cl.Reason} {
 		ok = isClean(f) && ok
 	}
 	if !ok {

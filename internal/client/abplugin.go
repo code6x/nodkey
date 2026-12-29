@@ -98,6 +98,9 @@ type pluginRunner struct {
 	// "". The plugin never reads NODKEY_CONFIG: agent-browser may run it
 	// with the environment of its daemon, not of the agent's shell.
 	configFlag string
+	// notDumpable hides the memory of nodkey before it asks: notDumpable.
+	// Tests in the test process replace it.
+	notDumpable func() error
 }
 
 // parsePluginArgs reads the arguments of the plugin: none, or one
@@ -130,7 +133,7 @@ func parsePluginArgs(args []string) (string, error) {
 // AgentBrowserPlugin runs nodkey agent-browser-plugin, and returns the
 // exit code.
 func AgentBrowserPlugin(args []string, stdin io.Reader, stdout, stderr io.Writer, version string) int {
-	r := pluginRunner{load: Load, configPath: ConfigPath, version: version}
+	r := pluginRunner{load: Load, configPath: ConfigPath, version: version, notDumpable: notDumpable}
 	return r.run(context.Background(), args, stdin, stdout, stderr)
 }
 
@@ -222,6 +225,11 @@ func (r pluginRunner) serve(ctx context.Context, stdin io.Reader, stderr io.Writ
 	}
 	if len(req.Request) == 0 || req.Request[0] != '{' {
 		return nil, &pluginError{exitUsage, "the request has no \"request\" object"}
+	}
+	// From here on, the plugin may hold a password or a code. So it hides its
+	// memory as nodkey run does (DESIGN.md sections 16 and 22.3).
+	if err := r.notDumpable(); err != nil {
+		return nil, &pluginError{exitUnavailable, "cannot mark nodkey as not dumpable: " + err.Error()}
 	}
 	switch req.Type {
 	case pluginResolve:

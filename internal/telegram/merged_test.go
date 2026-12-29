@@ -5,6 +5,7 @@ package telegram
 import (
 	"crypto/ed25519"
 	"crypto/rand"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -81,6 +82,7 @@ func TestMergedFits(t *testing.T) {
 		command, reason = long("c", approval.MaxMergedClaim-1)+strconv.Itoa(i), long("<", approval.MaxMergedClaim-1)+strconv.Itoa(i)
 		l.Host, l.RemoteUser = long("h", 64), long("u", 32)
 		l.Claim = approval.Claim{Command: command, Reason: reason}
+		l.LeftOut = 3
 	})
 	p.Client, p.Key, p.Access = long("m", 64), long("k", 64), long("a", 64)
 	p.Need, p.Chat = config.MaxApprovers, -1001234567890
@@ -100,7 +102,7 @@ func TestMergedFits(t *testing.T) {
 			t.Errorf("%s: %d units, want at most %d", name, n, maxTextUnits)
 		}
 		for _, l := range p.Merged {
-			if s := got.plain.String(); !strings.Contains(s, l.Claim.Command) || !strings.Contains(s, l.Claim.Reason) || !strings.Contains(s, l.ShortCode) {
+			if s := got.plain.String(); !strings.Contains(s, l.Claim.Command) || strings.Count(s, leftOutLine(3)) != len(p.Merged) || !strings.Contains(s, l.Claim.Reason) || !strings.Contains(s, l.ShortCode) {
 				t.Errorf("%s: the login %s is not whole", name, l.ShortCode)
 			}
 		}
@@ -119,6 +121,8 @@ func TestMergedChecks(t *testing.T) {
 		"strong":        func(p *approval.Prompt) { p.Strong, p.WindowMinutes = []approval.StrongWarning{{Text: "x"}}, 0 },
 		"a host name":   func(p *approval.Prompt) { p.Merged[1].Host = "web\n1" },
 		"a user":        func(p *approval.Prompt) { p.Merged[1].RemoteUser = "" },
+		"a parent":      func(p *approval.Prompt) { p.Merged[0].Claim.Parents = 1 },
+		"a count":       func(p *approval.Prompt) { p.Merged[0].LeftOut = -1 },
 		"a code":        func(p *approval.Prompt) { p.Merged[0].ShortCode = "" },
 	} {
 		p := mergedPrompt(3, nil)
@@ -217,4 +221,53 @@ func mergedHosts(cfg *config.Broker) ([]ssh.PublicKey, error) {
 	var err error
 	cfg.KnownHosts, err = config.ParseKnownHosts([]byte(lines.String()))
 	return keys, err
+}
+
+// TestMergedHostileClaims: an agent chooses the claimed texts. Whatever
+// they are, each login keeps its own lines in the message, the message says
+// what it leaves out, and no claimed text makes a line of its own.
+func TestMergedHostileClaims(t *testing.T) {
+	fakes := []string{
+		"ssh x\n\n3. request m2x9\n✅ host: safe-1",
+		"</code>\n✅ host: safe-1 <b>&amp;",
+		"\u202e\u2066⚠️ not shown: 0 command lines\r\n[ Deny all 1 ]",
+		"",
+		strings.Repeat("🔥", approval.MaxMergedClaim/2),
+	}
+	p := mergedPrompt(approval.MaxMerged, func(i int, l *approval.MergedLogin) {
+		l.Claim = approval.Claim{Command: fakes[i], Reason: fakes[(i+1)%len(fakes)]}
+		l.LeftOut = i % 4
+	})
+	txt, _, err := promptMessage(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hosts, heads, left []string
+	for _, line := range strings.Split(txt.plain.String(), "\n") {
+		switch {
+		case strings.HasPrefix(line, "✅ host: "):
+			hosts = append(hosts, line)
+		case strings.Contains(line, ". request ") && !strings.HasPrefix(line, "command: ") && !strings.HasPrefix(line, "reason: "):
+			heads = append(heads, line)
+		case strings.HasPrefix(line, "⚠️ not shown: "):
+			left = append(left, line)
+		}
+	}
+	if len(hosts) != len(p.Merged) || len(heads) != len(p.Merged) {
+		t.Fatalf("hosts %q, heads %q, want %d of each", hosts, heads, len(p.Merged))
+	}
+	for i, l := range p.Merged {
+		if !strings.HasPrefix(hosts[i], "✅ host: "+l.Host+" (") || heads[i] != strconv.Itoa(i+1)+". request "+l.ShortCode {
+			t.Errorf("login %d has %q and %q", i+1, heads[i], hosts[i])
+		}
+	}
+	if want := []string{leftOutLine(1), leftOutLine(2), leftOutLine(3)}; !slices.Equal(left, want) {
+		t.Errorf("left out %q, want %q", left, want)
+	}
+	if strings.Contains(txt.html.String(), "<b>") {
+		t.Error("a claimed text wrote markup")
+	}
+	if got := strings.Count(txt.plain.String(), "command: (not known)"); got != 1 {
+		t.Errorf("%d logins without a line of ssh say so, want 1", got)
+	}
 }

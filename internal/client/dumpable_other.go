@@ -1,7 +1,11 @@
-//go:build !linux
+//go:build !linux && !darwin
 
 package client
 
-// notDumpable does nothing here: version 1 runs on Linux only (DESIGN.md
-// section 3), and other systems have no prctl.
-func notDumpable() error { return nil }
+import "errors"
+
+// notDumpable fails here: nodkey runs on Linux and macOS only (DESIGN.md
+// section 22), and it asks for no value where it cannot protect its memory.
+func notDumpable() error {
+	return errors.New("this system has no way that nodkey knows; nodkey run works on Linux and macOS")
+}

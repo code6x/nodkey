@@ -31,8 +31,12 @@ func (h *Host) Check() []Step {
 		steps = append(steps, h.checkBWS(cfg))
 	}
 	steps = append(steps, cfgStep, h.checkUnit())
-	steps = append(steps, h.checkDoctor()...)
-	return append(steps, h.checkFirewall(), h.checkJournal())
+	// The firewall comes just before the service, so that the port has its rules
+	// when the broker starts.
+	rest := h.checkDoctor()
+	service := slices.IndexFunc(rest, func(s Step) bool { return s.Name == "service" })
+	steps = append(steps, slices.Insert(rest, service, h.checkFirewall(cfg))...)
+	return append(steps, h.checkJournal())
 }
 
 // checkBinary checks the installed binary, which the unit starts as the
@@ -618,24 +622,6 @@ func (h *Host) checkDoctor() []Step {
 		steps = append(steps, s)
 	}
 	return steps
-}
-
-// checkFirewall looks for the nftables table of the docs. Another
-// firewall cannot be checked here, so the step is optional.
-func (h *Host) checkFirewall() Step {
-	s := Step{Name: "firewall", State: Missing, Optional: true, Docs: "docs/setup.md section 9",
-		Detail: "there is no nftables table inet nodkey for the broker port; another firewall, such as ufw, is not checked",
-		Fix:    "let only the agent machines reach the broker port, as \"A firewall for the broker port\" shows"}
-	out, err := h.Run("nft", []string{"list", "table", "inet", "nodkey"}, nil)
-	if err != nil {
-		return s
-	}
-	if !strings.Contains(string(out), "drop") {
-		s.State, s.Detail = Different, "the nftables table inet nodkey drops nothing"
-		return s
-	}
-	s.State, s.Detail = Done, "the nftables table inet nodkey is loaded; its addresses are not checked"
-	return s
 }
 
 // checkJournal checks that journald keeps its log on the disk: it holds

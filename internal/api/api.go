@@ -234,6 +234,7 @@ var (
 		"DYLD_",        // the dynamic loader of macOS
 		"GCONV_",       // glibc loads character set modules, which are code, from GCONV_PATH
 		"GIT_",         // git runs, prints or stores the value of most of its GIT_ names
+		"HOMEBREW_",    // brew config prints its settings, and brew runs some; not the names of homebrewSecret
 		"LC_",          // bash and perl print a locale that is not valid; ssh sends LC_ names to the server
 		"LD_",          // the dynamic loader prints LD_PRELOAD, LD_AUDIT and LD_DEBUG, and loads code
 		"NPM_CONFIG_",  // npm runs NPM_CONFIG_SCRIPT_SHELL, and makes or prints its other settings
@@ -255,8 +256,11 @@ var (
 		"SSH_ASKPASS", "SSH_SK_HELPER", "SSH_SK_PROVIDER", "SUDO_ASKPASS", "GNUPGHOME", "RSYNC_CONNECT_PROG",
 		"RSYNC_RSH", "QUOTING_STYLE", "TIME_STYLE", "BZIP", "BZIP2", "GZIP", "ZSTD_CLEVEL",
 		// make, and C and C++ builds.
-		"CC", "CFLAGS", "CPPFLAGS", "CXX", "CXXFLAGS", "GNUMAKEFLAGS", "LDFLAGS", "LDLIBS", "MAKEFLAGS",
-		"TARGET_ARCH",
+		"CC", "CFLAGS", "CPATH", "CPPFLAGS", "CXX", "CXXFLAGS", "GNUMAKEFLAGS", "LDFLAGS", "LDLIBS", "LIBRARY_PATH", "MAKEFLAGS",
+		"C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "OBJC_INCLUDE_PATH", "OBJCPLUS_INCLUDE_PATH", "SOURCE_DATE_EPOCH", "TARGET_ARCH",
+		// The developer tools of macOS.
+		"CCC_OVERRIDE_OPTIONS", "DEVELOPER_DIR", "DRIVERKIT_DEPLOYMENT_TARGET", "IPHONEOS_DEPLOYMENT_TARGET",
+		"MACOSX_DEPLOYMENT_TARGET", "SDKROOT", "TVOS_DEPLOYMENT_TARGET", "WATCHOS_DEPLOYMENT_TARGET", "XROS_DEPLOYMENT_TARGET",
 		// gh, docker and terraform.
 		"GH_BROWSER", "GH_EDITOR", "GH_HOST", "GH_PAGER", "GH_REPO",
 		"COMPOSE_ENV_FILES", "COMPOSE_FILE", "DOCKER_API_VERSION", "DOCKER_CONTEXT", "DOCKER_HOST",
@@ -285,18 +289,24 @@ var (
 	}
 )
 
+// homebrewSecret matches the HOMEBREW_ names that pass: Homebrew has settings
+// for secrets, such as HOMEBREW_GITHUB_API_TOKEN, and hides the value of a
+// setting whose name has one of these words.
+var homebrewSecret = regexp.MustCompile(`^HOMEBREW_.*(AUTH|COOKIE|KEY|PASSPHRASE|PASSWORD|TOKEN)`)
+
 // DeniedVar reports whether the broker refuses the variable name because
 // of the deny list of DESIGN.md section 5: the name is on the list, or
 // starts with a prefix on it, such as "LD_". prefix is that prefix, or ""
 // when the name itself is on the list. The match ignores case, because
 // some programs read a name in lower case too (npm reads npm_config_*):
 // "ld_preload" and "npm_config_cache" are refused. Apart from case it is
-// exact: "LD_" does not match "LDAP_PASSWORD". A request is checked with
+// exact: "LD_" does not match "LDAP_PASSWORD". The names of homebrewSecret
+// pass. A request is checked with
 // SecretRef.DeniedVar, which also knows the names for a file.
 func DeniedVar(name string) (prefix string, denied bool) {
 	name = strings.ToUpper(name)
 	for _, p := range deniedVarPrefixes {
-		if strings.HasPrefix(name, p) {
+		if strings.HasPrefix(name, p) && !homebrewSecret.MatchString(name) {
 			return p, true
 		}
 	}

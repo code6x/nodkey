@@ -71,6 +71,7 @@ func TestBrokerHasNoTerminalApproval(t *testing.T) {
 	if cores != 1 {
 		t.Errorf("%d approval cores outside of nodkey try, want 1: the one of nodkey broker", cores)
 	}
+	onlyLinux(t, "broker")
 	var stderr bytes.Buffer
 	if code := run([]string{"broker", "--terminal"}, strings.NewReader(""), io.Discard, &stderr); code != exitUsage {
 		t.Errorf("nodkey broker --terminal: exit code %d, want 64", code)

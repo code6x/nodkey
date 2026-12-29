@@ -141,7 +141,8 @@ type Options struct {
 	// passed, unless someone else changed its message. A Deny on a
 	// message that someone else changed is passed, with cause
 	// edited_message, also when it counted: then this entry shows the
-	// edit next to the decision entry of the Deny. ForeignTap gets at
+	// edit next to the decision entry of the Deny. So is a Revoke all that
+	// counted on such a message. ForeignTap gets at
 	// most refusedTapsPerMinute presses of the approver in a minute, and
 	// as many of other users; Run logs how many more it dropped. The
 	// broker writes each to the audit log as a foreign_tap entry
@@ -157,10 +158,11 @@ type Options struct {
 	// (broker.Service.Pause): /pause calls it. It returns the text of the
 	// answer, or "" when it sent an alert to every approver. Resume ends
 	// the pause, after a tap on the button that /resume sends, and returns
-	// the text of the answer to the tap. Paused says whether the broker is
-	// paused, and since when: "" or a text such as " since 12:00" (DESIGN.md
-	// section 8, "The pause"). All three are set, or none. Run calls them
-	// from its own goroutine.
+	// the text of the answer to the tap, which the message then shows too.
+	// When it did not work, the text says to send /resume again. Paused
+	// says whether the broker is paused, and since when: "" or a text such
+	// as " since 12:00" (DESIGN.md section 8, "The pause"). All three are
+	// set, or none. Run calls them from its own goroutine.
 	Pause  func(user int64) string
 	Resume func(user int64) string
 	Paused func() (since string, paused bool)
@@ -210,10 +212,12 @@ type Approver struct {
 	source func() []approval.GrantInfo
 	// ids holds when the newest answers to /id were sent, to anyone.
 	ids []time.Time
-	// idBusy is true while an answer to /id is on its way, and idWait
-	// waits for it.
-	idBusy atomic.Bool
-	idWait sync.WaitGroup
+	// idBusy is true while an answer to /id is on its way. edits holds a
+	// value for each edit of an answer with a button that is on its way
+	// (editAnswer). background waits for all of them.
+	idBusy     atomic.Bool
+	edits      chan struct{}
+	background sync.WaitGroup
 	// allKey is the random value in the Revoke all button of the newest
 	// answer to /grants, and allMsg is that answer. "" when no such
 	// button counts: a new answer, or a tap that counted, ends the old
@@ -271,6 +275,10 @@ type sentMessage struct {
 	firstTaps map[int64]time.Time
 	// final is the HTML text that End gave the message, or "" before End.
 	final string
+	// replaced is true once End wrote that a newer warning took the place
+	// of this one (Ending.Replaced): its grant may be live, but no Renew on
+	// it counts.
+	replaced bool
 	// held is true once End gave the message its Revoke button: the
 	// request of the message is decided, and only a Revoke can count on
 	// it. heldID is the request ID in that button.
@@ -420,6 +428,7 @@ func newApprover(cfg config.Telegram, opts Options, read func(string) ([]byte, e
 		listed:      make(map[int64][]time.Time),
 		moreReports: make(map[int64]*reportWindow),
 		groups:      make(map[int64]bool),
+		edits:       make(chan struct{}, maxAnswerEdits),
 	}, nil
 }
 
@@ -705,16 +714,16 @@ func (a *Approver) End(ctx context.Context, m approval.MessageID, p approval.Pro
 		}
 		return a.editAll(ctx, members, texts, kb)
 	}
-	if e.GrantEnd != "" {
-		// The end of a grant: a late tap must not write the approval text
-		// again after this edit (see ended).
+	if e.GrantEnd != "" || e.Replaced {
+		// The end of a grant, or of a warning: a late tap must not write
+		// another text after this edit (see ended).
 		a.editMu.Lock()
 		defer a.editMu.Unlock()
 	}
 	// First, so that a tap that comes now sees that the broker itself
 	// changes this message, and leaves the result as it is.
 	for i, x := range members {
-		a.setFinal(x, texts[i])
+		a.setFinal(x, texts[i], e.Replaced)
 	}
 	return a.editAll(ctx, members, texts, emptyKeyboard())
 }
@@ -1058,11 +1067,13 @@ func (a *Approver) hold(m approval.MessageID, id string) {
 	e.keyboard, e.final, e.held, e.heldID = revokeData(id), "", true, id
 }
 
-// setFinal notes the text that End gives the message m.
-func (a *Approver) setFinal(m approval.MessageID, html string) {
+// setFinal notes the text that End gives the message m, and whether a
+// newer warning took its place.
+func (a *Approver) setFinal(m approval.MessageID, html string, replaced bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.entryLocked(m).final = html
+	e := a.entryLocked(m)
+	e.final, e.replaced = html, replaced
 }
 
 // entryLocked returns the entry of m, and makes it if needed. When the

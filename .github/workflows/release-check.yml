@@ -72,7 +72,8 @@ jobs:
           echo "a second build gives the same files" | tee -a build.txt
           # The pullgate tarball is a recipe of this version, as pullgate
           # reads it (scripts/release-check/recipe.sh).
-          sh scripts/release-check/recipe.sh "dist/nodkey_${VERSION}_pullgate.tar.gz" "$VERSION" | tee -a build.txt
+          recipe="$(sh scripts/release-check/facts.sh "$VERSION" pullgate)"
+          sh scripts/release-check/recipe.sh "dist/$recipe" "$VERSION" | tee -a build.txt
       - name: Check 2, find N-1 and N-2, and check their files
         id: previous
         env:
@@ -80,8 +81,13 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
+          # The facts about each release, by version (facts.sh). Each one
+          # is asked in an assignment of its own, so an unknown version
+          # stops the job.
+          fact() { sh scripts/release-check/facts.sh "$@"; }
+          repository="$(fact "$VERSION" repository)"
           # In two steps, so a failure of gh api stops the job.
-          gh api --paginate "repos/${GITHUB_REPOSITORY}/releases" >"${RUNNER_TEMP}/releases.json"
+          gh api --paginate "repos/${repository}/releases" >"${RUNNER_TEMP}/releases.json"
           sh scripts/release-check/previous.sh "$VERSION" <"${RUNNER_TEMP}/releases.json" >"${RUNNER_TEMP}/previous"
           read -r n1 n2 <"${RUNNER_TEMP}/previous"
           echo "N-1: ${n1}  N-2: ${n2:-none}" | tee previous.txt
@@ -90,18 +96,23 @@ jobs:
           for v in $n1 ${n2:-}; do
             d="previous/$v"
             mkdir -p "$d"
-            gh release download "v$v" --repo "$GITHUB_REPOSITORY" --dir "$d" \
-              -p "nodkey_${v}_linux_amd64.tar.gz" -p SHA256SUMS -p "nodkey_${v}.sigstore.json"
+            repository="$(fact "$v" repository)"
+            identity="$(fact "$v" identity)"
+            program="$(fact "$v" program)"
+            tarball="$(fact "$v" linux_amd64)"
+            bundle="$(fact "$v" bundle)"
+            gh release download "v$v" --repo "$repository" --dir "$d" \
+              -p "$tarball" -p SHA256SUMS -p "$bundle"
             (cd "$d" && sha256sum --strict --ignore-missing -c SHA256SUMS)
             # The same check as docs/releasing.md, "Verify a download".
-            gh attestation verify "$d/nodkey_${v}_linux_amd64.tar.gz" \
-              --bundle "$d/nodkey_${v}.sigstore.json" \
-              --repo "$GITHUB_REPOSITORY" \
-              --cert-identity "https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yml@refs/heads/main" \
+            gh attestation verify "$d/$tarball" \
+              --bundle "$d/$bundle" \
+              --repo "$repository" \
+              --cert-identity "$identity" \
               --deny-self-hosted-runners
-            tar -xzf "$d/nodkey_${v}_linux_amd64.tar.gz" -C "$d" nodkey
+            tar -xzf "$d/$tarball" -C "$d" "$program"
             git show "v$v:install.sh" >"$d/install.sh"
-            echo "$v: $("$d/nodkey" version --offline)" | tee -a previous.txt
+            echo "$v: $("$d/$program" version --offline)" | tee -a previous.txt
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -158,8 +169,9 @@ jobs:
           set -euo pipefail
           olds=()
           for v in $N1 $N2; do
-            chmod 755 "previous/$v/nodkey"
-            olds+=("$v:$PWD/previous/$v/nodkey:$PWD/previous/$v/install.sh")
+            program="$(sh scripts/release-check/facts.sh "$v" program)"
+            chmod 755 "previous/$v/$program"
+            olds+=("$v:$PWD/previous/$v/$program:$PWD/previous/$v/install.sh")
           done
           sh scripts/release-check/update-path.sh "$PWD/dist" "$VERSION" "${olds[@]}" 2>&1 | tee evidence.txt
       - name: Result
@@ -201,9 +213,13 @@ jobs:
         id: check
         run: |
           set -euo pipefail
-          tar -xzf "dist/nodkey_${VERSION}_linux_amd64.tar.gz" -C dist nodkey
-          chmod 755 "previous/$N1/nodkey"
-          sh scripts/release-check/configs.sh "$PWD/previous/$N1/nodkey" "$PWD/dist/nodkey" 2>&1 | tee evidence.txt
+          fact() { sh scripts/release-check/facts.sh "$@"; }
+          tarball="$(fact "$VERSION" linux_amd64)"
+          new="$(fact "$VERSION" program)"
+          old="$(fact "$N1" program)"
+          tar -xzf "dist/$tarball" -C dist "$new"
+          chmod 755 "previous/$N1/$old"
+          sh scripts/release-check/configs.sh "$PWD/previous/$N1/$old" "$PWD/dist/$new" 2>&1 | tee evidence.txt
       - name: Result
         if: always()
         run: |
@@ -261,9 +277,13 @@ jobs:
           CLIENT: ${{ matrix.client }}
         run: |
           set -euo pipefail
-          tar -xzf "dist/nodkey_${VERSION}_linux_amd64.tar.gz" -C dist nodkey
-          chmod 755 "previous/$N1/nodkey"
-          bin() { if [ "$1" = n1 ]; then echo "$PWD/previous/$N1/nodkey"; else echo "$PWD/dist/nodkey"; fi; }
+          fact() { sh scripts/release-check/facts.sh "$@"; }
+          tarball="$(fact "$VERSION" linux_amd64)"
+          new="$(fact "$VERSION" program)"
+          old="$(fact "$N1" program)"
+          tar -xzf "dist/$tarball" -C dist "$new"
+          chmod 755 "previous/$N1/$old"
+          bin() { if [ "$1" = n1 ]; then echo "$PWD/previous/$N1/$old"; else echo "$PWD/dist/$new"; fi; }
           export NODKEY_E2E_BROKER_BIN NODKEY_E2E_CLIENT_BIN
           NODKEY_E2E_BROKER_BIN="$(bin "$BROKER")"
           NODKEY_E2E_CLIENT_BIN="$(bin "$CLIENT")"
