@@ -348,7 +348,11 @@ moved() {
 	[ "$quick" = quick ] || use_grant
 	audit sealtap
 	sealtap setup move | grep -q 'nothing to do' || fail "a second move does something"
-	sealtap doctor broker >/tmp/out 2>&1 || grep -E '^FAIL' /tmp/out | grep -qv '^FAIL *\(swap\|core_pattern\)' && fail "doctor broker: $(cat /tmp/out)"
+	# The machine of the test may have swap on a disk, or save core dumps.
+	if ! sealtap doctor broker >/tmp/out 2>&1; then
+		grep -q '^FAIL' /tmp/out || fail "doctor broker failed with no FAIL line: $(cat /tmp/out)"
+		! grep '^FAIL' /tmp/out | grep -qv '^FAIL *\(swap\|core_pattern\)' || fail "doctor broker: $(cat /tmp/out)"
+	fi
 	sealtap setup broker --check >/tmp/out 2>&1 || :
 	grep -q '^done *unit' /tmp/out || fail "setup broker --check does not take the unit: $(cat /tmp/out)"
 	grep -q nodkey /tmp/out && fail "setup broker --check still names nodkey: $(cat /tmp/out)"
