@@ -27,6 +27,8 @@ Planned. Each v1 issue adds its part.
   (`.github/workflows/release-check.yml`, docs/releasing.md "Check a
   release candidate"). Their tests are in `scripts_linux_test.go`, at the
   root of the module. CI checks them with shellcheck.
+  `scripts/release-check/stress.sh` has the table that divides the stress
+  test into parts (docs/releasing.md "The parts of the stress test").
   `scripts/release-check/facts.sh` has the facts about a release (its
   repository, the identity of its attestation, its file names) in one
   place, by version. The other scripts there, `scripts/verify-release.sh`,

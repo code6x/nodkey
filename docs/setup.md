@@ -221,17 +221,24 @@ The first time, on each host: download the script as root, read it, and
 run it as root. In a root shell that you got as above:
 
 ```sh
-curl --proto '=https' --tlsv1.2 -fsSL -o /root/install.sh https://raw.githubusercontent.com/code6x/sealtap/main/install.sh
+export HOME=/root
+curl -q --proto '=https' --tlsv1.2 -fsSL -o /root/install.sh https://raw.githubusercontent.com/code6x/sealtap/main/install.sh
 less /root/install.sh
 sh /root/install.sh
 sealtap version
 ```
 
+The first line is there because a root shell can have the home directory of
+another user, such as after `su -m` or `sudo -E -s`. That user can change the
+settings that programs read from there: `less` can even run a command from
+them. `-q` as the first option says that curl reads no `.curlrc`: such a file
+can turn off the checks of the download.
+
 On the broker host, where no agent runs, the short form works too, in
 the same root shell. But it runs the script before you can read it:
 
 ```sh
-curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/code6x/sealtap/main/install.sh | sh
+curl -q --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/code6x/sealtap/main/install.sh | sh
 ```
 
 To check the attestation, the installer downloads gh 2.102.0, and
@@ -494,7 +501,7 @@ of your own. Only your taps count.
    # paste the token, then press Enter; it is not shown
    read -rs TOKEN
    printf 'url = "https://api.telegram.org/bot%s/getUpdates"\n' "$TOKEN" |
-     curl -sS --config - -H 'Content-Type: application/json' \
+     curl -q -sS --config - -H 'Content-Type: application/json' \
        -d '{"allowed_updates":["message","my_chat_member"]}'
    unset TOKEN
    ```
@@ -1060,8 +1067,8 @@ after the install:
 ```sh
 install -d -o root -g root -m 0700 /root/bw-setup
 cd /root/bw-setup
-curl -fLO https://github.com/bitwarden/sdk-sm/releases/download/bws-v2.1.0/bws-x86_64-unknown-linux-gnu-2.1.0.zip
-curl -fLO https://github.com/bitwarden/sdk-sm/releases/download/bws-v2.1.0/bws-sha256-checksums-2.1.0.txt
+curl -q -fLO https://github.com/bitwarden/sdk-sm/releases/download/bws-v2.1.0/bws-x86_64-unknown-linux-gnu-2.1.0.zip
+curl -q -fLO https://github.com/bitwarden/sdk-sm/releases/download/bws-v2.1.0/bws-sha256-checksums-2.1.0.txt
 sha256sum -c --ignore-missing bws-sha256-checksums-2.1.0.txt
 unzip bws-x86_64-unknown-linux-gnu-2.1.0.zip bws
 install -o root -g root -m 0755 bws /usr/local/bin/bws
@@ -1076,7 +1083,7 @@ that GitHub shows next to the file on the release page:
 ```sh
 install -d -o root -g root -m 0700 /root/bw-setup
 cd /root/bw-setup
-curl -fLO https://github.com/bitwarden/clients/releases/download/cli-v2026.9.1/bw-linux-2026.9.1.zip
+curl -q -fLO https://github.com/bitwarden/clients/releases/download/cli-v2026.9.1/bw-linux-2026.9.1.zip
 sha256sum bw-linux-2026.9.1.zip
 unzip bw-linux-2026.9.1.zip bw
 install -o root -g root -m 0755 bw /usr/local/bin/bw
@@ -2434,7 +2441,7 @@ takes the unit of the installed version:
 
 ```sh
 VERSION=$(/usr/local/bin/sealtap version | cut -d' ' -f2)
-curl -fL -o /etc/systemd/system/sealtap.service "https://raw.githubusercontent.com/code6x/sealtap/refs/tags/v$VERSION/contrib/systemd/sealtap.service"
+curl -q -fL -o /etc/systemd/system/sealtap.service "https://raw.githubusercontent.com/code6x/sealtap/refs/tags/v$VERSION/contrib/systemd/sealtap.service"
 ```
 
 Then change it to fit your setup:
@@ -4914,7 +4921,7 @@ get a silent notice that names that client.
    over the changes:
 
    ```sh
-   curl -fL -o sealtap.service "https://raw.githubusercontent.com/code6x/sealtap/refs/tags/v$VERSION/contrib/systemd/sealtap.service"
+   curl -q -fL -o sealtap.service "https://raw.githubusercontent.com/code6x/sealtap/refs/tags/v$VERSION/contrib/systemd/sealtap.service"
    diff -u /etc/systemd/system/sealtap.service sealtap.service
    ```
 4. Restart the broker:
@@ -5033,7 +5040,8 @@ Without it, the role stops on a machine with nodkey, and changes nothing.
    installer, read it, and run it:
 
    ```sh
-   curl --proto '=https' --tlsv1.2 -fsSL -o /root/install.sh https://raw.githubusercontent.com/code6x/sealtap/main/install.sh
+   export HOME=/root
+   curl -q --proto '=https' --tlsv1.2 -fsSL -o /root/install.sh https://raw.githubusercontent.com/code6x/sealtap/main/install.sh
    less /root/install.sh
    sh /root/install.sh
    ```

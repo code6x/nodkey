@@ -6,11 +6,15 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -1327,6 +1331,614 @@ func TestVerifyRelease(t *testing.T) {
 			got, code := runScript(t, ".", "", "scripts/verify-release.sh", args...)
 			if code != 2 || !strings.Contains(got, c.want) {
 				t.Errorf("exit %d, output %q; want exit 2 and %q", code, got, c.want)
+			}
+		})
+	}
+}
+
+// stressScript is a copy of stress.sh, changed by edit, and of the file that
+// it needs.
+func stressScript(t *testing.T, edit func(string) string) string {
+	t.Helper()
+	dir := t.TempDir()
+	script := filepath.Join(dir, "stress.sh")
+	writeFile(t, script, []byte(edit(string(readFile(t, "scripts/release-check/stress.sh")))), 0o600)
+	writeFile(t, filepath.Join(dir, "stress-events.py"), readFile(t, "scripts/release-check/stress-events.py"), 0o600)
+	return script
+}
+
+// stressTable gives stress.sh another table.
+func stressTable(lines string) func(string) string {
+	return func(s string) string {
+		return regexp.MustCompile(`(?s)\ntable='\n.*?\n'\n`).ReplaceAllLiteralString(s, "\ntable='\n"+lines+"'\n")
+	}
+}
+
+// goEvent is one line of go test -json, as far as stress.sh reads it.
+type goEvent struct {
+	Action, Package string
+	Test            string `json:",omitempty"`
+	Output          string `json:",omitempty"`
+}
+
+func goEvents(t *testing.T, events []goEvent) []byte {
+	t.Helper()
+	var out bytes.Buffer
+	for _, e := range events {
+		line, err := json.Marshal(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out.Write(append(line, '\n'))
+	}
+	return out.Bytes()
+}
+
+// fakeStressGo puts a go in the PATH that knows only the commands of
+// stress.sh: its module has the tests, by package, and "go test" without
+// -list prints events, exits with code, and writes its arguments to the file
+// whose name fakeStressGo returns.
+func fakeStressGo(t *testing.T, tests map[string][]string, events []byte, code int) string {
+	t.Helper()
+	dir := t.TempDir()
+	names := filepath.Join(dir, "names")
+	if err := os.Mkdir(names, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var packages []string
+	for p, list := range tests {
+		packages = append(packages, p+"\n")
+		var out []goEvent
+		for _, name := range list {
+			out = append(out, goEvent{Action: "output", Package: p, Output: name + "\n"})
+		}
+		out = append(out, goEvent{Action: "output", Package: p, Output: "ok  \t" + p + "\t0.01s\n"}, goEvent{Action: "pass", Package: p})
+		writeFile(t, filepath.Join(names, strings.ReplaceAll(p, "/", "_")), goEvents(t, out), 0o600)
+	}
+	slices.Sort(packages)
+	writeFile(t, filepath.Join(dir, "packages"), []byte(strings.Join(packages, "")), 0o600)
+	writeFile(t, filepath.Join(dir, "events"), events, 0o600)
+	writeFile(t, filepath.Join(dir, "go"), fmt.Appendf(nil, `#!/bin/sh
+case $1:$2:$3:$4:$5 in
+list:-m:::) echo sealtap.dev/sealtap ;;
+list:-race:./...::) cat %[1]q/packages ;;
+test:-race:-json:-list:.)
+	shift 5
+	for p; do cat "%[1]s/names/$(printf %%s "$p" | tr / _)"; done
+	;;
+test:*)
+	printf '%%s\n' "$@" >%[1]q/args
+	cat %[1]q/events
+	exit %[2]d
+	;;
+*) exit 64 ;;
+esac
+`, dir, code), 0o700)
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	return filepath.Join(dir, "args")
+}
+
+// testsOfThisModule are the tests and the fuzz tests of each package, read
+// from its files without a build.
+func testsOfThisModule(t *testing.T) map[string][]string {
+	t.Helper()
+	// The files of a build with -race, as in the stress test. -race itself
+	// needs a C compiler.
+	cmd := exec.CommandContext(t.Context(), "go", "list", "-tags", "race", "-json=ImportPath,Dir,TestGoFiles,XTestGoFiles", "./...")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("go list: %v\n%s", err, stderr.String())
+	}
+	tests := map[string][]string{}
+	for list := json.NewDecoder(bytes.NewReader(out)); list.More(); {
+		var p struct {
+			ImportPath, Dir           string
+			TestGoFiles, XTestGoFiles []string
+		}
+		if err := list.Decode(&p); err != nil {
+			t.Fatal(err)
+		}
+		tests[p.ImportPath] = nil
+		for _, name := range append(p.TestGoFiles, p.XTestGoFiles...) {
+			file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(p.Dir, name), nil, parser.SkipObjectResolution)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, d := range file.Decls {
+				f, ok := d.(*ast.FuncDecl)
+				if ok && f.Recv == nil && f.Name.Name != "TestMain" && regexp.MustCompile(`^(Test|Fuzz)(\P{Ll}|$)`).MatchString(f.Name.Name) {
+					tests[p.ImportPath] = append(tests[p.ImportPath], f.Name.Name)
+				}
+			}
+		}
+	}
+	return tests
+}
+
+// stressParts are the parts of the stress test, as stress.sh names them.
+func stressParts(t *testing.T) []string {
+	t.Helper()
+	got, code := runScript(t, ".", "", "scripts/release-check/stress.sh", "parts")
+	parts := strings.Fields(got)
+	if code != 0 || len(parts) < 2 {
+		t.Fatalf("stress.sh parts: exit %d, output %q", code, got)
+	}
+	return parts
+}
+
+// TestStressPartsHaveEveryTest: together, the parts of the stress test have
+// each test of this module exactly once, also the ones that nobody thought
+// of: a new test, an example and a new package.
+func TestStressPartsHaveEveryTest(t *testing.T) {
+	tests := testsOfThisModule(t)
+	if len(tests) < 20 || len(tests["sealtap.dev/sealtap"]) < 50 {
+		t.Fatalf("found too few tests: %v", tests)
+	}
+	for p := range tests {
+		if len(tests[p]) > 0 {
+			tests[p] = append(tests[p], "TestNobodyThoughtOf", "ExampleNobodyThoughtOf")
+		}
+	}
+	tests["sealtap.dev/sealtap/internal/new"] = []string{"TestNew"}
+	var want []string
+	for p, names := range tests {
+		for _, name := range names {
+			want = append(want, p+" "+name)
+		}
+	}
+	fakeStressGo(t, tests, nil, 0)
+	var got []string
+	for _, part := range stressParts(t) {
+		out, code := runScript(t, ".", "", "scripts/release-check/stress.sh", "list", part)
+		list := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+		if code != 0 || out == "" {
+			t.Fatalf("list %s: exit %d, output %q", part, code, out)
+		}
+		got = append(got, list...)
+	}
+	slices.Sort(want)
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Errorf("the parts have %d tests, want %d; in only one of the two, or in two parts: %q", len(got), len(want), notInBoth(got, want))
+	}
+}
+
+// notInBoth are the texts that a and b do not have equally often.
+func notInBoth(a, b []string) []string {
+	n := map[string]int{}
+	for _, s := range a {
+		n[s]++
+	}
+	for _, s := range b {
+		n[s]--
+	}
+	var out []string
+	for s, count := range n {
+		if count != 0 {
+			out = append(out, s)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+func TestStressRefuses(t *testing.T) {
+	fakeStressGo(t, map[string][]string{
+		"sealtap.dev/sealtap":            {"TestRoot"},
+		"sealtap.dev/sealtap/internal/a": {"TestA", "TestB"},
+		"sealtap.dev/sealtap/internal/b": nil,
+		"sealtap.dev/sealtap/internal/c": {"no newline: TestC", "TestD"},
+		"sealtap.dev/sealtap/internal/d": {"ok TestHidden", "TestD"},
+	}, nil, 0)
+	for _, c := range []struct {
+		name string
+		edit func(string) string
+		args []string
+		want string
+	}{
+		{"no arguments", stressTable("rest * *\n"), nil, "give \"parts\""},
+		{"an unknown command", stressTable("rest * *\n"), []string{"all"}, "give \"parts\""},
+		{"no part", stressTable("rest * *\n"), []string{"run"}, "give \"parts\""},
+		{"an unknown part", stressTable("rest * *\n"), []string{"run", "nope"}, "there is no part 'nope'"},
+		{"two parts in one word", stressTable("a * *\nb ./ *\n"), []string{"run", "a\nb"}, "there is no part"},
+		{"a test that is gone", stressTable("a ./internal/a TestGone\na ./internal/a *\nrest * *\n"), []string{"list", "a"}, "names sealtap.dev/sealtap/internal/a TestGone, but there is no such test"},
+		{"tests that are gone", stressTable("a ./internal/a TestA\nb ./internal/a TestA*\nrest ./internal/a *\nrest * *\n"), []string{"list", "b"}, "names sealtap.dev/sealtap/internal/a TestA*, but there is no such test"},
+		{"a line that is no test", stressTable("a ./internal/c *\nrest * *\n"), []string{"run", "a"}, "a line that is no name of a test, for the package sealtap.dev/sealtap/internal/c no newline: TestC"},
+		{"a line that is no end of a package", stressTable("a ./internal/d TestD\nrest ./internal/d *\nrest * *\n"), []string{"run", "a"}, "a line that is no name of a test, for the package sealtap.dev/sealtap/internal/d ok TestHidden"},
+		{"a package that is gone", stressTable("a ./internal/gone *\nrest * *\n"), []string{"list", "a"}, "the part a has no package"},
+		{"a package without tests", stressTable("a ./internal/b *\nrest * *\n"), []string{"run", "a"}, "the part a has no test"},
+		{"a part with no other test", stressTable("a ./internal/a TestA\nb ./internal/a TestB\nc ./internal/a *\nrest * *\n"), []string{"run", "c"}, "the part c has no test"},
+		{"a test in two parts", stressTable("a ./internal/a TestA\nb ./internal/a TestA\nb ./internal/a *\nrest * *\n"), []string{"list", "rest"}, "two lines for sealtap.dev/sealtap/internal/a TestA"},
+		{"no line for the other tests", stressTable("a ./internal/a TestA\nrest * *\n"), []string{"list", "rest"}, "for the other tests of sealtap.dev/sealtap/internal/a"},
+		{"no line for the other packages", stressTable("a ./internal/a *\n"), []string{"list", "a"}, "for the other packages"},
+		{"a line of two words", stressTable("a ./internal/a\nrest * *\n"), []string{"list", "a"}, "is not PART PACKAGE TEST"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got, code := runScript(t, ".", "", stressScript(t, c.edit), c.args...)
+			if code != 2 || !strings.Contains(got, c.want) {
+				t.Errorf("exit %d, output %q; want exit 2 and %q", code, got, c.want)
+			}
+		})
+	}
+}
+
+// TestStressRunsGoTest: a part runs each of its tests as often as the one
+// command does that is divided: go test -race -count=5 -cpu 1,2,4 ./...
+func TestStressRunsGoTest(t *testing.T) {
+	const module = "sealtap.dev/sealtap"
+	args := fakeStressGo(t, map[string][]string{
+		module:                 {"TestRoot"},
+		module + "/internal/a": {"TestA", "TestB", "FuzzC", "TestD", "TestLong", "TestLongName", "TestLongNameX", "TestLongNames"},
+		module + "/internal/b": {"TestA"},
+		module + "/internal/c": nil,
+	}, nil, 0)
+	script := stressScript(t, stressTable("one ./internal/a TestA\none ./internal/a FuzzC\none ./internal/a TestLong*\nthree ./internal/a TestLongName*\none ./internal/a TestLongNameX\ntwo ./internal/a *\nroot ./ *\nrest * *\n"))
+	for part, want := range map[string]string{
+		"one":   "^(FuzzC|TestA|TestLong|TestLongNameX)$ " + module + "/internal/a",
+		"three": "^(TestLongName|TestLongNames)$ " + module + "/internal/a",
+		"two":   "^(TestB|TestD)$ " + module + "/internal/a",
+		"root":  ". " + module,
+		"rest":  ". " + module + "/internal/b " + module + "/internal/c",
+	} {
+		got, code := runScript(t, ".", "", script, "run", part)
+		if code != 1 || !strings.Contains(got, " has 0 results, want 15\n") {
+			t.Errorf("part %s with no result: exit %d, output:\n%s", part, code, got)
+		}
+		ran := strings.Join(strings.Fields(string(readFile(t, args))), " ")
+		ran = regexp.MustCompile(` -timeout \d+m `).ReplaceAllString(ran, " ")
+		if want := "test -race -json -count=5 -cpu 1,2,4 -run " + want; ran != want {
+			t.Errorf("part %s runs go %s\nwant go %s", part, ran, want)
+		}
+	}
+}
+
+// TestStressCountsTheResults: a part passes only when go test passes and
+// each test of the part has all its results.
+func TestStressCountsTheResults(t *testing.T) {
+	const a = "sealtap.dev/sealtap/internal/a"
+	// results are the events of test with n results.
+	results := func(test, result string, n int) []goEvent {
+		var out []goEvent
+		for range n {
+			out = append(out, goEvent{Action: "run", Package: a, Test: test},
+				goEvent{Action: "output", Package: a, Test: test, Output: "=== RUN   " + test + "\n"},
+				goEvent{Action: "output", Package: a, Test: test, Output: "    a_test.go:1: a line of " + test + "\n"},
+				goEvent{Action: result, Package: a, Test: test})
+		}
+		return out
+	}
+	good := slices.Concat(results("TestA", "pass", 15), results("TestB", "skip", 15), results("FuzzC", "pass", 15), results("ExampleD", "pass", 1),
+		[]goEvent{{Action: "output", Package: a, Output: "ok  \t" + a + "\t9.9s\n"}, {Action: "pass", Package: a}})
+	without := func(test string, n int) []goEvent {
+		var out []goEvent
+		for _, e := range good {
+			if e.Test == test && e.Action != "run" && e.Action != "output" && n > 0 {
+				n--
+				continue
+			}
+			out = append(out, e)
+		}
+		return out
+	}
+	for _, c := range []struct {
+		name   string
+		events []byte
+		code   int
+		exit   int
+		want   string
+	}{
+		{"all", goEvents(t, good), 0, 0, "ok: part rest: each of its 4 tests has its 15 results"},
+		{"skipped", goEvents(t, good), 0, 0, "skipped: " + a + " TestB, 15 of 15 times"},
+		{"a test with 14 results", goEvents(t, without("TestA", 1)), 0, 1, "FAILED: " + a + " TestA has 14 results, want 15"},
+		{"a fuzz test with no result", goEvents(t, without("FuzzC", 15)), 0, 1, "FAILED: " + a + " FuzzC has 0 results, want 15"},
+		{"an example with no result", goEvents(t, without("ExampleD", 1)), 0, 1, "FAILED: " + a + " ExampleD has 0 results, want 1"},
+		{"a test with 16 results", goEvents(t, append(results("TestA", "pass", 1), good...)), 0, 1, "FAILED: " + a + " TestA has 16 results, want 15"},
+		{"a test that is not in the list", goEvents(t, append(results("TestE", "pass", 15), good...)), 0, 1, "FAILED: " + a + " TestE ran, but it is not a test of this part"},
+		{"a test that failed, with a good exit code", goEvents(t, slices.Concat(results("TestA", "fail", 1), without("TestA", 1))), 0, 1, "FAILED: " + a + " TestA\n    a_test.go:1: a line of TestA\n"},
+		{"only the exit code is wrong", goEvents(t, good), 1, 1, "FAILED: the exit code of go test is 1"},
+		{"no event", nil, 0, 1, "FAILED: " + a + " TestA has 0 results, want 15"},
+		// go test was killed: the output so far is there, also a text that is
+		// not valid.
+		{"cut in a test", append(goEvents(t, good[:59]), `{"Action":"output","Package":"`+a+`","Test":"TestA","Output":"half \ud800\n"}`+"\n"+`{"Action":"pa`...),
+			137, 1, "FAILED: " + a + " TestA\n    a_test.go:1: a line of TestA\nhalf ?\n"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			fakeStressGo(t, map[string][]string{a: {"TestA", "TestB", "FuzzC", "ExampleD"}}, c.events, c.code)
+			got, code := runScript(t, ".", "", stressScript(t, stressTable("rest * *\n")), "run", "rest")
+			if code != c.exit || !strings.Contains(got, c.want) {
+				t.Errorf("exit %d, want %d and %q; output:\n%s", code, c.exit, c.want, got)
+			}
+			if code != 0 && strings.Contains(got, "\nok: part") {
+				t.Errorf("a part that failed says ok:\n%s", got)
+			}
+		})
+	}
+}
+
+// TestStressWithTheRealGo runs a part with the real go test, on a small
+// module: the results of a good package count, and the output has each test
+// that failed in full, but not the subtests that passed. go list names the
+// package tag only for a build with -race.
+func TestStressWithTheRealGo(t *testing.T) {
+	for _, name := range []string{"go", "gcc", "jq", "python3"} {
+		if _, err := exec.LookPath(name); err != nil {
+			skipOrFail(t, "%s is missing: %v", name, err)
+		}
+	}
+	dir := t.TempDir()
+	for name, text := range map[string]string{
+		"go.mod":         "module sealtap.dev/sealtap\n\ngo 1.26\n",
+		"none/a.go":      "package none\n",
+		"tag/a_test.go":  "//go:build race\n\npackage tag\n\nimport \"testing\"\n\nfunc TestOnlyRace(t *testing.T) {}\n",
+		"good/b_test.go": "package good_test\n\nimport \"testing\"\n\nfunc TestParallel(t *testing.T) {}\n",
+		"good/a_test.go": `package good
+
+import (
+	"fmt"
+	"testing"
+)
+
+func TestSub(t *testing.T) {
+	fmt.Println("--- PASS: TestNotReal (0.00s)")
+	t.Run("a", func(t *testing.T) { t.Parallel() })
+	t.Run("b", func(t *testing.T) { t.Parallel(); t.Log("quiet") })
+}
+func TestParallel(t *testing.T) { t.Parallel() }
+func TestSkip(t *testing.T)     { t.Skip("not now") }
+func FuzzSeeds(f *testing.F) {
+	f.Add("x")
+	f.Fuzz(func(t *testing.T, s string) {})
+}
+func Example_once() {
+	fmt.Println("x")
+	// Output: x
+}
+func BenchmarkNever(b *testing.B) { b.Fatal("a benchmark ran") }
+`,
+		"bad/a_test.go": `package bad
+
+import (
+	"fmt"
+	"testing"
+)
+
+func TestBad(t *testing.T) {
+	t.Log("a log line")
+	fmt.Print("text without an end")
+	t.Run("good", func(t *testing.T) { t.Log("not of interest") })
+	t.Run("bad", func(t *testing.T) { t.Error("this is wrong") })
+}
+func TestGood(t *testing.T) { t.Log("not of interest") }
+`,
+		"panics/a_test.go": `package panics
+
+import "testing"
+
+func TestPanic(t *testing.T) { panic("a test panic") }
+func TestAfter(t *testing.T) {}
+func TestAfter2(t *testing.T) {}
+func TestAfter3(t *testing.T) {}
+func TestAfter4(t *testing.T) {}
+func TestAfter5(t *testing.T) {}
+func TestAfter6(t *testing.T) {}
+`,
+		"lost/a_test.go": `package lost
+
+import (
+	"os"
+	"testing"
+)
+
+func TestMain(m *testing.M) {
+	for _, arg := range os.Args {
+		if arg == "-test.list=." {
+			m.Run()
+		}
+	}
+}
+func TestLost(t *testing.T) {}
+`,
+	} {
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, path, []byte(text), 0o600)
+	}
+	t.Setenv("GOFLAGS", "")
+	t.Setenv("GOWORK", "off")
+	got, code := runScript(t, dir, "", "scripts/release-check/stress.sh", "run", "rest")
+	if code != 1 {
+		t.Errorf("exit %d, want 1", code)
+	}
+	for text, n := range map[string]int{
+		"part rest: 17 tests":                            1,
+		"FAILED: sealtap.dev/sealtap/bad TestBad\n":      15,
+		"a_test.go:9: a log line\n":                      15,
+		"text without an end":                            15,
+		"a_test.go:12: this is wrong\n":                  15,
+		"--- FAIL: TestBad/bad (":                        15,
+		"--- FAIL: TestBad (":                            15,
+		"not of interest":                                0,
+		"quiet":                                          0,
+		"FAILED: sealtap.dev/sealtap/panics TestPanic\n": 1,
+		"panic: a test panic":                            1,
+		"FAIL\tsealtap.dev/sealtap/panics\t":             1,
+		"ok  \tsealtap.dev/sealtap/good\t":               1,
+
+		"skipped: sealtap.dev/sealtap/good TestSkip, 15 of 15 times\n":                         1,
+		"FAILED: sealtap.dev/sealtap/panics TestAfter has 0 results, want 15\n":                1,
+		"FAILED: sealtap.dev/sealtap/lost TestLost has 0 results, want 15\n":                   1,
+		"FAILED: sealtap.dev/sealtap/panics has 2 more tests with a wrong number of results\n": 1,
+		"results, want":                           6,
+		"ok  \tsealtap.dev/sealtap/tag\t":         1,
+		"FAILED: the exit code of go test is 1\n": 1,
+		"\nok: part":                              0,
+	} {
+		if strings.Count(got, text) != n {
+			t.Errorf("the output has %d times %q, want %d", strings.Count(got, text), text, n)
+		}
+	}
+	if t.Failed() {
+		t.Log(got)
+	}
+}
+
+// workflowJob is the text of one job of a workflow.
+func workflowJob(t *testing.T, workflow, job string) string {
+	t.Helper()
+	_, text, ok := strings.Cut(workflow, "\n  "+job+":\n")
+	if !ok {
+		t.Fatalf("the workflow has no job %s", job)
+	}
+	if end := regexp.MustCompile(`\n  [a-z]`).FindStringIndex(text); end != nil {
+		text = text[:end[0]+1]
+	}
+	return text
+}
+
+// TestStressWorkflow: the Release check runs every part of the stress test,
+// and its result is a pass only when every part passed.
+func TestStressWorkflow(t *testing.T) {
+	workflow := string(readFile(t, ".github/workflows/release-check.yml"))
+	parts := stressParts(t)
+	stress := workflowJob(t, workflow, "stress")
+	for _, want := range []string{
+		"\n        part: [" + strings.Join(parts, ", ") + "]\n",
+		"\n      fail-fast: false\n",
+		"\n          sh scripts/release-check/stress.sh run \"${{ matrix.part }}\" 2>&1 | tee evidence.txt\n",
+		"\n          sh scripts/release-check/fragment.sh \"7 stress, ${{ matrix.part }}\" \"${{ steps.check.outcome == 'success' && 'pass' || 'fail' }}\" evidence.txt \"results/7-${{ matrix.part }}.json\"\n",
+		"\n          name: result-stress-${{ matrix.part }}\n",
+	} {
+		if !strings.Contains(stress, want) {
+			t.Errorf("the job stress has no %q", want)
+		}
+	}
+	// A test that hangs ends before its job does, or its output is lost. The
+	// packages before it and the build need time too.
+	number := func(pattern, text string) int {
+		t.Helper()
+		m := regexp.MustCompile(pattern).FindStringSubmatch(text)
+		if m == nil {
+			t.Fatalf("no %s", pattern)
+		}
+		n, err := strconv.Atoi(m[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	limit := number(`(?m)^TIMEOUT=(\d+)m$`, string(readFile(t, "scripts/release-check/stress.sh")))
+	if job := number(`\n    timeout-minutes: (\d+)\n`, stress); job < limit+25 {
+		t.Errorf("the job stress ends after %d minutes, and go test after %d", job, limit)
+	}
+
+	// The step that writes the result file, as bash runs it on GitHub.
+	_, step, ok := strings.Cut(workflowJob(t, workflow, "result"), "- name: Write the result file and the summary\n")
+	_, step, ok2 := strings.Cut(step, "        run: |\n")
+	step, _, ok3 := strings.Cut(step, "\n      - ")
+	if !ok || !ok2 || !ok3 {
+		t.Fatal("the job result has no step that writes the result file")
+	}
+	step = strings.ReplaceAll("\n"+step, "\n          ", "\n")
+	checks := []string{
+		"1 build", "2 N-1 and N-2", "3 update path", "4 configs", "5 audit log N-1 then candidate",
+		"6 candidate broker, candidate client", "6 N-1 broker, candidate client", "6 candidate broker, N-1 client",
+		"8 changelog",
+	}
+	for _, part := range parts {
+		checks = append(checks, "7 stress, "+part)
+	}
+	type result struct {
+		Passed bool
+		Checks []struct{ Check, Result, Evidence string }
+	}
+	// run gives the step the result files of all checks, but edit changes
+	// the results: an empty one is a file that is missing.
+	run := func(t *testing.T, jobs string, edit map[string]string) (result, string, bool) {
+		t.Helper()
+		dir := t.TempDir()
+		if err := os.Mkdir(filepath.Join(dir, "results"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		files := map[string]string{"9 timing report": "report"}
+		for _, check := range checks {
+			files[check] = "pass"
+		}
+		for check, state := range edit {
+			files[check] = state
+		}
+		for check, state := range files {
+			if state == "" {
+				continue
+			}
+			out := filepath.Join(dir, "results", strings.ReplaceAll(check, " ", "_")+".json")
+			if got, code := runScript(t, ".", "", "scripts/release-check/fragment.sh", check, state, "/nonexistent", out); code != 0 {
+				t.Fatalf("fragment.sh: exit %d, %s", code, got)
+			}
+		}
+		summary := filepath.Join(dir, "summary")
+		cmd := exec.CommandContext(t.Context(), "bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", step) //nolint:gosec // G204: a step of the workflow.
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "STRESS="+jobs, "VERSION=1.2.3", "N1=1.2.2", "N2=1.2.1", "GITHUB_SHA=abc", "GITHUB_REF_NAME=main",
+			"GITHUB_RUN_ATTEMPT=1", "GITHUB_SERVER_URL=https://github.example.com", "GITHUB_REPOSITORY=example/project", "GITHUB_RUN_ID=1",
+			"GITHUB_STEP_SUMMARY="+summary)
+		out, err := cmd.CombinedOutput()
+		var r result
+		if jsonErr := json.Unmarshal(readFile(t, filepath.Join(dir, "release-check.json")), &r); jsonErr != nil {
+			t.Fatalf("%v\n%s", jsonErr, out)
+		}
+		if r.Passed != (err == nil) {
+			t.Errorf("passed is %v, but the step ended with %v\n%s", r.Passed, err, out)
+		}
+		return r, string(readFile(t, summary)), err == nil
+	}
+	first, last := parts[0], parts[len(parts)-1]
+	for _, c := range []struct {
+		name, jobs string
+		edit       map[string]string
+		pass       bool
+		stress     string
+	}{
+		{"all passed", "success", nil, true, "pass"},
+		{"the first part failed", "failure", map[string]string{"7 stress, " + first: "fail"}, false, "fail"},
+		{"the last part failed", "failure", map[string]string{"7 stress, " + last: "fail"}, false, "fail"},
+		{"a part has no result", "success", map[string]string{"7 stress, " + last: ""}, false, "fail"},
+		{"no part has a result", "skipped", func() map[string]string {
+			none := map[string]string{}
+			for _, part := range parts {
+				none["7 stress, "+part] = ""
+			}
+			return none
+		}(), false, "fail"},
+		// The artifact of an earlier attempt can still say pass.
+		{"a job of a part was cancelled", "cancelled", nil, false, "fail"},
+		{"a part that nobody knows failed", "success", map[string]string{"7 stress, nobody": "fail"}, false, "fail"},
+		{"another check failed", "success", map[string]string{"4 configs": "fail"}, false, "pass"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r, summary, ok := run(t, c.jobs, c.edit)
+			if ok != c.pass {
+				t.Errorf("the result is %v, want %v", ok, c.pass)
+			}
+			n := 0
+			for _, check := range r.Checks {
+				if check.Check == "7 stress" {
+					n++
+					if check.Result != c.stress || !strings.Contains(check.Evidence, "7 stress, "+last+": ") {
+						t.Errorf("the result of 7 stress is %q, want %q; evidence: %s", check.Result, c.stress, check.Evidence)
+					}
+				}
+			}
+			if n != 1 || !strings.Contains(summary, "\n| 7 stress | "+c.stress+" |\n") {
+				t.Errorf("7 stress is %d times in the result file; the summary:\n%s", n, summary)
+			}
+			for _, part := range parts {
+				if strings.Count(summary, "\n| 7 stress, "+part+" | ") != 1 {
+					t.Errorf("the summary does not have the part %s once:\n%s", part, summary)
+				}
 			}
 		})
 	}

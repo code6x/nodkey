@@ -162,7 +162,8 @@ root on the broker host on the agent machine
    as above:
 
    ```sh
-   curl --proto '=https' --tlsv1.2 -fsSL -o /root/install.sh https://raw.githubusercontent.com/code6x/sealtap/main/install.sh
+   export HOME=/root
+   curl -q --proto '=https' --tlsv1.2 -fsSL -o /root/install.sh https://raw.githubusercontent.com/code6x/sealtap/main/install.sh
    less /root/install.sh
    sh /root/install.sh
    ```
