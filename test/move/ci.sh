@@ -63,11 +63,11 @@ git cat-file -e "$old_commit^{commit}" 2>/dev/null || fail "the checkout has no 
 mkdir "$work/old" "$work/bin"
 git archive "$old_commit" | tar -xf - -C "$work/old"
 (cd "$work/old" && CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags '-X main.version=0.15.0' -o "$work/bin/nodkey" ./cmd/nodkey)
-# In host.sh broken, a new broker never gets ready, and the move waits 2
-# minutes for it. Only this build waits 20 seconds, in which systemd still
-# starts the broker again: go build -overlay takes a copy of the file with
-# another number. The file itself, and so each release, keeps the 2 minutes
-# (TestMoveLimits, TestNoOverlay).
+# In host.sh broken, systemd starts a broker again and again that never gets
+# ready, and the move waits 2 minutes for it. Only this build waits 20 seconds:
+# go build -overlay takes a copy of the file with another number. The file
+# itself, and so each release, keeps the 2 minutes (TestMoveLimits,
+# TestNoOverlay).
 limits=internal/setup/moveunit_linux.go
 sed 's/^\(\tupPolls  *= \)240 /\140 /' "$limits" >"$work/limits.go"
 [ "$(diff "$limits" "$work/limits.go" | grep -c '^>')" = 1 ] || fail "$limits has not one line upPolls = 240; change the sed here with it"

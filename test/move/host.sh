@@ -518,8 +518,13 @@ broken() {
 	mv /root/state.json "$kept/../state.json"
 	printf '[Service]\nEnvironmentFile=/run/not-there\n' >$dropins/env.conf
 	systemctl daemon-reload
+	since=$(date +%s)
 	sealtap setup move >/tmp/out 2>&1 && fail "the move is done without a broker"
 	grep -Eq 'sealtap.service (does not start|did not get ready).*No broker runs now' /tmp/out || fail "the start that fails says: $(cat /tmp/out)"
+	# The move gave systemd the time to start it again.
+	journalctl --sync
+	again=$(journalctl -u sealtap --since "@$since" -o cat | grep -c 'Scheduled restart job') || :
+	[ "$again" -ge 2 ] || fail "systemd started the broker $again times again before the move gave up, not at least 2 times"
 	for weaker in ProtectSystem=full NoNewPrivileges=no SystemCallFilter=@debug MemorySwapMax=1G LimitCORE=infinity 'ExecStartPre=+/bin/true' UMask=0022 \
 		IPAddressAllow=any AmbientCapabilities=CAP_SYS_ADMIN SupplementaryGroups=root PAMName=login NetworkNamespacePath=/proc/1/ns/net \
 		'ExecStart=\nExecStart=+/usr/local/bin/sealtap broker --config /etc/sealtap/broker.toml' \

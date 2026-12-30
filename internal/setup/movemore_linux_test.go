@@ -252,14 +252,17 @@ func TestMoveLimits(t *testing.T) {
 	for restarts, want := range []time.Duration{10 * time.Minute, 2 * time.Minute} {
 		m := newMoveHost(t)
 		m.notUp = true
-		var waited time.Duration
+		var clock, waited time.Duration
 		sleep := m.MoveEnv.Sleep
-		m.MoveEnv.Sleep = func(d time.Duration) { waited += d; sleep(d) }
-		err := m.during(MoveOptions{}, "started "+doctor.Unit, func() { waited, m.restarts[doctor.Unit] = 0, restarts })
+		m.MoveEnv.Sleep = func(d time.Duration) { clock += d; sleep(d) }
+		err := m.during(MoveOptions{}, "started "+doctor.Unit, func() {
+			clock, m.restarts[doctor.Unit] = 0, restarts
+			m.onStop = func(string) { waited = clock }
+		})
 		if err == nil || !strings.Contains(err.Error(), "did not get ready") {
 			t.Errorf("%d restarts: Move: %v", restarts, err)
 		}
-		if waited < want || waited > want+5*time.Second {
+		if waited < want || waited > want+pollEvery {
 			t.Errorf("%d restarts: the move waited %v, want %v", restarts, waited, want)
 		}
 	}
@@ -283,7 +286,8 @@ func TestNoOverlay(t *testing.T) {
 			return nil
 		}
 		data, err := os.ReadFile(path) //nolint:gosec // G304: a file of the repository.
-		if err != nil || !strings.Contains(string(data), "-overlay") {
+		// A file with a zero byte is a program that somebody built here.
+		if err != nil || slices.Contains(data, 0) || !strings.Contains(string(data), "-overlay") {
 			return err
 		}
 		if path != filepath.Join(root, "test", "move", "ci.sh") {
