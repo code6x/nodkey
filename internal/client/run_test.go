@@ -469,7 +469,10 @@ func TestRunLongCommandLine(t *testing.T) {
 // "gh" in a directory early in PATH, such as node_modules/.bin of a
 // package script. The command gets its arguments as they were typed.
 func TestRunShowsTheProgram(t *testing.T) { // not parallel: it changes PATH
-	bin := filepath.Join(t.TempDir(), "node_modules", ".bin")
+	// The broker hides a random-looking run of letters, digits and "/" as
+	// a whole. The temporary folder can be a part of such a run. The "."
+	// in "pkg.d" ends the run, so "/node_modules/" is always shown.
+	bin := filepath.Join(t.TempDir(), "pkg.d", "node_modules", ".bin")
 	if err := os.MkdirAll(bin, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -490,9 +493,9 @@ func TestRunShowsTheProgram(t *testing.T) { // not parallel: it changes PATH
 	if calls[0].path != gh || !slices.Equal(calls[0].argv, []string{"gh", "release", "create", "v1.2.0"}) {
 		t.Errorf("started %q with %q; want %q with the arguments as typed", calls[0].path, calls[0].argv, gh)
 	}
-	// The broker masks the claimed text, so a random-looking part of the
-	// temporary directory may be hidden, but not the end of the path.
-	if got := tb.waitAsked(t, 1)[0].Prompt.Claim.Command; !strings.HasPrefix(got, "/") ||
+	// The broker masks the claimed text, so the start of the path, with
+	// the temporary folder, may be hidden, but not the end of it.
+	if got := tb.waitAsked(t, 1)[0].Prompt.Claim.Command; (!strings.HasPrefix(got, "/") && !strings.HasPrefix(got, "***")) ||
 		!strings.HasSuffix(got, "/node_modules/.bin/gh release create v1.2.0") {
 		t.Errorf("the message shows the command %q; want the path of the file that runs, %s", got, gh)
 	}
