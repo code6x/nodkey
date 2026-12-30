@@ -420,7 +420,7 @@ func (l *loginTest) postHeader(path string, body any, name, value string) *resul
 	}
 	defer func() { _ = resp.Body.Close() }()
 	b, err := io.ReadAll(io.LimitReader(resp.Body, api.MaxAnswer+1))
-	return &result{status: resp.StatusCode, body: b, err: err}
+	return &result{status: resp.StatusCode, body: b, header: resp.Header, err: err}
 }
 
 func TestLoginItemRuleDecidesTheClient(t *testing.T) {

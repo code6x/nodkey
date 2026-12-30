@@ -113,6 +113,43 @@ func KeyWindow(h http.Header) (window time.Duration, ok bool) {
 	return window, true
 }
 
+// DeniedHeader says in a 403 answer how a request ended that waited for a
+// person (DESIGN.md section 10): DeniedByApprover or DeniedExpired. The
+// broker sends it only after the short code (ShortCodeHeader). Every other
+// 403, such as for a name that the client may not use, has no such header.
+// Read it with DeniedWhy.
+const DeniedHeader = "Nodkey-Denied"
+
+// The values of DeniedHeader. They are names of the protocol, and not the
+// causes of the audit log, which may change on their own.
+const (
+	// DeniedByApprover: an approver tapped Deny.
+	DeniedByApprover = "approver"
+	// DeniedExpired: the request was not approved in time. It does not say
+	// that nobody answered: with N of M approvals, some may have come. Nor
+	// does it say that a person saw the request: its time can be over just
+	// before its message goes out.
+	DeniedExpired = "expired"
+)
+
+// DeniedWhy returns the value in the header DeniedHeader of an answer:
+// DeniedByApprover, DeniedExpired, or "" when there is no such header, more
+// than one, or another value. Another value counts as none, and is never
+// printed or logged.
+func DeniedWhy(h http.Header) string {
+	values := h.Values(DeniedHeader)
+	if len(values) != 1 {
+		return ""
+	}
+	switch values[0] {
+	case DeniedByApprover:
+		return DeniedByApprover
+	case DeniedExpired:
+		return DeniedExpired
+	}
+	return ""
+}
+
 // GrantTokenHeader holds the token of a standing grant (DESIGN.md
 // sections 8 and 10). sealtap run sends it with the request for secrets. The
 // value is a secret: never print or log it.

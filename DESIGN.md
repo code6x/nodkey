@@ -369,9 +369,11 @@ sealtap run --secret GH_TOKEN=github-token \
 8. On deny, timeout or error, the client prints one line to stderr, without
    any value, and exits: with 77 when the broker denies the request, and
    with 69 when it cannot reach the broker or gets another answer
-   (section 15). Right before that line, it may print one warning about
-   the version of the broker (section 10). It never prints an answer
-   body. If the person stops `sealtap run` with Ctrl-C (`SIGINT`) or with
+   (section 15). After a wait for the person, the line says whether an
+   approver denied the request or it was not approved in time (header
+   `Nodkey-Denied`, section 10). Right before that line, it may print one
+   warning about the version of the broker (section 10). It never prints
+   an answer body. If the person stops `sealtap run` with Ctrl-C (`SIGINT`) or with
    `SIGTERM` while it waits, the client closes the connection, so the
    broker cancels the request. Then it prints its last line and ends
    itself with the same signal (section 15).
@@ -2350,7 +2352,9 @@ access = ["laptop", "desktop-nightly"]
   seconds from the tap. Requests for them that already wait in the queue
   are denied too, because their messages would come during the pause.
   Messages that are already shown stay. A request that expired starts no
-  pause.
+  pause. The text of the client then says to tell the approver before the
+  next request (section 15); a client that asks again at once still meets
+  the limits above.
 - With more than one approver (section 7), these limits count requests,
   not messages: one request is one message, whatever the number of
   approvers. A request in parts (section 7, "Approvers of a block")
@@ -3723,7 +3727,8 @@ a path, a query, `OPTIONS *` or `PRI *` gets 404. The types are in
   - `400`: the body is not a valid request, or it is over a cap. (`413` and
     `415` come from the checks of the body above.)
   - `403`: denied by the person, by a check or by a rule, or because
-    nobody answered in time, or the client hung up.
+    it was not approved in time, or the client hung up. The header
+    `Nodkey-Denied` (below) says it for two of these causes.
   - `429`: denied by a limit: the limits per client of section 8, the
     limits of notices of "never ask" uses (sections 7 and 8), more than
     32 requests of this client in progress, or a wait of more than
@@ -3735,6 +3740,29 @@ a path, a query, `OPTIONS *` or `PRI *` gets 404. The types are in
     stopping. A request that is still in progress when the broker stops
     gets `503` too, also when the audit log says `cancelled`: the client
     did not get a deny.
+- **`Nodkey-Denied`** (#402). A `403` has this header only when the request
+  waited for a person: the client got the short code. It has one of two
+  values:
+  - `approver`: an approver tapped Deny.
+  - `expired`: the request was not approved in time. With N of M approvals
+    (section 7) some approvals may have come; the header does not say so.
+    In rare cases, the time is over just before the message goes out, such
+    as when the host slept. This is `expired` too.
+
+  Every other answer has no such header: a check or a rule (also for a name
+  that does not exist or that the client may not use), a limit, also a
+  request that is still in the queue with less than 30 seconds left (`429`,
+  section 8), a hang-up, a reload that changed the approvers, a pause, a
+  failure, a stop, the no-tap header, a use of a standing grant, a cancel,
+  a list, a TOTP code and a pairing. The broker sets it only after every audit entry of
+  the request is on disk.
+- The client takes `Nodkey-Denied` only from a final `403` that came after a
+  valid short code, and only when it is one header with one of these two
+  values, letter by letter. Anything else counts as none, and is never
+  printed. Then its text is the plain `denied` (section 15). So a client
+  with an older broker says `denied` as before, and an older client ignores
+  the header. The values are names of this protocol, not the causes of the
+  audit log.
 - More caps, besides those above: at most 32 variables in a request; each
   name (of a variable, a key, a host or a remote user) at most 64
   bytes; a secret name at most 129 bytes, for `SECTION/KEY` of a project
@@ -4234,7 +4262,9 @@ before the request waits, in the queue or with a message (section 10). So `sealt
 it got the window, and `denied by a rule of the broker; no prompt was
 sent` for a `403` without a short code before it. After a short code,
 the request waited for the person (in the queue, or with a message on
-the phone), so a `403` is a Deny, a timeout or a cancel: it prints
+the phone), so a `403` is a Deny, a timeout, a cancel or a reload. For a
+Deny and a timeout, the header `Nodkey-Denied` says which (section 10), and
+it prints the text of section 15 for it. Without that header it prints
 `denied`. The client takes the window only when it is one header with a
 plain number of seconds from 60 to 28800 (8 hours); any other value
 counts as none. The exit code is 77 in each case.
@@ -5476,6 +5506,23 @@ last line is `sealtap: <reason> (exit <code>)`, for example
 after it. Before its last line, or before the command starts, sealtap may
 print one warning about the version of the broker (section 10).
 
+**The reason of a `403`** (#402) is one of three texts. The exit code is 77
+for each:
+
+| reason | when |
+|---|---|
+| `denied by an approver` | the header `Nodkey-Denied` says `approver` (section 10): a person tapped Deny |
+| `denied: not approved in time; tell the approver before you ask again` | the header says `expired`: the time was over |
+| `denied` | any other `403`, such as a name that this client may not use, a reload that changed the request while it waited, or a broker that does not send the header |
+
+The second text does not say that nobody answered: with N of M approvals,
+some approvals may have come. It says what to do, because the same request
+again only asks the same person again. `sealtap ssh-grant`, `sealtap
+preapprove`, `sealtap ssh-agent` and `sealtap agent-browser-plugin` use the
+same texts. One exception: for a `403` with no short code before it,
+`sealtap ssh-grant` prints `denied by a rule ...; no prompt was sent`
+(section 13).
+
 `sealtap ssh-grant` exits with:
 
 | code | meaning |
@@ -5727,9 +5774,10 @@ Unix socket until `SIGINT` or `SIGTERM` (section 6). It holds no SSH key.
   that waits for the person (`sealtap: waiting for approval (request
   k3f9)`), and one line about each request that it refused or that
   failed, such as `sealtap: no signature (request k3f9): denied`, with the
-  same texts as `sealtap run`: `denied` for `403`, `denied by a limit
-  of the broker` for `429`, and that an approver paused the broker for
-  `423`. It also prints a warning about the version of
+  same texts as `sealtap run`: `denied by an approver`, `denied: not
+  approved in time; tell the approver before you ask again` or `denied`
+  for `403`, `denied by a limit of the broker` for `429`, and that an
+  approver paused the broker for `423`. It also prints a warning about the version of
   the broker, once for each version that the broker sends (section 10).
   A line holds only fixed text, numbers, release versions, the short
   code, the broker's address, the socket's path and errors of the
@@ -8384,10 +8432,13 @@ paths ignore it.
   `credential.resolve`, and `PluginCommandTime` (50 s) for the others,
   so its answer comes before agent-browser stops it.
 - **A refusal** is `"success": false` with an `error` that starts with
-  `sealtap: `, and one line on stderr. The error is a fixed text of
-  sealtap, or an error of the client config (with its path, or the
-  broker's address). It never holds a value, the item reference or the
-  page. The
+  `sealtap: `, and one line on stderr. For a `403` it has the text of
+  section 15, such as `sealtap: login: denied` (`sealtap.totp` has a text of
+  its own). The plugin always sends the no-tap header, so its own request
+  never waits for a person: a Deny or a timeout of the tap shows in
+  `sealtap preapprove --login`. The error is a fixed text of sealtap, or an
+  error of the client config (with its path, or the broker's address). It
+  never holds a value, the item reference or the page. The
   exit code is 0 whenever an answer is written, because agent-browser
   0.38.1 drops the answer of a plugin that exits with another code. For
   `credential.resolve`, agent-browser shows only "returned

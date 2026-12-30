@@ -128,10 +128,11 @@ func TestOpenSSHLogin(t *testing.T) {
 	for _, tt := range []struct {
 		name   string
 		answer audit.Answer // "" lets the request expire
+		why    string       // the reason in the agent's line
 	}{
-		{"approved", audit.AnswerApproveOnce},
-		{"denied", audit.AnswerDeny},
-		{"expired", ""},
+		{"approved", audit.AnswerApproveOnce, ""},
+		{"denied", audit.AnswerDeny, byApprover},
+		{"expired", "", notInTime},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -176,7 +177,7 @@ func TestOpenSSHLogin(t *testing.T) {
 				t.Errorf("the agent wrote %q", lines)
 			}
 			if tt.answer != audit.AnswerApproveOnce &&
-				(len(lines) != 2 || lines[1] != "sealtap: no signature (request "+p.ShortCode+"): denied") {
+				(len(lines) != 2 || lines[1] != "sealtap: no signature (request "+p.ShortCode+"): "+tt.why) {
 				t.Errorf("the agent wrote %q", lines)
 			}
 		})

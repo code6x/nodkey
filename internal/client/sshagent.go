@@ -1059,8 +1059,8 @@ type deadline struct{ d time.Duration }
 func (e deadline) Error() string { return "no answer from the broker within " + e.d.String() }
 
 // failureText describes a request to the broker that got no valid answer,
-// for a line of the agent: the text of an *Error, which says "denied" for
-// 403, or the deadline. It holds nothing from the answer.
+// for a line of the agent: the text of an *Error, as sealtap run says it
+// (deniedText for a 403), or the deadline. It holds nothing from the answer.
 func failureText(err error) string {
 	var e *Error
 	var d deadline

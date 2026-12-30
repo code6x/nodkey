@@ -147,8 +147,8 @@ func TestRunDenied(t *testing.T) {
 	fx := &fakeExec{}
 	r := testRunner(tb.client(t), nil, fx)
 	code, stderr := runIn(t.Context(), r, "--secret", "GH_TOKEN=github-token", "--", self(t))
-	if code != exitDenied || lastLine(stderr) != "sealtap: denied (exit 77)" {
-		t.Errorf("exit code %d, stderr %q; want 77 and the last line %q", code, safe(stderr), "sealtap: denied (exit 77)")
+	if want := "sealtap: " + byApprover + " (exit 77)"; code != exitDenied || lastLine(stderr) != want {
+		t.Errorf("exit code %d, stderr %q; want 77 and the last line %q", code, safe(stderr), want)
 	}
 	if len(waitingCodes(stderr)) != 1 {
 		t.Errorf("stderr = %q; want one waiting line", safe(stderr))
@@ -181,8 +181,8 @@ func TestRunExpired(t *testing.T) {
 	tb.waitAsked(t, 1)
 	tb.clock.Advance(secretsTimeout)
 	res := <-done
-	if res.code != exitDenied || lastLine(res.stderr) != "sealtap: denied (exit 77)" {
-		t.Errorf("exit code %d, stderr %q", res.code, safe(res.stderr))
+	if want := "sealtap: " + notInTime + " (exit 77)"; res.code != exitDenied || lastLine(res.stderr) != want {
+		t.Errorf("exit code %d, stderr %q; want 77 and the last line %q", res.code, safe(res.stderr), want)
 	}
 	if got := eventNames(tb.audit.waitFor(t, 2)); got != "request denied:expired" {
 		t.Errorf("audit entries: %s", got)
@@ -451,7 +451,7 @@ func TestRunLongCommandLine(t *testing.T) {
 		}
 		switch action {
 		case audit.AnswerDeny:
-			if code != exitDenied || lastLine(stderr) != "sealtap: denied (exit 77)" {
+			if code != exitDenied || lastLine(stderr) != "sealtap: "+byApprover+" (exit 77)" {
 				t.Errorf("deny: exit code %d, stderr %.200q", code, safe(stderr))
 			}
 		default:

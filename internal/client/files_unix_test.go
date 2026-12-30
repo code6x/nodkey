@@ -75,7 +75,7 @@ func TestRunWithTheRealFiles(t *testing.T) { // not parallel: it sets HOME
 		t.Errorf("after Run asked the broker, the process is dumpable (%d)", d)
 	}
 	if code != exitDenied || len(waitingCodes(stderr.String())) != 1 ||
-		lastLine(stderr.String()) != "sealtap: denied (exit 77)" {
+		lastLine(stderr.String()) != "sealtap: "+byApprover+" (exit 77)" {
 		t.Errorf("exit code %d, stderr %q; want the waiting line and a deny", code, safe(stderr.String()))
 	}
 	if got := eventNames(tb.audit.waitFor(t, 3)); got != "request decision:deny denied:approver" {

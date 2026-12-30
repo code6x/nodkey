@@ -134,8 +134,23 @@ says the window outright (header `Nodkey-Window`, DESIGN.md section 13),
 so that a refusal by a rule is not taken for a Deny. We accept this small leak: these are names, not
 secret values. (The client may list its key names anyway, with
 `/v1/keys`.)
+After a wait, the client also learns whether an approver denied the
+request or it was not approved in time (header `Nodkey-Denied`, DESIGN.md
+section 10). It could guess this before: from the time that passed, and
+from the `429` that a new request gets in the pause after a Deny. The
+header comes only when the client got the short code, so a name that does
+not exist, or that the client may not use, gives the same `403` without
+it. It never says who denied, or how many of N approvals came. A `403`
+after the short code with no header, from a broker that knows the header,
+means that a check stopped the request while it waited or after the tap,
+such as a reload that changed its approvers. We accept that the client
+can tell this from a Deny.
 Risk that remains: the agent can learn the names of the secrets and hosts
-that it may use; nothing beyond the rules the approver wrote.
+that it may use; nothing beyond the rules the approver wrote. An agent
+that reads "not approved in time" may ask again at once, and a timeout
+starts no pause. The text tells it to tell the approver first; a hostile
+agent does not care, but it could do this before too, and the limits of
+T9 hold it.
 
 **T2. The agent lies about the command or the reason.**
 These fields are marked as claimed, below the verified ones. For

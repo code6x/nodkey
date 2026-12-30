@@ -15,6 +15,45 @@ From 2026-11-17 on, the release notes list such a change under
 ([docs/releasing.md](releasing.md#changes-in-behavior-for-callers)).
 Older releases listed it as a normal feature.
 
+## Updating from 0.17.0 or older: the text after a Deny or a timeout
+
+**What changed (#402).** When a request waited for the person and was not
+approved, the client now says which of the two it was. Before, it said
+`denied` for both:
+
+- `denied by an approver`: a person tapped Deny.
+- `denied: not approved in time; tell the approver before you ask again`:
+  the time was over.
+
+So the last line of `sealtap run` is, for example,
+`sealtap: denied by an approver (exit 77)`. `sealtap ssh-grant`, `sealtap
+preapprove`, the lines of `sealtap ssh-agent` and the errors of `sealtap
+agent-browser-plugin` use the same texts. The exit code is still 77. Every
+other refusal still says `denied`, or what it said before: for example a
+secret that the client may not use, or a reload of the broker's config that
+changed the request while it waited.
+
+The broker sends the reason in a new header, `Nodkey-Denied`. The new texts
+come only when the broker and the client are both newer than 0.17.0. With
+one older side, the text is `denied`, as before.
+
+**Who is affected.** A script or an agent that looks for the exact text
+`sealtap: denied (exit 77)`, or for `): denied` at the end of a line of
+`sealtap ssh-agent`.
+
+**What to do.** Check the exit code 77, not the reason. When your command can
+exit with 77 too, also check that the last line on stderr ends with
+`(exit 77)`. Both stay as they were:
+
+```sh
+sealtap run --secret GH_TOKEN=github-token -- gh pr list
+if [ "$?" -eq 77 ]; then echo "no approval" >&2; fi
+```
+
+If the text says `not approved in time`, tell the approver first, and then ask
+again. If it says `denied by an approver`, ask the person why. Do not ask
+again in a loop.
+
 ## Updating from 0.16.0 or older
 
 Most people do not have to do anything: `sealtap run`, `ssh`, and programs that

@@ -106,10 +106,11 @@ func TestAgentLogin(t *testing.T) {
 		name   string
 		answer audit.Answer // "" lets the request expire
 		events string
+		why    string // the reason in the agent's line
 	}{
-		{"approved", audit.AnswerApproveOnce, "request decision:approve_once signed"},
-		{"denied", audit.AnswerDeny, "request decision:deny denied:approver"},
-		{"expired", "", "request denied:expired"},
+		{"approved", audit.AnswerApproveOnce, "request decision:approve_once signed", ""},
+		{"denied", audit.AnswerDeny, "request decision:deny denied:approver", byApprover},
+		{"expired", "", "request denied:expired", notInTime},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -138,7 +139,7 @@ func TestAgentLogin(t *testing.T) {
 				if err == nil || srv.loginsAfter(t, 1) != 0 {
 					t.Fatalf("the login worked, %v", err)
 				}
-				want = append(want, "sealtap: no signature (request "+code+"): denied")
+				want = append(want, "sealtap: no signature (request "+code+"): "+tt.why)
 			}
 			p := asked.Prompt
 			if p.Key != "deploy" || !slices.Equal(p.Hosts, []string{"web-1"}) || p.RemoteUser != "deploy" ||

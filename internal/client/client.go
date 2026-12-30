@@ -255,6 +255,7 @@ type Error struct {
 	text   string
 	// prompted is set when the broker sent the short code before its
 	// answer: the request waited for the person (DESIGN.md section 5).
+	// Only then does a 403 say why (deniedText).
 	prompted bool
 	// window is the key's window from api.WindowHeader of a 403, when the
 	// broker sent a valid one, or 0.
@@ -264,7 +265,7 @@ type Error struct {
 func (e *Error) Error() string { return e.text }
 
 // Denied reports whether the broker denied the request: 403 (by the
-// person, a check or a rule, or because nobody answered in time), 429
+// person, a check or a rule, or because it was not approved in time), 429
 // (by a limit) or 423 (an approver paused the broker). sealtap run exits
 // with 77 then, and with 69 for every other Error (DESIGN.md section 15).
 func (e *Error) Denied() bool {
@@ -284,6 +285,21 @@ func (e *Error) NeedsTap() bool { return e.Status == http.StatusPreconditionRequ
 // pausedText is the text of a 423.
 const pausedText = "denied: an approver paused the broker, which ended this request; the broker refuses every request " +
 	"until the first approver resumes it with /resume in the Telegram chat with the bot (with ntfy: DESIGN.md section 8, \"The pause\")"
+
+// deniedText returns the text of a 403 with the headers h that came after
+// the short code: a fixed text for each value of api.DeniedHeader, and
+// "denied" for no header, more than one, or another value. An older broker
+// sends no header. After a timeout, asking again at once would only ask the
+// same person again, so the text says what to do first.
+func deniedText(h http.Header) string {
+	switch api.DeniedWhy(h) {
+	case api.DeniedByApprover:
+		return "denied by an approver"
+	case api.DeniedExpired:
+		return "denied: not approved in time; tell the approver before you ask again"
+	}
+	return "denied"
+}
 
 // statusError returns the Error of a final answer with status, which is
 // not 200.
@@ -317,7 +333,7 @@ type trace struct {
 	mu        sync.Mutex
 	connected bool // the TLS handshake ended, so the pin was checked
 	count     int  // informational answers so far
-	shown     bool // onCode got the short code
+	prompted  bool // the broker sent a valid short code
 	done      bool // Post returns: onCode is not called any more
 	onCode    func(string)
 }
@@ -346,18 +362,20 @@ func (tr *trace) got1xx(status int, h textproto.MIMEHeader) error {
 	if tr.count > maxInformational {
 		return errInformational
 	}
-	if code, ok := api.ShortCode(status, h); ok && !tr.shown && tr.onCode != nil {
-		tr.shown = true
-		tr.onCode(code)
+	if code, ok := api.ShortCode(status, h); ok && !tr.prompted {
+		tr.prompted = true
+		if tr.onCode != nil {
+			tr.onCode(code)
+		}
 	}
 	return nil
 }
 
-// wasShown reports whether onCode got the short code.
-func (tr *trace) wasShown() bool {
+// wasPrompted reports whether the broker sent a valid short code.
+func (tr *trace) wasPrompted() bool {
 	tr.mu.Lock()
 	defer tr.mu.Unlock()
-	return tr.shown
+	return tr.prompted
 }
 
 // finish ends the calls of onCode. It waits for a call that runs.
@@ -445,9 +463,12 @@ func postWith[T any, P interface {
 		// The body of an error answer is never read: it is not needed, and
 		// it must never be shown.
 		e := statusError(resp.StatusCode)
-		e.prompted = tr.wasShown()
+		e.prompted = tr.wasPrompted()
 		if e.Status == http.StatusForbidden {
 			e.window, _ = api.KeyWindow(resp.Header)
+			if e.prompted {
+				e.text = deniedText(resp.Header)
+			}
 		}
 		return nil, e
 	}

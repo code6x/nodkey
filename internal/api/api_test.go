@@ -1000,6 +1000,41 @@ func TestKeyWindow(t *testing.T) {
 	}
 }
 
+// TestDeniedWhy: the client takes only exactly one header with one of the
+// two values. The value that comes back is always one of the constants.
+func TestDeniedWhy(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		values []string
+		want   string
+	}{
+		{[]string{"approver"}, DeniedByApprover},
+		{[]string{"expired"}, DeniedExpired},
+		{nil, ""},
+		{[]string{""}, ""},
+		{[]string{"Approver"}, ""},
+		{[]string{"EXPIRED"}, ""},
+		{[]string{" expired"}, ""},
+		{[]string{"expired "}, ""},
+		{[]string{"expired\n"}, ""},
+		{[]string{"approver, expired"}, ""},
+		{[]string{"approver", "approver"}, ""},
+		{[]string{"expired", "approver"}, ""},
+		{[]string{"expired", ""}, ""},
+		{[]string{"not_allowed"}, ""},
+		{[]string{"limit"}, ""},
+		{[]string{"denied:approver"}, ""},
+	} {
+		h := http.Header{}
+		for _, v := range tt.values {
+			h.Add(DeniedHeader, v)
+		}
+		if got := DeniedWhy(h); got != tt.want {
+			t.Errorf("DeniedWhy(%q) = %q, want %q", tt.values, got, tt.want)
+		}
+	}
+}
+
 // TestSecretRefKind: "kind" is optional. "totp" and "file" are the kinds; any
 // other value, a null, a number and two kinds are refused. A SecretRef
 // with no kind is written with no "kind" field, as before.

@@ -240,6 +240,12 @@ type request struct {
 	ended bool
 	// answered is true when the answer is written.
 	answered bool
+	// prompted is true when the client got the short code (onWait): the
+	// request waited for a person.
+	prompted bool
+	// why is the value of api.DeniedHeader for a 403 (deniedWhy), or "" for
+	// no header.
+	why string
 	// failCode is the code of the error entry if the request panics now.
 	failCode audit.Code
 	// values are the values fetched so far; they are cleared on every
@@ -257,7 +263,8 @@ type request struct {
 
 // answer answers with an error status, unless the request has its answer.
 // Once Close has begun, every request in progress gets 503: the broker
-// stops, and the client did not get a deny.
+// stops, and the client did not get a deny. Only a 403 gets the header
+// api.DeniedHeader, and only when settle has set why.
 func (rq *request) answer(status int) {
 	if rq.answered {
 		return
@@ -265,6 +272,9 @@ func (rq *request) answer(status int) {
 	rq.answered = true
 	if rq.s.stopping() {
 		status = http.StatusServiceUnavailable
+	}
+	if status == http.StatusForbidden && rq.why != "" {
+		rq.w.Header().Set(api.DeniedHeader, rq.why)
 	}
 	transport.WriteError(rq.w, status)
 }
@@ -462,6 +472,7 @@ func (rq *request) settle(res *approval.Result) (*approval.Result, receipt, bool
 		rc.last = a
 	}
 	if !res.Allowed {
+		rq.why = rq.deniedWhy(res)
 		rq.answer(statusFor(res.Cause))
 		return res, receipt{}, false
 	}
@@ -477,6 +488,29 @@ func (rq *request) settle(res *approval.Result) (*approval.Result, receipt, bool
 	return res, rc, true
 }
 
+// deniedWhy returns the value of api.DeniedHeader for res, a deny of the
+// core, or "" for no header. The client learns only how a request ended that
+// waited for a person, so that got the short code (THREAT-MODEL.md T1): the
+// header never comes for a check, a rule or a limit.
+//
+// A Deny also needs a message (res.Message): without one, nobody could tap.
+// A timeout does not: the core gives CauseExpired only when the time of a
+// request is over, and that can be just before its message goes out. A
+// request that is still in the queue with too little time left is
+// CauseLimit instead (DESIGN.md section 8). Every other cause gets none.
+func (rq *request) deniedWhy(res *approval.Result) string {
+	switch {
+	case !rq.prompted:
+		return ""
+	case res.Cause == audit.CauseApprover && res.Message != "":
+		return api.DeniedByApprover
+	case res.Cause == audit.CauseExpired:
+		return api.DeniedExpired
+	default:
+		return ""
+	}
+}
+
 // onWait tells the client the short code when its request starts to wait
 // for the person: a 102 Processing answer, with a short write deadline.
 // The core calls it in the request's own goroutine, before it sends the
@@ -489,7 +523,9 @@ func (rq *request) onWait(code string) {
 	h.Set(api.ShortCodeHeader, code)
 	if err := transport.WriteProcessing(rq.w, h); err != nil {
 		rq.s.log.Debug("broker: cannot tell the client the short code", slog.String("client", rq.client))
+		return
 	}
+	rq.prompted = true
 }
 
 // fail denies an approved request because a later step failed: an error

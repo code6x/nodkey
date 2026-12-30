@@ -741,7 +741,8 @@ type result struct {
 	status int
 	body   []byte
 	code   string // the short code of the 102 Processing answer, if one came
-	err    error  // a transport error, such as a dropped connection
+	header http.Header
+	err    error // a transport error, such as a dropped connection
 }
 
 // httpClient returns the client of transport.NewClient for a client name.
@@ -807,7 +808,7 @@ func (e *env) postCode(ctx context.Context, c *http.Client, path string, data []
 		return res
 	}
 	defer func() { _ = resp.Body.Close() }()
-	res.status = resp.StatusCode
+	res.status, res.header = resp.StatusCode, resp.Header
 	res.body, res.err = io.ReadAll(io.LimitReader(resp.Body, api.MaxAnswer+1))
 	return res
 }
