@@ -552,9 +552,7 @@ gh workflow run verify-release.yml --repo code6x/sealtap -f version=0.15.1 -f br
 
 Then check nodkey 0.15.1 as [A release of nodkey](#a-release-of-nodkey) says,
 once with `--bundle` and once without it. After the release of 0.16.0, do the
-check in [go install](#go-install). After 0.17.0, turn on the job
-`pullgate-takeover` in `ci.yml` (it has `if: false`): it needs two releases
-of sealtap.
+check in [go install](#go-install).
 
 ### Read the result
 
