@@ -2,13 +2,16 @@ package setup
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"sealtap.dev/sealtap/contrib/systemd"
 	"sealtap.dev/sealtap/internal/audit"
@@ -240,6 +243,57 @@ func TestMoveNotReady(t *testing.T) {
 			m.runs(doctor.Unit)
 		}
 		m.audited()
+	}
+}
+
+// TestMoveLimits: a broker gets 2 minutes to start, and 10 when systemd did
+// not start it again. A slow machine needs the time.
+func TestMoveLimits(t *testing.T) {
+	for restarts, want := range []time.Duration{10 * time.Minute, 2 * time.Minute} {
+		m := newMoveHost(t)
+		m.notUp = true
+		var waited time.Duration
+		sleep := m.MoveEnv.Sleep
+		m.MoveEnv.Sleep = func(d time.Duration) { waited += d; sleep(d) }
+		err := m.during(MoveOptions{}, "started "+doctor.Unit, func() { waited, m.restarts[doctor.Unit] = 0, restarts })
+		if err == nil || !strings.Contains(err.Error(), "did not get ready") {
+			t.Errorf("%d restarts: Move: %v", restarts, err)
+		}
+		if waited < want || waited > want+5*time.Second {
+			t.Errorf("%d restarts: the move waited %v, want %v", restarts, waited, want)
+		}
+	}
+}
+
+// TestNoOverlay: test/move/ci.sh builds a sealtap that waits less than the
+// limits above, with go build -overlay and a changed copy of
+// moveunit_linux.go. No other file of the repository may use -overlay, so a
+// release has what is in the source.
+func TestNoOverlay(t *testing.T) {
+	root := filepath.Join("..", "..")
+	found := 0
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() && d.Name() == ".git" {
+			return filepath.SkipDir
+		}
+		if !d.Type().IsRegular() || d.Name() == "movemore_linux_test.go" {
+			return nil
+		}
+		data, err := os.ReadFile(path) //nolint:gosec // G304: a file of the repository.
+		if err != nil || !strings.Contains(string(data), "-overlay") {
+			return err
+		}
+		if path != filepath.Join(root, "test", "move", "ci.sh") {
+			t.Errorf("%s has -overlay, with which a build can have another moveunit_linux.go", path)
+		}
+		found++
+		return nil
+	})
+	if err != nil || found == 0 {
+		t.Errorf("found %d files with -overlay, and want test/move/ci.sh: %v", found, err)
 	}
 }
 
