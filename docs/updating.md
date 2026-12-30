@@ -15,6 +15,61 @@ From 2026-11-17 on, the release notes list such a change under
 ([docs/releasing.md](releasing.md#changes-in-behavior-for-callers)).
 Older releases listed it as a normal feature.
 
+## Updating from 0.16.0 or older
+
+Most people do not have to do anything: `sealtap run`, `ssh`, and programs that
+start `ssh`, such as `git`, work as before.
+
+**What changed (#373, #389).** `sealtap ssh-agent` gives a signature only
+when it sees that the program that asked for it is still connected. Without
+`--grant-token`, it already looked for this while the request waited. Now:
+
+- With `--grant-token`, a program that closed its side for writing (`shutdown`
+  with `SHUT_WR`) before it has the answer gets no signature. 0.16.0 gave it
+  one. The agent looks before it sends the request to the broker, and again
+  right before it gives the signature. A program that closes its side between
+  these two looks gets no signature, but still spends a use of the grant. A
+  second try can then be one use too many, which ends the grant. The agent
+  writes the reason on stderr:
+  `ssh closed its connection while the request waited`.
+- When the agent cannot see whether the program is still connected, it gives
+  no signature, with or without `--grant-token`. 0.16.0 went on with the
+  request. This case is very rare. The reason on stderr is
+  `the agent cannot see whether ssh still waits; start the login again`.
+
+Smaller changes:
+
+- At its start, `sealtap ssh-agent` removes an old socket that no program
+  uses. When another program puts a new socket there at that moment, the agent
+  now leaves it there and stops with exit code 1. When this happens at the old
+  socket of nodkey, the agent does not stop. It runs without that socket.
+- Two error texts are better. For a folder that all users share, such as
+  `/tmp`, the error now says to use a private folder. Before, it said to use
+  `chmod`. When the client config is missing, and a folder on its path is a
+  link that works, the error now says to make the config. Before, it said to
+  correct the link. The exit codes are the same.
+- `sealtap help --h` and `sealtap audit --h` print the help and exit with 0, as
+  `--help` does. Before, they were a usage error (exit 64).
+
+**Who is affected.** A program of your own that uses the socket of
+`sealtap ssh-agent --grant-token`, and closes its side for writing before it
+has the answer. A script that reads these error texts, or that expects exit 64
+from `sealtap help --h` or `sealtap audit --h`.
+
+**What to do.** In such a program, call `shutdown` or `close` only after you
+have the answer. To see if a login got no signature, and why, read the lines of
+the agent. When a job starts the agent, they are in the journal of the job. For
+`nightly-deploy`, the example job in
+["A job that runs every night"](setup.md#a-job-that-runs-every-night-standing-grants),
+run this as root:
+
+```sh
+journalctl -u nightly-deploy | grep 'no signature'
+```
+
+For the agent that runs as your user service, run this as your own user:
+`journalctl --user -u sealtap-ssh-agent | grep 'no signature'`.
+
 ## Updating from 0.15.1 or older
 
 **What changed (#367, #385).**
