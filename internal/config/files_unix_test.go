@@ -5,6 +5,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -469,7 +470,16 @@ func TestCheckDir(t *testing.T) {
 	chmod(t, trusted, 0o770)
 	checkError(t, checkDir(trusted, self), trusted+": group or others can write to this directory (mode 0770)", "")
 	chmod(t, dir, 0o707)
-	checkError(t, checkDir(dir, self), dir+": group or others can write to this directory (mode 0707)", "")
+	checkError(t, checkDir(dir, self), dir+": group or others can write to this directory (mode 0707), "+
+		"so they could swap the files in it; remove that, such as with chmod go-w", "")
+	// A shared folder, such as /tmp, is refused too. But without its write
+	// bits, nobody else could use it, so the error does not name chmod.
+	for _, mode := range []fs.FileMode{0o777, 0o770} {
+		chmod(t, dir, fs.ModeSticky|mode)
+		checkError(t, checkDir(dir, self), fmt.Sprintf("%s: group or others can write to this directory (mode 1%03o): "+
+			"it is a shared folder; use a private folder, such as one in your home folder", dir, mode), "chmod")
+	}
+	chmod(t, dir, 0o707)
 	// A directory owned by another user is refused. (Root may own any.)
 	if self != 0 {
 		checkError(t, checkDir(dir, self+1), fmt.Sprintf("%s: is owned by user ID %d; "+

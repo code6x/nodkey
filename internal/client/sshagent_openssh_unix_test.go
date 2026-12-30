@@ -1,3 +1,5 @@
+//go:build linux || darwin
+
 package client
 
 import (
@@ -136,7 +138,7 @@ func TestOpenSSHLogin(t *testing.T) {
 			host, _ := newSSHKey(t)
 			sb := newSSHBroker(t, map[string]ssh.PublicKey{"web-1": host.PublicKey()})
 			srv := startSSHServer(t, host, sb.user.PublicKey())
-			au := startAgent(t, sb.client(t), agentOptions{proc: &procFS{root: procDir}})
+			au := startAgent(t, sb.client(t), agentOptions{proc: realContext()})
 			sb.approver.Auto(tt.answer)
 			dir := shortTempDir(t)
 			type result struct {
@@ -165,7 +167,7 @@ func TestOpenSSHLogin(t *testing.T) {
 			if p.Key != "deploy" || !slices.Equal(p.Hosts, []string{"web-1"}) || p.RemoteUser != "deploy" {
 				t.Errorf("the message shows %+v", p)
 			}
-			if p.Claim.Reason != "apply the nginx fix" || !strings.HasPrefix(p.Claim.Command, sshPath+" ") ||
+			if !reasonFits(sshPath, p.Claim.Reason, "apply the nginx fix") || !strings.HasPrefix(p.Claim.Command, sshPath+" ") ||
 				!strings.Contains(p.Claim.Command, " ← ") {
 				t.Errorf("the claimed part is %+v", p.Claim)
 			}
@@ -205,7 +207,7 @@ func TestOpenSSHSignRequest(t *testing.T) {
 			transport.WriteError(w, http.StatusForbidden)
 		}
 	})
-	au := startAgent(t, fb.b, agentOptions{proc: &procFS{root: procDir}})
+	au := startAgent(t, fb.b, agentOptions{proc: realContext()})
 	dir := shortTempDir(t)
 	canary := madeUp("canary")
 	args := sshArgs(t, srv.addr, "deploy", host.PublicKey(), dir)
@@ -229,7 +231,7 @@ func TestOpenSSHSignRequest(t *testing.T) {
 		t.Fatalf("the broker got no sign request; agent lines %q\n%s", au.lines(), out)
 	}
 	if strings.Contains(string(body), canary) {
-		t.Error("the request holds a value from the environment")
+		t.Fatal("the request holds a value from the environment")
 	}
 	var req api.SignRequest
 	if err := req.UnmarshalJSON(body); err != nil {
@@ -258,12 +260,12 @@ func TestOpenSSHSignRequest(t *testing.T) {
 	if parent := realCommandLine(t, os.Getppid()); parent != nil {
 		want = append(want, parent)
 	}
+	want = expectedContext(want)
 	if !slices.EqualFunc(req.Commands, want, slices.Equal) {
-		t.Errorf("the command lines are\n%q\nwant\n%q", strings.Join(flat(req.Commands), " | "),
-			strings.Join(flat(want), " | "))
+		t.Errorf("the command lines are\n%q\nwant\n%q", joined(req.Commands), joined(want))
 	}
-	if req.Reason != "from ssh" {
-		t.Errorf("the reason is %q, want the one of ssh", req.Reason)
+	if want := "from ssh"; !reasonFits(sshPath, req.Reason, want) {
+		t.Errorf("the reason is %q, want %q", req.Reason, want)
 	}
 }
 
@@ -569,7 +571,7 @@ func TestOpenSSHLoginToSSHD(t *testing.T) {
 	sb := newSSHBroker(t, map[string]ssh.PublicKey{"web-1": host.PublicKey()})
 	dir := shortTempDir(t)
 	addr := startSSHD(t, sshdPath, dir, hostPriv, sb.user.PublicKey(), "")
-	au := startAgent(t, sb.client(t), agentOptions{proc: &procFS{root: procDir}})
+	au := startAgent(t, sb.client(t), agentOptions{proc: realContext()})
 	sb.approver.Auto(audit.AnswerApproveOnce)
 	out, err := runSSH(t, sshPath, sshArgs(t, addr, name, host.PublicKey(), dir), sshEnv(au.socket, dir))
 	asked := sb.approver.Asked()

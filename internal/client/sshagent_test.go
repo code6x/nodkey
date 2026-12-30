@@ -20,6 +20,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -1354,9 +1355,39 @@ func (l lateAnswer) RoundTrip(r *http.Request) (*http.Response, error) {
 		return nil, errors.New("the request was not cancelled")
 	}
 	status, answer := l.answer(body)
+	return jsonResponse(r, status, answer), nil
+}
+
+// jsonResponse is the answer of a broker to r.
+func jsonResponse(r *http.Request, status int, answer []byte) *http.Response {
 	return &http.Response{StatusCode: status, Status: http.StatusText(status), Proto: "HTTP/1.1", ProtoMajor: 1,
 		ProtoMinor: 1, Header: http.Header{"Content-Type": {api.ContentType}}, Body: io.NopCloser(bytes.NewReader(answer)),
-		ContentLength: int64(len(answer)), Request: r}, nil
+		ContentLength: int64(len(answer)), Request: r}
+}
+
+// roundTrip is a function as an HTTP transport.
+type roundTrip func(r *http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// signingAnswer returns the answer of a broker that signs each request with
+// signer.
+func signingAnswer(signer ssh.Signer) func(body []byte) (int, []byte) {
+	return func(body []byte) (int, []byte) {
+		var req api.SignRequest
+		if err := req.UnmarshalJSON(body); err != nil {
+			return http.StatusBadRequest, nil
+		}
+		sig, err := signer.Sign(rand.Reader, req.Data)
+		if err != nil {
+			return http.StatusInternalServerError, nil
+		}
+		answer, err := json.Marshal(api.SignAnswer{Format: sig.Format, Blob: sig.Blob})
+		if err != nil {
+			return http.StatusInternalServerError, nil
+		}
+		return http.StatusOK, answer
+	}
 }
 
 // TestAgentCancelWinsOverALateAnswer: when ssh hangs up while its request
@@ -1370,21 +1401,7 @@ func (l lateAnswer) RoundTrip(r *http.Request) (*http.Response, error) {
 func TestAgentCancelWinsOverALateAnswer(t *testing.T) {
 	t.Parallel()
 	deploy, _ := newSSHKey(t)
-	signature := func(body []byte) (int, []byte) {
-		var req api.SignRequest
-		if err := req.UnmarshalJSON(body); err != nil {
-			return http.StatusBadRequest, nil
-		}
-		sig, err := deploy.Sign(rand.Reader, req.Data)
-		if err != nil {
-			return http.StatusInternalServerError, nil
-		}
-		answer, err := json.Marshal(api.SignAnswer{Format: sig.Format, Blob: sig.Blob})
-		if err != nil {
-			return http.StatusInternalServerError, nil
-		}
-		return http.StatusOK, answer
-	}
+	signature := signingAnswer(deploy)
 	forbidden := func([]byte) (int, []byte) { return http.StatusForbidden, []byte(`{"error":"Forbidden"}`) }
 	const hungUp = "sealtap: no signature: ssh closed its connection while the request waited"
 	for _, tt := range []struct {
@@ -1427,6 +1444,129 @@ func TestAgentCancelWinsOverALateAnswer(t *testing.T) {
 			}
 			if got := au.lines(); !slices.Equal(got, []string{tt.line}) {
 				t.Errorf("the agent wrote %q, want %q", got, tt.line)
+			}
+		})
+	}
+}
+
+// TestAgentChecksTheHangUpOnceMore: the agent looks for a hang-up once more
+// right before the signature goes out. ssh hangs up at the moment when the
+// signature of the broker comes, too late for the watch of the request. Or
+// the kernel does not say whether ssh is there: at that last look, or while
+// the request waits, which cancels the request. Or the agent stops at
+// that last look, which then fails, as the agent closes the connection, or
+// still works. ssh gets no signature each time, and the line says why. As
+// above, the hang-up is of the half for writing only.
+func TestAgentChecksTheHangUpOnceMore(t *testing.T) {
+	t.Parallel()
+	deploy, _ := newSSHKey(t)
+	const (
+		gone    = "sealtap: no signature: ssh closed its connection while the request waited"
+		unknown = "sealtap: no signature: the agent cannot see whether ssh still waits; start the login again"
+		stopped = "sealtap: no signature: the agent stops"
+	)
+	noAnswer := func(uintptr) (bool, error) { return false, errors.New("made-up error of poll") }
+	for _, tt := range []struct {
+		name      string
+		hangUp    bool                        // ssh hangs up when the answer comes
+		waiting   func(uintptr) (bool, error) // what the agent sees while the request waits
+		last      func(uintptr) (bool, error) // and after the answer came
+		stops     bool                        // the agent stops while it looks for the last time
+		cancelled bool                        // the request ends before the answer
+		line      string                      // "": ssh gets the signature
+	}{
+		{name: "ssh is there", last: hungUp},
+		{name: "a hang-up with the answer", hangUp: true, last: hungUp, line: gone},
+		{name: "no answer of the kernel at the end", last: noAnswer, line: unknown},
+		{name: "no answer of the kernel before", waiting: noAnswer, last: hungUp, cancelled: true, line: unknown},
+		{name: "the agent stops, and the look fails", last: noAnswer, stops: true, line: stopped},
+		{name: "the agent stops, and the look works", last: hungUp, stops: true, line: stopped},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var answered atomic.Bool
+			var conn net.Conn
+			sent := make(chan struct{})
+			missed := make(chan struct{}, 1) // the watch looked after the hang-up
+			answer := signingAnswer(deploy)
+			b := &Broker{addr: "192.0.2.10:7743", timeout: RequestTimeout,
+				client: &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+					body, err := io.ReadAll(r.Body)
+					if err != nil {
+						return nil, err
+					}
+					<-sent
+					if tt.cancelled {
+						select {
+						case <-r.Context().Done():
+						case <-time.After(waitLimit):
+							return nil, errors.New("the request was not cancelled")
+						}
+					}
+					if tt.hangUp {
+						if uc, ok := conn.(*net.UnixConn); !ok || uc.CloseWrite() != nil {
+							return nil, errors.New("ssh did not hang up")
+						}
+						select {
+						case <-missed:
+						case <-time.After(waitLimit):
+							return nil, errors.New("the watch did not look")
+						}
+					}
+					answered.Store(true)
+					status, data := answer(body)
+					return jsonResponse(r, status, data), nil
+				})}}
+			var stop context.CancelCauseFunc
+			au := startAgent(t, b, agentOptions{hungUp: func(fd uintptr) (bool, error) {
+				switch {
+				case answered.Load():
+					if tt.stops {
+						stop(interrupted{sig: 15})
+					}
+					return tt.last(fd)
+				case tt.waiting != nil:
+					return tt.waiting(fd)
+				}
+				if gone, _ := hungUp(fd); gone {
+					select {
+					case missed <- struct{}{}:
+					default:
+					}
+				}
+				return false, nil // as if ssh had hung up right after this look
+			}})
+			stop = au.cancel
+			conn = au.conn(t)
+			if !bindAgent(t, conn, []byte("bind")) {
+				t.Fatal("the session-bind was refused")
+			}
+			if err := writeAgentMessage(conn, signRequestMessage(deploy.PublicKey().Marshal(), []byte("data"), 0)); err != nil {
+				t.Fatal(err)
+			}
+			close(sent)
+			_ = conn.SetReadDeadline(time.Now().Add(waitLimit))
+			got, err := readAgentMessage(conn)
+			if tt.stops {
+				au.stop() // the line can come after the connection closed
+				if err != nil && !errors.Is(err, os.ErrDeadlineExceeded) {
+					got, err = failureMessage, nil // closed before the answer
+				}
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tt.line == "" {
+				if got[0] != agentSignAnswer || len(au.lines()) != 0 {
+					t.Errorf("ssh got no signature; lines %q", au.lines())
+				}
+				return
+			}
+			if !bytes.Equal(got, failureMessage) {
+				t.Error("ssh got a signature; want SSH_AGENT_FAILURE")
+			}
+			if lines := au.lines(); !slices.Equal(lines, []string{tt.line}) {
+				t.Errorf("the agent wrote %q, want %q", lines, tt.line)
 			}
 		})
 	}
@@ -1719,8 +1859,8 @@ func TestAgentProcTimeout(t *testing.T) {
 			t.Errorf("a request has the claimed context %q, %q", r.Commands, r.Reason)
 		}
 	}
-	timeout := "sealtap: sent a sign request without the command lines and the reason: /proc did not answer within 100ms"
-	stuck := fmt.Sprintf("sealtap: sent a sign request without the command lines and the reason: %d reads of /proc "+
+	timeout := "sealtap: sent a sign request without the command lines and the reason: " + procSource + " did not answer within 100ms"
+	stuck := fmt.Sprintf("sealtap: sent a sign request without the command lines and the reason: %d reads of "+procSource+" "+
 		"are stuck", maxProcReads)
 	if got := au.lines(); countLines(au.log.String(), timeout[len("sealtap: "):]) != maxProcReads ||
 		got[len(got)-2] != stuck {

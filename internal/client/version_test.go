@@ -265,6 +265,9 @@ func TestSSHAgentVersion(t *testing.T) {
 			`to update this machine, run "sealtap update" as root (docs/setup.md section 2)`,
 		"sealtap: stopped by SIGTERM (exit 143)",
 	}
+	if !hasOldSocket {
+		want = slices.Delete(want, 1, 2)
+	}
 	if got := linesOf(stderr.String()); !slices.Equal(got, want) {
 		t.Errorf("stderr:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}

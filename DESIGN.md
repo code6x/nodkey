@@ -63,7 +63,7 @@ what it protects against, and what it does not.
 - A passkey web page, a phone app.
 - An HTTP proxy that injects credentials.
 - An MCP server.
-- Windows, and the broker on macOS. The client on macOS is being built
+- Windows, and the broker on macOS. The client runs on macOS too
   ([section 22](#22-the-client-on-macos) says what each system can do).
 - Signing anything that is not an SSH login (for example git commit signing).
 - SSH agent forwarding.
@@ -741,7 +741,8 @@ SEALTAP_REASON="apply the nginx fix" ansible-playbook site.yml
      chain stops at a parent that cannot be read, has no command line
      (such as a kernel thread), or is there twice. The client opens the
      directory `/proc/PID` of a process once, and reads its files through
-     it, so that they all come from that one process.
+     it, so that they all come from that one process. macOS has no
+     `/proc`: section 22.2 says what the client reads there.
    - A process ID can be used again by a new process. On Linux 6.5 and
      newer the client gets a pidfd of `ssh` too (`SO_PEERPIDFD`). After it
      opens `/proc/PID`, it checks with the pidfd that `ssh` still runs. If
@@ -772,10 +773,17 @@ SEALTAP_REASON="apply the nginx fix" ansible-playbook site.yml
      as after Ctrl-C, the client closes its connection to the broker, so
      the broker cancels the request (section 7). It sees this also when
      `ssh` sent more bytes before: it asks the kernel whether the other
-     side hung up (`poll` with `POLLRDHUP`), and does not read those
-     bytes. After a hang-up, the client gives `ssh` no signature, also
-     when an answer of the broker comes at that moment, and its line says
-     that `ssh` closed its connection.
+     side hung up (`poll` with `POLLRDHUP`, or `POLLHUP` on macOS), and
+     does not read those bytes. After a hang-up, the client gives `ssh` no
+     signature, also when an answer of the broker comes at that moment, and
+     its line says that `ssh` closed its connection. So it asks the kernel
+     once more right before it writes the signature. When the kernel gives
+     no answer, that counts as a hang-up, with a line of its own. With
+     `--grant-token`, a hang-up does not cancel a request that was sent,
+     because the client must save the new token (section 8). There the
+     client asks two times: before it sends the request, so that an `ssh`
+     which ended while another login used the token spends no use of the
+     grant, and right before the signature.
 6. The broker checks, and denies on any failure. It makes these checks
    before any message or place in a queue (section 8). A request that fails
    them gets no message, and the audit log gets it with the key name, if
@@ -4541,7 +4549,9 @@ name wins each time:
   folders on the way. A new `client.toml` that does not pass, or a new
   folder that cannot be read, is an error that names it. So is a
   `~/.config/sealtap` that is a link to a folder which is not there. The old
-  file never takes its place.
+  file never takes its place. The error says to correct a link only when the
+  target of a link on the way is not there. With healthy links, such as a home
+  folder behind a link, and no config yet, it says to make the config.
 - sealtap does not read `XDG_CONFIG_HOME`, as nodkey did not: both folders
   are always in `~/.config`.
 - **The socket of `sealtap ssh-agent`**: section 15. **The request types of
@@ -5668,7 +5678,9 @@ Unix socket until `SIGINT` or `SIGTERM` (section 6). It holds no SSH key.
   `XDG_RUNTIME_DIR`, give `--socket`. The path must be absolute and
   clean, and at most 107 bytes: the limit of a Unix socket. Point ssh to
   it: `export SSH_AUTH_SOCK=$XDG_RUNTIME_DIR/sealtap/agent.sock`.
-- Without `--socket`, the agent also listens on
+  On macOS, the default is `~/.sealtap/agent.sock`, and a path has at most
+  103 bytes. Section 22 has the other differences there.
+- On Linux, without `--socket`, the agent also listens on
   `$XDG_RUNTIME_DIR/nodkey/agent.sock`, the default socket of nodkey, for
   an ssh that still has that path (section 14, "The old names"). It has
   every rule of this list: the directory, the lock, a socket that is
@@ -5696,8 +5708,8 @@ Unix socket until `SIGINT` or `SIGTERM` (section 6). It holds no SSH key.
   removing it. If a program serves it, or anything else is at the path,
   it stays, and the agent does not start.
 - It refuses connections of other users, also of root: the kernel says
-  who connected (`SO_PEERCRED`). Root can read the client's TLS key
-  anyway.
+  who connected (`SO_PEERCRED`; `LOCAL_PEERCRED` on macOS). Root can read
+  the client's TLS key anyway.
 - It serves at most 128 connections at the same time, and closes more at
   once. A message is at most 256 KiB, as for OpenSSH's own agent; its
   buffer grows as its bytes come, so a length alone takes little memory.
@@ -8392,11 +8404,9 @@ off.
 
 ## 22. The client on macOS
 
-Issue #35. `run`, `keygen`, `pair`, `ssh-grant`, `preapprove`,
-`agent-browser-plugin`, `doctor` and `version` are built, but no release has
-files for macOS yet. `ssh-agent` is not built yet: it does not start.
-Nobody has tried any of it on a real Mac: it is tested only in CI, and the
-macOS job of CI comes in its own change of the workflow file.
+Issue #35. The client is built, but no release has files for macOS yet.
+Nobody has tried it on a real Mac: it is tested only in CI, and the macOS
+job of CI comes in its own change of the workflow file.
 
 Many people run their agent on a Mac. So the client runs there too: `sealtap
 run`, `ssh-agent`, `ssh-grant`, `preapprove`, `agent-browser-plugin`,
@@ -8435,9 +8445,9 @@ and `golang.org/x/sys/unix`, which other dependencies bring already.
 | Nobody reads the memory of sealtap | `PR_SET_DUMPABLE` 0 | `PT_DENY_ATTACH`, and a soft limit of 0 for core dumps | **no**, see 22.3 |
 | Nobody else can read a private file or change a file or a directory: owner and mode | the owner, the mode, and the POSIX ACL behind the group bits | the owner and the mode, with the same rules. For a private file, any group bit is refused, as there is no POSIX ACL that could explain it | almost: macOS shows a file of the user `_unknown` (ID 99) to every user as their own. Such a file comes from root, or from a disk that was used with "Ignore ownership" |
 | The same: the access list | the mode shows it | the mode does **not** show an ACL of macOS. So sealtap reads the ACL of each file (`fgetattrlist` on the open file) and of each directory on the way (`getattrlist`), and refuses one with an entry that is not `deny`. An answer that is cut, or that sealtap cannot read, is refused. The entry `everyone deny delete` that macOS puts on a home directory is fine | yes |
-| A file that sealtap makes: the key, the client config, the token file of a standing grant, the lock | mode `0600`, or less with a strict umask | the same. A new file can also inherit ACL entries from its directory, and the mode does not remove them. So sealtap checks the ACL of the open file before it writes a secret into it, and of the token file each time it uses it | yes |
+| A file that sealtap makes: the key, the client config, the token file of a standing grant, the lock | mode `0600`, or less with a strict umask | the same. A new file can also inherit ACL entries from its directory, and the mode does not remove them. So sealtap checks the ACL of the open file before it writes a secret into it, and of the token file each time it uses it. For the token file it also checks the owner, the mode and the ACL of each directory on the way, which it does not on Linux: `/tmp/token` is refused | yes |
 | File systems where the owner and the mode mean something | an allow list for the TLS key and other files with the checks of section 14 | `apfs` and `hfs` only, for these files and the config, and for each directory on the way, and never a volume with "Ignore ownership on this volume" | yes |
-| One agent for one socket | `flock` | `flock` | yes |
+| One agent for one socket | `flock` | `flock`. A socket that is left over must refuse 11 connections in half a second before sealtap removes it: macOS also refuses one when the queue of a live socket is full. Another sealtap never loses its socket so, as it holds the lock; another program whose queue stays full that long can | almost |
 | `ssh` hangs up while the request waits | `POLLRDHUP` | `poll`, asked for `POLLIN` and `POLLHUP`, reports `POLLHUP` when the other side closed the connection, or its half for writing, also when bytes wait that nobody read | yes |
 | The mask of the output, and the signals of the command | section 5 | the same code. `TIOCGETA` says whether stdout and stderr are a terminal | yes |
 | `keygen` removes the key when it cannot print the pin | it ignores `SIGPIPE` | the same | yes |
@@ -8448,9 +8458,22 @@ and `golang.org/x/sys/unix`, which other dependencies bring already.
 environment in one piece, with the number of the arguments. A process can
 write over its own arguments, such as Node.js when it sets a title. Then
 counting can run on into the environment, and a variable, maybe a secret,
-would look like an argument. So when the last of the counted arguments has
-a `=`, sealtap does not use this command line: a variable always has one.
-The chain of parents stops there, as at a process that cannot be read.
+would look like an argument. So when a counted argument has the form
+`NAME=value`, or the last one has a `=` at all, as in
+`ssh web-1 'LANG=C apt upgrade'`, the message shows
+`[hidden: it can hold a variable]` in place of this command line. An option
+after `-o`, such as `-o ControlMaster=auto`, is not hidden.
+
+One case is not seen: a program that writes a title which ends inside a
+variable, and does not clear the rest of that variable. When this rest is the
+last text that counts as an argument, and has no `=`, it can be in the message.
+sealtap cannot tell this from a normal command line: macOS does not say where
+the arguments end. The only other sign is a first argument that does not fit the
+path of the program. Normal commands have that too, such as a program that a
+small wrapper starts, and the person must see those. Node.js does not leave
+such a rest: it writes a title only over its arguments, and clears what is
+left of them.
+
 sealtap clears the piece after use and keeps only `SEALTAP_REASON`, or its
 old name `NODKEY_REASON`, of the environment.
 
@@ -8504,8 +8527,8 @@ client. No way here gets a value without an approval.
   on macOS (107 on Linux). There is no `~/.nodkey/agent.sock` next to it:
   `ssh-agent` never ran on macOS under the old name.
 - `sealtap ssh-agent` starts at login with a LaunchAgent of the user.
-  docs/setup.md has the file. The user, and so the agent, can change it, as
-  a systemd user unit on Linux.
+  docs/setup.md gets the file with the install steps for a Mac. The user, and
+  so the agent, can change it, as a systemd user unit on Linux.
 
 ### 22.5 Install and releases
 

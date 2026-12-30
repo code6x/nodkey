@@ -2,7 +2,6 @@ package client
 
 import (
 	"errors"
-	"io/fs"
 	"net"
 	"os"
 	"syscall"
@@ -37,32 +36,6 @@ func peerCredentials(c *net.UnixConn) (peer, error) {
 		return peer{}, credErr
 	}
 	return p, nil
-}
-
-// ownerOf returns the user ID that owns the file of fi.
-func ownerOf(fi fs.FileInfo) (uint32, bool) {
-	st, ok := fi.Sys().(*syscall.Stat_t)
-	if !ok {
-		return 0, false
-	}
-	return st.Uid, true
-}
-
-// lockFile takes an exclusive lock on f (flock), or fails at once with
-// syscall.EWOULDBLOCK when another process holds it. The lock ends when f
-// is closed, also when the process ends.
-func lockFile(f *os.File) error {
-	raw, err := f.SyscallConn()
-	if err != nil {
-		return err
-	}
-	var lockErr error
-	if err := raw.Control(func(fd uintptr) {
-		lockErr = syscall.Flock(int(fd), syscall.LOCK_EX|syscall.LOCK_NB)
-	}); err != nil {
-		return err
-	}
-	return lockErr
 }
 
 // The events of poll(2) that say that the other side of a connection is
@@ -101,33 +74,6 @@ func hungUp(fd uintptr) (bool, error) {
 			return false, errno
 		}
 	}
-}
-
-// waitHangUp waits until the process at the other end of c closes the
-// connection, as ssh does when it ends, and reports true then. It returns
-// false when the read deadline of c passes first, or when poll fails. It
-// reads no data, so bytes that the process sent before it hung up, such
-// as its next request, do not end the watch, and stay for
-// readAgentMessage.
-//
-// Go's poller wakes it when the socket can be read: when bytes come, and
-// when the other side hangs up. Each time, hungUp asks the kernel whether
-// the other side is gone.
-func waitHangUp(c *net.UnixConn) bool {
-	raw, err := c.SyscallConn()
-	if err != nil {
-		return false
-	}
-	gone := false
-	err = raw.Read(func(fd uintptr) bool {
-		h, err := hungUp(fd)
-		if err != nil {
-			return true // the watch ends; the request still waits
-		}
-		gone = h
-		return h
-	})
-	return err == nil && gone
 }
 
 // Linux numbers that the syscall package of Go does not have. They are the
@@ -169,3 +115,37 @@ func processRuns(pidfd *os.File) bool {
 	}
 	return errno == 0
 }
+
+// procSource names where the claimed context comes from, for the lines of
+// the agent.
+const procSource = "/proc"
+
+// maxSocketPath is the longest path of a Unix socket: the kernel's
+// sun_path holds 108 bytes, with a NUL byte at the end.
+const maxSocketPath = 107
+
+// DefaultSocketText is the default socket, for the texts of sealtap.
+const DefaultSocketText = xdgSocketText
+
+// homeSocketDir is the directory of the default socket in the home
+// directory, when there is no XDG_RUNTIME_DIR; "" for none.
+const homeSocketDir = ""
+
+// hasOldSocket: without --socket, the agent also listens on the default
+// socket of the old name, nodkey (listenOld).
+const hasOldSocket = true
+
+// oldSocketNote is for the help of --socket.
+const oldSocketNote = " Without --socket, the agent also listens on the\n" +
+	"                 old default, $XDG_RUNTIME_DIR/nodkey/agent.sock, when no\n" +
+	"                 other agent uses it."
+
+// realContext reads the claimed context of the processes of this machine.
+func realContext() contextReader { return procFS{root: procDir} }
+
+// refusedAgain is 0: a socket that refuses a connection here has no program
+// that serves it.
+const refusedAgain = 0
+
+// socketNote is for the help of --socket.
+const socketNote = ""
