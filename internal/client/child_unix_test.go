@@ -118,6 +118,7 @@ func checkedExec(path string, argv, envv []string) error {
 //   - "dumpable": print "dumpable N", the dumpable flag of the command.
 //   - "pid": print "pid N", the process ID of the command.
 //   - "print VAR": print "<value>" of VAR to stdout and to stderr.
+//   - "sleep": wait a minute.
 //   - "exit N": exit with N, when every step before passed.
 func helper(args []string) int {
 	stdout := os.Stdout //nolint:forbidigo // the helper is the command, which writes to stdout.
@@ -147,6 +148,9 @@ func helper(args []string) int {
 			args = args[2:]
 		case args[0] == "dumpable":
 			_, _ = fmt.Fprintf(stdout, "dumpable %d\n", dumpable())
+			args = args[1:]
+		case args[0] == "sleep":
+			time.Sleep(time.Minute)
 			args = args[1:]
 		case args[0] == "exit" && len(args) >= 2:
 			n, err := strconv.Atoi(args[1])

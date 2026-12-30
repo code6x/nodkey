@@ -217,10 +217,11 @@ After every push to `main`, the **Release** workflow runs release-please.
      commit of this workflow run. Then it runs
      [`scripts/build-release.sh`](../scripts/build-release.sh), the one
      build of the release files. It builds static `sealtap` binaries
-     for Linux amd64 and arm64 (`CGO_ENABLED=0`, `-trimpath`), packs each
+     for Linux and macOS, each for amd64 and arm64 (`CGO_ENABLED=0`,
+     `-trimpath`; on macOS, Go always loads the system library), packs each
      one with `LICENSE` and `README.md` into
-     `sealtap_<version>_linux_<arch>.tar.gz`. It packs the files of
-     `contrib/pullgate/` (not its `test/` folder) with `LICENSE` into
+     `sealtap_<version>_<linux or darwin>_<arch>.tar.gz`. It packs the files
+     of `contrib/pullgate/` (not its `test/` folder) with `LICENSE` into
      `sealtap_<version>_pullgate.tar.gz`, the pullgate recipe, and writes
      the version into its manifest `pullgate-recipe.toml`. It makes the Ansible recipe
      with `contrib/ansible/build.sh` and packs it into
@@ -249,16 +250,16 @@ The `verify` job ([`verify-release.yml`](../.github/workflows/verify-release.yml
 with [`scripts/verify-release.sh`](../scripts/verify-release.sh)) checks
 the files of the draft release, as a user gets them:
 
-1. The draft has exactly the expected files: the four tarballs,
-   `SHA256SUMS`, the bundle and its copy for the pullgate recipe, and
-   nothing else.
+1. The draft has exactly the expected files: the six tarballs (Linux and
+   macOS, each for two CPUs, and the two recipes), `SHA256SUMS`, the bundle
+   and its copy for the pullgate recipe, and nothing else.
 2. `SHA256SUMS` names each tarball once, and each tarball matches it.
 3. The attestation in the bundle verifies each tarball, offline, with
    the identity of [Verify a download](#verify-a-download). The bundle
    names exactly the tarballs of `SHA256SUMS`.
 4. Each binary is built for its system and CPU, from the commit of the release, as
    version `v<version>`, from a clean checkout (its build info). The
-   amd64 binary also runs and prints `sealtap <version>`.
+   amd64 binary for Linux also runs and prints `sealtap <version>`.
 5. `install.sh` of the release installs the draft's tarball as root in a
    clean `debian:trixie` container, with the same checks that a user
    runs: the pinned gh and the real bundle. Only `github.com` and
@@ -337,7 +338,7 @@ without a release do not count.
 
 | # | check | what passes |
 |---|---|---|
-| 1 | build | `scripts/build-release.sh` builds the candidate, and a second build gives the same files. The pullgate tarball passes `scripts/release-check/recipe.sh`. |
+| 1 | build | `scripts/build-release.sh` builds the candidate, and a second build gives the same files. They are the files of the candidate's version (`scripts/release-check/files.sh`): see [When the version is too low](#when-the-version-is-too-low). The pullgate tarball passes `scripts/release-check/recipe.sh`. |
 | 2 | N-1 and N-2 | Both are found, and their files pass `SHA256SUMS` and the attestation check. |
 | 3 | update path | In a container, the real N-1 and N-2 run `sealtap update`, and the `install.sh` of their own release, against a local HTTPS server with the candidate's files: both install the candidate. A wrong or missing checksum, a missing or changed file, and a failed attestation check are refused, each for its own reason, and the old binary stays. The candidate does the same with its own release, with `--reinstall`: nobody can leave a release whose own update does not work. The candidate has no attestation, so a fake bundle names its repository, its identity and its files, and a fake `gh` compares them. The release workflow checks the real one. The check also fails when one of the facts that it compares differs between the older release and the candidate (see [The facts about a release](#the-facts-about-a-release)). The one exception is an older release with the name nodkey: see [From nodkey to sealtap](#from-nodkey-to-sealtap). |
 | 4 | configs | Each config in `test/compat/configs/` gives the same result with N-1 and the candidate (`sealtap broker check`). `ok-*` files must pass N-1, `bad-*` files must fail it. |
@@ -402,6 +403,13 @@ published, above the row of the newest versions, and change the newest
 row. A published release keeps its facts: its files and its attestation
 never change.
 
+sealtap has two rows, because releases up to 0.16.x have no files for
+macOS. The row with these files begins at 0.17.0. A new feature raises the
+second number of the version, so the first release with them is 0.17.0 or
+newer. Check 1 refuses a candidate 0.16.x with these files, before its tag
+exists. The [verify gate](#the-verify-gate) would refuse it too, but only
+after that.
+
 **When an older release has other facts than the candidate**, a person
 must decide before the release. Check 3 compares these facts of N-1 and
 N-2 with those of the candidate: the repository, the identity, the
@@ -413,6 +421,37 @@ it looks for the files, and checks the identity, that it knows. Decide how
 the users of the older release get the new one, and write it in
 [docs/updating.md](updating.md).
 
+### When the version is too low
+
+Check 1 fails when the candidate has other files than `facts.sh` gives its
+version. When it says that **the next version must be 0.17.0 or newer**, the
+version is wrong, not the files: a pull request added the client for macOS,
+but its title on `main` is not a `feat`. So release-please made 0.16.1, for
+example, and not 0.17.0.
+
+Do not merge the release pull request, and do not change the row of 0.16.x in
+`facts.sh`. Correct the type of the merged pull request:
+
+1. Find the merged pull request that added the files for macOS. Add this block
+   to its description, with its own title and the type `feat`:
+
+   ```text
+   BEGIN_COMMIT_OVERRIDE
+   feat(install): install.sh and the releases have the client for macOS
+   END_COMMIT_OVERRIDE
+   ```
+
+2. Run release-please again: open **Actions**, then the newest run of
+   **Release** on `main`, then **Re-run all jobs**. Or wait for the next merge
+   to `main`.
+3. Read the release pull request again: it must have the version 0.17.0, and
+   the line under **Features**. Then run the **Release check** again.
+
+A footer `Release-As: 0.17.0` in a description does not work alone: the squash
+commit has only the title (see [Squash merges](#squash-merges)), and
+release-please reads the description only between these two lines. With the
+type `feat`, no such footer is needed.
+
 ### From nodkey to sealtap
 
 For one step, this is decided: from a nodkey (up to 0.15.x) to a sealtap
@@ -420,7 +459,7 @@ For one step, this is decided: from a nodkey (up to 0.15.x) to a sealtap
 the `install.sh` of sealtap once by hand
 ([updating.md](updating.md#updating-from-0151-or-older)). `facts.sh` has
 this decision as the fact `by_hand`: it is `yes` only from the row of
-nodkey to the row of sealtap, one way.
+nodkey to a row of sealtap, one way.
 
 When N-1 or N-2 is a nodkey, check 3 proves this for it. The server does
 what GitHub does after the rename of the repository: it sends each address
@@ -764,6 +803,10 @@ This section is for sealtap, from 0.16.0 on. For an older release, see
 - `sealtap_<version>_linux_amd64.tar.gz` and
   `sealtap_<version>_linux_arm64.tar.gz`: the binary, `LICENSE` and
   `README.md`;
+- `sealtap_<version>_darwin_amd64.tar.gz` and
+  `sealtap_<version>_darwin_arm64.tar.gz`: the same for macOS, where only
+  the client runs (DESIGN.md section 22). Releases up to 0.16.x do not
+  have them;
 - `sealtap_<version>_pullgate.tar.gz`: the pullgate recipe, the files of
   `contrib/pullgate/` and `LICENSE` (docs/setup.md, "Change the config
   from git with pullgate"). It is a recipe for `pullgate bootstrap
@@ -779,7 +822,8 @@ This section is for sealtap, from 0.16.0 on. For an older release, see
   name that `pullgate recipe fetch` looks for.
 
 Set the version you want, and your machine's arch: `amd64`, or `arm64`
-on 64-bit ARM.
+on 64-bit ARM. On a Mac, take 0.17.0 or newer, and write `darwin` for `linux`
+in each command below, and `shasum -a 256` for `sha256sum`.
 
 ```sh
 VERSION=0.16.0

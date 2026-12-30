@@ -95,6 +95,12 @@ Planned. Each v1 issue adds its part.
     (section 21.10), with recorded requests of agent-browser in
     `testdata/`. `oldnames.go` has the names from before 0.16.0 that the
     client still knows (DESIGN.md section 14, "The old names").
+- Files for one system: `*_linux.go`, `*_darwin.go`, `*_unix.go` (Linux and
+  macOS, with a build tag) and `*_other.go`, which fails closed. The client
+  runs on macOS too (DESIGN.md section 22); the broker runs on Linux only.
+  The job `client on macOS` of ci.yml runs the tests of the client there,
+  and `scripts/release-check/macos-install.sh`, which checks `install.sh`
+  with the programs of macOS.
 - `contrib/pullgate/` - the pullgate recipe: the broker host pulls its
   config from git, and the owner taps each change (docs/setup.md,
   "Change the config from git with pullgate"; THREAT-MODEL.md T52). It
@@ -229,6 +235,7 @@ that it makes.
   update these guides too.
 - **Dependencies:** the standard library, `golang.org/x/crypto`,
   `golang.org/x/net` (only `publicsuffix`, for website logins),
+  `golang.org/x/sys` (only `unix`, for the client on macOS),
   `github.com/BurntSushi/toml` and `filippo.io/age` (for the
   credentials from the config repo of the pullgate recipe, DESIGN.md
   section 18). Anything else needs a reason in the pull

@@ -21,7 +21,7 @@ import (
 // missing. The socket has mode 0600. Every directory on the way passes
 // config.CheckParentDirs, so no other user can swap the directory or the
 // socket. The directory keeps other users away from the socket, and the
-// agent checks the user of each connection too (SO_PEERCRED). While the
+// agent checks the user of each connection too (peerCredentials). While the
 // agent runs, it holds a lock on the file PATH.lock next to the socket,
 // so a second agent on the same path stops at once.
 
@@ -32,27 +32,70 @@ const socketDirName = "sealtap"
 // socketName is the name of the default socket.
 const socketName = "agent.sock"
 
-// maxSocketPath is the longest path of a Unix socket: the kernel's
-// sun_path holds 108 bytes, with a NUL byte at the end.
-const maxSocketPath = 107
-
 // staleCheckTimeout bounds the connection to a socket that is already
 // there, to learn whether a program serves it.
 const staleCheckTimeout = 2 * time.Second
 
+// refusedWait is the time between two connections to a socket that refuses
+// them (refusedAgain).
+const refusedWait = 50 * time.Millisecond
+
 // defaultSocket returns the default socket: $XDG_RUNTIME_DIR/sealtap/agent.sock.
 // systemd makes XDG_RUNTIME_DIR for each user who logs in, with mode 0700.
+// macOS does not have it: there the default is ~/.sealtap/agent.sock, in a
+// directory that listenAgent makes.
 func defaultSocket(getenv func(string) string) (string, error) {
 	dir := getenv("XDG_RUNTIME_DIR")
+	if home := getenv("HOME"); dir == "" && homeSocketDir != "" {
+		if !filepath.IsAbs(home) {
+			return "", errors.New("HOME is not set, or not an absolute path; give the socket with --socket PATH")
+		}
+		return filepath.Join(home, homeSocketDir, socketName), nil
+	}
 	if dir == "" || !filepath.IsAbs(dir) {
 		return "", errors.New("XDG_RUNTIME_DIR is not set, or not an absolute path; give the socket with --socket PATH")
 	}
 	return filepath.Join(dir, socketDirName, socketName), nil
 }
 
+// SocketText is the default socket as a person writes it in a shell.
+func SocketText(getenv func(string) string) string {
+	if homeSocketDir != "" && getenv("XDG_RUNTIME_DIR") != "" {
+		return xdgSocketText
+	}
+	return DefaultSocketText
+}
+
+// xdgSocketText is the default socket when XDG_RUNTIME_DIR is set.
+const xdgSocketText = "$XDG_RUNTIME_DIR/sealtap/agent.sock"
+
+// DefaultSocket returns the default socket, or "" when it is not known, for
+// sealtap doctor.
+func DefaultSocket(getenv func(string) string) string {
+	path, err := defaultSocket(getenv)
+	if err != nil {
+		return ""
+	}
+	return path
+}
+
+// OldSocket returns the default socket of the old name, nodkey, or "" when
+// sealtap ssh-agent does not serve one, for sealtap doctor.
+func OldSocket(getenv func(string) string) string {
+	path := DefaultSocket(getenv)
+	if path == "" {
+		return ""
+	}
+	return oldSocket(path)
+}
+
 // oldSocket returns the default socket of the old name, nodkey, for path,
-// the one of defaultSocket: $XDG_RUNTIME_DIR/nodkey/agent.sock.
+// the one of defaultSocket: $XDG_RUNTIME_DIR/nodkey/agent.sock. It returns
+// "" on a system that never had an ssh-agent of nodkey (hasOldSocket).
 func oldSocket(path string) string {
+	if !hasOldSocket {
+		return ""
+	}
 	return filepath.Join(filepath.Dir(filepath.Dir(path)), oldSocketDirName, socketName)
 }
 
@@ -321,6 +364,15 @@ func removeStale(ctx context.Context, path string, self uint32) error {
 	dialCtx, cancel := context.WithTimeout(ctx, staleCheckTimeout)
 	defer cancel()
 	c, err := (&net.Dialer{}).DialContext(dialCtx, "unix", path)
+	// macOS also refuses a connection when the queue of a socket that a
+	// program serves is full. So it must be refused each time.
+	for range refusedAgain {
+		if !errors.Is(err, syscall.ECONNREFUSED) {
+			break
+		}
+		time.Sleep(refusedWait)
+		c, err = (&net.Dialer{}).DialContext(dialCtx, "unix", path)
+	}
 	if err == nil {
 		_ = c.Close()
 		return &socketInUse{path + ": another program serves this socket, such as another sealtap ssh-agent; stop it, " +
@@ -328,6 +380,12 @@ func removeStale(ctx context.Context, path string, self uint32) error {
 	}
 	if !errors.Is(err, syscall.ECONNREFUSED) {
 		return fmt.Errorf("%s: cannot check the socket that is there: %w", path, err)
+	}
+	// It must still be the socket that was asked, not a new one.
+	if now, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) { //nolint:gosec // G703: as above.
+		return nil
+	} else if err != nil || !os.SameFile(fi, now) {
+		return fmt.Errorf("%s: another program made a new socket there just now; stop it, or give another --socket", path)
 	}
 	// Nobody serves it: an agent ended without removing it.
 	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) { //nolint:gosec // G703: a stale socket of the user, as checked above.

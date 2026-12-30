@@ -135,7 +135,10 @@ func writeReport(r doctor.Report, asJSON bool, stdout io.Writer) int {
 // of --config, or "".
 func realDoctorEnv(offline bool, configFlag string) doctor.ClientEnv {
 	env := doctor.ClientEnv{
-		Version: version,
+		Version:    version,
+		Socket:     client.DefaultSocket(os.Getenv),
+		SocketText: client.SocketText(os.Getenv),
+		OldSocket:  client.OldSocket(os.Getenv),
 		Load: func(path string) (doctor.Prober, error) {
 			b, err := client.Load(path)
 			if err != nil {
