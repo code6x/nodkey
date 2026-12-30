@@ -111,7 +111,8 @@ group() {
 	mkdir "$work"
 	began=$(date +%s)
 	trap group_end EXIT
-	trap 'trap "" HUP TERM; exit 1' HUP TERM
+	# The output of a play that hangs is still in $work/out only.
+	trap 'trap "" HUP TERM; show || :; exit 1' HUP TERM
 }
 group_end() {
 	[ -z "$running" ] || docker rm -f "$running" >/dev/null 2>&1 || :
