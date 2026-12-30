@@ -56,7 +56,12 @@ jobs:
             exit 1
           fi
       - run: go vet ./...
-      - run: go test -race ./...
+      # -count=1: go does not save the results for a later run. To save the
+      # result of a package, it first looks again at each file, for each time
+      # that a test opened it or looked at it. For internal/setup these are
+      # millions of times, and that took minutes after the last test. It also
+      # makes sure that each run really runs the tests.
+      - run: go test -race -count=1 ./...
 
   macos:
     # The client on macOS (DESIGN.md section 22), on both CPUs that Macs
