@@ -26,6 +26,9 @@ func TestRun(t *testing.T) {
 		{name: "--version with an argument", args: []string{"--version", "extra"}, wantCode: exitUsage, wantStderr: `sealtap version: unexpected argument "extra"; see "sealtap version --help"`},
 		{name: "--version --offline", args: []string{"--version", "--offline"}, wantCode: exitOK, wantStdout: "sealtap " + version + "\n"},
 		{name: "help --help", args: []string{"help", "--help"}, wantCode: exitOK, wantStdout: usageText},
+		{name: "help -h", args: []string{"help", "-h"}, wantCode: exitOK, wantStdout: usageText},
+		{name: "help --h", args: []string{"help", "--h"}, wantCode: exitOK, wantStdout: usageText},
+		{name: "help -help", args: []string{"help", "-help"}, wantCode: exitOK, wantStdout: usageText},
 		{name: "help help", args: []string{"help", "help"}, wantCode: exitOK, wantStdout: usageText},
 		{name: "help of an unknown command", args: []string{"help", "bogus"}, wantCode: exitUsage, wantStderr: `unknown command "bogus"`},
 		{name: "help with two commands", args: []string{"help", "run", "update"}, wantCode: exitUsage, wantStderr: `sealtap help: give at most one command; see "sealtap help --help"`},
@@ -67,7 +70,8 @@ func TestRunReportsFailedOutput(t *testing.T) {
 }
 
 // TestHelpCommand: "sealtap help COMMAND" prints on stdout the same text
-// that "sealtap COMMAND --help" prints, with exit code 0.
+// that "sealtap COMMAND --help" prints, with exit code 0. Every other form
+// of the question for help prints the same text.
 func TestHelpCommand(t *testing.T) {
 	for _, name := range commands {
 		t.Run(name, func(t *testing.T) {
@@ -77,6 +81,12 @@ func TestHelpCommand(t *testing.T) {
 			}
 			if !strings.HasPrefix(want.String(), "Usage: sealtap "+name) {
 				t.Fatalf("sealtap %s --help printed %q", name, want.String())
+			}
+			for _, flag := range helpFlags {
+				var got bytes.Buffer
+				if code := run([]string{name, flag}, strings.NewReader(""), &got, &got); code != exitOK || got.String() != want.String() {
+					t.Errorf("sealtap %s %s: exit code %d, output %q; want %d and the help", name, flag, code, got.String(), exitOK)
+				}
 			}
 			var stdout, stderr bytes.Buffer
 			if code := run([]string{"help", name}, strings.NewReader(""), &stdout, &stderr); code != exitOK {

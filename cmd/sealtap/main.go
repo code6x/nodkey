@@ -242,7 +242,7 @@ func runHelp(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	switch {
 	case len(args) > 1:
 		return usageFail(stderr, "help", "give at most one command")
-	case len(args) == 0 || slices.Contains([]string{"help", "-h", "-help", "--help"}, args[0]):
+	case len(args) == 0 || args[0] == "help" || slices.Contains(helpFlags, args[0]):
 		if _, err := io.WriteString(stdout, usageText); err != nil {
 			return exitFailure
 		}
