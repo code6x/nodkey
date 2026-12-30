@@ -119,8 +119,9 @@ You need:
   there. It uses no swap, or only encrypted swap, and no hibernation
   ([section 9](#swap-and-hibernation)). If it has a TPM2 chip, the keys
   of sealtap can be bound to it.
-- **One or more agent machines.** The Linux machines where the agent
-  works. For SSH logins, they need OpenSSH 8.9 or newer (`ssh -V`).
+- **One or more agent machines.** The machines where the agent works, with
+  Linux or macOS ([On a Mac](#on-a-mac): nobody has tried it on a real one yet). For SSH
+  logins, they need OpenSSH 8.9 or newer (`ssh -V`).
 - **A private network** between them, such as your LAN or a VPN, and a
   fixed address of the broker host on it. The clients connect to one
   TCP port of the broker: 7743 in the examples.
@@ -200,7 +201,7 @@ gets no more than what you approve on the phone
 ([THREAT-MODEL.md T20](../THREAT-MODEL.md)).
 
 There are three ways to install: the installer, the Ansible role, or by
-hand.
+hand. On a Mac, use the installer as [On a Mac](#on-a-mac) says.
 
 ### The installer
 
@@ -4651,6 +4652,116 @@ The agent can choose either broker for each command. It gains nothing
 by it: it could already do this with another `HOME`, and each broker
 trusts only the pins in its own config, and asks you for each request
 as before (THREAT-MODEL.md T55).
+
+### On a Mac
+
+The client runs on macOS, on Apple silicon and Intel: `sealtap run`,
+`ssh-agent`, `ssh-grant`, `preapprove`, `agent-browser-plugin`, `keygen`,
+`pair` and `doctor`. **Nobody has tried it on a real Mac yet.** The broker needs a Linux host ([section 3](#3-the-broker-host)).
+What is weaker than on Linux: [DESIGN.md section 22](../DESIGN.md#22-the-client-on-macos).
+
+**Install.** Releases up to 0.16.x have no files for macOS; the installer
+says so and stops. As root, in a root shell that does not come from the
+agent's account ([section 2](#2-get-sealtap)):
+
+```sh
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+export HOME=/var/root
+mkdir -p /opt/sealtap/bin
+curl -q --proto '=https' --tlsv1.2 -fsSL -o /var/root/install.sh https://raw.githubusercontent.com/code6x/sealtap/main/install.sh
+less /var/root/install.sh
+sh /var/root/install.sh --bin-dir /opt/sealtap/bin
+```
+
+The first two lines are there because a root shell can have the `PATH` and the
+home directory of another user, such as after `sudo -s`. That user can change
+the programs in this `PATH`, such as those of Homebrew, and the settings that
+programs read from the home directory. `-q` as the first option says that curl
+reads no `.curlrc`: such a file can turn off the checks of the download.
+`/opt/sealtap/bin` is a directory that only root can change. `/usr/local/bin`
+often is not: Homebrew gives it to its user, and then the installer refuses
+it. It also refuses a directory with an access list (ACL) that gives someone
+access, and a volume that ignores owners. Then add the directory to the `PATH`
+of the agent's user, for example in `~/.zprofile`:
+
+```sh
+export PATH="/opt/sealtap/bin:$PATH"
+```
+
+Later, `/opt/sealtap/bin/sealtap update` as root installs a new version.
+
+sealtap had the name nodkey up to 0.15.x. nodkey had no release for macOS, so
+there is no machine to move, and `sealtap setup move` runs on Linux only. If
+you built nodkey on a Mac yourself, sealtap uses its config in
+`~/.config/nodkey`, as on Linux. Its agent socket has another path: see below.
+
+**The key and the config** are made as [above](#the-key-and-the-config-of-the-client),
+with `sealtap pair` or by hand. The config is `~/.config/sealtap/client.toml`,
+as on Linux, not a file in `~/Library`. Do not keep the key or the config in a
+folder that iCloud Drive or another program copies, such as `~/Documents` or
+`~/Desktop`: sealtap cannot see that. When sealtap says that a file has an
+access list, look at it with `ls -lde FILE`, and remove it with
+`chmod -N FILE`.
+
+**The SSH agent.** The default socket is `~/.sealtap/agent.sock`. To start
+`sealtap ssh-agent` at login, save this as
+`~/Library/LaunchAgents/sealtap.ssh-agent.plist`, with your own home
+directory in place of `/Users/me`, twice:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>sealtap.ssh-agent</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/opt/sealtap/bin/sealtap</string>
+    <string>ssh-agent</string>
+    <string>--socket</string>
+    <string>/Users/me/.sealtap/agent.sock</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardErrorPath</key>
+  <string>/Users/me/.sealtap/agent.log</string>
+</dict>
+</plist>
+```
+
+Then make the directory and start it. The short codes are in the log:
+
+```sh
+mkdir -m 700 ~/.sealtap
+launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/sealtap.ssh-agent.plist
+tail -f ~/.sealtap/agent.log
+```
+
+macOS sets `SSH_AUTH_SOCK` to its own agent. So tell `ssh` which one to use,
+in `~/.ssh/config`. This also works for programs that no shell started:
+
+```text
+Host web-1 web-2
+    IdentityAgent ~/.sealtap/agent.sock
+```
+
+After an update, start it again:
+
+```sh
+launchctl kickstart -k "gui/$(id -u)/sealtap.ssh-agent"
+```
+
+**What is different:**
+
+- `--secret-file` does not run: macOS has no safe private file in memory.
+- The message of an SSH login can show no reason: macOS can hide
+  `SEALTAP_REASON` of its own `ssh`. An `ssh` from Homebrew shows it.
+- A Mac is often also the computer where you use Telegram. The approver's
+  Telegram account must not be logged in there: the agent could approve its
+  own requests ([section 9](#9-account-and-host-safety)).
 
 ## 12. Check the audit log
 

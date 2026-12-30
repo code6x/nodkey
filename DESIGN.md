@@ -7334,8 +7334,8 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
   The owner records approval in the checklist before merging. See
   docs/releasing.md.
 - Merging the release pull request tags the
-  version and creates the GitHub Release. A job then builds static Linux
-  binaries (`CGO_ENABLED=0`, amd64 and arm64, `-trimpath`), the tarball
+  version and creates the GitHub Release. A job then builds the binaries
+  for Linux and macOS (`CGO_ENABLED=0`, amd64 and arm64, `-trimpath`), the tarball
   of the pullgate recipe (`sealtap_<version>_pullgate.tar.gz`: the files
   of `contrib/pullgate/` and `LICENSE`), the tarball of the Ansible
   recipe (`sealtap_<version>_ansible.tar.gz`, below), a `SHA256SUMS` file
@@ -7346,7 +7346,9 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
   `pullgate recipe fetch` looks for the bundle of `FILE.tar.gz` as
   `FILE.sigstore.json`, and keeps that name for each later update. The
   verify gate checks that both are the same file, and that the pullgate
-  tarball is a recipe of the version (`scripts/release-check/recipe.sh`).
+  tarball is a recipe of the version (`scripts/release-check/recipe.sh`). It
+  runs after the tag exists. So the Release check compares the names of the
+  files with the version before that (`scripts/release-check/files.sh`).
 - The pullgate recipe (`contrib/pullgate/`, issue #102) lets the broker
   host pull `broker.toml` and `known_hosts` from a git repo with
   pullgate, which asks the owner on its own bot and applies a commit only
@@ -7812,7 +7814,9 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
 - `install.sh`, at the root of the repository, installs a release on the
   host itself, as root: the broker host or an agent machine. It needs
   `sh`, `curl`, `tar`, `gzip`, `sha256sum`, `install`, `mktemp`, `stat`
-  and `uname`, and no GitHub login. `sealtap update` runs the copy that is
+  and `uname`, and no GitHub login. On macOS it runs `shasum` in place of
+  `sha256sum`, and also `unzip`, `ls`, `df`, `mount`, `awk` and `sed`.
+  `sealtap update` runs the copy that is
   built into sealtap with `go:embed` (section 15). First, the script makes
   its environment safe. It removes the variables that change what its
   programs do: `TAR_OPTIONS` (tar can run commands from it), `GZIP`,
@@ -7820,10 +7824,12 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
   `SSL_CERT_DIR`, `SSLKEYLOGFILE`, `OPENSSL_CONF`, `OPENSSL_MODULES`,
   `OPENSSL_ENGINES` (an OpenSSL config can name a library for curl to
   load), `LD_PRELOAD`, `LD_LIBRARY_PATH`, `LD_AUDIT`, `GCONV_PATH`,
-  `CDPATH` and `IFS`. It sets `LC_ALL=C`. As
+  `CDPATH`, `IFS`, and for macOS the `DYLD_` names, the options of Perl
+  (`shasum` is a Perl program) and of `unzip`. It sets `LC_ALL=C`. As
   root, it sets `PATH=/usr/sbin:/usr/bin:/sbin:/bin`. curl always gets
   `-q`, so it reads no `.curlrc`. Then the script:
-  1. runs only on Linux, on amd64 or arm64;
+  1. runs only on Linux and macOS, on amd64 or arm64. Section 22.5 says
+     what is different on macOS;
   2. checks the places that it runs programs from and writes to, before
      it downloads anything: the bin directory, the old `sealtap` in it,
      the gh of `--gh`, and the temporary directory (`TMPDIR`, or `/tmp`).
@@ -8404,7 +8410,7 @@ off.
 
 ## 22. The client on macOS
 
-Issue #35. The client is built, but no release has files for macOS yet.
+Issue #35. The client is built. Releases up to 0.16.x have no files for macOS.
 Nobody has tried it on a real Mac: it is tested only in CI, and the macOS
 job of CI comes in its own change of the workflow file.
 
@@ -8424,7 +8430,11 @@ run`, `ssh-agent`, `ssh-grant`, `preapprove`, `agent-browser-plugin`,
 
 A command that does not run on macOS says so in one line before it does
 anything else: `sealtap: sealtap broker runs on Linux only; the broker needs a
-Linux host (docs/setup.md section 3) (exit 1)`. The help of each command works everywhere.
+Linux host (docs/setup.md section 3) (exit 1)`. The help of each command works
+everywhere. `sealtap setup move` says that there is nothing to move: nodkey,
+the old name of sealtap, had no release for macOS. For the same reason
+`install.sh` does not speak of nodkey there, and `ssh-agent` does not listen
+at an old socket (section 22.4).
 
 Windows is not planned here. It needs its own agent pipe, its own check of
 the owner of a file, and its own lock (issue #35).
@@ -8519,7 +8529,7 @@ client. No way here gets a value without an approval.
   variables count too, by the rules of section 14.
 - The key and the config must not be in a folder that iCloud Drive copies,
   such as `~/Documents` or `~/Desktop` when it is on. sealtap cannot see
-  that. docs/setup.md gets this warning with the install steps for a Mac.
+  that. docs/setup.md section 11, "On a Mac", has this warning.
 - The default socket of `sealtap ssh-agent` is `~/.sealtap/agent.sock`: macOS
   has no `XDG_RUNTIME_DIR`. When that variable is set, it counts, as on
   Linux. sealtap makes the directory with mode `0700`. The rules of the
@@ -8527,8 +8537,8 @@ client. No way here gets a value without an approval.
   on macOS (107 on Linux). There is no `~/.nodkey/agent.sock` next to it:
   `ssh-agent` never ran on macOS under the old name.
 - `sealtap ssh-agent` starts at login with a LaunchAgent of the user.
-  docs/setup.md gets the file with the install steps for a Mac. The user, and
-  so the agent, can change it, as a systemd user unit on Linux.
+  docs/setup.md section 11, "On a Mac", has the file. The user, and so the
+  agent, can change it, as a systemd user unit on Linux.
 
 ### 22.5 Install and releases
 
@@ -8536,12 +8546,17 @@ A release gets the files `sealtap_VERSION_darwin_arm64.tar.gz` and
 `sealtap_VERSION_darwin_amd64.tar.gz`, built as the others: without cgo,
 with `-trimpath`, in `SHA256SUMS`, and with the same build attestation.
 `install.sh` takes them with the same checks (section 18). On macOS it also
-refuses a file or a directory that has an ACL entry that is not `deny`. It
+refuses a file or a directory that has an ACL entry that is not `deny`, and
+one on a volume that ignores owners, or that is not `apfs` or `hfs`. It reads
+the ACL with `ls -lde`, which does not say when it cannot read one; as root,
+on a local disk, that needs a broken disk. It
 uses only programs that macOS brings, and `gh`, which it downloads and
-checks as on Linux.
+checks as on Linux. When it refuses `/usr/local/bin`, which Homebrew often
+gives to its user, it says to use `/opt/sealtap/bin`.
 
-When a release has no file for macOS, `install.sh` says so and stops,
-before it downloads anything else.
+It gets `SHA256SUMS` first. When that has no file for macOS, as in releases
+up to 0.16.x, `install.sh` says so and stops, before it downloads anything
+else.
 
 sealtap is not signed or notarized by Apple. The build attestation is what
 proves where the file comes from. `curl` in a terminal normally sets no
@@ -8554,5 +8569,6 @@ in place.
 The tests of the client and of the config run on macOS as they do on Linux.
 Tests of what only Linux has are in `*_linux_test.go`. CI runs them on a
 macOS runner of GitHub, also with real ACLs, a real socket and a `ssh` that
-hangs up. No test needs a real broker host. Until a person
+hangs up, and `install.sh` with the programs of macOS
+(`scripts/release-check/macos-install.sh`). No test needs a real broker host. Until a person
 tried it on a real Mac, the docs say "tested only in CI".

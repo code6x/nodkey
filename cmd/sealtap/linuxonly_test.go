@@ -24,6 +24,8 @@ func TestLinuxOnly(t *testing.T) {
 		{[]string{"revoke", "--all"}, "revoke"},
 		{[]string{"setup", "broker", "--check"}, "setup"},
 		{[]string{"setup", "key", "deploy"}, "setup"},
+		{[]string{"setup", "move"}, "setup move"},
+		{[]string{"setup", "move", "--check"}, "setup move"},
 		{[]string{"doctor", "broker"}, "doctor broker"},
 		{[]string{"doctor", "broker", "--json"}, "doctor broker"},
 		{[]string{"broker", "age-check", "--", "--help"}, "broker"},
@@ -35,6 +37,7 @@ func TestLinuxOnly(t *testing.T) {
 		{[]string{"doctor", "--offline"}, ""},
 		{[]string{"broker", "--help"}, ""},
 		{[]string{"setup", "-h"}, ""},
+		{[]string{"setup", "move", "--help"}, ""},
 		{[]string{"try", "-help"}, ""},
 		{[]string{"run", "--secret", "A=b", "--", "true"}, ""},
 		{[]string{"keygen"}, ""},
@@ -45,12 +48,22 @@ func TestLinuxOnly(t *testing.T) {
 		if got := linuxOnly(tt.args[0], tt.args[1:]); got != tt.want {
 			t.Errorf("linuxOnly(%q) = %q, want %q", tt.args, got, tt.want)
 		}
-		if tt.want == "" || runtime.GOOS == "linux" {
+		if tt.want == "" {
+			continue
+		}
+		want := "sealtap " + tt.want + " runs on Linux only; the broker needs a Linux host (docs/setup.md section 3)"
+		if tt.want == "setup move" {
+			want = "sealtap setup move runs on Linux only; there is nothing to move on this system, because nodkey had no release for it (docs/setup.md section 11, On a Mac)"
+		}
+		if got := linuxOnlyText(tt.want); got != want {
+			t.Errorf("linuxOnlyText(%q) = %q, want %q", tt.want, got, want)
+		}
+		if runtime.GOOS == "linux" {
 			continue
 		}
 		var stdout, stderr bytes.Buffer
 		code := run(tt.args, strings.NewReader(""), &stdout, &stderr)
-		want := "sealtap: sealtap " + tt.want + " runs on Linux only; the broker needs a Linux host (docs/setup.md section 3) (exit 1)\n"
+		want = "sealtap: " + want + " (exit 1)\n"
 		if code != exitFailure || stdout.Len() != 0 || stderr.String() != want {
 			t.Errorf("%q: exit %d, stdout %q, stderr %q; want %q", tt.args, code, stdout.String(), stderr.String(), want)
 		}

@@ -1,7 +1,7 @@
 #!/bin/sh
 # build-release.sh builds the files of a release of sealtap: the tarballs
-# of the binary for Linux amd64 and arm64, of the pullgate recipe and of
-# the Ansible recipe, and SHA256SUMS.
+# of the binary for Linux and macOS (the client), each for amd64 and arm64,
+# of the pullgate recipe and of the Ansible recipe, and SHA256SUMS.
 #
 #   sh scripts/build-release.sh VERSION OUT_DIR
 #
@@ -53,11 +53,11 @@ mtime="@$(git log -1 --format=%ct)"
 
 # -w drops the debug data. The symbol table stays (no -s): govulncheck
 # needs it to check the published binaries (see ci.yml).
-for arch in amd64 arm64; do
-	name="sealtap_${version}_linux_${arch}"
+for target in linux_amd64 linux_arm64 darwin_amd64 darwin_arm64; do
+	name="sealtap_${version}_${target}"
 	stage="${work}/${name}"
 	mkdir -p -- "$stage"
-	CGO_ENABLED=0 GOOS=linux GOARCH="$arch" \
+	CGO_ENABLED=0 GOOS="${target%_*}" GOARCH="${target#*_}" \
 		go build -trimpath -ldflags "-w -X main.version=${version}" \
 		-o "${stage}/sealtap" ./cmd/sealtap
 	cp LICENSE README.md "$stage/"
