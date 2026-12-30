@@ -291,7 +291,9 @@ func TestFirewallAtBoot(t *testing.T) {
 			t.Errorf("the unit is %s with the result %s", state, result)
 		}
 		start, end := m.time(t, firewallUnit, "InactiveExitTimestamp"), m.time(t, firewallUnit, "InactiveEnterTimestamp")
-		if end-start < limit {
+		// systemd starts the timer of the limit a moment before it writes the
+		// start time, so the time between the two is a little shorter.
+		if end-start < limit-100*time.Millisecond {
 			t.Errorf("the unit failed after %s, so its load did not hang", end-start)
 		}
 		broker := m.time(t, "sealtap.service", "ExecMainStartTimestamp")

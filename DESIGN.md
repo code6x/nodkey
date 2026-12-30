@@ -8411,8 +8411,7 @@ off.
 ## 22. The client on macOS
 
 Issue #35. The client is built. Releases up to 0.16.x have no files for macOS.
-Nobody has tried it on a real Mac: it is tested only in CI, and the macOS
-job of CI comes in its own change of the workflow file.
+Nobody has tried it on a real Mac: it is tested only in CI.
 
 Many people run their agent on a Mac. So the client runs there too: `sealtap
 run`, `ssh-agent`, `ssh-grant`, `preapprove`, `agent-browser-plugin`,

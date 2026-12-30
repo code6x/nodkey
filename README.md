@@ -136,7 +136,7 @@ with the safety steps that real use needs, is in
 | where | what it gets |
 |---|---|
 | the **broker host**: a trusted Linux machine with systemd, always on, with no agent on it | `sealtap`, which runs `sealtap broker`; `bws`; the bot token, the store token and the TLS key of the broker, as encrypted systemd credentials |
-| the **agent machine**: where the agent works, with Linux, or with macOS (nobody has tried it on a real Mac yet; [docs/setup.md](docs/setup.md#on-a-mac)) | `sealtap`, and its own TLS key |
+| the **agent machine**: where the agent works, with Linux, or with macOS (tested only in CI; [docs/setup.md](docs/setup.md#on-a-mac)) | `sealtap`, and its own TLS key |
 | your **phone** | Telegram, with a bot of your own |
 
 **Do the setup of the broker host on its console, or from a trusted

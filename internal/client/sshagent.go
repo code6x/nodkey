@@ -711,7 +711,7 @@ func (c *agentConn) sign(ctx context.Context, key, data []byte, flags uint32) []
 		// while it waited here must not spend a use of the grant.
 		a.tokenMu.Lock()
 		defer a.tokenMu.Unlock()
-		if err := c.stillWaits(waitCtx); err != nil {
+		if err := c.stillWaits(ctx, waitCtx); err != nil {
 			a.log.note("no signature: %s", failureText(err))
 			return failureMessage
 		}
@@ -726,7 +726,7 @@ func (c *agentConn) sign(ctx context.Context, key, data []byte, flags uint32) []
 	// broker may have rotated the token, and the new one must be saved.
 	stop := func() {}
 	if a.tokenFile == "" {
-		stop = watchHangUp(c.conn, a.hungUp, hangUp)
+		stop = watchHangUp(ctx, c.conn, a.hungUp, hangUp)
 	}
 	// A request with a token is never sent again (postWith sends once).
 	ans, err := postWith[api.SignAnswer](waitCtx, a.broker, api.PathSign, body, func(s string) {
@@ -763,19 +763,28 @@ func (c *agentConn) sign(ctx context.Context, key, data []byte, flags uint32) []
 	}
 	// The watch does not see a hang-up at the moment when the answer comes,
 	// and a request with a token has no watch.
-	if err := c.stillWaits(waitCtx); err != nil {
+	if err := c.stillWaits(ctx, waitCtx); err != nil {
 		a.log.note("no signature%s: %s", code.label(), failureText(err))
 		return failureMessage
 	}
 	return signAnswerMessage(sig)
 }
 
-// stillWaits looks once whether ssh still waits for the request of ctx
-// (checkHangUp). A cancel of ctx at that moment means deny too, and its cause
-// is the error: when the agent stops, it closes the connection itself, so the
-// look alone would not say why.
-func (c *agentConn) stillWaits(ctx context.Context) error {
+// stillWaits looks once whether ssh still waits for its request
+// (checkHangUp). agentCtx is the context of the agent, and reqCtx the one of
+// the request. A cancel of one of them at that moment means deny too, and its
+// cause is the error (stopCause).
+func (c *agentConn) stillWaits(agentCtx, reqCtx context.Context) error {
 	err := checkHangUp(c.conn, c.a.hungUp)
+	return stopCause(agentCtx, stopCause(reqCtx, err))
+}
+
+// stopCause returns the cause of the end of ctx, and err when ctx did not
+// end. When the agent stops, it closes the connections itself, so a look at a
+// connection fails, and does not say why. Ask the context of the agent: a
+// cancel of it comes a moment later to the context of a request, maybe after
+// the connection is closed.
+func stopCause(ctx context.Context, err error) error {
 	if cause := context.Cause(ctx); cause != nil {
 		return cause
 	}
@@ -963,14 +972,15 @@ func checkKeys(keys []api.Key) error {
 
 // watchHangUp cancels a request with errHungUp when the process at the
 // other end of c, ssh, closes the connection while the request waits for
-// the broker, and with errHangUpUnknown when the agent cannot see that. stop
-// ends the watch; call it before the next read of c.
-func watchHangUp(c *net.UnixConn, hungUp func(uintptr) (bool, error), cancel context.CancelCauseFunc) (stop func()) {
+// the broker, and with errHangUpUnknown when the agent cannot see that. When
+// the agent stops, the cause is the one of agentCtx, its context (stopCause).
+// stop ends the watch; call it before the next read of c.
+func watchHangUp(agentCtx context.Context, c *net.UnixConn, hungUp func(uintptr) (bool, error), cancel context.CancelCauseFunc) (stop func()) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		if err := waitHangUp(c, hungUp); err != nil {
-			cancel(err)
+			cancel(stopCause(agentCtx, err))
 		}
 	}()
 	return func() {

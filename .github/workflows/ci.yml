@@ -58,6 +58,41 @@ jobs:
       - run: go vet ./...
       - run: go test -race ./...
 
+  macos:
+    # The client on macOS (DESIGN.md section 22), on both CPUs that Macs
+    # have. The packages of the broker run on Linux only.
+    name: client on macOS (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # macos-latest: Apple silicon. macos-15-intel: Intel.
+        os: [macos-latest, macos-15-intel]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: go vet ./cmd/... ./internal/...
+      - run: go test $(go list ./cmd/... ./internal/... | grep -vE '/internal/(audit|broker|setup|store)$')
+      - name: The agent refuses another user
+        # Only root can run a client as another user. The test makes its
+        # socket open to everyone, so the check of the user is all that
+        # refuses.
+        run: |
+          set -euo pipefail
+          go test -c -o "$RUNNER_TEMP/client.test" ./internal/client
+          sudo env CI=true "$RUNNER_TEMP/client.test" -test.v \
+            -test.run '^(TestAgentRefusesAnotherRealUser|TestAgentServesAChildOfTheUser)$' | tee "$RUNNER_TEMP/out.txt"
+          grep -q -- '^--- PASS: TestAgentRefusesAnotherRealUser' "$RUNNER_TEMP/out.txt"
+      - name: install.sh with the programs of macOS
+        run: |
+          go build -trimpath -ldflags "-w -X main.version=9.9.9" -o "$RUNNER_TEMP/sealtap" ./cmd/sealtap
+          sudo sh scripts/release-check/macos-install.sh "$RUNNER_TEMP/sealtap"
+
   lint:
     runs-on: ubuntu-latest
     steps:
