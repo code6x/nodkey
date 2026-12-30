@@ -56,7 +56,12 @@ jobs:
             exit 1
           fi
       - run: go vet ./...
-      - run: go test -race ./...
+      # -count=1: go does not save the results for a later run. To save the
+      # result of a package, it first looks again at each file, for each time
+      # that a test opened it or looked at it. For internal/setup these are
+      # millions of times, and that took minutes after the last test. It also
+      # makes sure that each run really runs the tests.
+      - run: go test -race -count=1 ./...
 
   macos:
     # The client on macOS (DESIGN.md section 22), on both CPUs that Macs
@@ -208,8 +213,10 @@ jobs:
         # the real gh refuses, an older version, the SSH keys of the broker,
         # with a broker that signs an SSH login, and the move of a broker
         # host and of an agent machine from nodkey, and back. It removes the
-        # containers and the image.
-        run: sh contrib/ansible/test/ci.sh "${RUNNER_TEMP}/dist" 0.16.99 "$ANSIBLE_TEST_OLD"
+        # containers and the image. Its groups run at the same time, and their
+        # logs come at the end: the time limit here is shorter than the one of
+        # the job, so that a group that hangs still shows its log.
+        run: timeout --kill-after=2m 20m sh contrib/ansible/test/ci.sh "${RUNNER_TEMP}/dist" 0.16.99 "$ANSIBLE_TEST_OLD"
 
   pullgate-recipe:
     name: pullgate recipe

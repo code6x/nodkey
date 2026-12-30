@@ -438,6 +438,7 @@ the broker if it runs. Read the changes first: `sealtap update --notes`
 `contrib/ansible/test/ci.sh DIST NEW OLD` runs the recipe in a Debian
 stable container with systemd, for both sides: NEW is a build of the
 commit (`scripts/build-release.sh NEW DIST`). It also moves two hosts that
-the real role of nodkey OLD, from its release, set up. CI runs it.
+the real role of nodkey OLD, from its release, set up. Its groups of tests
+run at the same time, each with its own containers. CI runs it.
 `contrib_ansible_linux_test.go`, at the root of the module, tests
 `check-data` and `build.sh`.
