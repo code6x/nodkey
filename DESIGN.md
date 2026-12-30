@@ -5063,7 +5063,8 @@ A usage error (exit 64) is one line on stderr, with no usage text:
 `sealtap CMD: REASON; see "sealtap CMD --help" (exit 64)`. For sealtap itself
 the line is `sealtap: REASON; see "sealtap --help" (exit 64)`. The reason is
 fixed text, and it shows an argument of the user at most 64 characters long,
-quoted. `-h` or `--help` prints the usage and exits with 0. The text of
+quoted. `-h` or `--help` (also `-help` and `--h`) prints the usage and exits
+with 0. The text of
 the flag package is never passed on: an unknown or bad option is shown as
 our own text, with the name or the value quoted and cut to at most 64
 characters. The whole reason is cut to 256 bytes, and control characters

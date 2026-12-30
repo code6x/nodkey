@@ -222,6 +222,12 @@ func TestAuditVerify(t *testing.T) {
 		{name: "help of verify", args: []string{"audit", "verify", "-h"}, wantCode: exitOK, wantStderr: auditUsageText},
 		{name: "audit alone", args: []string{"audit"}, wantCode: exitUsage, wantStderr: `sealtap audit: give a command: "verify"; see "sealtap audit --help"`},
 		{name: "audit help", args: []string{"audit", "help"}, wantCode: exitOK, wantStdout: auditUsageText},
+		{name: "audit -h", args: []string{"audit", "-h"}, wantCode: exitOK, wantStdout: auditUsageText},
+		{name: "audit --h", args: []string{"audit", "--h"}, wantCode: exitOK, wantStdout: auditUsageText},
+		{name: "audit -help", args: []string{"audit", "-help"}, wantCode: exitOK, wantStdout: auditUsageText},
+		{name: "audit --help", args: []string{"audit", "--help"}, wantCode: exitOK, wantStdout: auditUsageText},
+		{name: "audit with an empty list", args: []string{"audit", "[]"}, wantCode: exitUsage,
+			wantStderr: `sealtap audit: unknown command "[]"; see "sealtap audit --help" (exit 64)` + "\n"},
 		{name: "unknown audit command", args: []string{"audit", "bogus"}, wantCode: exitUsage,
 			wantStderr: `sealtap audit: unknown command "bogus"; see "sealtap audit --help"`},
 	}
