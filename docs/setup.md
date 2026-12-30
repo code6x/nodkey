@@ -119,8 +119,9 @@ You need:
   there. It uses no swap, or only encrypted swap, and no hibernation
   ([section 9](#swap-and-hibernation)). If it has a TPM2 chip, the keys
   of sealtap can be bound to it.
-- **One or more agent machines.** The Linux machines where the agent
-  works. For SSH logins, they need OpenSSH 8.9 or newer (`ssh -V`).
+- **One or more agent machines.** The machines where the agent works, with
+  Linux or macOS ([On a Mac](#on-a-mac): tested only in CI). For SSH
+  logins, they need OpenSSH 8.9 or newer (`ssh -V`).
 - **A private network** between them, such as your LAN or a VPN, and a
   fixed address of the broker host on it. The clients connect to one
   TCP port of the broker: 7743 in the examples.
@@ -200,7 +201,7 @@ gets no more than what you approve on the phone
 ([THREAT-MODEL.md T20](../THREAT-MODEL.md)).
 
 There are three ways to install: the installer, the Ansible role, or by
-hand.
+hand. On a Mac, use the installer as [On a Mac](#on-a-mac) says.
 
 ### The installer
 
@@ -220,17 +221,24 @@ The first time, on each host: download the script as root, read it, and
 run it as root. In a root shell that you got as above:
 
 ```sh
-curl --proto '=https' --tlsv1.2 -fsSL -o /root/install.sh https://raw.githubusercontent.com/code6x/sealtap/main/install.sh
+export HOME=/root
+curl -q --proto '=https' --tlsv1.2 -fsSL -o /root/install.sh https://raw.githubusercontent.com/code6x/sealtap/main/install.sh
 less /root/install.sh
 sh /root/install.sh
 sealtap version
 ```
 
+The first line is there because a root shell can have the home directory of
+another user, such as after `su -m` or `sudo -E -s`. That user can change the
+settings that programs read from there: `less` can even run a command from
+them. `-q` as the first option says that curl reads no `.curlrc`: such a file
+can turn off the checks of the download.
+
 On the broker host, where no agent runs, the short form works too, in
 the same root shell. But it runs the script before you can read it:
 
 ```sh
-curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/code6x/sealtap/main/install.sh | sh
+curl -q --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/code6x/sealtap/main/install.sh | sh
 ```
 
 To check the attestation, the installer downloads gh 2.102.0, and
@@ -493,7 +501,7 @@ of your own. Only your taps count.
    # paste the token, then press Enter; it is not shown
    read -rs TOKEN
    printf 'url = "https://api.telegram.org/bot%s/getUpdates"\n' "$TOKEN" |
-     curl -sS --config - -H 'Content-Type: application/json' \
+     curl -q -sS --config - -H 'Content-Type: application/json' \
        -d '{"allowed_updates":["message","my_chat_member"]}'
    unset TOKEN
    ```
@@ -1059,8 +1067,8 @@ after the install:
 ```sh
 install -d -o root -g root -m 0700 /root/bw-setup
 cd /root/bw-setup
-curl -fLO https://github.com/bitwarden/sdk-sm/releases/download/bws-v2.1.0/bws-x86_64-unknown-linux-gnu-2.1.0.zip
-curl -fLO https://github.com/bitwarden/sdk-sm/releases/download/bws-v2.1.0/bws-sha256-checksums-2.1.0.txt
+curl -q -fLO https://github.com/bitwarden/sdk-sm/releases/download/bws-v2.1.0/bws-x86_64-unknown-linux-gnu-2.1.0.zip
+curl -q -fLO https://github.com/bitwarden/sdk-sm/releases/download/bws-v2.1.0/bws-sha256-checksums-2.1.0.txt
 sha256sum -c --ignore-missing bws-sha256-checksums-2.1.0.txt
 unzip bws-x86_64-unknown-linux-gnu-2.1.0.zip bws
 install -o root -g root -m 0755 bws /usr/local/bin/bws
@@ -1075,7 +1083,7 @@ that GitHub shows next to the file on the release page:
 ```sh
 install -d -o root -g root -m 0700 /root/bw-setup
 cd /root/bw-setup
-curl -fLO https://github.com/bitwarden/clients/releases/download/cli-v2026.9.1/bw-linux-2026.9.1.zip
+curl -q -fLO https://github.com/bitwarden/clients/releases/download/cli-v2026.9.1/bw-linux-2026.9.1.zip
 sha256sum bw-linux-2026.9.1.zip
 unzip bw-linux-2026.9.1.zip bw
 install -o root -g root -m 0755 bw /usr/local/bin/bw
@@ -2433,7 +2441,7 @@ takes the unit of the installed version:
 
 ```sh
 VERSION=$(/usr/local/bin/sealtap version | cut -d' ' -f2)
-curl -fL -o /etc/systemd/system/sealtap.service "https://raw.githubusercontent.com/code6x/sealtap/refs/tags/v$VERSION/contrib/systemd/sealtap.service"
+curl -q -fL -o /etc/systemd/system/sealtap.service "https://raw.githubusercontent.com/code6x/sealtap/refs/tags/v$VERSION/contrib/systemd/sealtap.service"
 ```
 
 Then change it to fit your setup:
@@ -4652,6 +4660,117 @@ by it: it could already do this with another `HOME`, and each broker
 trusts only the pins in its own config, and asks you for each request
 as before (THREAT-MODEL.md T55).
 
+### On a Mac
+
+The client runs on macOS, on Apple silicon and Intel: `sealtap run`,
+`ssh-agent`, `ssh-grant`, `preapprove`, `agent-browser-plugin`, `keygen`,
+`pair` and `doctor`. **It is tested only in CI: nobody has tried it on a real
+Mac yet.** The broker needs a Linux host ([section 3](#3-the-broker-host)).
+What is weaker than on Linux: [DESIGN.md section 22](../DESIGN.md#22-the-client-on-macos).
+
+**Install.** Releases up to 0.16.x have no files for macOS; the installer
+says so and stops. As root, in a root shell that does not come from the
+agent's account ([section 2](#2-get-sealtap)):
+
+```sh
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+export HOME=/var/root
+mkdir -p /opt/sealtap/bin
+curl -q --proto '=https' --tlsv1.2 -fsSL -o /var/root/install.sh https://raw.githubusercontent.com/code6x/sealtap/main/install.sh
+less /var/root/install.sh
+sh /var/root/install.sh --bin-dir /opt/sealtap/bin
+```
+
+The first two lines are there because a root shell can have the `PATH` and the
+home directory of another user, such as after `sudo -s`. That user can change
+the programs in this `PATH`, such as those of Homebrew, and the settings that
+programs read from the home directory. `-q` as the first option says that curl
+reads no `.curlrc`: such a file can turn off the checks of the download.
+`/opt/sealtap/bin` is a directory that only root can change. `/usr/local/bin`
+often is not: Homebrew gives it to its user, and then the installer refuses
+it. It also refuses a directory with an access list (ACL) that gives someone
+access, and a volume that ignores owners. Then add the directory to the `PATH`
+of the agent's user, for example in `~/.zprofile`:
+
+```sh
+export PATH="/opt/sealtap/bin:$PATH"
+```
+
+Later, `/opt/sealtap/bin/sealtap update` as root installs a new version.
+
+sealtap had the name nodkey up to 0.15.x. nodkey had no release for macOS, so
+there is no machine to move, and `sealtap setup move` runs on Linux only. If
+you built nodkey on a Mac yourself, sealtap uses its config in
+`~/.config/nodkey`, as on Linux. Its agent socket has another path: see below.
+
+**The key and the config** are made as [above](#the-key-and-the-config-of-the-client),
+with `sealtap pair` or by hand. The config is `~/.config/sealtap/client.toml`,
+as on Linux, not a file in `~/Library`. Do not keep the key or the config in a
+folder that iCloud Drive or another program copies, such as `~/Documents` or
+`~/Desktop`: sealtap cannot see that. When sealtap says that a file has an
+access list, look at it with `ls -lde FILE`, and remove it with
+`chmod -N FILE`.
+
+**The SSH agent.** The default socket is `~/.sealtap/agent.sock`. To start
+`sealtap ssh-agent` at login, save this as
+`~/Library/LaunchAgents/sealtap.ssh-agent.plist`, with your own home
+directory in place of `/Users/me`, twice:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>sealtap.ssh-agent</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/opt/sealtap/bin/sealtap</string>
+    <string>ssh-agent</string>
+    <string>--socket</string>
+    <string>/Users/me/.sealtap/agent.sock</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardErrorPath</key>
+  <string>/Users/me/.sealtap/agent.log</string>
+</dict>
+</plist>
+```
+
+Then make the directory and start it. The short codes are in the log:
+
+```sh
+mkdir -m 700 ~/.sealtap
+launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/sealtap.ssh-agent.plist
+tail -f ~/.sealtap/agent.log
+```
+
+macOS sets `SSH_AUTH_SOCK` to its own agent. So tell `ssh` which one to use,
+in `~/.ssh/config`. This also works for programs that no shell started:
+
+```text
+Host web-1 web-2
+    IdentityAgent ~/.sealtap/agent.sock
+```
+
+After an update, start it again:
+
+```sh
+launchctl kickstart -k "gui/$(id -u)/sealtap.ssh-agent"
+```
+
+**What is different:**
+
+- `--secret-file` does not run: macOS has no safe private file in memory.
+- The message of an SSH login can show no reason: macOS can hide
+  `SEALTAP_REASON` of its own `ssh`. An `ssh` from Homebrew shows it.
+- A Mac is often also the computer where you use Telegram. The approver's
+  Telegram account must not be logged in there: the agent could approve its
+  own requests ([section 9](#9-account-and-host-safety)).
+
 ## 12. Check the audit log
 
 The broker writes each request and each decision to the audit log,
@@ -4802,7 +4921,7 @@ get a silent notice that names that client.
    over the changes:
 
    ```sh
-   curl -fL -o sealtap.service "https://raw.githubusercontent.com/code6x/sealtap/refs/tags/v$VERSION/contrib/systemd/sealtap.service"
+   curl -q -fL -o sealtap.service "https://raw.githubusercontent.com/code6x/sealtap/refs/tags/v$VERSION/contrib/systemd/sealtap.service"
    diff -u /etc/systemd/system/sealtap.service sealtap.service
    ```
 4. Restart the broker:
@@ -4921,7 +5040,8 @@ Without it, the role stops on a machine with nodkey, and changes nothing.
    installer, read it, and run it:
 
    ```sh
-   curl --proto '=https' --tlsv1.2 -fsSL -o /root/install.sh https://raw.githubusercontent.com/code6x/sealtap/main/install.sh
+   export HOME=/root
+   curl -q --proto '=https' --tlsv1.2 -fsSL -o /root/install.sh https://raw.githubusercontent.com/code6x/sealtap/main/install.sh
    less /root/install.sh
    sh /root/install.sh
    ```

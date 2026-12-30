@@ -1,3 +1,5 @@
+//go:build linux || darwin
+
 package client
 
 import (
@@ -41,7 +43,7 @@ func childSSHAgent(args []string) int {
 		configPath: func() (string, error) { return "test", nil },
 		getenv:     os.Getenv,
 		checkDirs:  noDirCheck,
-		proc:       procFS{root: procDir},
+		proc:       realContext(),
 		peer:       peerCredentials,
 	}
 	if os.Getenv(childAgent) == "stuck" {

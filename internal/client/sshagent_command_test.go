@@ -3,9 +3,11 @@ package client
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -45,6 +47,10 @@ func testAgentRunner(b *Broker, xdg string) agentRunner {
 // with 0.
 func TestSSHAgentUsage(t *testing.T) {
 	t.Parallel()
+	noDir := "XDG_RUNTIME_DIR is not set, or not an absolute path"
+	if runtime.GOOS == "darwin" {
+		noDir = "HOME is not set, or not an absolute path"
+	}
 	tests := []struct {
 		name string
 		args []string
@@ -62,8 +68,8 @@ func TestSSHAgentUsage(t *testing.T) {
 		{"a relative path", []string{"--socket", "agent.sock"}, "", "the socket path must be absolute"},
 		{"a path with ..", []string{"--socket", "/run/a/../agent.sock"}, "", "the socket path must be clean"},
 		{"a path that is too long", []string{"--socket", "/" + strings.Repeat("a", maxSocketPath) + "/s"}, "",
-			"the socket path is longer than 107 bytes"},
-		{"no XDG_RUNTIME_DIR", nil, "", "XDG_RUNTIME_DIR is not set, or not an absolute path; give the socket with --socket PATH"},
+			fmt.Sprintf("the socket path is longer than %d bytes", maxSocketPath)},
+		{"no XDG_RUNTIME_DIR", nil, "", noDir + "; give the socket with --socket PATH"},
 		{"a relative XDG_RUNTIME_DIR", nil, "run/user/1000", "XDG_RUNTIME_DIR is not set"},
 	}
 	for _, tt := range tests {
@@ -166,12 +172,12 @@ func TestSSHAgentRun(t *testing.T) {
 	case <-time.After(waitLimit):
 		t.Fatal("the agent did not stop")
 	}
-	want := []string{
-		"sealtap: the SSH agent listens on " + path + "; set SSH_AUTH_SOCK to this path for ssh",
-		"sealtap: the SSH agent also listens on " + filepath.Join(xdg, "nodkey", socketName) +
-			", the socket of nodkey, the old name of sealtap",
-		"sealtap: stopped by SIGTERM (exit 143)",
+	want := []string{"sealtap: the SSH agent listens on " + path + "; set SSH_AUTH_SOCK to this path for ssh"}
+	if hasOldSocket {
+		want = append(want, "sealtap: the SSH agent also listens on "+filepath.Join(xdg, "nodkey", socketName)+
+			", the socket of nodkey, the old name of sealtap")
 	}
+	want = append(want, "sealtap: stopped by SIGTERM (exit 143)")
 	if got := linesOf(stderr.String()); !slices.Equal(got, want) {
 		t.Errorf("stderr %q, want %q", got, want)
 	}

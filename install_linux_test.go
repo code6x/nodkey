@@ -195,18 +195,19 @@ func tarGz(t *testing.T, files ...tarFile) []byte {
 
 // installer runs install.sh against fakes.
 type installer struct {
-	t      *testing.T
-	dir    string   // the working directory of the script
-	script string   // the path of the script
-	web    string   // the files of the fake GitHub
-	bin    string   // the directory of --bin-dir
-	tmp    string   // TMPDIR of the script: it must be empty after each run
-	logs   string   // what the fake programs write down
-	fakes  string   // the fake curl and uname, first in PATH
-	gh     string   // the fake gh, for --gh
-	binArg string   // the value of --bin-dir, if it is not bin
-	update bool     // run the script as sealtap update does: as sh -c, with $0 sealtap-install
-	env    []string // more environment for the script
+	t        *testing.T
+	dir      string   // the working directory of the script
+	script   string   // the path of the script
+	web      string   // the files of the fake GitHub
+	bin      string   // the directory of --bin-dir
+	tmp      string   // TMPDIR of the script: it must be empty after each run
+	logs     string   // what the fake programs write down
+	fakes    string   // the fake curl and uname, first in PATH
+	gh       string   // the fake gh, for --gh
+	binArg   string   // the value of --bin-dir, if it is not bin
+	platform string   // of the tarballs of release: linux, or darwin
+	update   bool     // run the script as sealtap update does: as sh -c, with $0 sealtap-install
+	env      []string // more environment for the script
 }
 
 func newInstaller(t *testing.T) *installer {
@@ -227,15 +228,16 @@ func newInstaller(t *testing.T) *installer {
 	// Under a umask such as 002, t.TempDir is one.
 	dir := privateDir(t)
 	in := &installer{
-		t:      t,
-		dir:    dir,
-		script: script,
-		web:    filepath.Join(dir, "web"),
-		bin:    filepath.Join(dir, "bin"),
-		tmp:    filepath.Join(dir, "tmp"),
-		logs:   filepath.Join(dir, "logs"),
-		fakes:  filepath.Join(dir, "fakes"),
-		gh:     filepath.Join(dir, "gh"),
+		t:        t,
+		dir:      dir,
+		script:   script,
+		web:      filepath.Join(dir, "web"),
+		bin:      filepath.Join(dir, "bin"),
+		tmp:      filepath.Join(dir, "tmp"),
+		logs:     filepath.Join(dir, "logs"),
+		fakes:    filepath.Join(dir, "fakes"),
+		gh:       filepath.Join(dir, "gh"),
+		platform: "linux",
 	}
 	for _, d := range []string{in.web, in.bin, in.tmp, in.logs, in.fakes} {
 		mkdir(t, d, 0o700)
@@ -288,7 +290,7 @@ func (in *installer) release(version string, sealtap func(arch string) []byte) m
 	tarballs := map[string][]byte{}
 	var sums strings.Builder
 	for _, arch := range []string{"amd64", "arm64"} {
-		name := "sealtap_" + version + "_linux_" + arch + ".tar.gz"
+		name := "sealtap_" + version + "_" + in.platform + "_" + arch + ".tar.gz"
 		tarballs[arch] = tarGz(in.t,
 			tarFile{"sealtap", 0o755, sealtap(arch)},
 			tarFile{"LICENSE", 0o644, []byte("a made-up license\n")},
@@ -844,7 +846,7 @@ func TestInstallDenies(t *testing.T) {
 		noCurl  bool                // whether the script must stop before any download
 		noRun   bool                // whether the script must run no sealtap and no gh
 	}{
-		{name: "another system", setup: env("FAKE_UNAME_S=Darwin"), noCurl: true, want: "sealtap runs on Linux only, and this is Darwin"},
+		{name: "another system", setup: env("FAKE_UNAME_S=FreeBSD"), noCurl: true, want: "sealtap runs on Linux, and its client on macOS, and this is FreeBSD"},
 		{name: "another CPU", setup: env("FAKE_UNAME_M=riscv64"), noCurl: true, want: "amd64 and arm64 only, and this machine is riscv64"},
 
 		// The paths that the script runs programs from and writes to.
@@ -1484,7 +1486,7 @@ func TestInstallChecksAsRoot(t *testing.T) {
 	own := filepath.Join(dir, "own")
 	writeFile(t, own, []byte("#!/bin/sh\n"), 0o755)
 	env := []string{"PATH=" + os.Getenv("PATH")}
-	asRoot := "uid=0\nowners=root\n"
+	asRoot := "uid=0\nowners=root\nplatform=linux\ndir_fix=\n"
 	for _, tt := range []struct {
 		code string
 		want string // the last line, or "" for exit code 0

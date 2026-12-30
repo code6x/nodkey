@@ -16,7 +16,7 @@
 #   instances        the instances of the pullgate recipe
 #   binaries         the systems that have a tarball with the program, in the
 #                    form of the next line
-#   linux_amd64, linux_arm64, pullgate, ansible
+#   linux_amd64, linux_arm64, darwin_amd64, darwin_arm64, pullgate, ansible
 #                    the file name of this tarball
 #   bundle           the file name of the attestation bundle
 #   pullgate_bundle  the file name of its copy for the pullgate recipe
@@ -71,7 +71,7 @@ row() {
 		binaries="linux_amd64 linux_arm64"
 		row_name=nodkey # for by_hand only
 		;;
-	0.[1-9]*.* | [1-9]*.*.*) # 0.16.0, the first release with the name sealtap, and newer
+	0.16.*) # the first releases with the name sealtap, with no files for macOS
 		repository=code6x/sealtap
 		identity=https://github.com/code6x/sealtap/.github/workflows/release.yml@refs/heads/main
 		module=sealtap.dev/sealtap
@@ -79,6 +79,16 @@ row() {
 		files=sealtap # the first part of each file name
 		instances="sealtap-broker sealtap-host"
 		binaries="linux_amd64 linux_arm64"
+		row_name=sealtap-linux
+		;;
+	0.[1-9]*.* | [1-9]*.*.*) # 0.17.0, the first release with files for macOS, and newer
+		repository=code6x/sealtap
+		identity=https://github.com/code6x/sealtap/.github/workflows/release.yml@refs/heads/main
+		module=sealtap.dev/sealtap
+		program=sealtap
+		files=sealtap # the first part of each file name
+		instances="sealtap-broker sealtap-host"
+		binaries="linux_amd64 linux_arm64 darwin_amd64 darwin_arm64"
 		row_name=sealtap
 		;;
 	*) die "there are no facts about the release $1: no row of scripts/release-check/facts.sh has this version; check the version, or add a row" ;;
@@ -106,13 +116,16 @@ module) answer=$module ;;
 program) answer=$program ;;
 instances) answer=$instances ;;
 binaries) answer=$binaries ;;
-linux_amd64 | linux_arm64 | pullgate | ansible) answer=${files}_${release}_$2.tar.gz ;;
+linux_amd64 | linux_arm64 | darwin_amd64 | darwin_arm64 | pullgate | ansible) answer=${files}_${release}_$2.tar.gz ;;
 bundle) answer=${files}_${release}.sigstore.json ;;
 pullgate_bundle) answer=${files}_${release}_pullgate.sigstore.json ;;
 by_hand)
 	# Only the change of the name from nodkey to sealtap, one way, and no
 	# pattern: any other pair of rows needs a decision of its own.
-	if [ "$row_name $to" = "nodkey sealtap" ]; then answer=yes; else answer=no; fi
+	case "$row_name $to" in
+	"nodkey sealtap-linux" | "nodkey sealtap") answer=yes ;;
+	*) answer=no ;;
+	esac
 	;;
 *) die "unknown fact '$2'; the facts are listed at the top of scripts/release-check/facts.sh" ;;
 esac

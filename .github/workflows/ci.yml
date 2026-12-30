@@ -58,6 +58,41 @@ jobs:
       - run: go vet ./...
       - run: go test -race ./...
 
+  macos:
+    # The client on macOS (DESIGN.md section 22), on both CPUs that Macs
+    # have. The packages of the broker run on Linux only.
+    name: client on macOS (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # macos-latest: Apple silicon. macos-15-intel: Intel.
+        os: [macos-latest, macos-15-intel]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: go vet ./cmd/... ./internal/...
+      - run: go test $(go list ./cmd/... ./internal/... | grep -vE '/internal/(audit|broker|setup|store)$')
+      - name: The agent refuses another user
+        # Only root can run a client as another user. The test makes its
+        # socket open to everyone, so the check of the user is all that
+        # refuses.
+        run: |
+          set -euo pipefail
+          go test -c -o "$RUNNER_TEMP/client.test" ./internal/client
+          sudo env CI=true "$RUNNER_TEMP/client.test" -test.v \
+            -test.run '^(TestAgentRefusesAnotherRealUser|TestAgentServesAChildOfTheUser)$' | tee "$RUNNER_TEMP/out.txt"
+          grep -q -- '^--- PASS: TestAgentRefusesAnotherRealUser' "$RUNNER_TEMP/out.txt"
+      - name: install.sh with the programs of macOS
+        run: |
+          go build -trimpath -ldflags "-w -X main.version=9.9.9" -o "$RUNNER_TEMP/sealtap" ./cmd/sealtap
+          sudo sh scripts/release-check/macos-install.sh "$RUNNER_TEMP/sealtap"
+
   lint:
     runs-on: ubuntu-latest
     steps:
@@ -94,7 +129,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+      - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           # Dependabot does not update this version. Update it by hand.
           version: v2.14.0
@@ -190,6 +225,8 @@ jobs:
       - name: Build a test release
         # The one build of the release files, as a test version.
         run: sh scripts/build-release.sh 1.2.3 "${RUNNER_TEMP}/dist"
+      - name: Check the names of the files
+        run: sh scripts/release-check/files.sh "${RUNNER_TEMP}/dist" 1.2.3
       - name: Check the recipe
         run: sh scripts/release-check/recipe.sh "${RUNNER_TEMP}/dist/sealtap_1.2.3_pullgate.tar.gz" 1.2.3
       - name: pullgate bootstrap --recipe in a Debian container with systemd
