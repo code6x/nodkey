@@ -30,10 +30,10 @@
 # needs apt. Without it, the test uses the Debian 13 of the Dockerfile.
 #
 # It builds nodkey 0.15.0 from its last commit, so the checkout needs that
-# commit, and sealtap 0.16.0 from the files that are here. It needs Go,
-# Docker, and network access for the image. It removes the container, its
-# volumes and the image that it makes. It never touches the nodkey or the
-# sealtap of this machine.
+# commit, and sealtap 0.16.0 from the files that are here, with a shorter wait
+# (below). It needs Go, Docker, and network access for the image. It removes
+# the container, its volumes and the image that it makes. It never touches the
+# nodkey or the sealtap of this machine.
 
 set -eu
 
@@ -63,7 +63,16 @@ git cat-file -e "$old_commit^{commit}" 2>/dev/null || fail "the checkout has no 
 mkdir "$work/old" "$work/bin"
 git archive "$old_commit" | tar -xf - -C "$work/old"
 (cd "$work/old" && CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags '-X main.version=0.15.0' -o "$work/bin/nodkey" ./cmd/nodkey)
-CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags '-X main.version=0.16.0' -o "$work/bin/sealtap" ./cmd/sealtap
+# In host.sh broken, systemd starts a broker again and again that never gets
+# ready, and the move waits 2 minutes for it. Only this build waits 20 seconds:
+# go build -overlay takes a copy of the file with another number. The file
+# itself, and so each release, keeps the 2 minutes (TestMoveLimits,
+# TestNoOverlay).
+limits=internal/setup/moveunit_linux.go
+sed 's/^\(\tupPolls  *= \)240 /\140 /' "$limits" >"$work/limits.go"
+[ "$(diff "$limits" "$work/limits.go" | grep -c '^>')" = 1 ] || fail "$limits has not one line upPolls = 240; change the sed here with it"
+printf '{"Replace": {"%s": "%s"}}\n' "$limits" "$work/limits.go" >"$work/overlay.json"
+CGO_ENABLED=0 go build -buildvcs=false -trimpath -overlay "$work/overlay.json" -ldflags '-X main.version=0.16.0' -o "$work/bin/sealtap" ./cmd/sealtap
 
 docker build -q -t "$image" ${base:+--build-arg "base=$base"} test/move >/dev/null
 # wait_boot: wait for the systemd of the container.

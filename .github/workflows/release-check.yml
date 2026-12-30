@@ -317,12 +317,24 @@ jobs:
           name: result-e2e-${{ matrix.check }}
           path: results/
 
-  # Check 7: the full suite, many times, with several CPU counts.
+  # Check 7: the full suite, many times, with several CPU counts. It is
+  # divided into parts that run at the same time: the table in
+  # scripts/release-check/stress.sh says which tests a part has. A test
+  # (scripts_linux_test.go) checks that this list and the one in the job
+  # result have every part.
   stress:
+    name: stress (${{ matrix.part }})
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    # Longer than the limit of go test for one package in stress.sh, with the
+    # time to build and the packages before it: so the output of a test that
+    # hangs is not lost.
+    timeout-minutes: 75
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [setup-1, setup-2, setup-3, setup-4, pullgate-host, pullgate, root, cmd-broker, cmd, rest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -336,22 +348,22 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends openssh-client openssh-server python3-yaml
           sudo systemctl disable --now ssh.socket ssh.service || true
-      - name: Check 7, stress
+      - name: Check 7, stress, part ${{ matrix.part }}
         id: check
         run: |
           set -euo pipefail
-          go test -race -count=5 -cpu 1,2,4 -timeout 100m ./... 2>&1 | tee evidence.txt
+          sh scripts/release-check/stress.sh run "${{ matrix.part }}" 2>&1 | tee evidence.txt
       - name: Result
         if: always()
         run: |
           mkdir -p results
-          sh scripts/release-check/fragment.sh "7 stress" "${{ steps.check.outcome == 'success' && 'pass' || 'fail' }}" evidence.txt results/7.json
+          sh scripts/release-check/fragment.sh "7 stress, ${{ matrix.part }}" "${{ steps.check.outcome == 'success' && 'pass' || 'fail' }}" evidence.txt "results/7-${{ matrix.part }}.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           # A re-run of the job replaces the result of the first run.
           overwrite: true
-          name: result-stress
+          name: result-stress-${{ matrix.part }}
           path: results/
 
   # Check 8: the release notes name every pull request since N-1.
@@ -438,21 +450,33 @@ jobs:
           VERSION: ${{ needs.build.outputs.version }}
           N1: ${{ needs.build.outputs.n1 }}
           N2: ${{ needs.build.outputs.n2 }}
+          # success only when the jobs of all parts of the stress test ended
+          # with success.
+          STRESS: ${{ needs.stress.result }}
         run: |
           set -euo pipefail
           shopt -s nullglob
           files=(results/*.json)
           # Every check must have its result; a missing one counts as failed.
+          # "7 stress" is all its parts together: it passes only when each part
+          # passed. The checklist of the release pull request reads it.
           jq -s --arg commit "$GITHUB_SHA" --arg branch "$GITHUB_REF_NAME" --arg version "$VERSION" \
-            --arg n1 "$N1" --arg n2 "$N2" --argjson attempt "$GITHUB_RUN_ATTEMPT" \
+            --arg stress "$STRESS" --arg n1 "$N1" --arg n2 "$N2" --argjson attempt "$GITHUB_RUN_ATTEMPT" \
             --arg run "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" '
             (map(.check)) as $have
             | ([ "1 build", "2 N-1 and N-2", "3 update path", "4 configs", "5 audit log N-1 then candidate",
                  "6 candidate broker, candidate client", "6 N-1 broker, candidate client",
-                 "6 candidate broker, N-1 client", "7 stress", "8 changelog", "9 timing report" ]
+                 "6 candidate broker, N-1 client",
+                 "7 stress, setup-1", "7 stress, setup-2", "7 stress, setup-3", "7 stress, setup-4", "7 stress, pullgate-host",
+                 "7 stress, pullgate", "7 stress, root", "7 stress, cmd-broker", "7 stress, cmd", "7 stress, rest",
+                 "8 changelog", "9 timing report" ]
                | map(select(. as $c | $have | index($c) | not))
                | map({check: ., result: "fail", evidence: "no result: the job did not run or did not finish"})) as $missing
-            | (. + $missing | sort_by(.check)) as $checks
+            | (. + $missing) as $all
+            | ($all | map(select(.check | startswith("7 stress")))) as $parts
+            | {check: "7 stress", result: (if $stress == "success" and ($parts | all(.result == "pass")) then "pass" else "fail" end),
+               evidence: ([$parts | sort_by(.check)[] | "\(.check): \(.result)\n"] + ["the jobs of the parts: \($stress)\n"] | join(""))} as $together
+            | ($all + [$together] | sort_by(.check)) as $checks
             | {candidate: {commit: $commit, branch: $branch, version: $version}, n1: $n1, n2: $n2, run: $run, attempt: $attempt,
                passed: ($checks | all(.result != "fail")), checks: $checks}' "${files[@]}" /dev/null >release-check.json
           {

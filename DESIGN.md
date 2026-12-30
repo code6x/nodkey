@@ -5063,7 +5063,8 @@ A usage error (exit 64) is one line on stderr, with no usage text:
 `sealtap CMD: REASON; see "sealtap CMD --help" (exit 64)`. For sealtap itself
 the line is `sealtap: REASON; see "sealtap --help" (exit 64)`. The reason is
 fixed text, and it shows an argument of the user at most 64 characters long,
-quoted. `-h` or `--help` prints the usage and exits with 0. The text of
+quoted. `-h` or `--help` (also `-help` and `--h`) prints the usage and exits
+with 0. The text of
 the flag package is never passed on: an unknown or bad option is shown as
 our own text, with the name or the value quoted and cut to at most 64
 characters. The whole reason is cut to 256 bytes, and control characters
@@ -7236,6 +7237,11 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
   with a weaker sandbox than its files say, and the old role in the middle.
   It also pauses the broker and ends grants on the phone, before and after the
   move: the pause stays on, and no ended grant opens again, in both ways.
+  Its build of sealtap waits 20 seconds, not 2 minutes, for a broker that
+  systemd starts again and again: `go build` gets a changed copy of the file
+  with the limits, as an overlay. `TestMoveLimits` checks the two limits of a
+  start in the source, and `TestNoOverlay` that nothing else in the repository
+  builds with an overlay.
   It can name another base image, such as `ubuntu:24.04`. It needs Docker,
   and removes what it makes. No test runs the move on the machine itself.
 - **Canary test**: part of the end-to-end test. The first canary is the
