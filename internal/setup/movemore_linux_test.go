@@ -270,8 +270,8 @@ func TestMoveLimits(t *testing.T) {
 
 // TestNoOverlay: test/move/ci.sh builds a sealtap that waits less than the
 // limits above, with go build -overlay and a changed copy of
-// moveunit_linux.go. No other file of the repository may use -overlay, so a
-// release has what is in the source.
+// moveunit_linux.go. No other file of the repository may use -overlay, so no
+// other build takes a changed copy this way.
 func TestNoOverlay(t *testing.T) {
 	root := filepath.Join("..", "..")
 	found := 0
@@ -279,8 +279,11 @@ func TestNoOverlay(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if d.IsDir() && d.Name() == ".git" {
-			return filepath.SkipDir
+		if d.IsDir() && path != root {
+			// Another checkout, such as a worktree, is not this source.
+			if _, err := os.Lstat(filepath.Join(path, ".git")); err == nil || d.Name() == ".git" {
+				return filepath.SkipDir
+			}
 		}
 		if !d.Type().IsRegular() || d.Name() == "movemore_linux_test.go" {
 			return nil

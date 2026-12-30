@@ -30,10 +30,10 @@
 # needs apt. Without it, the test uses the Debian 13 of the Dockerfile.
 #
 # It builds nodkey 0.15.0 from its last commit, so the checkout needs that
-# commit, and sealtap 0.16.0 from the files that are here. It needs Go,
-# Docker, and network access for the image. It removes the container, its
-# volumes and the image that it makes. It never touches the nodkey or the
-# sealtap of this machine.
+# commit, and sealtap 0.16.0 from the files that are here, with a shorter wait
+# (below). It needs Go, Docker, and network access for the image. It removes
+# the container, its volumes and the image that it makes. It never touches the
+# nodkey or the sealtap of this machine.
 
 set -eu
 

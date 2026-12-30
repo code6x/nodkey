@@ -7238,9 +7238,9 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
   move: the pause stays on, and no ended grant opens again, in both ways.
   Its build of sealtap waits 20 seconds, not 2 minutes, for a broker that
   systemd starts again and again: `go build` gets a changed copy of the file
-  with the limits, as an overlay. `TestMoveLimits` checks the limits in the
-  source, and `TestNoOverlay` that nothing else in the repository builds with
-  an overlay.
+  with the limits, as an overlay. `TestMoveLimits` checks the two limits of a
+  start in the source, and `TestNoOverlay` that nothing else in the repository
+  builds with an overlay.
   It can name another base image, such as `ubuntu:24.04`. It needs Docker,
   and removes what it makes. No test runs the move on the machine itself.
 - **Canary test**: part of the end-to-end test. The first canary is the
