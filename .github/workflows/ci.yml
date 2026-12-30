@@ -305,9 +305,7 @@ jobs:
     # With pullgate-new-host off too, no leg shows that the install.sh of
     # this commit accepts a real attestation, only the verify gate of a
     # release does. The job pullgate-this-commit goes on without them.
-    # Off since the rename: this needs two published releases with the name
-    # sealtap. Turn it on after the release of 0.17.0.
-    if: false
+    if: true
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -357,7 +355,7 @@ jobs:
       # from GitHub with the install.sh of the role. The scripts and the
       # Ansible recipe are those of a test build with its version. Update
       # it by hand after a release, as TAKEOVER_NEW.
-      NEW_HOST_VERSION: 0.16.0
+      NEW_HOST_VERSION: 0.17.0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

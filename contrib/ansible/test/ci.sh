@@ -42,7 +42,7 @@
 # the check: the real gh refuses NEW here. So ci.sh puts the binaries of NEW
 # and of nodkey 0.15.1 on the host by hand, and the role does the rest. What
 # it does not test: a role whose own install.sh or "sealtap update" installs a
-# release. That needs two releases of sealtap: test it when they are there.
+# release (#400). The CI job pullgate-takeover does the update on a broker host.
 #
 # It runs from the root of a git checkout with the last commit of nodkey
 # 0.15 (old_commit). It needs Go, Docker, curl and network access, and

@@ -7810,10 +7810,9 @@ Infisical SDK in the broker (section 4, `internal/store/infisical.go`):
     build of the commit, which the real gh must refuse, so the test puts
     that binary on the host by hand. It also moves a broker host and an
     agent machine that the real role of nodkey 0.14.0 set up, and goes back.
-    An install and an update by the role itself, with the real check of an
-    attestation, need two releases with the name sealtap: the test comes with
-    them. For the
-    SSH keys, a broker in that container
+    It does not test an install or an update by the role itself, with the real
+    check of an attestation (#400); the CI job `pullgate-takeover` does the
+    update on a broker host. For the SSH keys, a broker in that container
     signs a real SSH login with a key that the role made, approved by a
     fake ntfy server (`test/fake-ntfy.py`, `test/sign-setup.sh`). CI runs `ansible-lint` with the `production`
     profile on it.
