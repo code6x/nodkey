@@ -344,7 +344,7 @@ without a release do not count.
 | 4 | configs | Each config in `test/compat/configs/` gives the same result with N-1 and the candidate (`sealtap broker check`). `ok-*` files must pass N-1, `bad-*` files must fail it. |
 | 5 | audit log | The end-to-end test with N-1 as the first broker: N-1 writes the audit log and stops, and the candidate goes on with it with no alarm. `sealtap audit verify` of both versions passes, and both refuse a changed or a cut copy. |
 | 6 | mixed versions | The end-to-end test three times: candidate broker and clients, N-1 broker with candidate clients, and candidate broker with N-1 clients. The test expects the exact notice and warning of each side about the version of the other. |
-| 7 | stress | `go test -race -count=5 -cpu 1,2,4 ./...` |
+| 7 | stress | `go test -race -count=5 -cpu 1,2,4 ./...`, in parts that run at the same time. Each test has its 15 results: see [The parts of the stress test](#the-parts-of-the-stress-test). |
 | 8 | changelog | Every pull request merged since N-1 is in the notes of the release pull request, or has a hidden type. Every `!` pull request has its section `## Updating from N-1` in [docs/updating.md](updating.md). |
 | 9 | timing report | A login of agent-browser with a fake `bw` that takes 6 s per run: without a pre-approval, the pre-approval on a cold broker, and the login after it. It shows the times, the limit of the plugin (12 s) and the runs of `bw`. **It never fails the workflow.** Timing on shared runners is not stable, so you read it. |
 
@@ -367,6 +367,46 @@ does not fit its version fails the test, such as `sealtap 0.15.0` or
 SEALTAP_E2E_BROKER_BIN=/srv/old/nodkey SEALTAP_E2E_CLIENT_BIN=/srv/new/sealtap \
   go test -race -count=1 -v -run '^TestEndToEnd$' -tags e2e ./test/e2e/...
 ```
+
+### The parts of the stress test
+
+Check 7 runs each test 15 times: 5 times with 1, 2 and 4 CPUs. For
+0.16.0, one job needed 99 minutes for that. So the workflow runs it in
+10 parts, each in a job of its own. The table in
+[`scripts/release-check/stress.sh`](../scripts/release-check/stress.sh)
+says which tests a part has. The slow packages have parts of their own,
+and `rest` has all other packages. A part should need less than 30
+minutes. go test stops a package after 45 minutes, and the job ends after 75.
+
+No test can be left out:
+
+- The table has a line for "all other tests" of each package that it
+  names, and one for "all other packages". So a new test and a new package
+  are always in a part. A line with the name of a test that is gone is an
+  error.
+- A part first asks go test for the names of its tests. At the end it
+  fails when one of them does not have its 15 results, also when go test
+  says that all is well. A fuzz test counts with its seeds. An example
+  runs once: go test never repeats it. A test that skips itself has a
+  result too, as before. The end of the log names such tests (`skipped:`).
+- `go test ./...` checks that all parts together have each test of the
+  module exactly once, and that the workflow runs all parts.
+- Check 7 passes only when each part passed. A part without a result and a
+  job that was cancelled count as failed.
+
+You can run a part on a Linux computer, at the root of the repository:
+
+```sh
+sh scripts/release-check/stress.sh parts
+sh scripts/release-check/stress.sh list rest
+sh scripts/release-check/stress.sh run rest
+```
+
+The end of the log of a part has its slowest tests, with the time of all
+their runs together. When a part gets too slow, move some of its slowest
+tests to another part in the table. For a new part, also add its name to
+the two lists in `.github/workflows/release-check.yml`; a test fails until
+they fit.
 
 ### The facts about a release
 
@@ -529,6 +569,11 @@ artifact `release-check-result` has `release-check.json`:
 - `checks`: each check with its `result` and its `evidence`, the end of
   the log of the check.
 
+The stress test has the row `7 stress` for all its parts together, and a
+row for each part, such as `7 stress, rest`. When it fails, read the
+evidence of the part that failed. The log of its job has the whole output of
+each failed test.
+
 A check that did not run counts as `fail`. The workflow fails when a
 check fails, but never because of the timing report.
 
@@ -545,7 +590,8 @@ again on the updated release pull request.
 
 At the bottom of the release PR, **Release checklist** shows the candidate
 commit and eight checkboxes. A box is checked when its check passes for
-that commit. The mixed-versions box needs all three mixes to pass. Use the
+that commit. The mixed-versions box needs all three mixes to pass, and the
+stress-tests box all parts of the stress test. Use the
 run links to see the evidence and read the timing report.
 
 A new candidate commit from release-please starts with empty boxes.

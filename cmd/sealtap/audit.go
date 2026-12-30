@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"slices"
 
 	"sealtap.dev/sealtap/internal/audit"
 )
@@ -59,10 +60,10 @@ func runAudit(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		return usageFail(stderr, "audit", `give a command: "verify"`)
 	}
-	switch args[0] {
-	case "verify":
+	switch {
+	case args[0] == "verify":
 		return runAuditVerify(args[1:], stdin, stdout, stderr)
-	case "-h", "-help", "--help", "help":
+	case args[0] == "help" || slices.Contains(helpFlags, args[0]):
 		if _, err := io.WriteString(stdout, auditUsageText); err != nil {
 			return exitFailure
 		}
