@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.17.0](https://github.com/code6x/sealtap/compare/v0.16.0...v0.17.0) (2026-12-30)
+
+
+### ⚠ BREAKING CHANGES
+
+* **ssh:** sealtap ssh-agent gives a signature only when it sees that the program that asked is still connected, now also with --grant-token ([#373](https://github.com/code6x/sealtap/issues/373))
+
+### Features
+
+* **install:** install.sh and the releases have the client for macOS ([#374](https://github.com/code6x/sealtap/issues/374)) ([0b71234](https://github.com/code6x/sealtap/commit/0b712344e6bfe2515af8113354bed1daba132498))
+* **ssh:** sealtap ssh-agent works on macOS ([#373](https://github.com/code6x/sealtap/issues/373)) ([50f33c6](https://github.com/code6x/sealtap/commit/50f33c6a071cb074d0e103ea02845a196fca0542))
+
+
+### Bug Fixes
+
+* print the help for every form of the help flag at help and audit ([#389](https://github.com/code6x/sealtap/issues/389)) ([99a725d](https://github.com/code6x/sealtap/commit/99a725d8ad883e1300927f722da5054b6d9ebf55))
+* **ssh:** an agent that stops says so, also when it closed the connection first ([#392](https://github.com/code6x/sealtap/issues/392)) ([261ce0f](https://github.com/code6x/sealtap/commit/261ce0f4976735c9d27f617b58dc392397ea8db9))
+* **ssh:** sealtap ssh-agent gives a signature only when it sees that the program that asked is still connected, now also with --grant-token ([#373](https://github.com/code6x/sealtap/issues/373)) ([50f33c6](https://github.com/code6x/sealtap/commit/50f33c6a071cb074d0e103ea02845a196fca0542))
+* the errors about a shared folder such as /tmp, and about a client config that is not there, say the right fix ([#373](https://github.com/code6x/sealtap/issues/373)) ([50f33c6](https://github.com/code6x/sealtap/commit/50f33c6a071cb074d0e103ea02845a196fca0542))
+
+
+### Documentation
+
+* the commands that root runs read no settings of another user ([#391](https://github.com/code6x/sealtap/issues/391)) ([1b639dc](https://github.com/code6x/sealtap/commit/1b639dc149d371550af5e3ff85296a83c32e1a22))
+* **updating:** the changes of 0.17.0 for programs that use sealtap ssh-agent on Linux ([#398](https://github.com/code6x/sealtap/issues/398)) ([1fced22](https://github.com/code6x/sealtap/commit/1fced22b55637d0766f1d1ab6910fc60f9bf79d4))
+
 ## [0.16.0](https://github.com/code6x/sealtap/compare/v0.15.1...v0.16.0) (2026-12-29)
 
 
