@@ -472,19 +472,27 @@ func TestLoad(t *testing.T) {
 }
 
 // TestRunReadsTheClientConfig: Run reads ~/.config/sealtap/client.toml
-// with the checks of Load, and exits with 69 when it cannot.
+// with the checks of Load, and exits with 69 when it cannot. A home
+// directory behind a link that works is no fault
+// (config.TestLoadClientHealthyLink has the texts).
 func TestRunReadsTheClientConfig(t *testing.T) { // not parallel: it sets HOME
 	home := t.TempDir()
-	t.Setenv("HOME", home)
-	path, err := ConfigPath()
-	if err != nil || path != filepath.Join(home, ".config", "sealtap", "client.toml") {
-		t.Fatalf("ConfigPath = %q, %v", path, err)
+	link := filepath.Join(t.TempDir(), "home")
+	if err := os.Symlink(home, link); err != nil {
+		t.Fatal(err)
 	}
-	var stderr strings.Builder
-	code := Run([]string{"--secret", "GH_TOKEN=github-token", "--", self(t)}, &stderr, "dev")
-	if last := lastLine(stderr.String()); code != exitUnavailable || !strings.HasPrefix(last, "sealtap: config: ") ||
-		!strings.HasSuffix(last, "(exit 69)") {
-		t.Errorf("without a config: exit code %d, stderr %q", code, safe(stderr.String()))
+	for _, home := range []string{home, link} {
+		t.Setenv("HOME", home)
+		path, err := ConfigPath()
+		if err != nil || path != filepath.Join(home, ".config", "sealtap", "client.toml") {
+			t.Fatalf("ConfigPath = %q, %v", path, err)
+		}
+		var stderr strings.Builder
+		code := Run([]string{"--secret", "GH_TOKEN=github-token", "--", self(t)}, &stderr, "dev")
+		if last := lastLine(stderr.String()); code != exitUnavailable || !strings.HasPrefix(last, "sealtap: config: ") ||
+			strings.Contains(last, "correct the link") || !strings.HasSuffix(last, "(exit 69)") {
+			t.Errorf("without a config: exit code %d, stderr %q", code, safe(stderr.String()))
+		}
 	}
 	t.Setenv("HOME", "")
 	if _, err := ConfigPath(); err == nil {

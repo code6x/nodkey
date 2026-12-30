@@ -1,4 +1,4 @@
-//go:build !linux
+//go:build !linux && !darwin
 
 package client
 
@@ -9,9 +9,9 @@ import (
 	"os"
 )
 
-// peerCredentials refuses every connection here: version 1 runs on Linux
-// only (DESIGN.md section 3), and sealtap ssh-agent checks the user of
-// each connection with SO_PEERCRED.
+// peerCredentials refuses every connection here: sealtap runs on
+// Linux and macOS only (DESIGN.md section 22), and sealtap ssh-agent checks
+// the user of each connection.
 func peerCredentials(*net.UnixConn) (peer, error) {
 	return peer{}, errors.New("client: the user of a connection cannot be checked on this system")
 }
@@ -25,9 +25,35 @@ func lockFile(*os.File) error {
 	return errors.New("client: the socket cannot be locked on this system")
 }
 
-// waitHangUp cannot watch a connection here: it reports false at once, so
-// a request is not cancelled when ssh hangs up.
-func waitHangUp(*net.UnixConn) bool { return false }
+// hungUp cannot look at a connection here, so no request gets a signature.
+func hungUp(uintptr) (bool, error) {
+	return false, errors.New("client: a hang-up cannot be seen on this system")
+}
 
 // processRuns cannot tell here; peerCredentials gives no pidfd anyway.
 func processRuns(*os.File) bool { return false }
+
+const procSource = "/proc"
+
+const maxSocketPath = 107
+
+// DefaultSocketText is the default socket, for the texts of sealtap.
+const DefaultSocketText = xdgSocketText
+
+const homeSocketDir = ""
+
+// hasOldSocket is false: the agent serves no connection here.
+const hasOldSocket = false
+
+// oldSocketNote is for the help of --socket.
+const oldSocketNote = ""
+
+// realContext reads nothing here: there is no /proc.
+func realContext() contextReader { return procFS{root: procDir} }
+
+// refusedAgain is 0: a socket that refuses a connection here has no program
+// that serves it.
+const refusedAgain = 0
+
+// socketNote is for the help of --socket.
+const socketNote = ""

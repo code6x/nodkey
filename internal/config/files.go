@@ -592,6 +592,11 @@ func checkDir(dir string, self uint32) error {
 		return fmt.Errorf("%s: %w", dir, err)
 	}
 	if perm := fi.Mode().Perm(); perm&0o022 != 0 {
+		if fi.Mode()&fs.ModeSticky != 0 {
+			// Such as /tmp. Other users need the right to write there.
+			return fmt.Errorf("%s: group or others can write to this directory (mode %04o): it is a shared folder; "+
+				"use a private folder, such as one in your home folder", dir, perm|0o1000)
+		}
 		return fmt.Errorf("%s: group or others can write to this directory (mode %04o), "+
 			"so they could swap the files in it; remove that, such as with chmod go-w", dir, perm)
 	}

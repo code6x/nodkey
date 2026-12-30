@@ -174,6 +174,66 @@ func TestLoadClientBrokenLink(t *testing.T) {
 	}
 }
 
+// TestLoadClientHealthyLink: a link that leads to something is never the
+// fault when there is no config yet: the text says to make the config. Only
+// a link whose target is not there is one to correct, also behind a healthy
+// link. On macOS each temporary directory is behind a healthy link, /var.
+func TestLoadClientHealthyLink(t *testing.T) {
+	const docs = `docs/setup.md, section 11 "A client on the agent machine"`
+	for _, c := range []struct {
+		name string
+		dirs []string          // in the real home directory
+		link map[string]string // path in the real home directory: target
+		dead string            // where a dead link leads, in the real home directory; "" when no link is dead
+		miss string            // the first part that is not there, for no dead link
+	}{
+		{"no .config", nil, nil, "", ".config"},
+		{"no sealtap folder", []string{".config"}, nil, "", ".config/sealtap"},
+		{"no file", []string{".config/sealtap"}, nil, "", ".config/sealtap/client.toml"},
+		{"a healthy link as .config", []string{"dotfiles"}, map[string]string{".config": "dotfiles"}, "", "dotfiles/sealtap"},
+		{"a healthy link as sealtap", []string{".config", "dotfiles"}, map[string]string{".config/sealtap": "../dotfiles"}, "",
+			"dotfiles/client.toml"},
+		{"a dead link as .config", nil, map[string]string{".config": "gone"}, "gone", ""},
+		{"a dead link as sealtap", []string{".config"}, map[string]string{".config/sealtap": "gone"}, ".config/gone", ""},
+		{"a dead link as client.toml", []string{".config/sealtap"}, map[string]string{".config/sealtap/client.toml": "gone.toml"},
+			".config/sealtap/gone.toml", ""},
+		{"a link to a dead link", []string{".config"}, map[string]string{".config/sealtap": "next", ".config/next": "gone"},
+			".config/gone", ""},
+		{"a healthy link, then a dead one", []string{"dotfiles"}, map[string]string{".config": "dotfiles", "dotfiles/sealtap": "gone"},
+			"dotfiles/gone", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			top := privateTempDir(t)
+			home, link := filepath.Join(top, "home"), filepath.Join(top, "link")
+			if err := errors.Join(os.Mkdir(home, 0o700), os.Symlink("home", link)); err != nil {
+				t.Fatal(err)
+			}
+			for _, dir := range c.dirs {
+				if err := os.MkdirAll(filepath.Join(home, dir), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for name, target := range c.link {
+				if err := os.Symlink(target, filepath.Join(home, name)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, base := range []string{home, link} {
+				path := filepath.Join(base, ".config", "sealtap", "client.toml")
+				want := "config: lstat " + filepath.Join(home, c.miss) + ": no such file or directory; make the client config as in " + docs
+				if c.dead != "" {
+					want = "config " + path + ": a link in this path leads to " + filepath.Join(home, c.dead) +
+						", which is not there; correct the link (" + docs + ")"
+				}
+				_, err := LoadClient(path)
+				if err == nil || err.Error() != want || errors.Is(err, fs.ErrNotExist) != (c.dead == "") {
+					t.Errorf("%s: %v\nwant %s", path, err, want)
+				}
+			}
+		})
+	}
+}
+
 // TestLoadClientChecksTheFile: the client config is read as the broker
 // reads its config (ReadConfigFile). broker_pin is the client's only trust
 // in the broker, so a file or a directory on the way that others can

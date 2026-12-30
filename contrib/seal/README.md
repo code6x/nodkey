@@ -35,8 +35,9 @@ You need `age`, or `sops` for `--sops`, on the agent machine. Get the
 script from a release that you trust, look at it, and install it as root:
 
 ```sh
+export HOME=/root
 VERSION=X.Y.Z
-curl -fL -o sealtap-seal "https://raw.githubusercontent.com/code6x/sealtap/refs/tags/v$VERSION/contrib/seal/sealtap-seal"
+curl -q -fL -o sealtap-seal "https://raw.githubusercontent.com/code6x/sealtap/refs/tags/v$VERSION/contrib/seal/sealtap-seal"
 less sealtap-seal
 install -o root -g root -m 0755 sealtap-seal /usr/local/bin/sealtap-seal
 ```

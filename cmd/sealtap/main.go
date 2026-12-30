@@ -116,7 +116,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 	name, rest := fs.Arg(0), fs.Args()[1:]
 	if cmd := linuxOnly(name, rest); cmd != "" && runtime.GOOS != "linux" {
-		return fail(stderr, exitFailure, "sealtap "+cmd+" runs on Linux only; the broker needs a Linux host (docs/setup.md section 3)")
+		return fail(stderr, exitFailure, linuxOnlyText(cmd))
 	}
 	switch name {
 	case "broker":
@@ -175,12 +175,23 @@ func linuxOnly(name string, args []string) string {
 		return ""
 	}
 	switch {
+	case name == "setup" && len(args) > 0 && args[0] == "move":
+		return "setup move"
 	case name == "broker", name == "try", name == "revoke", name == "setup":
 		return name
 	case name == "doctor" && len(args) > 0 && args[0] == "broker":
 		return "doctor broker"
 	}
 	return ""
+}
+
+// linuxOnlyText is the error of the command cmd of linuxOnly on another
+// system.
+func linuxOnlyText(cmd string) string {
+	if cmd == "setup move" {
+		return "sealtap setup move runs on Linux only; there is nothing to move on this system, because nodkey had no release for it (docs/setup.md section 11, On a Mac)"
+	}
+	return "sealtap " + cmd + " runs on Linux only; the broker needs a Linux host (docs/setup.md section 3)"
 }
 
 // printUsage writes the usage text to w. A failed write to stderr cannot

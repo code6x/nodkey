@@ -5,13 +5,19 @@ package client
 // signature (DESIGN.md section 8, "An SSH key").
 
 import (
+	"bytes"
+	"context"
 	"crypto/rand"
+	"errors"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 
@@ -159,6 +165,150 @@ func TestAgentGrantTokenBadAnswer(t *testing.T) {
 				t.Errorf("the file changed: %v", err)
 			}
 		})
+	}
+}
+
+// TestAgentGrantTokenHangUp: with a token, a hang-up of ssh does not cancel
+// the request, so the new token is saved. But ssh gets no signature.
+func TestAgentGrantTokenHangUp(t *testing.T) {
+	t.Parallel()
+	deploy, _ := newSSHKey(t)
+	first := newToken(t)
+	file := tokenFileWith(t, first)
+	var c net.Conn
+	tb := newTokenBroker(t, deploy, first, func(next grantkey.Token) string {
+		// Only its half for writing, so the test still reads the answer.
+		if uc, ok := c.(*net.UnixConn); !ok || uc.CloseWrite() != nil {
+			t.Error("ssh did not hang up")
+		}
+		return next.Reveal()
+	})
+	au := startAgent(t, tb.b, agentOptions{tokenFile: file})
+	c = au.conn(t)
+	if err := writeAgentMessage(c, signRequestMessage(deploy.PublicKey().Marshal(), []byte("data"), 0)); err != nil {
+		t.Fatal(err)
+	}
+	_ = c.SetReadDeadline(time.Now().Add(waitLimit))
+	if answer, err := readAgentMessage(c); err != nil || !bytes.Equal(answer, failureMessage) {
+		t.Errorf("ssh did not get SSH_AGENT_FAILURE after its hang-up: %v", err)
+	}
+	if lines := au.lines(); !slices.Equal(lines, []string{"sealtap: no signature: ssh closed its connection while the request waited"}) {
+		t.Errorf("the agent wrote %q", lines)
+	}
+	tb.mu.Lock()
+	defer tb.mu.Unlock()
+	if got, err := readGrantToken(file); err != nil || got != tb.current || got == first {
+		t.Errorf("the file does not hold the new token: %v", err)
+	}
+}
+
+// TestAgentGrantTokenHangUpBefore: an ssh that hung up while another login
+// used the token sends no request, so it spends no use of the grant.
+func TestAgentGrantTokenHangUpBefore(t *testing.T) {
+	t.Parallel()
+	deploy, _ := newSSHKey(t)
+	first := newToken(t)
+	file := tokenFileWith(t, first)
+	request := signRequestMessage(deploy.PublicKey().Marshal(), []byte("data"), 0)
+	var gone net.Conn
+	tb := newTokenBroker(t, deploy, first, func(next grantkey.Token) string {
+		// The first login has the token until this answer is there.
+		if err := writeAgentMessage(gone, request); err != nil {
+			t.Error(err)
+		}
+		if uc, ok := gone.(*net.UnixConn); !ok || uc.CloseWrite() != nil {
+			t.Error("ssh did not hang up")
+		}
+		return next.Reveal()
+	})
+	au := startAgent(t, tb.b, agentOptions{tokenFile: file})
+	gone = au.conn(t)
+	if sig := signOnce(t, au, deploy.PublicKey(), []byte("data"), 0); sig == nil {
+		t.Fatal("the first login got no signature")
+	}
+	_ = gone.SetReadDeadline(time.Now().Add(waitLimit))
+	if answer, err := readAgentMessage(gone); err != nil || !bytes.Equal(answer, failureMessage) {
+		t.Errorf("ssh did not get SSH_AGENT_FAILURE after its hang-up: %v", err)
+	}
+	if lines := au.lines(); !slices.Equal(lines, []string{"sealtap: no signature: ssh closed its connection while the request waited"}) {
+		t.Errorf("the agent wrote %q", lines)
+	}
+	tb.mu.Lock()
+	defer tb.mu.Unlock()
+	if len(tb.seen) != 1 {
+		t.Errorf("the broker got %d requests with a token, want 1", len(tb.seen))
+	}
+}
+
+// signalProc is a contextReader without any process. It closes read when the
+// agent asks for the claimed context, right before it waits for the token.
+type signalProc struct{ read chan struct{} }
+
+func (p signalProc) claimedContext(int32, func() bool) ([][]string, string) {
+	close(p.read)
+	return [][]string{}, ""
+}
+
+// TestAgentGrantTokenStops: a login that waits for the token when the agent
+// stops sends no request, and the line says that the agent stops.
+func TestAgentGrantTokenStops(t *testing.T) {
+	t.Parallel()
+	deploy, _ := newSSHKey(t)
+	first := newToken(t)
+	tb := newTokenBroker(t, deploy, first, nil)
+	self, err := currentUID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(shortTempDir(t), "a", socketName)
+	sock, err := listenAgent(t.Context(), path, self, noDirCheck)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out syncBuffer
+	proc := signalProc{read: make(chan struct{})}
+	a := newSSHAgent(tb.b, newAgentLog(&out), proc, peerCredentials, self)
+	a.tokenFile = tokenFileWith(t, first)
+	ctx, cancel := context.WithCancelCause(context.Background())
+	done := make(chan struct{})
+	a.tokenMu.Lock() // as another login with the token does
+	go func() {
+		defer close(done)
+		a.serve(ctx, sock.ln)
+		sock.close()
+	}()
+	c, err := (&net.Dialer{}).DialContext(t.Context(), "unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }()
+	if err := writeAgentMessage(c, signRequestMessage(deploy.PublicKey().Marshal(), []byte("data"), 0)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-proc.read:
+	case <-time.After(waitLimit):
+		t.Fatal("the agent did not read the request")
+	}
+	cancel(interrupted{sig: 15})
+	// The agent closes the connection, and then the token is free.
+	_ = c.SetReadDeadline(time.Now().Add(waitLimit))
+	if _, err := readAgentMessage(c); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Errorf("the connection is still open: %v", err)
+	}
+	a.tokenMu.Unlock()
+	select {
+	case <-done:
+	case <-time.After(waitLimit):
+		t.Fatal("the agent did not stop")
+	}
+	if got := linesOf(out.String()); !slices.Equal(got, []string{"sealtap: no signature: the agent stops"}) {
+		t.Errorf("the agent wrote %q", got)
+	}
+	tb.mu.Lock()
+	defer tb.mu.Unlock()
+	if len(tb.seen) != 0 {
+		t.Errorf("the broker got %d requests with a token, want none", len(tb.seen))
 	}
 }
 

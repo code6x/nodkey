@@ -112,13 +112,11 @@ stay on the broker. For each login, the agent asks the broker for a
 signature, and the broker asks a person on the phone. Point ssh to the
 socket:
 
-  export SSH_AUTH_SOCK=$XDG_RUNTIME_DIR/sealtap/agent.sock
+  export SSH_AUTH_SOCK=` + DefaultSocketText + `
 
-  --socket PATH  the socket. The default is $XDG_RUNTIME_DIR/sealtap/agent.sock.
+  --socket PATH  the socket. The default is ` + DefaultSocketText + `.` + socketNote + `
                  Its directory must have mode 0700; sealtap makes it if it is
-                 missing. Without --socket, the agent also listens on the
-                 old default, $XDG_RUNTIME_DIR/nodkey/agent.sock, when no
-                 other agent uses it.
+                 missing.` + oldSocketNote + `
   --grant-token FILE
                  use the standing grant of this token file for each
                  login, and never ask for a tap (sealtap preapprove --key
@@ -155,7 +153,7 @@ func SSHAgent(args []string, stderr io.Writer, version string) int {
 		configPath: ConfigPath,
 		getenv:     os.Getenv,
 		checkDirs:  config.CheckParentDirs,
-		proc:       procFS{root: procDir},
+		proc:       realContext(),
 		peer:       peerCredentials,
 		version:    version,
 	}
@@ -175,7 +173,7 @@ type agentRunner struct {
 	// config.CheckParentDirs.
 	checkDirs func(path string) error
 	// proc reads the claimed context of a sign request.
-	proc procFS
+	proc contextReader
 	// peer returns who connected to the socket: peerCredentials.
 	peer func(*net.UnixConn) (peer, error)
 	// ready, if set, gets the socket path once the agent serves it.
@@ -264,10 +262,10 @@ func (r agentRunner) run(ctx context.Context, args []string, w io.Writer) int {
 	log.say("the SSH agent listens on %s; set SSH_AUTH_SOCK to this path for ssh", path)
 	var old *agentSocket
 	var more []*net.UnixListener
-	if isDefault {
+	if oldPath := oldSocket(path); isDefault && oldPath != "" {
 		// Only next to the default socket: an agent with --socket serves
 		// that one socket, such as the agent of a second broker.
-		if old = listenOld(ctx, oldSocket(path), path, self, r.checkDirs, log); old != nil {
+		if old = listenOld(ctx, oldPath, path, self, r.checkDirs, log); old != nil {
 			more = append(more, old.ln)
 		}
 	}
@@ -386,8 +384,11 @@ func checkPeer(p peer, self uint32) error {
 type sshAgent struct {
 	broker *Broker
 	log    *agentLog
-	proc   procFS
+	proc   contextReader
 	peer   func(*net.UnixConn) (peer, error)
+	// hungUp asks the kernel, without waiting, whether the process at the
+	// other end of a connection has hung up: hungUp.
+	hungUp func(fd uintptr) (bool, error)
 	self   uint32
 	// keysTimeout and signTimeout are the deadlines of the requests to the
 	// broker.
@@ -417,9 +418,9 @@ type sshAgent struct {
 // newSSHAgent returns an agent that asks the broker b, writes its lines to
 // log, reads the claimed context with proc, checks each connection with
 // peer, and serves only the user self.
-func newSSHAgent(b *Broker, log *agentLog, proc procFS, peer func(*net.UnixConn) (peer, error),
+func newSSHAgent(b *Broker, log *agentLog, proc contextReader, peer func(*net.UnixConn) (peer, error),
 	self uint32) *sshAgent {
-	return &sshAgent{broker: b, log: log, proc: proc, peer: peer, self: self,
+	return &sshAgent{broker: b, log: log, proc: proc, peer: peer, hungUp: hungUp, self: self,
 		keysTimeout: keysTimeout, signTimeout: signTimeout, maxConns: maxAgentConns, procTimeout: procTimeout,
 		stopWait: stopWait}
 }
@@ -677,7 +678,8 @@ func (c *agentConn) bind(contents []byte) []byte {
 // with checkSignAnswer before it gives the signature to ssh. When ssh
 // closes the connection while the request waits, it ends the request.
 // After a hang-up, the deadline or a stop of the agent, ssh gets no
-// signature, whatever the broker answers then.
+// signature, whatever the broker answers then. The last thing before the
+// signature goes out is one more look for a hang-up (checkHangUp).
 func (c *agentConn) sign(ctx context.Context, key, data []byte, flags uint32) []byte {
 	a := c.a
 	switch {
@@ -705,9 +707,14 @@ func (c *agentConn) sign(ctx context.Context, key, data []byte, flags uint32) []
 	var hdr http.Header
 	if a.tokenFile != "" {
 		// One request with the token at a time. The token is read again
-		// for each request: the last one saved it.
+		// for each request: the last one saved it. An ssh that hung up
+		// while it waited here must not spend a use of the grant.
 		a.tokenMu.Lock()
 		defer a.tokenMu.Unlock()
+		if err := c.stillWaits(ctx, waitCtx); err != nil {
+			a.log.note("no signature: %s", failureText(err))
+			return failureMessage
+		}
 		tok, err := readGrantToken(a.tokenFile)
 		if err != nil {
 			a.log.note("no signature: %s", err.Error())
@@ -719,7 +726,7 @@ func (c *agentConn) sign(ctx context.Context, key, data []byte, flags uint32) []
 	// broker may have rotated the token, and the new one must be saved.
 	stop := func() {}
 	if a.tokenFile == "" {
-		stop = watchHangUp(c.conn, hangUp)
+		stop = watchHangUp(ctx, c.conn, a.hungUp, hangUp)
 	}
 	// A request with a token is never sent again (postWith sends once).
 	ans, err := postWith[api.SignAnswer](waitCtx, a.broker, api.PathSign, body, func(s string) {
@@ -754,7 +761,34 @@ func (c *agentConn) sign(ctx context.Context, key, data []byte, flags uint32) []
 		a.log.note("no signature%s: %s", code.label(), err.Error())
 		return failureMessage
 	}
+	// The watch does not see a hang-up at the moment when the answer comes,
+	// and a request with a token has no watch.
+	if err := c.stillWaits(ctx, waitCtx); err != nil {
+		a.log.note("no signature%s: %s", code.label(), failureText(err))
+		return failureMessage
+	}
 	return signAnswerMessage(sig)
+}
+
+// stillWaits looks once whether ssh still waits for its request
+// (checkHangUp). agentCtx is the context of the agent, and reqCtx the one of
+// the request. A cancel of one of them at that moment means deny too, and its
+// cause is the error (stopCause).
+func (c *agentConn) stillWaits(agentCtx, reqCtx context.Context) error {
+	err := checkHangUp(c.conn, c.a.hungUp)
+	return stopCause(agentCtx, stopCause(reqCtx, err))
+}
+
+// stopCause returns the cause of the end of ctx, and err when ctx did not
+// end. When the agent stops, it closes the connections itself, so a look at a
+// connection fails, and does not say why. Ask the context of the agent: a
+// cancel of it comes a moment later to the context of a request, maybe after
+// the connection is closed.
+func stopCause(ctx context.Context, err error) error {
+	if cause := context.Cause(ctx); cause != nil {
+		return cause
+	}
+	return err
 }
 
 // claimed returns the claimed context of a sign request from the process
@@ -784,7 +818,7 @@ func (a *sshAgent) claimed(ctx context.Context, p peer) ([][]string, string) {
 	}
 	if a.procReads.Add(1) > maxProcReads {
 		a.procReads.Add(-1)
-		a.log.note("sent a sign request without the command lines and the reason: %d reads of /proc are stuck",
+		a.log.note("sent a sign request without the command lines and the reason: %d reads of "+procSource+" are stuck",
 			maxProcReads)
 		return [][]string{}, ""
 	}
@@ -807,7 +841,7 @@ func (a *sshAgent) claimed(ctx context.Context, p peer) ([][]string, string) {
 		}
 		return c.commands, c.reason
 	case <-t.C:
-		a.log.note("sent a sign request without the command lines and the reason: /proc did not answer within %s",
+		a.log.note("sent a sign request without the command lines and the reason: "+procSource+" did not answer within %s",
 			a.procTimeout)
 	case <-ctx.Done():
 	}
@@ -938,13 +972,15 @@ func checkKeys(keys []api.Key) error {
 
 // watchHangUp cancels a request with errHungUp when the process at the
 // other end of c, ssh, closes the connection while the request waits for
-// the broker. stop ends the watch; call it before the next read of c.
-func watchHangUp(c *net.UnixConn, cancel context.CancelCauseFunc) (stop func()) {
+// the broker, and with errHangUpUnknown when the agent cannot see that. When
+// the agent stops, the cause is the one of agentCtx, its context (stopCause).
+// stop ends the watch; call it before the next read of c.
+func watchHangUp(agentCtx context.Context, c *net.UnixConn, hungUp func(uintptr) (bool, error), cancel context.CancelCauseFunc) (stop func()) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		if waitHangUp(c) {
-			cancel(errHungUp)
+		if err := waitHangUp(c, hungUp); err != nil {
+			cancel(stopCause(agentCtx, err))
 		}
 	}()
 	return func() {
@@ -954,9 +990,67 @@ func watchHangUp(c *net.UnixConn, cancel context.CancelCauseFunc) (stop func()) 
 	}
 }
 
+// waitHangUp waits until the process at the other end of c closes the
+// connection, as ssh does when it ends, and returns errHungUp then. It
+// returns nil when the read deadline of c passes first, and
+// errHangUpUnknown when hungUp or the wait fails. It
+// reads no data, so bytes that the process sent before it hung up, such
+// as its next request, do not end the watch, and stay for
+// readAgentMessage.
+//
+// Go's poller wakes it when the socket can be read: when bytes come, and
+// when the other side hangs up. Each time, hungUp asks the kernel whether
+// the other side is gone.
+func waitHangUp(c *net.UnixConn, hungUp func(uintptr) (bool, error)) error {
+	raw, err := c.SyscallConn()
+	if err != nil {
+		return errHangUpUnknown
+	}
+	var seen error
+	err = raw.Read(func(fd uintptr) bool {
+		seen = hangUpError(hungUp(fd))
+		return seen != nil
+	})
+	if seen == nil && err != nil && !errors.Is(err, os.ErrDeadlineExceeded) {
+		return errHangUpUnknown
+	}
+	return seen
+}
+
+// checkHangUp looks once, without waiting, whether the process at the
+// other end of c has hung up. It returns nil only when the kernel says that
+// it has not.
+func checkHangUp(c *net.UnixConn, hungUp func(uintptr) (bool, error)) error {
+	raw, err := c.SyscallConn()
+	if err != nil {
+		return errHangUpUnknown
+	}
+	seen := errHangUpUnknown
+	if err := raw.Control(func(fd uintptr) { seen = hangUpError(hungUp(fd)) }); err != nil {
+		return errHangUpUnknown
+	}
+	return seen
+}
+
+// hangUpError returns the error for an answer of hungUp, or nil when the
+// other side is still there.
+func hangUpError(gone bool, err error) error {
+	switch {
+	case err != nil:
+		return errHangUpUnknown
+	case gone:
+		return errHungUp
+	}
+	return nil
+}
+
 // errHungUp is the cause of the end of a request's context when ssh closed
-// its connection to the agent while the request waited.
-var errHungUp = errors.New("client: ssh closed its connection to the agent")
+// its connection to the agent while the request waited, and
+// errHangUpUnknown when the agent could not see whether it did.
+var (
+	errHungUp        = errors.New("client: ssh closed its connection to the agent")
+	errHangUpUnknown = errors.New("client: the connection of ssh cannot be checked")
+)
 
 // deadline is the cause of the end of a request's context when its
 // deadline passed.
@@ -980,6 +1074,8 @@ func failureText(err error) string {
 		return "the agent stops"
 	case errors.Is(err, errHungUp):
 		return "ssh closed its connection while the request waited"
+	case errors.Is(err, errHangUpUnknown):
+		return "the agent cannot see whether ssh still waits; start the login again"
 	}
 	return "the request to the broker failed"
 }

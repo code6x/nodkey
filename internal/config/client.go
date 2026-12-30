@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 )
@@ -30,11 +31,9 @@ type clientFile struct {
 func LoadClient(path string) (*ClientConfig, error) {
 	data, err := ReadConfigFile(path)
 	if err != nil {
-		if missing, ok := errors.AsType[*fs.PathError](err); ok && errors.Is(err, fs.ErrNotExist) &&
-			!strings.HasPrefix(filepath.Clean(path)+"/", missing.Path+"/") {
-			// The missing path is not on the way to path, so a link led
-			// there. The error is not fs.ErrNotExist: to make a new config
-			// is not the fix.
+		if missing, ok := errors.AsType[*fs.PathError](err); ok && errors.Is(err, fs.ErrNotExist) && hasDeadLink(path) {
+			// The error is not fs.ErrNotExist: to make a new config is not
+			// the fix.
 			return nil, fmt.Errorf("config %s: a link in this path leads to %s, which is not there; correct the link "+
 				"(docs/setup.md, section 11 \"A client on the agent machine\")", path, missing.Path)
 		}
@@ -55,6 +54,29 @@ func LoadClient(path string) (*ClientConfig, error) {
 		return nil, fmt.Errorf("config %s: tls_key: %w", path, err)
 	}
 	return c, nil
+}
+
+// hasDeadLink reports whether a directory on the way to path, or path
+// itself, is a symbolic link whose target is not there. A link that leads to
+// something, such as a home directory behind a link, or /var on macOS, does
+// not count. It only looks at names, and only the text of an error depends
+// on it.
+func hasDeadLink(path string) bool {
+	for i := 1; i <= len(path); i++ {
+		if (i < len(path) && path[i] != filepath.Separator) || path[i-1] == filepath.Separator {
+			continue // no end of a part
+		}
+		fi, err := os.Lstat(path[:i])
+		if err != nil {
+			return false // the first part that is not there is no link
+		}
+		if fi.Mode()&fs.ModeSymlink != 0 {
+			if _, err := os.Stat(path[:i]); errors.Is(err, fs.ErrNotExist) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func newClientConfig(f *clientFile) (*ClientConfig, error) {

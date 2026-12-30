@@ -15,10 +15,10 @@ import (
 // command lines of the ssh process and of at most 3 of its parents, and
 // SEALTAP_REASON, or its old name NODKEY_REASON, from the environment of
 // ssh. sealtap ssh-agent reads them from /proc, for the process that
-// connected to the agent (SO_PEERCRED). They are claims: the agent machine
-// can write anything there, and a process ID can be used again by a new
-// process. The broker shows them under the "claimed by the agent" line,
-// after it masked them.
+// connected to the agent (SO_PEERCRED). On macOS, procargs.go does it.
+// They are claims: the agent machine can write anything there, and a
+// process ID can be used again by a new process. The broker shows them
+// under the "claimed by the agent" line, after it masked them.
 
 // procDir is where Linux shows its processes.
 const procDir = "/proc"

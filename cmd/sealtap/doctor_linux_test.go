@@ -38,3 +38,25 @@ func TestDoctorBrokenNewFolder(t *testing.T) { // not parallel: it sets HOME
 		t.Errorf("the output:\n%s", text)
 	}
 }
+
+// TestDoctorNoConfigBehindALink: the home directory is behind a healthy
+// link, and there is no config yet. sealtap doctor says to make one, and
+// not to correct a link.
+func TestDoctorNoConfigBehindALink(t *testing.T) { // not parallel: it sets HOME
+	top := privateTestDir(t)
+	home := filepath.Join(top, "link")
+	if err := errors.Join(os.Mkdir(filepath.Join(top, "home"), 0o700), os.Symlink("home", home)); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv(client.ConfigVar, "")
+	t.Setenv(client.OldConfigVar, "")
+	env := realDoctorEnv(true, "")
+	env.Version = "dev"
+	var out bytes.Buffer
+	_ = doctor.Run(doctor.ClientChecks(context.Background(), env)).WriteText(&out)
+	text := out.String()
+	if !strings.Contains(text, "fix: make the client config and the key with sealtap keygen") || strings.Contains(text, "correct the link") {
+		t.Errorf("the output:\n%s", text)
+	}
+}
