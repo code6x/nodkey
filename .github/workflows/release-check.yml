@@ -70,6 +70,10 @@ jobs:
           sh scripts/build-release.sh "$VERSION" "${RUNNER_TEMP}/again" >/dev/null
           diff dist/SHA256SUMS "${RUNNER_TEMP}/again/SHA256SUMS"
           echo "a second build gives the same files" | tee -a build.txt
+          # The files are those of this version: a version that is too low
+          # for them, such as 0.16.x with files for macOS, fails here, before
+          # its tag exists.
+          sh scripts/release-check/files.sh dist "$VERSION" | tee -a build.txt
           # The pullgate tarball is a recipe of this version, as pullgate
           # reads it (scripts/release-check/recipe.sh).
           recipe="$(sh scripts/release-check/facts.sh "$VERSION" pullgate)"

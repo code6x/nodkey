@@ -35,13 +35,16 @@
 set -eu
 
 # The gh that checks the attestation when --gh is not given, and the
-# SHA-256 of its tarball for each CPU. The SHA-256s are the lines of
-# gh_2.102.0_checksums.txt of that release, and both tarballs passed
-# "gh attestation verify --repo cli/cli" on 2026-10-17. Change the version
-# and both SHA-256s together, and check them in the same way.
+# SHA-256 of its tarball for each CPU, and of its zip file for macOS. The
+# SHA-256s are the lines of gh_2.102.0_checksums.txt of that release, and
+# all four files passed "gh attestation verify --repo cli/cli", the
+# tarballs on 2026-10-17 and the zip files on 2026-12-27. Change the version
+# and all SHA-256s together, and check them in the same way.
 gh_version=2.102.0
 gh_sha256_amd64=bb766f710eef8ede859c18578c72c327597cd4c8a85b06001b1f3843c6019386
 gh_sha256_arm64=7862c86c72f43df3a2d93ddde6f473285b4e2af61b494849846827e513ef6484
+gh_sha256_macos_amd64=b245f24eb2bf5f75b426b4c26da3651a107f8d5b6f4fddfbfccc5679041378b3
+gh_sha256_macos_arm64=da922c20d1792e5b2cbf375593d7a658acf034c12c84e007e71c76ef959c337e
 
 # The oldest gh that --gh may name. Older versions have known bugs in
 # gh attestation verify (GHSA-fgw4-v983-mgp8, GHSA-8xvp-7hj6-mcj9). Newer
@@ -73,8 +76,8 @@ usage() {
 Usage: sh install.sh [--version X.Y.Z] [--bin-dir DIR] [--gh PATH] [--reinstall | --notes]
 
 Install sealtap from a release on GitHub, or update it. Run it as root on
-the host itself: the broker host or an agent machine. Never run it as the
-user of the agent.
+the host itself: the broker host or an agent machine, with Linux or macOS.
+Never run it as the user of the agent.
 
   --version X.Y.Z  install this version, also one that is older than the
                    installed one (default: the newest release)
@@ -146,8 +149,11 @@ cleanup() {
 #     OpenSSL, which curl reads at its start, and the places of the
 #     modules it loads. A config can name any library to load as a
 #     provider;
-#   - LD_PRELOAD, LD_LIBRARY_PATH, LD_AUDIT, GCONV_PATH: code that each
-#     program loads;
+#   - LD_PRELOAD, LD_LIBRARY_PATH, LD_AUDIT, GCONV_PATH, and the DYLD_
+#     names of macOS: code that each program loads;
+#   - PERL5LIB, PERLLIB, PERL5OPT, PERL5DB, PERLIO, PERL_UNICODE: code that shasum of macOS
+#     loads, which is a Perl program, and how it reads bytes;
+#   - UNZIP, UNZIPOPT, ZIPINFO, ZIPINFOOPT: options for unzip;
 #   - CDPATH and IFS: how cd finds a directory and how the shell splits
 #     words.
 # The shell that runs the script got them too, so sealtap update starts
@@ -155,7 +161,11 @@ cleanup() {
 clean_env() {
 	unset TAR_OPTIONS GZIP POSIXLY_CORRECT CURL_HOME CURL_CA_BUNDLE SSL_CERT_FILE SSL_CERT_DIR \
 		SSLKEYLOGFILE OPENSSL_CONF OPENSSL_MODULES OPENSSL_ENGINES \
-		LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT GCONV_PATH CDPATH IFS
+		LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT GCONV_PATH CDPATH IFS \
+		DYLD_INSERT_LIBRARIES DYLD_LIBRARY_PATH DYLD_FRAMEWORK_PATH \
+		DYLD_FALLBACK_LIBRARY_PATH DYLD_FALLBACK_FRAMEWORK_PATH DYLD_VERSIONED_LIBRARY_PATH \
+		DYLD_VERSIONED_FRAMEWORK_PATH DYLD_ROOT_PATH DYLD_PRINT_TO_FILE \
+		PERL5LIB PERLLIB PERL5OPT PERL5DB PERLIO PERL_UNICODE UNZIP UNZIPOPT ZIPINFO ZIPINFOOPT
 	LC_ALL=C
 	export LC_ALL
 	uid=$(
@@ -229,22 +239,77 @@ real_dir() {
 # must be one of them, and group and others must not be able to write to
 # it. With $2 "shared", a directory may let them write when it has the
 # sticky bit, as /tmp does: then they cannot rename or remove what is not
-# theirs in it.
+# theirs in it. On macOS, check_acl checks its access list too.
 check_entry() {
-	ce_stat=$(stat -c '%u %a' "$1") || die "cannot read the owner and the mode of $1"
+	if [ "$platform" = darwin ]; then
+		check_volume "$1" # first: elsewhere the owner means nothing
+		ce_stat=$(stat -f '%u %Mp%Lp' "$1") || die "cannot read the owner and the mode of $1"
+	else
+		ce_stat=$(stat -c '%u %a' "$1") || die "cannot read the owner and the mode of $1"
+	fi
 	ce_owner=${ce_stat%% *}
 	ce_mode=${ce_stat#* }
 	case $ce_owner$ce_mode in
 	'' | *[!0-9]*) die "cannot read the owner and the mode of $1" ;;
 	esac
 	if [ "$ce_owner" != 0 ] && [ "$ce_owner" != "$uid" ]; then
-		die "$1 is owned by user $ce_owner; it must be owned by $owners"
+		die "$1 is owned by user $ce_owner; it must be owned by $owners$dir_fix"
 	fi
 	if [ "$((0$ce_mode & 022))" != 0 ]; then
 		if [ "$2" != shared ] || [ ! -d "$1" ] || [ "$((0$ce_mode & 01000))" = 0 ]; then
-			die "group or others can write to $1; only $owners may"
+			die "group or others can write to $1; only $owners may$dir_fix"
 		fi
 	fi
+	if [ "$platform" = darwin ]; then
+		check_acl "$1"
+	fi
+}
+
+# check_volume checks on macOS that the owner of the path $1 means something:
+# its volume must be apfs or hfs, and not ignore owners, as external disks
+# often do. There every user is the owner of each file. df names the device,
+# and mount prints a line "DEVICE on DIRECTORY (apfs, local, ...)" for it.
+# DIRECTORY can hold " (" too, so only what comes after the last one counts. A
+# line break in it would cut the line, so such a path is refused.
+check_volume() {
+	case $1 in *'
+'*) die "the path that begins with ${1%%'
+'*} has a line break in it; use a directory without one" ;;
+	esac
+	cv_dev=$(df -P "$1" | sed -n '2s/[[:space:]].*//p') || die "cannot find the volume of $1"
+	cv_mounts=$(mount) || die "cannot list the volumes"
+	cv_line=$(printf '%s\n' "$cv_mounts" | awk -v dev="$cv_dev" '$1 == dev && $2 == "on"')
+	case $cv_line in
+	*" ("*noowners*) die "$1 is on a volume that ignores the owners of files; use a directory on the disk of the system" ;;
+	esac
+	case ${cv_line##*" ("} in
+	"apfs, "*")" | "hfs, "*")") ;;
+	*) die "$1 is not on a volume of the type apfs or hfs; use a directory on the disk of the system" ;;
+	esac
+}
+
+# check_acl checks the access list (ACL) of the path $1 on macOS, which the
+# mode does not show. After the line of the file, ls -e prints each entry as
+# " 0: group:everyone deny delete". Only entries that deny pass, such as this
+# one, which macOS puts on home directories. Any other line fails, also the
+# second line of a path with a line break.
+check_acl() {
+	ca_out=$(ls -lde "$1") || die "cannot read the access control list (ACL) of $1"
+	# No here-document: some shells put it into a file in TMPDIR, which is not
+	# checked yet.
+	ca_nl='
+'
+	ca_rest=$ca_out$ca_nl
+	ca_rest=${ca_rest#*"$ca_nl"}
+	while [ -n "$ca_rest" ]; do
+		ca_line=${ca_rest%%"$ca_nl"*}
+		ca_rest=${ca_rest#*"$ca_nl"}
+		case $ca_line in
+		*" allow "*) ;;
+		" "[0-9]*": "*" deny "*) continue ;;
+		esac
+		die "$1 has an access control list (ACL) that gives someone access; see it with ls -lde, and remove it with chmod -N"
+	done
 }
 
 # check_tree checks the absolute path $1 as check_entry does, with $2, and
@@ -321,12 +386,19 @@ parse_args() {
 	esac
 }
 
-# check_platform checks that this is Linux on amd64 or arm64 (step 1).
+# check_platform checks that this is Linux or macOS on amd64 or arm64
+# (step 1). It sets platform and arch, as in the names of the files of
+# sealtap, and the file of gh for them.
 check_platform() {
 	os=$(uname -s) || die "cannot run uname -s"
-	if [ "$os" != Linux ]; then
-		die "sealtap runs on Linux only, and this is $os"
-	fi
+	case $os in
+	Linux) platform=linux ;;
+	Darwin)
+		platform=darwin
+		dir_fix="; if another program needs it so, such as Homebrew, make a directory for sealtap as root, such as /opt/sealtap/bin (docs/setup.md section 11, On a Mac)"
+		;;
+	*) die "sealtap runs on Linux, and its client on macOS, and this is $os" ;;
+	esac
 	machine=$(uname -m) || die "cannot run uname -m"
 	case $machine in
 	x86_64 | amd64)
@@ -341,6 +413,16 @@ check_platform() {
 		die "sealtap has releases for amd64 and arm64 only, and this machine is $machine"
 		;;
 	esac
+	gh_name=gh_${gh_version}_linux_${arch}
+	gh_file=$gh_name.tar.gz
+	if [ "$platform" = darwin ]; then
+		gh_name=gh_${gh_version}_macOS_${arch}
+		gh_file=$gh_name.zip
+		case $arch in
+		amd64) gh_sha256=$gh_sha256_macos_amd64 ;;
+		*) gh_sha256=$gh_sha256_macos_arm64 ;;
+		esac
+	fi
 }
 
 # check_paths checks, before anything is downloaded, the places that the
@@ -350,11 +432,12 @@ check_platform() {
 # the old file or as the gh is refused: name the file itself.
 check_paths() {
 	if [ ! -d "$bin_dir" ]; then
-		die "$bin_dir is not a directory"
+		die "$bin_dir is not a directory${dir_fix:+; make it as root with mkdir -p}"
 	fi
 	real_dir "$bin_dir"
 	bin_dir=$real
 	check_tree "$bin_dir" own
+	dir_fix=
 	if [ ! -w "$bin_dir" ]; then
 		die "cannot write to $bin_dir; run this as root"
 	fi
@@ -385,17 +468,27 @@ check_paths() {
 # it for another one. The trap of main removes the directory. It also sets
 # tmp_fix, the advice when programs cannot run there.
 make_tmp() {
-	real_dir "${TMPDIR:-/tmp}"
-	tmp_parent=$real
-	check_tree "$tmp_parent" shared
-	tmp=$(mktemp -d "$tmp_parent/sealtap-install.XXXXXXXX") || die "cannot make a temporary directory in $tmp_parent"
+	root_home=/root
+	if [ "$platform" = darwin ]; then
+		root_home=/var/root
+	fi
 	# sealtap update runs this script as sealtap-install, always with /tmp:
 	# it passes no TMPDIR on (DESIGN.md section 15).
 	if [ "$0" = sealtap-install ]; then
-		tmp_fix="run install.sh as root with TMPDIR set to a directory that only root can write, such as /root, as sealtap update always uses /tmp"
+		tmp_fix="run install.sh as root with TMPDIR set to a directory that only root can write, such as $root_home, as sealtap update always uses /tmp"
 	else
-		tmp_fix="set TMPDIR to a directory that only root can write, such as /root"
+		tmp_fix="set TMPDIR to a directory that only root can write, such as $root_home"
 	fi
+	# On macOS, TMPDIR of a user is a directory of that user, and a root
+	# shell can still have it.
+	if [ "$platform" = darwin ]; then
+		dir_fix="; $tmp_fix"
+	fi
+	real_dir "${TMPDIR:-/tmp}"
+	tmp_parent=$real
+	check_tree "$tmp_parent" shared
+	dir_fix=
+	tmp=$(mktemp -d "$tmp_parent/sealtap-install.XXXXXXXX") || die "cannot make a temporary directory in $tmp_parent"
 	mkdir "$tmp/home" "$tmp/gh" "$tmp/new" || die "cannot make directories in $tmp"
 }
 
@@ -410,7 +503,11 @@ download() {
 
 # sha256_of sets file_sha256 to the SHA-256 of the file $1, in hex.
 sha256_of() {
-	file_sha256=$(sha256sum <"$1") || die "cannot compute the SHA-256 of $1"
+	if [ "$platform" = darwin ]; then
+		file_sha256=$(shasum -b -a 256 <"$1") || die "cannot compute the SHA-256 of $1"
+	else
+		file_sha256=$(sha256sum <"$1") || die "cannot compute the SHA-256 of $1"
+	fi
 	file_sha256=${file_sha256%% *}
 }
 
@@ -444,6 +541,9 @@ choose_version() {
 		version=$want_version
 		compare_versions "$version" "$first_version"
 		if [ "$cmp" = -1 ]; then
+			if [ "$platform" = darwin ]; then
+				die "there is no sealtap $version: before $first_version, sealtap was nodkey, which had no release for macOS; leave out --version to install the newest release"
+			fi
 			die "there is no sealtap $version: before $first_version, sealtap was nodkey, and its releases have files with other names, which this script does not install; give --version $first_version or newer"
 		fi
 		return 0
@@ -534,14 +634,24 @@ check_installed_notes() {
 }
 
 # download_release gets the tarball for this machine, SHA256SUMS and the
-# bundle of the build attestation (step 4).
+# bundle of the build attestation (step 4). On macOS it gets SHA256SUMS
+# first, and stops when the release has no file for macOS: 0.16.0, before
+# the client ran there, has none.
 download_release() {
-	tarball=sealtap_${version}_linux_${arch}.tar.gz
+	tarball=sealtap_${version}_${platform}_${arch}.tar.gz
 	bundle=sealtap_${version}.sigstore.json
 	base=https://github.com/$repo/releases/download/v$version
+	if [ "$platform" = darwin ]; then
+		download "$base/SHA256SUMS" "$tmp/SHA256SUMS" "$max_small" || die "cannot download $base/SHA256SUMS"
+		if ! awk -v name="$tarball" '$2 == name || $2 == "*" name { found = 1 } END { exit !found }' "$tmp/SHA256SUMS"; then
+			die "sealtap $version has no file for macOS on $arch; use a newer release, when there is one (docs/setup.md section 11, On a Mac)"
+		fi
+	fi
 	say "Downloading $tarball, SHA256SUMS and $bundle."
 	download "$base/$tarball" "$tmp/$tarball" "$max_big" || die "cannot download $base/$tarball"
-	download "$base/SHA256SUMS" "$tmp/SHA256SUMS" "$max_small" || die "cannot download $base/SHA256SUMS"
+	if [ "$platform" != darwin ]; then
+		download "$base/SHA256SUMS" "$tmp/SHA256SUMS" "$max_small" || die "cannot download $base/SHA256SUMS"
+	fi
 	download "$base/$bundle" "$tmp/$bundle" "$max_small" ||
 		die "cannot download $base/$bundle (see docs/setup.md section 2)"
 }
@@ -579,19 +689,22 @@ get_gh() {
 	gh_hint=
 	if [ -z "$gh" ]; then
 		gh_hint=" (if programs cannot run in $tmp_parent, use --gh, or $tmp_fix)"
-		gh_tarball=gh_${gh_version}_linux_${arch}.tar.gz
 		say "Downloading gh $gh_version to check the attestation."
-		download "https://github.com/cli/cli/releases/download/v$gh_version/$gh_tarball" "$tmp/$gh_tarball" "$max_big" ||
-			die "cannot download $gh_tarball"
-		sha256_of "$tmp/$gh_tarball"
+		download "https://github.com/cli/cli/releases/download/v$gh_version/$gh_file" "$tmp/$gh_file" "$max_big" ||
+			die "cannot download $gh_file"
+		sha256_of "$tmp/$gh_file"
 		if [ "$file_sha256" != "$gh_sha256" ]; then
-			die "the SHA-256 of $gh_tarball is not the one in this script"
+			die "the SHA-256 of $gh_file is not the one in this script"
 		fi
-		tar --no-same-owner -xzf "$tmp/$gh_tarball" -C "$tmp/gh" "gh_${gh_version}_linux_${arch}/bin/gh" </dev/null ||
-			die "cannot take gh out of $gh_tarball"
-		gh=$tmp/gh/gh_${gh_version}_linux_${arch}/bin/gh
+		if [ "$platform" = darwin ]; then
+			unzip -q "$tmp/$gh_file" "$gh_name/bin/gh" -d "$tmp/gh" </dev/null || die "cannot take gh out of $gh_file"
+		else
+			tar --no-same-owner -xzf "$tmp/$gh_file" -C "$tmp/gh" "$gh_name/bin/gh" </dev/null ||
+				die "cannot take gh out of $gh_file"
+		fi
+		gh=$tmp/gh/$gh_name/bin/gh
 		if [ ! -f "$gh" ] || [ ! -x "$gh" ]; then
-			die "$gh_tarball holds no program gh"
+			die "$gh_file holds no program gh"
 		fi
 	fi
 	if ! gh_out=$(run_gh --version); then
@@ -698,9 +811,10 @@ install_new() {
 
 # print_move says the next step on a machine that still has nodkey, the
 # name of sealtap up to 0.15.x: a file, not the link that sealtap setup
-# move leaves. It fails when there is none.
+# move leaves. It fails when there is none, and on macOS: nodkey had no
+# release for it, and sealtap setup move runs on Linux only.
 print_move() {
-	if [ -L "$bin_dir/nodkey" ] || [ ! -f "$bin_dir/nodkey" ]; then
+	if [ "$platform" = darwin ] || [ -L "$bin_dir/nodkey" ] || [ ! -f "$bin_dir/nodkey" ]; then
 		return 1
 	fi
 	say "This machine still has nodkey, the old name of sealtap: $bin_dir/nodkey. This script did not change it"
@@ -715,6 +829,11 @@ print_move() {
 print_restart() {
 	if done_out=$("$target" version </dev/null); then
 		say "Done. $target version says: $done_out"
+	fi
+	if [ "$platform" = darwin ]; then
+		say "Restart each sealtap ssh-agent that still runs the old version (docs/setup.md section 11, On a Mac);"
+		say "this script restarts nothing."
+		return 0
 	fi
 	# A sealtap that was here before can run already, next to nodkey.
 	if print_move && [ -z "$replaces" ]; then
@@ -735,6 +854,8 @@ main() {
 	notes=
 	tmp=
 	tmp_target=
+	platform=
+	dir_fix=
 	trap cleanup EXIT
 	# A signal ends the script through exit, so the EXIT trap runs too.
 	trap 'exit 1' HUP INT PIPE TERM

@@ -740,8 +740,9 @@ before they install anything (DESIGN.md section 18). What they trust:
   installed. So nothing fresh from the network decides how a new release
   is checked.
 - Both trust the gh that checks the attestation: gh 2.102.0, downloaded
-  and checked against the SHA-256 in the script (its tarballs passed
-  `gh attestation verify --repo cli/cli` when it was pinned), or the gh of
+  and checked against the SHA-256 in the script (its tarballs, and its zip
+  files for macOS, passed `gh attestation verify --repo cli/cli` when they
+  were pinned), or the gh of
   `--gh`. They trust Sigstore: its trusted root, which gh gets online,
   and its certificate authority. They trust GitHub to say truthfully which
   workflow, on which branch and on which kind of runner, signed: the
@@ -1057,14 +1058,17 @@ With the socket, a user could ask for signatures in the name of this
 client, and the message would show this machine. `sealtap ssh-agent` puts
 its socket in a directory of the user with mode `0700`, below directories
 that no other user can change, and gives the socket mode `0600`. It also
-asks the kernel who connected (`SO_PEERCRED`), and closes the connection
+asks the kernel who connected (`SO_PEERCRED`, or `LOCAL_PEERCRED` on
+macOS), and closes the connection
 of any other user, also of root, before it reads a request. It never
 removes a file that is not a socket of the user, or a socket that a
 program serves, and it holds a lock while it runs, so a second agent on
-the same path does not start (DESIGN.md section 15).
-Without `--socket`, the agent also listens on the default socket of its
-old name, `$XDG_RUNTIME_DIR/nodkey/agent.sock`. That one is a second way
-to the same keys, for the same user only: it has every check of the first
+the same path does not start (DESIGN.md section 15). On macOS, a program
+other than sealtap whose queue stays full for half a second counts as gone
+(section 22.2).
+On Linux, without `--socket`, the agent also listens on the default socket
+of its old name, `$XDG_RUNTIME_DIR/nodkey/agent.sock`. That one is a second
+way to the same keys, for the same user only: it has every check of the first
 one. It gives a process of the user nothing that the first socket does
 not give, and each request needs the same tap. A nodkey ssh-agent that
 still runs there is never removed or replaced.
@@ -3018,8 +3022,8 @@ brings every value of the file into the memory of the broker for a moment,
 as `bws secret list` does (T51). Put only secrets for sealtap into the file.
 
 **T68. The client runs on a Mac.**
-This is being built (issue #35, DESIGN.md section 22), and no release has
-files for macOS yet. The broker does not trust
+Issue #35, DESIGN.md section 22. Releases up to 0.16.x have no files for macOS.
+The broker does not trust
 a client on a Mac, as it trusts no client, and each request needs the same
 yes. What differs is how well the Mac keeps other programs
 and other users away from the client.
@@ -3054,7 +3058,17 @@ What is weaker than on Linux:
   process used the same connection last.
   They are claims on every system. The verified lines do not depend on them.
 - **The message can show no reason for an SSH login**: with System Integrity
-  Protection, macOS can hide the environment of its own `/usr/bin/ssh`.
+  Protection, macOS can hide the environment of its own `/usr/bin/ssh`. It
+  shows no command line when an argument looks like a variable, because
+  sealtap cannot tell it from a variable (DESIGN.md section 22.2).
+- **The end of a variable can be in the message of an SSH login**, and so in
+  Telegram and the audit log. This needs `ssh`, or one of the 3 programs above
+  it, to write a title over its arguments and its environment that ends inside
+  a variable, and to leave the rest of it there. macOS gives both in one piece,
+  so that rest looks like an argument, and sealtap cannot see it (DESIGN.md
+  section 22.2). When a whole variable counts as an argument, sealtap sees it
+  and shows no command line. So at most the end of one variable comes out. The
+  broker still masks it when it looks like a secret (T15).
 - **The file is not signed by Apple.** The build attestation, which
   `install.sh` checks, is the only proof of where it comes from (T20).
 Risk that remains: a hostile program of the user can get each value that

@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -202,16 +203,19 @@ type agentUnderTest struct {
 	log    *syncBuffer // what the agent wrote to its stderr
 	alog   *agentLog   // the agent's lines, with their budgets
 	agent  *sshAgent
-	stop   func() // stops the agent, and waits until it has stopped
+	stop   func()                  // stops the agent, and waits until it has stopped
+	cancel context.CancelCauseFunc // tells the agent to stop, and does not wait
 }
 
 // agentOptions change the agent of startAgent.
 type agentOptions struct {
 	// proc reads the claimed context. The default is a tree without
 	// processes: no claimed context.
-	proc *procFS
+	proc contextReader
 	// peer replaces peerCredentials.
 	peer func(*net.UnixConn) (peer, error)
+	// hungUp replaces hungUp.
+	hungUp func(fd uintptr) (bool, error)
 	// keysTimeout, signTimeout, procTimeout and stopWait replace the
 	// limits of the agent, and maxConns the most open connections.
 	keysTimeout, signTimeout, procTimeout, stopWait time.Duration
@@ -251,10 +255,13 @@ func startAgent(t *testing.T, b *Broker, opts agentOptions) *agentUnderTest {
 	au.agent = a
 	a.tokenFile = opts.tokenFile
 	if opts.proc != nil {
-		a.proc = *opts.proc
+		a.proc = opts.proc
 	}
 	if opts.peer != nil {
 		a.peer = opts.peer
+	}
+	if opts.hungUp != nil {
+		a.hungUp = opts.hungUp
 	}
 	for _, o := range []struct {
 		to   *time.Duration
@@ -268,7 +275,8 @@ func startAgent(t *testing.T, b *Broker, opts agentOptions) *agentUnderTest {
 	if opts.maxConns > 0 {
 		a.maxConns = opts.maxConns
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancelCause(context.Background())
+	au.cancel = cancel
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -277,7 +285,7 @@ func startAgent(t *testing.T, b *Broker, opts agentOptions) *agentUnderTest {
 		log.flush()
 	}()
 	au.stop = func() {
-		cancel()
+		cancel(nil)
 		select {
 		case <-done:
 		case <-time.After(waitLimit):
@@ -291,9 +299,18 @@ func startAgent(t *testing.T, b *Broker, opts agentOptions) *agentUnderTest {
 // conn connects to the agent, for raw messages (rawCall).
 func (au *agentUnderTest) conn(t *testing.T) net.Conn {
 	t.Helper()
-	c, err := (&net.Dialer{}).DialContext(t.Context(), "unix", au.socket)
-	if err != nil {
-		t.Fatal(err)
+	var c net.Conn
+	// macOS refuses a connection while the queue of the socket is full;
+	// Linux lets it wait.
+	for end := time.Now().Add(waitLimit); ; time.Sleep(time.Millisecond) {
+		var err error
+		c, err = (&net.Dialer{}).DialContext(t.Context(), "unix", au.socket)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, syscall.ECONNREFUSED) || time.Now().After(end) {
+			t.Fatal(err)
+		}
 	}
 	t.Cleanup(func() { _ = c.Close() })
 	return c

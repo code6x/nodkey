@@ -137,3 +137,9 @@ func TestRootPinsTheProcess(t *testing.T) {
 			reason)
 	}
 }
+
+// expectedContext and reasonFits: what the agent can say: on Linux,
+// all of it.
+func expectedContext(want [][]string) [][]string { return want }
+
+func reasonFits(_, got, want string) bool { return got == want }
