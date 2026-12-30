@@ -1572,6 +1572,163 @@ func TestAgentChecksTheHangUpOnceMore(t *testing.T) {
 	}
 }
 
+// TestStopReachesTheRequestLate: when the agent stops, it closes the
+// connection of ssh, and the cancel can come to the context of the request
+// only after that. The watch and the last look fail then, and the cause is
+// still the stop. When the agent does not stop, a closed connection means
+// that the agent cannot see ssh. The request is denied each time.
+func TestStopReachesTheRequestLate(t *testing.T) {
+	t.Parallel()
+	stopped := interrupted{sig: 15}
+	for _, tt := range []struct {
+		name  string
+		stops bool
+		want  error
+	}{
+		{name: "the agent stops", stops: true, want: stopped},
+		{name: "the agent does not stop", want: errHangUpUnknown},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			conn, _ := unixPair(t)
+			agentCtx, stopAgent := context.WithCancelCause(context.Background())
+			defer stopAgent(nil)
+			reqCtx := context.Background() // the cancel is not here yet
+			if tt.stops {
+				stopAgent(stopped)
+			}
+			if err := conn.Close(); err != nil { // as closeAll does
+				t.Fatal(err)
+			}
+			got := make(chan error, 1)
+			stop := watchHangUp(agentCtx, conn, hungUp, func(cause error) { got <- cause })
+			select {
+			case cause := <-got:
+				if !errors.Is(cause, tt.want) {
+					t.Errorf("the watch cancels the request with %v, want %v", cause, tt.want)
+				}
+			case <-time.After(waitLimit):
+				t.Error("the watch did not cancel the request")
+			}
+			stop()
+			c := &agentConn{a: &sshAgent{hungUp: hungUp}, conn: conn}
+			if err := c.stillWaits(agentCtx, reqCtx); !errors.Is(err, tt.want) {
+				t.Errorf("the last look says %v, want %v", err, tt.want)
+			}
+		})
+	}
+}
+
+// lateStop is the context of an agent whose stop did not reach any context
+// made from it yet: Err says it, and Done does not.
+type lateStop struct {
+	context.Context
+	stopped atomic.Bool
+}
+
+func (c *lateStop) Done() <-chan struct{} { return make(chan struct{}) }
+
+func (c *lateStop) Err() error {
+	if c.stopped.Load() {
+		return interrupted{sig: 15}
+	}
+	return nil
+}
+
+// TestSignAsksTheContextOfTheAgent: as in TestStopReachesTheRequestLate, for
+// each look of sign at the connection: the first one of a request with a
+// token, the watch, and the last one. The line says that the agent stops, and
+// ssh gets no signature.
+func TestSignAsksTheContextOfTheAgent(t *testing.T) {
+	t.Parallel()
+	deploy, _ := newSSHKey(t)
+	for _, tt := range []struct {
+		name  string
+		token bool // the first look: only a request with a token has it
+		last  bool // the last look, after the answer of the broker
+	}{
+		{name: "before a request with a token", token: true},
+		{name: "while the request waits"},
+		{name: "before the signature goes out", last: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var answered atomic.Bool
+			looked := make(chan struct{}, 1) // the watch looked while the request waits
+			answer := signingAnswer(deploy)
+			b := &Broker{addr: "192.0.2.10:7743", timeout: RequestTimeout,
+				client: &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+					body, err := io.ReadAll(r.Body)
+					if err != nil {
+						return nil, err
+					}
+					if !tt.last {
+						select {
+						case <-r.Context().Done():
+						case <-time.After(waitLimit):
+						}
+						return nil, errors.New("the request was cancelled")
+					}
+					select {
+					case <-looked:
+					case <-time.After(waitLimit):
+						return nil, errors.New("the watch did not look")
+					}
+					answered.Store(true)
+					status, data := answer(body)
+					return jsonResponse(r, status, data), nil
+				})}}
+			var out syncBuffer
+			a := newSSHAgent(b, newAgentLog(&out), procFS{root: t.TempDir()}, peerCredentials, 0)
+			if tt.token {
+				a.tokenFile = filepath.Join(t.TempDir(), "token") // never read
+			}
+			ctx := &lateStop{Context: context.Background()}
+			a.hungUp = func(uintptr) (bool, error) {
+				if tt.last && !answered.Load() {
+					select {
+					case looked <- struct{}{}:
+					default:
+					}
+					return false, nil
+				}
+				ctx.stopped.Store(true)
+				return false, errors.New("made-up error: the connection is closed")
+			}
+			agentSide, _ := unixPair(t)
+			c := &agentConn{a: a, conn: agentSide}
+			if got := c.sign(ctx, deploy.PublicKey().Marshal(), []byte("data"), 0); !bytes.Equal(got, failureMessage) {
+				t.Error("ssh got a signature; want SSH_AGENT_FAILURE")
+			}
+			lines := linesOf(out.String())
+			if n := len(lines); n == 0 || lines[n-1] != "sealtap: no signature: the agent stops" {
+				t.Errorf("the agent wrote %q", lines)
+			}
+		})
+	}
+}
+
+// unixPair returns the two sides of a connection to a Unix socket.
+func unixPair(t *testing.T) (accepted, dialed *net.UnixConn) {
+	t.Helper()
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: shortTempDir(t) + "/s", Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	dialed, err = net.DialUnix("unix", nil, &net.UnixAddr{Name: ln.Addr().String(), Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = dialed.Close() })
+	accepted, err = ln.AcceptUnix()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = accepted.Close() })
+	return accepted, dialed
+}
+
 // captureSigner records the data that the ssh client of golang.org/x/crypto
 // asks it to sign, and fails the login.
 type captureSigner struct {
