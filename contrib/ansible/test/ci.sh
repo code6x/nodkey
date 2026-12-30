@@ -71,24 +71,30 @@ older=0.16.0
 }
 image=sealtap-ansible-test:$$
 # What all groups use: the programs, the recipes, the data files and the logs.
-# After the setup, a group only reads it. $work is the folder of a group.
+# After the setup, a group only makes its log and its own folder there, and
+# $work is this folder.
 shared=$(mktemp -d)
 work=$shared
 running=""
 groups="" # NAME:PID of each group whose log was not shown yet
 
+remove_containers() { # all of this run
+	left=$(docker ps -aq --filter "label=sealtap-ansible-test=$$" 2>/dev/null || :)
+	# shellcheck disable=SC2086 # a list of IDs
+	[ -z "$left" ] || docker rm -f $left >/dev/null 2>&1 || :
+}
 cleanup() {
+	trap '' HUP INT TERM
 	# A group is left here only after a signal, or a failure outside of the
 	# groups. It ends when its container is gone, and its log says how far it
 	# came.
 	for g in $groups; do kill "${g##*:}" 2>/dev/null || :; done
-	left=$(docker ps -aq --filter "label=sealtap-ansible-test=$$" 2>/dev/null || :)
-	# shellcheck disable=SC2086 # a list of IDs
-	[ -z "$left" ] || docker rm -f $left >/dev/null 2>&1 || :
+	remove_containers
 	for g in $groups; do
 		if wait "${g##*:}"; then end=passed; else end='failed or stopped'; fi
 		show_group "${g%:*}" "$end"
 	done
+	remove_containers # one that was still in the making
 	docker rmi -f "$image" >/dev/null 2>&1 || :
 	rm -rf "$shared" || :
 }
@@ -965,6 +971,11 @@ groups="$groups move:$!"
 	printf "broker = \"127.0.0.1:7743\"\nbroker_pin = \"%s\"\ntls_key = \"~/.config/nodkey/client.key\"\n" "$pin" >~/.config/nodkey/client.toml'
 	as_user systemctl --user restart nodkey-ssh-agent.service
 	agents() { docker exec "$ct" pgrep -a -u example-user -f '^/usr/local/bin/(nodkey|sealtap) ssh-agent' | cut -d' ' -f2- | tr '\n' ' '; }
+	# The restart does not wait until the program runs.
+	for _ in 1 2 3 4 5 6 7 8 9 10; do
+		[ -z "$(agents)" ] || break
+		sleep 1
+	done
 	[ "$(agents)" = "/usr/local/bin/nodkey ssh-agent " ] || fail "move: the agents of nodkey $old: $(agents)"
 	put_last
 	old_data agent-last.yml "$last" 'nodkey_ssh_agent_user: example-user
