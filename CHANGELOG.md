@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.18.0](https://github.com/code6x/sealtap/compare/v0.17.0...v0.18.0) (2026-12-31)
+
+
+### ⚠ BREAKING CHANGES
+
+* the client says if a request was denied or not approved in time ([#403](https://github.com/code6x/sealtap/issues/403))
+
+### Features
+
+* the client says if a request was denied or not approved in time ([#403](https://github.com/code6x/sealtap/issues/403)) ([53ebcc4](https://github.com/code6x/sealtap/commit/53ebcc4f78aae06bccf246af8158ea627c2e3109))
+
 ## [0.17.0](https://github.com/code6x/sealtap/compare/v0.16.0...v0.17.0) (2026-12-30)
 
 
