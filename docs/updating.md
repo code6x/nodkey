@@ -15,11 +15,11 @@ From 2026-11-17 on, the release notes list such a change under
 ([docs/releasing.md](releasing.md#changes-in-behavior-for-callers)).
 Older releases listed it as a normal feature.
 
-## Updating from 0.17.0 or older: the text after a Deny or a timeout
+## Updating from 0.17.0 or older
 
-**What changed (#402).** When a request waited for the person and was not
-approved, the client now says which of the two it was. Before, it said
-`denied` for both:
+**The text after a Deny or a timeout (#402, #403).** When a request waited
+for the person and was not approved, the client now says which of the two it
+was. Before, it said `denied` for both:
 
 - `denied by an approver`: a person tapped Deny.
 - `denied: not approved in time; tell the approver before you ask again`:
