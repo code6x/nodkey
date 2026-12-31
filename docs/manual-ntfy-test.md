@@ -223,7 +223,7 @@ Expected:
 
 Expected:
 
-- Step 1: terminal 2 prints `sealtap: denied (exit 77)`. The message
+- Step 1: terminal 2 prints `sealtap: denied by an approver (exit 77)`. The message
   shows `⛔ denied at HH:MM:SS`, without buttons.
 - Step 2: no message. Terminal 2 prints
   `sealtap: denied by a limit of the broker (exit 77)` at once.
@@ -233,7 +233,8 @@ Expected:
 1. Terminal 2: `ask demo-always "check 5"`. Do not tap.
 2. Wait 60 seconds.
 
-Expected: terminal 2 prints `sealtap: denied (exit 77)`. The message
+Expected: terminal 2 prints `sealtap: denied: not approved in time; tell the
+approver before you ask again (exit 77)`. The message
 shows `⌛ expired — denied`, without buttons.
 
 ### Check 6: Second tap
@@ -296,7 +297,7 @@ Expected:
 - Step 2: curl prints `200`: anyone may write. Terminal 2 still waits.
   The log has `ntfy: refused an answer`, with
   `why="the value is not the value of this button of the request"`.
-- Step 3: terminal 2 prints `sealtap: denied (exit 77)`.
+- Step 3: terminal 2 prints `sealtap: denied by an approver (exit 77)`.
 
 ### Check 9: Revoke on a scheduled grant
 

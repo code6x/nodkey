@@ -309,7 +309,7 @@ func TestVersionWithTheRealBroker(t *testing.T) {
 	code, stderr := runIn(t.Context(), r, "--secret", "GH_TOKEN=github-token", "--", self(t))
 	lines := linesOf(stderr)
 	if code != exitDenied || len(lines) != 3 || len(waitingCodes(stderr)) != 1 || lines[1] != warnBrokerOlder ||
-		lines[2] != "sealtap: denied (exit 77)" {
+		lines[2] != "sealtap: "+byApprover+" (exit 77)" {
 		t.Errorf("exit code %d, stderr %q", code, safe(stderr))
 	}
 }

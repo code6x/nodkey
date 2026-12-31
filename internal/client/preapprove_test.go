@@ -120,7 +120,7 @@ func TestPreapproveDenied(t *testing.T) {
 	gb.approver.Auto(audit.AnswerDeny)
 	g := testGranter(gb.client(t, "laptop"), nil)
 	code, stdout, stderr := preIn(t.Context(), g, preArgs()...)
-	if code != exitDenied || stdout != "" || lastLine(stderr) != "sealtap: denied (exit 77)" || len(waitingCodes(stderr)) != 1 ||
+	if code != exitDenied || stdout != "" || lastLine(stderr) != "sealtap: "+byApprover+" (exit 77)" || len(waitingCodes(stderr)) != 1 ||
 		strings.Contains(stderr, "may have started") {
 		t.Errorf("a Deny: exit code %d, stdout %q, stderr %q; want 77 and one waiting line", code, stdout, stderr)
 	}
@@ -137,6 +137,29 @@ func TestPreapproveDenied(t *testing.T) {
 		if code != exitDenied || stdout != "" || stderr != "sealtap: denied (exit 77)\n" || strings.Contains(stderr, "may have started") {
 			t.Errorf("%s: exit code %d, stdout %q, stderr %q; want 77 and only the last line", name, code, stdout, stderr)
 		}
+	}
+}
+
+// TestPreapproveExpired: the request is not approved in time: 77, no ID on
+// stdout, and the last line says it.
+func TestPreapproveExpired(t *testing.T) {
+	t.Parallel()
+	gb := newGrantBroker(t)
+	type result struct {
+		code           int
+		stdout, stderr string
+	}
+	done := make(chan result, 1)
+	go func() {
+		code, stdout, stderr := preIn(t.Context(), testGranter(gb.client(t, "laptop"), nil), preArgs()...)
+		done <- result{code, stdout, stderr}
+	}()
+	gb.waitAsked(t, 1)
+	gb.clock.Advance(secretsTimeout)
+	res := <-done
+	if res.code != exitDenied || res.stdout != "" || lastLine(res.stderr) != "sealtap: "+notInTime+" (exit 77)" ||
+		len(waitingCodes(res.stderr)) != 1 || strings.Contains(res.stderr, "may have started") {
+		t.Errorf("exit code %d, stdout %q, stderr %q; want 77 and one waiting line", res.code, res.stdout, res.stderr)
 	}
 }
 

@@ -54,7 +54,7 @@ func (e *env) useToken(client, token string, names ...string) (*result, *api.Sec
 		e.t.Fatal(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	res := &result{status: resp.StatusCode}
+	res := &result{status: resp.StatusCode, header: resp.Header}
 	buf := new(bytes.Buffer)
 	_, _ = buf.ReadFrom(resp.Body)
 	res.body = buf.Bytes()

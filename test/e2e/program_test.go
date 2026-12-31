@@ -99,6 +99,27 @@ func (p program) compare(o program) int {
 	return a.Compare(b)
 }
 
+// lastPlainDenied is the last release that says only "denied" after a Deny:
+// its broker sends no header Nodkey-Denied, and its client ignores it
+// (DESIGN.md section 10).
+var lastPlainDenied = version.Release{Major: 0, Minor: 17, Patch: 0}
+
+// knowsWhy reports whether p sends or reads the header Nodkey-Denied: a
+// release after lastPlainDenied, or a build from the source.
+func (p program) knowsWhy() bool {
+	r, ok := version.ParseRelease(p.version)
+	return !ok || r.Compare(lastPlainDenied) > 0
+}
+
+// deniedByPerson returns the reason that the client c of the broker b gives
+// for a Deny. Both sides must know the header, else it is the old text.
+func deniedByPerson(c, b program) string {
+	if c.knowsWhy() && b.knowsWhy() {
+		return "denied by an approver"
+	}
+	return "denied"
+}
+
 // fromNodkey is what a sealtap says about a side that runs nodkey.
 const fromNodkey = `nodkey is the old name of sealtap, and "nodkey update" cannot install sealtap: ` +
 	`install it there as root with the new install.sh, as docs/setup.md section 13, "From nodkey to sealtap", says`
@@ -163,6 +184,26 @@ func isVersionWarning(line string) bool {
 	return slices.ContainsFunc(brokers(), func(b program) bool {
 		return line != "" && line == versionWarning(run.client, b)
 	})
+}
+
+// TestDeniedByPerson: only two sides that both know the header
+// Nodkey-Denied give the new text.
+func TestDeniedByPerson(t *testing.T) {
+	const plain, byPerson = "denied", "denied by an approver"
+	for _, tt := range []struct{ client, broker, want string }{
+		{"0.18.0", "0.18.0", byPerson},
+		{"0.17.1", "0.18.0", byPerson},
+		{"dev", "dev", byPerson},
+		{"0.18.0", "0.17.0", plain},
+		{"0.17.0", "0.18.0", plain},
+		{"0.17.0", "0.17.0", plain},
+		{"0.15.0", "0.18.0", plain},
+		{"dev", "0.15.0", plain},
+	} {
+		if got := deniedByPerson(program{version: tt.client}, program{version: tt.broker}); got != tt.want {
+			t.Errorf("client %s, broker %s: %q, want %q", tt.client, tt.broker, got, tt.want)
+		}
+	}
 }
 
 // TestReadProgram: the name of a program comes from its version, and a

@@ -119,9 +119,9 @@ func TestSSHGrantDenied(t *testing.T) {
 	laptop := gb.client(t, "laptop")
 	g := testGranter(laptop, nil)
 	code, stderr := grantIn(t.Context(), g, grantArgs()...)
-	if code != exitDenied || lastLine(stderr) != "sealtap: denied (exit 77)" || len(waitingCodes(stderr)) != 1 {
-		t.Errorf("exit code %d, stderr %q; want 77, one waiting line, and the last line %q", code, stderr,
-			"sealtap: denied (exit 77)")
+	if want := "sealtap: " + byApprover + " (exit 77)"; code != exitDenied || lastLine(stderr) != want ||
+		len(waitingCodes(stderr)) != 1 {
+		t.Errorf("exit code %d, stderr %q; want 77, one waiting line, and the last line %q", code, stderr, want)
 	}
 	if got := gb.lastEvents(); got != "request decision:deny denied:approver" {
 		t.Errorf("audit entries: %s", got)
@@ -179,8 +179,8 @@ func TestSSHGrantExpired(t *testing.T) {
 			case <-time.After(waitLimit):
 				t.Fatal("sealtap ssh-grant did not end")
 			}
-			if res.code != exitDenied || lastLine(res.stderr) != "sealtap: denied (exit 77)" {
-				t.Errorf("exit code %d, stderr %q; want 77", res.code, res.stderr)
+			if want := "sealtap: " + notInTime + " (exit 77)"; res.code != exitDenied || lastLine(res.stderr) != want {
+				t.Errorf("exit code %d, stderr %q; want 77 and the last line %q", res.code, res.stderr, want)
 			}
 			if got := gb.lastEvents(); got != "request denied:expired" {
 				t.Errorf("audit entries: %s", got)

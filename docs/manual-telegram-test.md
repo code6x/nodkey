@@ -274,7 +274,7 @@ Expected:
 Expected:
 
 - Step 1: the phone shows `Denied.`. Terminal 2 prints
-  `sealtap: denied (exit 77)`. The message shows
+  `sealtap: denied by an approver (exit 77)`. The message shows
   `⛔ denied by you at HH:MM:SS`, without buttons.
 - Step 2: no message. Terminal 2 prints
   `sealtap: denied by a limit of the broker (exit 77)` at once: the
@@ -286,7 +286,8 @@ Expected:
 1. Terminal 2: `ask demo-always "check 4"`. Do not tap.
 2. Wait 60 seconds.
 
-Expected: terminal 2 prints `sealtap: denied (exit 77)`. The message
+Expected: terminal 2 prints `sealtap: denied: not approved in time; tell the
+approver before you ask again (exit 77)`. The message
 shows `⌛ expired — denied`, without buttons.
 
 ### Check 5: Double tap
@@ -371,7 +372,8 @@ chats the next number, so send a probe message first:
 Expected:
 
 - The edit removed the buttons. After 60 seconds, terminal 2 prints
-  `sealtap: denied (exit 77)`. The message gets its own text back, with
+  `sealtap: denied: not approved in time; tell the approver before you ask
+  again (exit 77)`. The message gets its own text back, with
   `⌛ expired — denied`. No alert comes, because there was no tap. This
   is what the run of 2026-10-15 saw.
 - If the buttons stayed (not seen with the real Bot API): write that
@@ -452,8 +454,8 @@ Expected:
   buttons were the same as before, so the broker refused the Approve
   only for the edit (`edit_date`).
 - **Deny** shows `Denied. Someone else changed this message.`, terminal
-  2 prints `sealtap: denied (exit 77)`, and the message gets its own text
-  back, with `⛔ denied by you at HH:MM:SS` and no buttons.
+  2 prints `sealtap: denied by an approver (exit 77)`, and the message
+  gets its own text back, with `⛔ denied by you at HH:MM:SS` and no buttons.
 - The broker sends at most one alert about a changed message in 10
   minutes. So if you do this check again within 10 minutes, the alert
   may not come again. The line with `cause=edited_message` must be in

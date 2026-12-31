@@ -4034,6 +4034,18 @@ itself stops, its last line on stderr is
 `sealtap: <reason> (exit <code>)`: 77 when the request was denied or
 expired, 69 when the broker cannot be reached, 64 for wrong usage
 ([DESIGN.md section 15](../DESIGN.md#15-commands-and-exit-codes)).
+With 77, the reason says how the request ended:
+
+- `denied by an approver`: a person tapped Deny.
+- `denied: not approved in time; tell the approver before you ask again`:
+  the time was over. Tell the person first, then run the command again.
+- `denied`: a check or a rule refused the request. Or a reload of the
+  broker's config changed something in the request while it waited, such as
+  its approvers: run the command again. Or the broker is 0.17.0 or older:
+  then it says `denied` also for a Deny and for a timeout.
+- `denied by a limit of the broker`: too many requests, or the pause of 60
+  seconds after a Deny. Also a request that waited in the queue behind other
+  messages until too little time was left for its own message.
 
 Tests pin each of these patterns, with stdout and stderr on pipes and on
 a terminal, masked and with `--no-mask`. They are in
@@ -4144,8 +4156,12 @@ message: sealtap prints `denied by a rule: --for 1h is longer than the
 key's window (30m); no prompt was sent` and exits with 77. Any other
 check that fails before a message, such as a host that is not in
 `known_hosts`, prints `denied by a rule of the broker; no prompt was
-sent`. Plain `denied` comes after the `waiting for approval` line: the
-person denied it, or nobody answered in time.
+sent`. After the `waiting for approval` line it prints `denied by an
+approver`, or `denied: not approved in time; tell the approver before you
+ask again`. It prints the plain `denied` when a check stopped the request
+after that line, such as a reload of the broker's config that changed it.
+With a broker of 0.17.0 or older, it prints the plain `denied` for all of
+these.
 
 ### A tool that wants a file: sealtap run --secret-file
 
@@ -5804,4 +5820,5 @@ error names the file, the section or the key, never a secret value.
 | The client says `cannot connect to the broker` (exit 69). | Check the address in the client config, the firewall, and that the broker runs. |
 | The client says `the broker answered 503 Service Unavailable` (exit 69). | The broker could not finish the request: Telegram, a store or the audit log failed, or the broker was starting or stopping. Its journal says why: the error says `journalctl -u sealtap`. |
 | The client says `denied` or `denied by a limit of the broker` (exit 77) at once, without a message. | A check or a limit denied the request: a secret or key that this client may not use, or the pause of 60 seconds after a Deny. The journal of the broker says which. |
+| The client says `denied: not approved in time; tell the approver before you ask again` (exit 77). | The request waited, but did not get its approval before its time was over (`timeout`, and `ssh_timeout` for SSH logins). In rare cases, the time was over before the message went out. Tell the approver that a message comes, then run the command again. If no message was on the phone, check its notifications. |
 | ssh asks for a password, or says `agent refused operation`. | `sealtap ssh-agent` prints why. Check `SSH_AUTH_SOCK`, that the host is in the broker's `known_hosts`, and that ssh does not use a host certificate ([section 11](#ssh-sealtap-ssh-agent)). |

@@ -263,7 +263,7 @@ func (e *env) runDenied(t *testing.T) {
 	m := e.tg.waitMessage(t, n+1, p)
 	e.tapAndCheck(t, m, tapDeny, "Denied.")
 	p.mustExit(t, 77)
-	if last, want := p.stderr.last(), run.client.says("denied (exit 77)"); last != want {
+	if last, want := p.stderr.last(), run.client.says(deniedByPerson(run.client, p.broker)+" (exit 77)"); last != want {
 		t.Errorf("the last line of %s is %q, want %q", p.name, redact(last), want)
 	}
 	if fileExists(marker) {
@@ -554,7 +554,7 @@ func (e *env) loginDenied(t *testing.T) {
 	if !p.stderr.has("Permission denied (publickey)") {
 		t.Errorf("ssh does not say that the login was refused:\n%s", p.output())
 	}
-	want := []string{waiting(code), run.client.says("no signature (request " + code + "): denied")}
+	want := []string{waiting(code), run.client.says("no signature (request " + code + "): " + deniedByPerson(run.client, e.brokerProgram))}
 	if got := e.laptop.agent.stderr.next(agentLines, len(want)); !slices.Equal(got, want) {
 		t.Errorf("%s wrote %q, want %q", e.laptop.agent.name, redact(strings.Join(got, "\n")), want)
 	}
