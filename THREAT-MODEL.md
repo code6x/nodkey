@@ -1420,6 +1420,13 @@ each use. The token is in a file on the client.
   user cannot read the token file. The client refuses a token file that
   others can read or write, or that it does not own. Root can still read
   it.
+- Another user who can write to a directory on the way to the token file
+  cannot read the token, but could remove or replace the file, so the job
+  loses its grant. So the client refuses such a file. On Linux, a directory
+  with the sticky bit, such as `/tmp`, passes when root or the user owns it
+  (DESIGN.md section 8). There, another user can still make a file with the
+  same name first, and then the client refuses that file. So keep the file
+  in a private folder.
 - A standing grant is wider than a scheduled grant, so it has its own rule
   flag (`standing = true`), its own limits (`[standing]`), and a weekly
   list of all standing grants on the phone.

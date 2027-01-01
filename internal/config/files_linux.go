@@ -151,6 +151,18 @@ func fgetxattr(fd uintptr, attr string, dest []byte) (int, error) {
 	return int(n), nil
 }
 
-// checkWayAccess checks nothing here: only macOS has ACLs that the mode does
-// not show.
-func checkWayAccess(string) error { return nil }
+// checkWayAccess checks the directories on the way to path, and lets a
+// sticky directory such as /tmp pass (stickyPasses).
+func checkWayAccess(path string) error {
+	self, err := currentUser()
+	if err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	return checkWayAccessAs(path, self)
+}
+
+// checkWayAccessAs is checkWayAccess for the user ID self.
+func checkWayAccessAs(path string, self uint32) error {
+	_, _, err := walkPathWith(path, self, lastSkip, stickyPasses)
+	return err
+}

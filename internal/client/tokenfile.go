@@ -36,9 +36,11 @@ func tokenDir(path string) string {
 // CheckGrantTokenFile checks that path is free to use as a token file, in a
 // directory that exists: either nothing is there, or a regular file that
 // the user owns, with no permission for the group and for others (mode 0600
-// at most). A symbolic link is refused. It does not read the file. On macOS it also refuses a
-// file or a directory with an ACL that gives someone access, because the new
-// token file would inherit it (config.CheckPathAccess).
+// at most). A symbolic link is refused. No other user may be able to change
+// a directory on the way, so that nobody else can remove or replace the file
+// (config.CheckWayAccess). It does not read the file. On macOS it also
+// refuses a file or a directory with an ACL that gives someone access,
+// because the new token file would inherit it (config.CheckPathAccess).
 func CheckGrantTokenFile(path string) error {
 	if path == "" {
 		return fmt.Errorf("%w: the path is empty", ErrTokenFile)
@@ -46,7 +48,7 @@ func CheckGrantTokenFile(path string) error {
 	dir := tokenDir(path)
 	switch err := config.CheckPathAccess(dir); {
 	case errors.Is(err, fs.ErrNotExist):
-		return fmt.Errorf("%w: the directory %q does not exist; make it first with mkdir -p", ErrTokenFile, dir)
+		return fmt.Errorf("%w: the directory %q does not exist; make it first with (umask 077; mkdir -p DIRECTORY)", ErrTokenFile, dir)
 	case err != nil:
 		return fmt.Errorf("%w: the directory %q: %s", ErrTokenFile, dir, errText(err))
 	}

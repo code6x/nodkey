@@ -313,10 +313,15 @@ func CheckPathAccess(path string) error {
 	return checkPathAccess(path)
 }
 
-// CheckWayAccess checks the directories on the way to path as CheckParentDirs
-// does, but only on macOS: there an ACL can let another user change one of
-// them, or a symbolic link in it, and the mode does not show it. On Linux it
-// checks nothing.
+// CheckWayAccess checks the directories on the way to the token file of a
+// standing grant, so that no other user can remove or replace the file. On
+// macOS it is CheckParentDirs. On Linux it differs in one thing: a
+// directory with the sticky bit that others can write to, such as /tmp,
+// passes when root or the user that runs sealtap owns it. There, only the
+// owner of a file, and the owner of the directory, can remove or rename the
+// file. So a symbolic link in such a directory must also be owned by root or
+// by that user: anyone can make one there. An error names the directory or
+// the link.
 func CheckWayAccess(path string) error { return checkWayAccess(path) }
 
 // CheckParentDirs checks the directories on the way to path, with the same
@@ -484,18 +489,36 @@ const (
 	lastSkip                   // do not look at it; it may be missing
 )
 
-// walkPath finds the file that path names, the way the kernel does, and
+// wayRule says what walkPathWith does with a shared directory: one with the
+// sticky bit that group or others can write to, such as /tmp.
+type wayRule int
+
+const (
+	stickyRefused wayRule = iota // refuse it
+	stickyPasses                 // it passes, and root or self must own each link in it
+)
+
+// privateFolder is the fix for a directory that does not pass and that the
+// person cannot, or should not, change.
+const privateFolder = "use a private folder, such as one in your home folder"
+
+// walkPath is walkPathWith, and refuses a shared directory.
+func walkPath(path string, self uint32, last lastPart) (string, fs.FileInfo, error) {
+	return walkPathWith(path, self, last, stickyRefused)
+}
+
+// walkPathWith finds the file that path names, the way the kernel does, and
 // checks each directory on the way: it must be owned by root or by self,
 // and group and others must not be able to write to it. Otherwise someone
-// else could swap the file, or a symbolic link on the way. The directories
-// above trustedDir are not checked.
+// else could swap the file, or a symbolic link on the way. rule can let a
+// shared directory pass. The directories above trustedDir are not checked.
 //
 // Symbolic links on the way are followed, at most maxLinks of them. last
-// says what happens to the last part of the path. walkPath returns the path
-// of the file, with no links in its directories, and the file's Lstat
+// says what happens to the last part of the path. walkPathWith returns the
+// path of the file, with no links in its directories, and the file's Lstat
 // information; with lastSkip, the information is nil. Path errors name the
 // part that failed.
-func walkPath(path string, self uint32, last lastPart) (string, fs.FileInfo, error) {
+func walkPathWith(path string, self uint32, last lastPart, rule wayRule) (string, fs.FileInfo, error) {
 	if path == "" {
 		return "", nil, errors.New("the path is empty")
 	}
@@ -510,7 +533,7 @@ func walkPath(path string, self uint32, last lastPart) (string, fs.FileInfo, err
 	// dir is a directory with no links in its path. It and every directory
 	// above it have been checked.
 	dir := sep
-	if err := checkDir(dir, self); err != nil {
+	if err := checkDirWith(dir, self, rule); err != nil {
 		return "", nil, err
 	}
 	parts := strings.Split(path, sep)
@@ -540,6 +563,11 @@ func walkPath(path string, self uint32, last lastPart) (string, fs.FileInfo, err
 			if links++; links > maxLinks {
 				return "", nil, fmt.Errorf("%s: more than %d symbolic links on the way", path, maxLinks)
 			}
+			if rule == stickyPasses {
+				if err := checkSharedLink(dir, name, fi, self); err != nil {
+					return "", nil, err
+				}
+			}
 			target, err := os.Readlink(name)
 			if err != nil {
 				return "", nil, err
@@ -547,8 +575,9 @@ func walkPath(path string, self uint32, last lastPart) (string, fs.FileInfo, err
 			if filepath.IsAbs(target) {
 				dir = sep // already checked
 			}
-			// The link is in dir, and dir is checked, so nobody else can
-			// change where it points.
+			// The link is in dir, and dir is checked (and the link too, in
+			// a shared directory), so nobody else can change where it
+			// points.
 			parts = append(strings.Split(target, sep), parts...)
 			continue
 		}
@@ -558,7 +587,7 @@ func walkPath(path string, self uint32, last lastPart) (string, fs.FileInfo, err
 		if !fi.IsDir() {
 			return "", nil, fmt.Errorf("%s: is not a directory", name)
 		}
-		if err := checkDir(name, self); err != nil {
+		if err := checkDirWith(name, self, rule); err != nil {
 			return "", nil, err
 		}
 		dir = name
@@ -566,9 +595,37 @@ func walkPath(path string, self uint32, last lastPart) (string, fs.FileInfo, err
 	return "", nil, fmt.Errorf("%s: is a directory, not a file", path)
 }
 
-// checkDir checks one directory for walkPath, unless it is above
+// isShared reports whether fi is a shared directory (wayRule).
+func isShared(fi fs.FileInfo) bool {
+	return fi.Mode()&fs.ModeSticky != 0 && fi.Mode().Perm()&0o022 != 0
+}
+
+// checkSharedLink checks the owner of the symbolic link name, with the Lstat
+// information fi, when it is in a shared directory dir.
+func checkSharedLink(dir, name string, fi fs.FileInfo, self uint32) error {
+	dfi, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if !isShared(dfi) {
+		return nil
+	}
+	owner, ok := fileOwner(fi)
+	if !ok {
+		return fmt.Errorf("%s: cannot check the owner on this system", name)
+	}
+	if err := checkOwner(owner, self); err != nil {
+		return fmt.Errorf("%s: %w, as others can write to its directory; %s", name, err, privateFolder)
+	}
+	return nil
+}
+
+// checkDir is checkDirWith, and refuses a shared directory.
+func checkDir(dir string, self uint32) error { return checkDirWith(dir, self, stickyRefused) }
+
+// checkDirWith checks one directory for walkPathWith, unless it is above
 // trustedDir.
-func checkDir(dir string, self uint32) error {
+func checkDirWith(dir string, self uint32, rule wayRule) error {
 	prefix := dir
 	if !strings.HasSuffix(prefix, string(filepath.Separator)) {
 		prefix += string(filepath.Separator)
@@ -589,13 +646,16 @@ func checkDir(dir string, self uint32) error {
 		return fmt.Errorf("%s: cannot check the owner on this system", dir)
 	}
 	if err := checkOwner(owner, self); err != nil {
+		if rule == stickyPasses {
+			return fmt.Errorf("%s: %w; %s", dir, err, privateFolder)
+		}
 		return fmt.Errorf("%s: %w", dir, err)
 	}
-	if perm := fi.Mode().Perm(); perm&0o022 != 0 {
-		if fi.Mode()&fs.ModeSticky != 0 {
+	if perm := fi.Mode().Perm(); perm&0o022 != 0 && (rule != stickyPasses || !isShared(fi)) {
+		if isShared(fi) {
 			// Such as /tmp. Other users need the right to write there.
-			return fmt.Errorf("%s: group or others can write to this directory (mode %04o): it is a shared folder; "+
-				"use a private folder, such as one in your home folder", dir, perm|0o1000)
+			return fmt.Errorf("%s: group or others can write to this directory (mode %04o): it is a shared folder; %s",
+				dir, perm|0o1000, privateFolder)
 		}
 		return fmt.Errorf("%s: group or others can write to this directory (mode %04o), "+
 			"so they could swap the files in it; remove that, such as with chmod go-w", dir, perm)
