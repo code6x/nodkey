@@ -5753,8 +5753,14 @@ Unix socket until `SIGINT` or `SIGTERM` (section 6). It holds no SSH key.
   two agents never remove each other's socket.
 - A socket that is already at the path is removed only when it is a
   socket of the user that no program serves: an agent ended without
-  removing it. If a program serves it, or anything else is at the path,
-  it stays, and the agent does not start.
+  removing it. Such a socket must refuse 3 connections within 0.1 seconds
+  on Linux (on macOS, see section 22), as a program that just made its
+  socket may not listen on it yet. After that, it must still be the same
+  file, with the same inode number and the same time of its last change.
+  Another sealtap never loses its socket so, as it holds the lock; another
+  program that needs longer before it listens can.
+  If a program serves it, or anything else is at the path, it stays, and
+  the agent does not start.
 - It refuses connections of other users, also of root: the kernel says
   who connected (`SO_PEERCRED`; `LOCAL_PEERCRED` on macOS). Root can read
   the client's TLS key anyway.

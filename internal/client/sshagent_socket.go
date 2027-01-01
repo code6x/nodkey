@@ -33,7 +33,8 @@ const socketDirName = "sealtap"
 const socketName = "agent.sock"
 
 // staleCheckTimeout bounds the connection to a socket that is already
-// there, to learn whether a program serves it.
+// there, to learn whether a program serves it, with all its waits
+// (refusedWait).
 const staleCheckTimeout = 2 * time.Second
 
 // refusedWait is the time between two connections to a socket that refuses
@@ -349,6 +350,15 @@ func makeSocketDir(dir string, self uint32) error {
 // ssh-agent, or anything else is at path, it stays, and the agent does not
 // start.
 func removeStale(ctx context.Context, path string, self uint32) error {
+	ctx, cancel := context.WithTimeout(ctx, staleCheckTimeout)
+	defer cancel()
+	return removeStaleWith(ctx, path, self, func() { time.Sleep(refusedWait) })
+}
+
+// removeStaleWith is removeStale with the time limit in ctx, and with wait,
+// which waits between two connections to a socket that refuses them. Tests
+// replace both, so that they do not depend on the clock.
+func removeStaleWith(ctx context.Context, path string, self uint32, wait func()) error {
 	fi, err := os.Lstat(path) //nolint:gosec // G703: the user's socket path, which listenAgent checked.
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -361,17 +371,19 @@ func removeStale(ctx context.Context, path string, self uint32) error {
 	if owner, ok := ownerOf(fi); !ok || owner != self {
 		return fmt.Errorf("%s: is a socket of another user; sealtap does not remove it", path)
 	}
-	dialCtx, cancel := context.WithTimeout(ctx, staleCheckTimeout)
-	defer cancel()
-	c, err := (&net.Dialer{}).DialContext(dialCtx, "unix", path)
+	c, err := (&net.Dialer{}).DialContext(ctx, "unix", path)
+	// A program that just made its socket may not listen on it yet, and
 	// macOS also refuses a connection when the queue of a socket that a
 	// program serves is full. So it must be refused each time.
 	for range refusedAgain {
 		if !errors.Is(err, syscall.ECONNREFUSED) {
 			break
 		}
-		time.Sleep(refusedWait)
-		c, err = (&net.Dialer{}).DialContext(dialCtx, "unix", path)
+		wait()
+		c, err = (&net.Dialer{}).DialContext(ctx, "unix", path)
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil // its own program removed it
 	}
 	if err == nil {
 		_ = c.Close()
@@ -381,10 +393,12 @@ func removeStale(ctx context.Context, path string, self uint32) error {
 	if !errors.Is(err, syscall.ECONNREFUSED) {
 		return fmt.Errorf("%s: cannot check the socket that is there: %w", path, err)
 	}
-	// It must still be the socket that was asked, not a new one.
+	// It must still be the socket that was asked, not a new one. A file
+	// system can give a new file the inode number of one that was just
+	// removed, as ext4 does, so the time must be the same too.
 	if now, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) { //nolint:gosec // G703: as above.
 		return nil
-	} else if err != nil || !os.SameFile(fi, now) {
+	} else if err != nil || !os.SameFile(fi, now) || !now.ModTime().Equal(fi.ModTime()) {
 		return fmt.Errorf("%s: another program made a new socket there just now; stop it, or give another --socket", path)
 	}
 	// Nobody serves it: an agent ended without removing it.
