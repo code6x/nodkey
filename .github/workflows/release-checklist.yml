@@ -6,7 +6,7 @@ name: Release checklist
 # trigger was removed: since 2026-12-03 it ended with startup_failure
 # (#247).
 on:
-  workflow_run:
+  workflow_run: # zizmor: ignore[dangerous-triggers] it checks out and runs only the code of main, and reads the result of the check as data
     workflows: [Release, Release check]
     # A run that starts clears the old result: the status goes to pending.
     types: [requested, in_progress, completed]

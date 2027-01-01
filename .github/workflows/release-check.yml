@@ -45,7 +45,7 @@ jobs:
         run: |
           set -euo pipefail
           version="$(jq -r '."."' .release-please-manifest.json)"
-          if ! printf '%s\n' "$version" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+'; then
+          if ! printf '%s\n' "$version" | grep -Ex '[0-9]+\.[0-9]+\.[0-9]+' > /dev/null; then
             echo "::error::.release-please-manifest.json has no version X.Y.Z. Run this workflow on the branch of the release pull request."
             exit 1
           fi
