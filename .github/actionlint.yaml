@@ -1,0 +1,10 @@
+# Settings of actionlint, which .github/workflows/workflow-lint.yml runs.
+# Each finding ignored here is not a mistake in our workflows.
+paths:
+  .github/workflows/ci.yml:
+    ignore:
+      # The switch of the jobs pullgate-takeover and pullgate-new-host: to turn
+      # one off, write false there.
+      - 'constant expression "true" in condition'
+      # `go test $(go list ...)`: the list must be split into several arguments.
+      - 'shellcheck reported issue in this script: SC2046:'
