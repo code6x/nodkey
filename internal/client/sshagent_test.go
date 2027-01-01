@@ -1521,7 +1521,7 @@ func TestAgentChecksTheHangUpOnceMore(t *testing.T) {
 			var stop context.CancelCauseFunc
 			au := startAgent(t, b, agentOptions{hungUp: func(fd uintptr) (bool, error) {
 				switch {
-				case answered.Load():
+				case answered.Load() && isLastLook():
 					if tt.stops {
 						stop(interrupted{sig: 15})
 					}
@@ -1570,6 +1570,23 @@ func TestAgentChecksTheHangUpOnceMore(t *testing.T) {
 				t.Errorf("the agent wrote %q, want %q", lines, tt.line)
 			}
 		})
+	}
+}
+
+// isLastLook reports whether checkHangUp asks, and not the watch of the
+// request. The watch can look again after the answer came. Without this, it
+// could deny the request itself, and the test would pass without a last look.
+func isLastLook() bool {
+	pc := make([]uintptr, 16)
+	frames := runtime.CallersFrames(pc[:runtime.Callers(1, pc)])
+	for {
+		f, more := frames.Next()
+		if strings.Contains(f.Function, ".checkHangUp") {
+			return true
+		}
+		if !more {
+			return false
+		}
 	}
 }
 
