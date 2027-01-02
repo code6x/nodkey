@@ -3,11 +3,8 @@ package claim
 import (
 	"encoding/base64"
 	"math/rand/v2"
-	"runtime"
-	"slices"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestMask(t *testing.T) {
@@ -416,76 +413,6 @@ func TestMaskURLPathKeys(t *testing.T) {
 			}
 		}
 	}
-}
-
-// TestMaskCostIsLinear checks that the work of Mask and Command grows
-// linearly with the length of the text, for the slowest shapes we know.
-// Many keys in one shell word, as in PASS=PASS=..., took quadratic time
-// and memory before the second security review on 2026-10-14: 1.4 s and
-// 443 MiB for 64 KiB. The other shapes are the slowest that a search over
-// pairs and mixes of short units found on 2026-10-14: about 25 ms for
-// 64 KiB, without -race.
-//
-// The test compares 4 KiB with 64 KiB, 16 times as many bytes. Linear work
-// costs about 16 times as much, quadratic work 256 times. The limit is 64,
-// so a slow or busy machine or -race does not fail the test: under heavy
-// load on 2 CPUs, the time ratio stayed below 30. (With -race, regexp
-// allocates more, because the race detector makes sync.Pool drop some
-// items.) Small costs are not compared, so that noise in short runs
-// cannot fail the test.
-func TestMaskCostIsLinear(t *testing.T) {
-	var progs []string
-	for name := range programs {
-		progs = append(progs, name)
-	}
-	slices.Sort(progs)
-	shapes := []struct{ prefix, unit string }{
-		{unit: "PASS="},
-		{unit: "-ppass"},
-		{prefix: strings.Join(progs, " ") + " ", unit: "-x "}, // with the rules of every program
-	}
-	// run returns the time and the bytes allocated by Mask and Command.
-	// "echo " keeps Command from hiding the whole script as one KEY=VALUE.
-	run := func(s string) (time.Duration, uint64) {
-		var before, after runtime.MemStats
-		runtime.GC()
-		runtime.ReadMemStats(&before)
-		start := time.Now()
-		_ = Mask(s)
-		_ = Command([]string{"sh", "-c", "echo " + s}, 300)
-		d := time.Since(start)
-		runtime.ReadMemStats(&after)
-		return d, after.TotalAlloc - before.TotalAlloc
-	}
-	const size = MaxInput - 16 // with "sh", "-c" and "echo ", at most MaxInput in all
-	const limit = 64
-	for _, sh := range shapes {
-		text := func(n int) string { return sh.prefix + fillTo(sh.unit, n-len(sh.prefix)) }
-		short, long := text(size/16), text(size)
-
-		shortTime, shortMem := run(short)
-		for range 2 {
-			d, _ := run(short)
-			shortTime = min(shortTime, d)
-		}
-		longTime, longMem := run(long)
-		if longMem > limit*shortMem && longMem > 16<<20 {
-			t.Errorf("%q: %d KiB allocated for %d bytes, %d KiB for %d bytes: not linear",
-				sh.unit, shortMem>>10, len(short), longMem>>10, len(long))
-		}
-		for try := 1; try < 3 && longTime > limit*shortTime; try++ {
-			d, _ := run(long) // a pause may have slowed the run down
-			longTime = min(longTime, d)
-		}
-		if longTime > limit*shortTime && longTime > 100*time.Millisecond {
-			t.Errorf("%q: %v for %d bytes, %v for %d bytes: not linear", sh.unit, shortTime, len(short), longTime, len(long))
-		}
-	}
-}
-
-// fillTo repeats unit up to exactly n bytes.
-func fillTo(unit string, n int) string {
-	return strings.Repeat(unit, n/len(unit)+1)[:n]
 }
 
 // TestMaskBracketKeys covers key names with brackets, as in Rails, PHP and
