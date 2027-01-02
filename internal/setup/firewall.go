@@ -10,6 +10,7 @@ import (
 
 	"sealtap.dev/sealtap/contrib/systemd"
 	"sealtap.dev/sealtap/internal/config"
+	"sealtap.dev/sealtap/internal/doctor"
 )
 
 // The firewall for the broker port: the file with the rules, and the unit
@@ -226,6 +227,13 @@ func (h *Host) checkFirewall(cfg *config.Broker) Step { return h.lookFirewall(cf
 
 const checkAgain = "run sealtap setup broker --check again"
 
+// restartFix begins with a reload, and names no restart: a broker that runs
+// refuses a config with a fault and goes on, also with a fault that this check
+// cannot see, such as a chat that Telegram does not open. A restart would end
+// it. A reload stops at its first reason, so the docs have the whole order.
+const restartFix = "as root: sealtap broker reload; when it does not load the config, go on as \"Before you restart the broker\" in " +
+	firewallDocs + " says, because a restart can end the broker"
+
 // lookFirewall looks at the rules for the saved config, and whether the
 // running broker uses that config. It changes nothing. Only a restart changes
 // where the broker listens. So until then the open port can be another one:
@@ -249,15 +257,28 @@ func (h *Host) lookFirewall(cfg *config.Broker) firewall {
 		}
 	} else {
 		// The status file finds also a broker that is not sealtap.service.
-		sum, runs, err := h.RunningSum(cfg)
+		sum, pid, err := h.RunningSum(cfg)
+		runs, main := pid != 0, pid
 		service := state != "inactive" && state != "failed" && state != "activating"
+		if service && runs {
+			// Another broker can have the saved audit_log, and so this file.
+			main = h.mainPID()
+		}
 		switch {
 		case err != nil && !service:
 			different(err.Error()+", so nobody knows whether a broker runs without sealtap.service",
 				"as root: look for one (pgrep -af \"sealtap broker\") and stop it; move that file away; then run sealtap setup broker again")
-		case service && (err != nil || !runs || sum != cfg.Sum):
+		case main != 0 && main != pid:
+			who := strconv.Itoa(pid)
+			why := "process " + who + " wrote the status file of the broker, and it is not the main process of sealtap.service, so the service can listen on another address or port, which was not checked"
+			if s.State != Done {
+				why += "; " + s.Detail
+			}
+			different(why, "as root, see who started it: systemctl status "+who+"; when it is a part of sealtap.service, change the unit so that its ExecStart= starts sealtap itself, run systemctl daemon-reload, "+
+				"and restart in the order of \"Change the port or the address\" in "+firewallDocs+"; else correct audit_log in the saved config if it is wrong, or stop that broker; then "+checkAgain)
+		case service && (err != nil || main == 0 || sum != cfg.Sum):
 			why, first := "the running broker does not use the saved config", "when the steps above are done, "
-			if err != nil || !runs {
+			if err != nil || main == 0 {
 				// It writes the status file at the end of its start.
 				why, first = "cannot see which config the running broker uses", "if the broker just started, check again in a moment; else, "+first
 			}
@@ -266,7 +287,7 @@ func (h *Host) lookFirewall(cfg *config.Broker) firewall {
 			}
 			why += ", so it can listen on another address or port, which was not checked"
 			if s.State == Done {
-				different(why, first+"restart the broker as root: systemctl restart sealtap")
+				different(why, first+restartFix)
 			} else {
 				different(why+"; "+s.Detail, first+"make the rules right for the saved config before the broker restarts, in the order of \"Change the port or the address\" in "+firewallDocs)
 			}
@@ -292,6 +313,17 @@ func (h *Host) serviceState() string {
 		return ""
 	}
 	return state
+}
+
+// mainPID returns the process ID of the broker that the service runs, and 0
+// when systemd does not say it.
+func (h *Host) mainPID() int {
+	out, err := h.Run("systemctl", []string{"show", "--property=MainPID", "--value", "--", doctor.Unit}, nil)
+	pid, perr := strconv.Atoi(strings.TrimSpace(string(out)))
+	if err != nil || perr != nil || pid < 0 {
+		return 0
+	}
+	return pid
 }
 
 // serviceRuns reports whether the service of the broker runs or starts, and

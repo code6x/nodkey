@@ -2850,8 +2850,9 @@ use the saved config, and docs/setup.md section 9 has the order that avoids
 it. A broker that starts before the rules have its new port is open too: so
 `--check` has the step `firewall` before the step `service`. `--check` trusts
 the status file, which the user `sealtap` writes, about the config that the
-broker uses: so a broker that somebody took over can make this step say
-`done`. An address can be faked by a machine in the same network; it still
+broker uses. While `sealtap.service` runs, the file must be of its main process,
+so a second broker with the saved `audit_log` cannot hide the port of the
+service. But a broker that somebody took over can make this step say `done`. An address can be faked by a machine in the same network; it still
 needs a pinned key.
 `--check` opens every credential, where `sealtap doctor
 broker` opens none (T37). Root can do that in any case. The output holds

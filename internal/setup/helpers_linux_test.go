@@ -71,6 +71,9 @@ type fakeHost struct {
 
 	sum    string // the SHA-256 of the config that the running broker uses, "" when none runs
 	sumErr error  // the error of the look at it
+
+	statusPID int    // the process of the broker that wrote the status file
+	mainPID   string // the MainPID of sealtap.service, as systemctl says it
 }
 
 // newHost returns a new, empty machine: sealtap is installed, nothing else.
@@ -81,7 +84,7 @@ func newHost(t *testing.T) *fakeHost {
 
 func newHostIn(t *testing.T, root string) *fakeHost {
 	t.Helper()
-	f := &fakeHost{t: t, fail: map[string]bool{}, users: map[string]User{}, state: "inactive", firewalld: "inactive", enabled: map[string]bool{}, active: map[string]bool{}, nftConf: "/etc/nftables.conf",
+	f := &fakeHost{t: t, statusPID: 4242, mainPID: "4242", fail: map[string]bool{}, users: map[string]User{}, state: "inactive", firewalld: "inactive", enabled: map[string]bool{}, active: map[string]bool{}, nftConf: "/etc/nftables.conf",
 		files: map[string]string{"/proc/swaps": "Filename\n", "/proc/sys/kernel/core_pattern": "|/usr/lib/systemd/systemd-coredump\n"}}
 	stat := func(p string) (fs.FileInfo, error) {
 		if p == "/sys/fs/cgroup/cgroup.controllers" {
@@ -98,7 +101,12 @@ func newHostIn(t *testing.T, root string) *fakeHost {
 			}
 			return u, ok, nil
 		},
-		RunningSum:  func(*config.Broker) (string, bool, error) { return f.sum, f.sum != "" && f.sumErr == nil, f.sumErr },
+		RunningSum: func(*config.Broker) (string, int, error) {
+			if f.sum == "" || f.sumErr != nil {
+				return "", 0, f.sumErr
+			}
+			return f.sum, f.statusPID, nil
+		},
 		Run:         f.run,
 		RootProgram: func(p string) (string, error) { return p, nil },
 		Ask: func(string) ([]byte, error) {
@@ -215,6 +223,9 @@ func (f *fakeHost) run(name string, args []string, in []byte) ([]byte, error) {
 	case "systemctl show":
 		if args[1] == "--property=ExecStart" {
 			return []byte("{ path=/usr/sbin/nft ; argv[]=/usr/sbin/nft -f " + f.nftConf + " ; ignore_errors=no ; pid=0 }\n"), nil
+		}
+		if args[1] == "--property=MainPID" {
+			return []byte(f.mainPID + "\n"), nil
 		}
 		if args[1] == "--property=ActiveState" {
 			if args[len(args)-1] == "firewalld.service" {

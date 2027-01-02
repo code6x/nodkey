@@ -103,7 +103,7 @@ func TestFirewallAtBoot(t *testing.T) {
 	t.Run("a new port that the broker does not use yet", func(t *testing.T) {
 		m.run(t, "cd /etc/sealtap; cp -p broker.toml firewall.nft /root/; sed -i s/7743/7744/ broker.toml firewall.nft; systemctl restart sealtap-firewall")
 		if check := m.check(t); !strings.HasPrefix(check, "different  firewall (optional): the running broker does not use the saved config") ||
-			!strings.Contains(check, "fix: when the steps above are done, restart the broker as root: systemctl restart sealtap") {
+			!strings.Contains(check, "fix: when the steps above are done, as root: sealtap broker reload; when it does not load the config, go on as ") {
 			t.Errorf("the broker listens on the old port: the check says %s", check)
 		}
 		if !reaches(t, image, network, firewallOther) {
