@@ -4462,7 +4462,11 @@ The message shows the windows, the uses in each window and the end, with
 to the file and prints the ID of the grant. It never prints the token.
 The file must be a new file, or a file that the user owns with mode 0600.
 The client refuses a token file that is not its own, or that other users
-can read or write. Keep it in a private folder, not in `/tmp`.
+can read or write. It also refuses one when another user could remove or
+replace the file, because of a folder on the way. The error names the
+folder. If the folder is yours, `chmod go-w FOLDER` repairs it. If others
+share it, or it belongs to another user, use a private folder. Keep the file
+in a private folder, not in `/tmp`.
 
 **The job.** A systemd service and a timer. The timer starts the job
 inside the window:

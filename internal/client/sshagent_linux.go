@@ -143,9 +143,12 @@ const oldSocketNote = " Without --socket, the agent also listens on the\n" +
 // realContext reads the claimed context of the processes of this machine.
 func realContext() contextReader { return procFS{root: procDir} }
 
-// refusedAgain is 0: a socket that refuses a connection here has no program
-// that serves it.
-const refusedAgain = 0
+// refusedAgain is how many more times a socket must refuse a connection
+// before sealtap takes it for one that no program serves. Linux does not
+// refuse a connection when the queue of a live socket is full. But it does
+// between bind(2) and listen(2) of the program that makes the socket, and
+// that program can need a moment in between.
+const refusedAgain = 2
 
 // socketNote is for the help of --socket.
 const socketNote = ""

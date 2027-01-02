@@ -218,3 +218,93 @@ func TestFileACL(t *testing.T) {
 		t.Error("fgetxattr with a NUL in the name: got no error")
 	}
 }
+
+// TestCheckWayAccess: the directories on the way to a token file. Nobody
+// else may be able to swap the file, a directory or a link on the way. A
+// sticky directory, such as /tmp, passes here, but not in CheckParentDirs.
+func TestCheckWayAccess(t *testing.T) {
+	dir := privateTempDir(t)
+	private := mkdir(t, dir, "private", 0o700)
+	open := mkdir(t, dir, "open", 0o777)
+	shared := mkdir(t, dir, "shared", 0o700)
+	chmod(t, shared, os.ModeSticky|0o777)
+
+	for _, p := range []string{
+		private + "/token",
+		mkdir(t, dir, "readable", 0o755) + "/token",
+		symlink(t, private, filepath.Join(dir, "link")) + "/token",
+		// The sticky directory itself, a directory in it, and a link in it.
+		shared + "/token",
+		mkdir(t, shared, "private", 0o700) + "/token",
+		symlink(t, private, filepath.Join(shared, "link")) + "/token",
+	} {
+		if err := CheckWayAccess(p); err != nil {
+			t.Errorf("CheckWayAccess(%q): %v", p, err)
+		}
+	}
+	// The other callers of the walk still refuse a sticky directory.
+	checkError(t, CheckParentDirs(shared+"/token"), shared+": group or others can write to this directory (mode 1777)", "")
+
+	const repair = "remove that, such as with chmod go-w"
+	for _, tt := range []struct{ name, path, want string }{
+		{"in a directory writable by others", open + "/token",
+			open + ": group or others can write to this directory (mode 0777), so they could swap the files in it; " + repair},
+		{"in a directory writable by group", mkdir(t, dir, "group", 0o770) + "/token",
+			dir + "/group: group or others can write to this directory (mode 0770), so they could swap the files in it; " + repair},
+		{"below a directory writable by others", mkdir(t, open, "private", 0o700) + "/token", open + ": group or others can write"},
+		{"in a sticky directory below one writable by others", func() string {
+			p := mkdir(t, open, "shared", 0o700)
+			chmod(t, p, os.ModeSticky|0o777)
+			return p + "/token"
+		}(), open + ": group or others can write"},
+		{"in an open directory in a sticky one", mkdir(t, shared, "open", 0o777) + "/token",
+			shared + "/open: group or others can write"},
+		{"through a link to a directory writable by others", symlink(t, open, filepath.Join(dir, "to-open")) + "/token",
+			open + ": group or others can write"},
+		{"through a link in a directory writable by others", symlink(t, private, filepath.Join(open, "link")) + "/token",
+			open + ": group or others can write"},
+		{"a missing directory", dir + "/missing/token", "no such file or directory"},
+		{"a directory", private + "/", "is a directory, not a file"},
+	} {
+		t.Run(tt.name, func(t *testing.T) { checkError(t, CheckWayAccess(tt.path), tt.want, "") })
+	}
+}
+
+// TestCheckWayAccessOwner: each directory on the way must belong to root or
+// to the user, and so must each link in a sticky directory. Tests cannot
+// make a file that another user owns, so they ask for another user.
+func TestCheckWayAccessOwner(t *testing.T) {
+	self, err := currentUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if self == 0 {
+		t.Skip("root owns the test files, and root may own any file")
+	}
+	other := self + 1
+	want := fmt.Sprintf(": is owned by user ID %d; it must be owned by the user that runs sealtap (ID %d) or by root", self, other)
+	const repair = "; use a private folder, such as one in your home folder"
+	dir := privateTempDir(t)
+	checkError(t, checkWayAccessAs(dir+"/token", other), trustedDir+want+repair, "")
+
+	// From here on, the owner of the directories above shared/top is not
+	// checked, so only the links in them are.
+	shared := mkdir(t, dir, "shared", 0o700)
+	chmod(t, shared, os.ModeSticky|0o777)
+	top := mkdir(t, shared, "top", 0o700)
+	trustDir(t, top)
+	link := symlink(t, "/", filepath.Join(shared, "link"))
+	checkError(t, checkWayAccessAs(link+"/token", other), link+want+", as others can write to its directory"+repair, "")
+	if err := checkWayAccessAs(link+"/token", self); err != nil {
+		t.Errorf("a link of the user in a sticky directory: %v", err)
+	}
+	// Nobody else can change a link in a directory that is not shared.
+	if err := checkWayAccessAs(symlink(t, "/", filepath.Join(dir, "link"))+"/token", other); err != nil {
+		t.Errorf("a link in a directory that only its owner can write to: %v", err)
+	}
+	// A sticky directory of another user: its owner can swap the files in it.
+	sticky := mkdir(t, top, "sticky", 0o700)
+	chmod(t, sticky, os.ModeSticky|0o777)
+	trustDir(t, sticky)
+	checkError(t, checkWayAccessAs(sticky+"/token", other), sticky+want+repair, "")
+}

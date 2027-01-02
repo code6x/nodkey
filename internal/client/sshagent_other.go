@@ -51,8 +51,7 @@ const oldSocketNote = ""
 // realContext reads nothing here: there is no /proc.
 func realContext() contextReader { return procFS{root: procDir} }
 
-// refusedAgain is 0: a socket that refuses a connection here has no program
-// that serves it.
+// refusedAgain is 0: the agent serves no connection here.
 const refusedAgain = 0
 
 // socketNote is for the help of --socket.

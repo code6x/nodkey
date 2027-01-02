@@ -58,6 +58,9 @@ func TestMain(m *testing.M) {
 	if os.Getenv(childAddr) != "" {
 		os.Exit(childRun(os.Args[1:]))
 	}
+	// The testing package makes its temporary directories with the umask, and
+	// a token file is refused in one that the group can write to.
+	syscall.Umask(0o022)
 	os.Exit(m.Run())
 }
 
