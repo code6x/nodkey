@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.19.0](https://github.com/code6x/sealtap/compare/v0.18.0...v0.19.0) (2027-01-02)
+
+
+### ⚠ BREAKING CHANGES
+
+* **client:** a token file below a directory that group or others can write to is refused with exit code 64. To repair it: chmod go-w DIRECTORY. See docs/updating.md.
+
+### Bug Fixes
+
+* **client:** refuse a token file that another user could replace, and keep a new agent socket ([#410](https://github.com/code6x/sealtap/issues/410)) ([ba9bcf9](https://github.com/code6x/sealtap/commit/ba9bcf97d64a4a3082808264297af7efdbc22c04))
+* **setup:** the firewall check knows the broker of the service, and its advice stops no working broker ([#412](https://github.com/code6x/sealtap/issues/412)) ([8ed0c71](https://github.com/code6x/sealtap/commit/8ed0c71063de10c94f40630a45fbe1b7dbf03f17))
+
+
+### Documentation
+
+* the macOS client needs macOS 13 or newer ([#415](https://github.com/code6x/sealtap/issues/415)) ([7e924be](https://github.com/code6x/sealtap/commit/7e924beeef034aa3693f75db41cd75221dacbc0f))
+
 ## [0.18.0](https://github.com/code6x/sealtap/compare/v0.17.0...v0.18.0) (2026-12-31)
 
 
