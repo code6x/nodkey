@@ -346,8 +346,12 @@ func TestRunningSum(t *testing.T) {
 	old := read()
 	want := func(when string, cfg *config.Broker, sum string, runs bool) {
 		t.Helper()
-		if s, r, err := runningSum(cfg); s != sum || r != runs || err != nil {
-			t.Errorf("%s: got %q, %v, %v; want %q, %v", when, s, r, err, sum, runs)
+		pid := 0
+		if runs {
+			pid = e.cmd.Process.Pid
+		}
+		if s, p, err := runningSum(cfg); s != sum || p != pid || err != nil {
+			t.Errorf("%s: got %q, %d, %v; want %q, %d", when, s, p, err, sum, pid)
 		}
 	}
 	want("at the start", old, old.Sum, true)
@@ -374,8 +378,8 @@ func TestRunningSum(t *testing.T) {
 	want("after the stop", next, "", false)
 	for _, data := range []string{"", "{}"} {
 		writeTestFile(t, e.reloadStatusFile(), []byte(data), 0o600)
-		if s, runs, err := runningSum(next); s != "" || runs || err == nil || err.Error() != e.reloadStatusFile()+" is not a status file of the broker" {
-			t.Errorf("a file with %q: got %q, %v, %v", data, s, runs, err)
+		if s, pid, err := runningSum(next); s != "" || pid != 0 || err == nil || err.Error() != e.reloadStatusFile()+" is not a status file of the broker" {
+			t.Errorf("a file with %q: got %q, %d, %v", data, s, pid, err)
 		}
 	}
 	if err := os.Remove(e.reloadStatusFile()); err != nil {

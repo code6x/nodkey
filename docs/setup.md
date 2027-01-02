@@ -2752,12 +2752,42 @@ you did before. But `sealtap setup move` and its `--back` start no broker while
 this file is there and no table of sealtap or nodkey is loaded. So before them,
 give the file another name, and load it from `/etc/nftables.conf`.
 
+**Before you restart the broker.** A broker that runs refuses a config with a
+fault, and goes on with the old one. But a restart ends it, and it does not start
+with such a config. So when you changed the config, ask the broker first, as
+root: run `sealtap broker reload`. Its answer says how to go on:
+
+- It loaded the config: you need no restart for it.
+- It names a fault in the config: correct that, and run it again.
+- It says that a part is changed and needs a restart, such as `listen`. Or it
+  does not find a file in `/run/credentials/sealtap.service`, and you made this
+  credential after the broker started: only a start loads it. In both cases it
+  looked at nothing after that part. So put the old value of this part back, or
+  take out the new part and all that names it, and run it again until it loads
+  the config. Then put your change in again.
+- It gives another answer, for example about its status file: it did not ask the
+  broker, so nobody checked the config. Do not restart the broker yet, also when
+  the answer says so. When you changed `audit_log`, put the old value back and
+  run it again, as above. Else check the config with `sealtap broker check`
+  ([section 7](#check-a-config-before-you-use-it)). It uses no network, so it
+  does not see a fault in a chat.
+
+The last step is the restart, when the firewall rules are right for the config:
+`systemctl restart sealtap`. When the broker does not start, `journalctl -u
+sealtap` says why.
+
 **Change the port or the address.** When you change `listen` in
 `broker.toml`, change the file too: put the new port into both rules. When
 the address changes between IPv4 and IPv6, also put the new addresses of the
 agent machines into it, with `ipv6_addr` and `ip6 saddr` for IPv6, or
-`ipv4_addr` and `ip saddr` for IPv4. Then check the rules, stop the broker,
-load the rules, and start the broker, as root and in this order:
+`ipv4_addr` and `ip saddr` for IPv4.
+
+When the broker runs, first do "Before you restart the broker" above, with the
+commands below in place of its last step.
+
+Then look at the file, as in "Check the rules and load them again" above. Check
+the rules, stop the broker, load the rules, and start the broker, as root and in
+this order:
 
 ```sh
 nft -c -f /etc/sealtap/firewall.nft &&

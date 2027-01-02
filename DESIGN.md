@@ -6118,9 +6118,17 @@ Two lines, `fix:` and `see:`, follow a step that is not done. The steps:
    starts. It is also never `done` while `sealtap.service` runs with another
    config than the saved one, or when `reload-status.json` (section 14,
    "Reload") does not say which one it uses: only a restart changes `listen`,
-   so the broker can still listen on another address or port. When the rules
-   are right for the saved config, the fix is a restart after the steps
-   above; else it names the order of docs/setup.md section 9, which opens
+   so the broker can still listen on another address or port. While the service
+   runs, that file counts only when the process in it is the `MainPID` of
+   `sealtap.service`. When it is another one, such as a second broker with the
+   saved `audit_log`, the fix is to find out who started it. When the rules are
+   right for the saved config, the fix is a reload after the steps above, and it
+   names the part of docs/setup.md section 9 about a restart. A broker that runs
+   refuses a config with a fault that `--check` cannot see, such as a chat that
+   Telegram does not open, and goes on; a restart would end it. A reload stops
+   at the first part that needs a restart, so that part of the guide has the
+   order that also finds a fault behind it. When the rules are not right, the
+   fix names the order of docs/setup.md section 9, which opens
    neither the old port nor the new one. Between two starts of a service that
    fails (`activating`), no broker runs, but the next one starts by itself.
    So the fix stops it before the steps above.

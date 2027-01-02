@@ -736,7 +736,7 @@ func TestFirewallNotLoaded(t *testing.T) {
 // The texts of the check about the running broker.
 const (
 	stepsFirst   = "when the steps above are done, "
-	restartFix   = "restart the broker as root: systemctl restart sealtap"
+	otherFix     = "as root, see who started it: systemctl status 4242; when it is a part of sealtap.service, change the unit so that its ExecStart= starts sealtap itself, run systemctl daemon-reload, and restart in the order of \"Change the port or the address\" in docs/setup.md section 9; else correct audit_log in the saved config if it is wrong, or stop that broker; then run sealtap setup broker --check again"
 	waitFirst    = "if the broker just started, check again in a moment; else, "
 	changeRules  = "make the rules right for the saved config before the broker restarts, in the order of \"Change the port or the address\" in docs/setup.md section 9"
 	stopFirst    = "before the steps above, stop the service as root, because it starts again by itself: systemctl stop sealtap; then "
@@ -948,6 +948,7 @@ func testFirewallFixes(t *testing.T, old bool) {
 		{"none", "inactive", "", false}, {"failed", "failed", "", false}, {"starts again", "activating", "", false}, {"the same config", "active", "saved", false},
 		{"another config", "active", "old", false}, {"no status", "active", "", false}, {"a bad file, running", "active", "", true},
 		{"a bad file", "inactive", "", true}, {"a bad file, starts again", "activating", "", true}, {"by hand", "inactive", "old", false},
+		{"another process", "active", "saved", false},
 	}
 	for _, listen := range []string{"192.0.2.10:65535", "127.0.0.1:65535", ""} {
 		for file, text := range files {
@@ -972,6 +973,10 @@ func testFirewallFixes(t *testing.T, old bool) {
 								f.sum = cfg.Sum
 							}
 						}
+						f.mainPID = "4242"
+						if b.name == "another process" {
+							f.mainPID = "4141"
+						}
 						if b.bad {
 							f.sumErr = errors.New(badStatus)
 						}
@@ -990,7 +995,7 @@ func testFirewallFixes(t *testing.T, old bool) {
 							t.Errorf("%s: the port is not open: %s", name, s.Detail)
 						}
 						right := listen == "192.0.2.10:65535" && file == "a good file" && tab == "loaded" || listen == "127.0.0.1:65535"
-						moved := cfg != nil && (b.bad || b.state == "active" && b.sum != "saved" || b.name == "by hand")
+						moved := cfg != nil && (b.bad || b.state == "active" && b.sum != "saved" || b.name == "by hand" || b.name == "another process")
 						if moved && (s.State != Different || fw.ask || fw.load || fw.boot || strings.Contains(s.Fix, "nft -f")) {
 							t.Errorf("%s: done, or it loads or offers rules: %+v", name, fw)
 						}
