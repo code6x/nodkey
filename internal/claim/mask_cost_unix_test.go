@@ -79,8 +79,8 @@ func TestMaskCostIsLinear(t *testing.T) {
 func TestCheckLinear(t *testing.T) {
 	short, long := strings.Repeat("x", costShort), strings.Repeat("x", costLong)
 	linear := func(s string) { burn(100 * len(s)) }
-	// For each 64 bytes, quadratic reads all the text after them, as Mask
-	// once did for each key.
+	// For each 64 bytes, quadratic does one step for each byte of the text
+	// from there to the end. Mask once read the rest so for each key.
 	quadratic := func(s string) {
 		for i := 0; i < len(s); i += 64 {
 			burn(len(s) - i)
