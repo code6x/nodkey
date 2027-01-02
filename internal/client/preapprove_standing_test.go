@@ -448,7 +448,7 @@ func TestTokenFileDirectory(t *testing.T) {
 	dir := t.TempDir()
 	missing := filepath.Join(dir, "missing", "token")
 	for _, err := range []error{CheckGrantTokenFile(missing), SaveGrantToken(missing, newToken(t))} {
-		if !errors.Is(err, ErrTokenFile) || !strings.Contains(err.Error(), "does not exist; make it first with mkdir -p") {
+		if !errors.Is(err, ErrTokenFile) || !strings.Contains(err.Error(), "does not exist; make it first with (umask 077; mkdir -p DIRECTORY)") {
 			t.Errorf("a missing directory: %v", err)
 		}
 	}

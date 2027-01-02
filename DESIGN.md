@@ -2794,7 +2794,16 @@ only its SHA-256 hash. The token is in the answer to `sealtap preapprove`
 once, and nowhere else. The client writes it to the file of `--grant-token
 FILE` and never prints it. It works only with the TLS key of its client.
 The client refuses a token file that is not its own, or that other users
-can read or write (mode 0600 at most).
+can read or write (mode 0600 at most). It also refuses one when another
+user can change a directory on the way to it, as that user could remove or
+replace the file: each directory, also each one that holds a symbolic link
+on the way, must belong to root or to the user, and group and others must
+not be able to write to it. On Linux, there is one exception, only for this
+file: a directory with the sticky bit, such as `/tmp`, passes when root or
+the user owns it, as nobody else can remove or rename the user's files
+there. A symbolic link in it must belong to root or to the user too. Each
+command makes these checks before it asks the broker, and again when it
+writes the file.
 
 **Use and rotation.** `sealtap run --grant-token FILE` sends the token in
 the header `Nodkey-Grant-Token`. The broker, in this order:
@@ -5753,8 +5762,14 @@ Unix socket until `SIGINT` or `SIGTERM` (section 6). It holds no SSH key.
   two agents never remove each other's socket.
 - A socket that is already at the path is removed only when it is a
   socket of the user that no program serves: an agent ended without
-  removing it. If a program serves it, or anything else is at the path,
-  it stays, and the agent does not start.
+  removing it. Such a socket must refuse 3 connections within 0.1 seconds
+  on Linux (on macOS, see section 22), as a program that just made its
+  socket may not listen on it yet. After that, it must still be the same
+  file, with the same inode number and the same time of its last change.
+  Another sealtap never loses its socket so, as it holds the lock; another
+  program that needs longer before it listens can.
+  If a program serves it, or anything else is at the path, it stays, and
+  the agent does not start.
 - It refuses connections of other users, also of root: the kernel says
   who connected (`SO_PEERCRED`; `LOCAL_PEERCRED` on macOS). Root can read
   the client's TLS key anyway.
@@ -8510,7 +8525,7 @@ and `golang.org/x/sys/unix`, which other dependencies bring already.
 | Nobody reads the memory of sealtap | `PR_SET_DUMPABLE` 0 | `PT_DENY_ATTACH`, and a soft limit of 0 for core dumps | **no**, see 22.3 |
 | Nobody else can read a private file or change a file or a directory: owner and mode | the owner, the mode, and the POSIX ACL behind the group bits | the owner and the mode, with the same rules. For a private file, any group bit is refused, as there is no POSIX ACL that could explain it | almost: macOS shows a file of the user `_unknown` (ID 99) to every user as their own. Such a file comes from root, or from a disk that was used with "Ignore ownership" |
 | The same: the access list | the mode shows it | the mode does **not** show an ACL of macOS. So sealtap reads the ACL of each file (`fgetattrlist` on the open file) and of each directory on the way (`getattrlist`), and refuses one with an entry that is not `deny`. An answer that is cut, or that sealtap cannot read, is refused. The entry `everyone deny delete` that macOS puts on a home directory is fine | yes |
-| A file that sealtap makes: the key, the client config, the token file of a standing grant, the lock | mode `0600`, or less with a strict umask | the same. A new file can also inherit ACL entries from its directory, and the mode does not remove them. So sealtap checks the ACL of the open file before it writes a secret into it, and of the token file each time it uses it. For the token file it also checks the owner, the mode and the ACL of each directory on the way, which it does not on Linux: `/tmp/token` is refused | yes |
+| A file that sealtap makes: the key, the client config, the token file of a standing grant, the lock | mode `0600`, or less with a strict umask | the same. A new file can also inherit ACL entries from its directory, and the mode does not remove them. So sealtap checks the ACL of the open file before it writes a secret into it, and of the token file each time it uses it. For the token file, a shared directory on the way is refused too, which passes on Linux when root or the user owns it (section 8): `/tmp/token` is refused | yes |
 | File systems where the owner and the mode mean something | an allow list for the TLS key and other files with the checks of section 14 | `apfs` and `hfs` only, for these files and the config, and for each directory on the way, and never a volume with "Ignore ownership on this volume" | yes |
 | One agent for one socket | `flock` | `flock`. A socket that is left over must refuse 11 connections in half a second before sealtap removes it: macOS also refuses one when the queue of a live socket is full. Another sealtap never loses its socket so, as it holds the lock; another program whose queue stays full that long can | almost |
 | `ssh` hangs up while the request waits | `POLLRDHUP` | `poll`, asked for `POLLIN` and `POLLHUP`, reports `POLLHUP` when the other side closed the connection, or its half for writing, also when bytes wait that nobody read | yes |

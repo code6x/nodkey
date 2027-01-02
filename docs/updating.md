@@ -15,6 +15,45 @@ From 2026-11-17 on, the release notes list such a change under
 ([docs/releasing.md](releasing.md#changes-in-behavior-for-callers)).
 Older releases listed it as a normal feature.
 
+## Updating from 0.18.0 or older
+
+**What changed.** On Linux, the client now refuses a token file of
+`--grant-token` when another user can change a folder on the way to it.
+Before, it checked only the file. Each folder on the way must belong to root
+or to the user that runs sealtap, and group and others must not be able to
+write to it. A folder with the sticky bit, such as `/tmp`, still passes when
+root or that user owns it, but a symbolic link in it must belong to root or
+to that user too. On macOS, nothing changes: the client already checked this.
+
+`sealtap run`, `sealtap preapprove` and `sealtap ssh-agent` then stop with
+exit code 64 before they ask the broker, and the error names the folder:
+`group or others can write to this directory`, or `is owned by user ID`. The
+token file and the grant stay as they are.
+
+**Who is affected.** A job on Linux whose token file is in, or below, a
+folder that its group or others can write to. Some systems make each new
+folder so (mode `0775`, from a umask of `0002`). Also a job with a folder on
+the way that belongs to another user, not root, or with a symbolic link of
+another user in a folder such as `/tmp`. The folder of
+[the guide](setup.md#a-job-that-runs-every-night-standing-grants),
+`/var/lib/nightly-backup` with mode `0700`, is fine.
+
+**What to do.** Look at each folder on the way, for example:
+
+```sh
+namei -l /var/lib/nightly-backup/token
+```
+
+Take the right to write away from group and others, for each folder that
+the error names:
+
+```sh
+chmod go-w /var/lib/nightly-backup
+```
+
+If others must write to that folder, or it belongs to another user, move the
+token file to a private folder, and give the new path to `--grant-token`.
+
 ## Updating from 0.17.0 or older
 
 **The text after a Deny or a timeout (#402, #403).** When a request waited
